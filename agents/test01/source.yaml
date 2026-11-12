@@ -1,0 +1,12 @@
+schema_version: 1
+agent_id: test01
+source_kind: data_candidate
+data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
+data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
+source_experiment: EXP-test01-002
+source_candidate_path: evolution/experiments/EXP-test01-002/candidate/dsh
+agent_path: agents/test01/agent
+tree_sha256: sha256:7dabf4a664027a95b4a20380d147718c6da127da9757e882b983a4f6ebdeef96
+file_count: 6
+excluded_paths:
+- workspace/.env

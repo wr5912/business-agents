@@ -1,0 +1,12 @@
+schema_version: 1
+agent_id: daily-inspection-assistant
+source_kind: data_candidate
+data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
+data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
+source_experiment: EXP-daily-inspection-assistant-002-r9eba480e9d2a
+source_candidate_path: evolution/experiments/EXP-daily-inspection-assistant-002-r9eba480e9d2a/candidate/dsh
+agent_path: agents/daily-inspection-assistant/agent
+tree_sha256: sha256:39f538efb2de5bad4f4b115674263575b016f22e5cf3bb032d4806ff2ebf7eee
+file_count: 6
+excluded_paths:
+- workspace/.env
