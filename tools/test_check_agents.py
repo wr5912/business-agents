@@ -34,7 +34,22 @@ class PathTests(unittest.TestCase):
             manifest = {"schema_version": 1, "agents": [{"agent_id": "example", "status": "active",
                         "path": "agents/example/agent", "source": "agents/example/source.yaml"}]}
             (root / "manifest.yaml").write_text(yaml.safe_dump(manifest))
-            self.assertTrue(checker.validate(root)["valid"])
+            clean = checker.validate(root)
+            self.assertTrue(clean["valid"])
+            self.assertEqual(clean["agent_count"], clean["asset_count"])
+            self.assertNotIn("version_count", clean)
+            (asset.parent / "versions").mkdir()
+            result = checker.validate(root)
+            self.assertFalse(result["valid"])
+            self.assertTrue(any("禁止保留特性分支目录" in error for error in result["errors"]))
+            (asset.parent / "versions").rmdir()
+            manifest["agents"][0]["versions"] = []
+            (root / "manifest.yaml").write_text(yaml.safe_dump(manifest))
+            result = checker.validate(root)
+            self.assertFalse(result["valid"])
+            self.assertTrue(any("manifest 禁止 versions 字段" in error for error in result["errors"]))
+            manifest["agents"][0].pop("versions")
+            (root / "manifest.yaml").write_text(yaml.safe_dump(manifest))
             (asset / "dsh/workspace").rename(asset / "workspace")
             result = checker.validate(root)
             self.assertFalse(result["valid"])
