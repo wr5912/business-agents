@@ -1,0 +1,11 @@
+schema_version: 1
+agent_id: rc5-ui-acceptance-20261102
+data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
+data_commit: ce10900cf97b1cd5d72497a09f6590b509ce5562
+source_experiment: EXP-rc5-ui-acceptance-20261102-001-rbf6b3633f11e
+source_candidate_path: evolution/experiments/EXP-rc5-ui-acceptance-20261102-001-rbf6b3633f11e/candidate
+agent_path: agents/rc5-ui-acceptance-20261102/agent
+tree_sha256: sha256:0003ea54350d2b4cbb2b7ba803f2b151c4ef4e4c8d5d47e47e982117c7353848
+file_count: 5
+excluded_paths:
+- dsh/workspace/.env

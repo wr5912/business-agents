@@ -1,9 +1,3 @@
 # audit-e2e-ui-web
 
-Harness 运行源码位于 `agent/`。
-
-- 来源 Experiment：`EXP-audit-e2e-ui-web-001-r30e3861191ee`
-- 评测定义：`harness-engineering-platform-data/agents/audit-e2e-ui-web/evaluation.md`
-- 来源清单：`source.yaml`
-
-请按数据仓库中的评测定义执行验证；运行时凭据和依赖由部署环境提供。
+[运行资产](agent/harness.yaml) · [来源](source.yaml) · [维护约定](AGENTS.md)

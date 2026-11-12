@@ -1,12 +1,11 @@
 schema_version: 1
 agent_id: audit-e2e-assistant-sdk
-source_kind: data_candidate
 data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
 data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
 source_experiment: EXP-audit-e2e-assistant-sdk-001-rf5fad789b04e
-source_candidate_path: evolution/experiments/EXP-audit-e2e-assistant-sdk-001-rf5fad789b04e/candidate/dsh
+source_candidate_path: evolution/experiments/EXP-audit-e2e-assistant-sdk-001-rf5fad789b04e/candidate
 agent_path: agents/audit-e2e-assistant-sdk/agent
-tree_sha256: sha256:247f7588c6eaf060753f73fed9f4bc482cc46c096836a53c685b0df3d95e6afc
+tree_sha256: sha256:549c7091825e72f74ef8b40172d939f7d5f1ec94baedb9c4e3d5623f7a97e717
 file_count: 8
 excluded_paths:
-- workspace/.env
+- dsh/workspace/.env

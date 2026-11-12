@@ -1,12 +1,11 @@
 schema_version: 1
 agent_id: audit-e2e-notice-code
-source_kind: data_candidate
 data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
 data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
 source_experiment: EXP-audit-e2e-notice-code-001-r72110ec28229
-source_candidate_path: evolution/experiments/EXP-audit-e2e-notice-code-001-r72110ec28229/candidate/dsh
+source_candidate_path: evolution/experiments/EXP-audit-e2e-notice-code-001-r72110ec28229/candidate
 agent_path: agents/audit-e2e-notice-code/agent
-tree_sha256: sha256:22a8abeb9287e1b421edce96837e3b255ad1f6c91a53b3476478403be76e7020
+tree_sha256: sha256:37f6f4d60fdc2e393cc6e9194a8c2ab9288b917d7c035f747a9fda6eabd4f651
 file_count: 11
 excluded_paths:
-- workspace/.env
+- dsh/workspace/.env

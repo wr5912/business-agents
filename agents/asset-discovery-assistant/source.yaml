@@ -1,0 +1,11 @@
+schema_version: 1
+agent_id: asset-discovery-assistant
+data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
+data_commit: ce10900cf97b1cd5d72497a09f6590b509ce5562
+source_experiment: EXP-asset-discovery-assistant-001-r5802bc157e6d
+source_candidate_path: evolution/experiments/EXP-asset-discovery-assistant-001-r5802bc157e6d/candidate
+agent_path: agents/asset-discovery-assistant/agent
+tree_sha256: sha256:949cb7c9bc33596ca8c35aaefb22a17e44d01c86647ce742dab614f80a0f9cfc
+file_count: 5
+excluded_paths:
+- dsh/workspace/.env
