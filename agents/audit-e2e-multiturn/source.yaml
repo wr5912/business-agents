@@ -1,0 +1,12 @@
+schema_version: 1
+agent_id: audit-e2e-multiturn
+source_kind: data_candidate
+data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
+data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
+source_experiment: EXP-audit-e2e-multiturn-001-r6d45ef5006be
+source_candidate_path: evolution/experiments/EXP-audit-e2e-multiturn-001-r6d45ef5006be/candidate/dsh
+agent_path: agents/audit-e2e-multiturn/agent
+tree_sha256: sha256:78c4b3caea7b5e96998f0e0b4f5d56e29189e42bf7e2e6e6f54c21678d6e7537
+file_count: 5
+excluded_paths:
+- workspace/.env

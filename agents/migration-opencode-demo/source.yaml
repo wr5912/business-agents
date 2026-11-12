@@ -1,0 +1,12 @@
+schema_version: 1
+agent_id: migration-opencode-demo
+source_kind: data_candidate
+data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
+data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
+source_experiment: EXP-migration-opencode-demo-001-r2085b6b7a566
+source_candidate_path: evolution/experiments/EXP-migration-opencode-demo-001-r2085b6b7a566/candidate/dsh
+agent_path: agents/migration-opencode-demo/agent
+tree_sha256: sha256:1317945ec9215e66bda1cbb8d04f0af04a718c833d1b76675b05a995dd445c8e
+file_count: 11
+excluded_paths:
+- workspace/.env

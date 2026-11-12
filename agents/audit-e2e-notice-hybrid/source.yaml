@@ -1,0 +1,12 @@
+schema_version: 1
+agent_id: audit-e2e-notice-hybrid
+source_kind: data_candidate
+data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
+data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
+source_experiment: EXP-audit-e2e-notice-hybrid-001-r66b0743f3a2f
+source_candidate_path: evolution/experiments/EXP-audit-e2e-notice-hybrid-001-r66b0743f3a2f/candidate/dsh
+agent_path: agents/audit-e2e-notice-hybrid/agent
+tree_sha256: sha256:64768701507503e3c05f20627958ef613a6bea1d05b09b94c91aa50412dd6502
+file_count: 11
+excluded_paths:
+- workspace/.env

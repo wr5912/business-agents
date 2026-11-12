@@ -1,0 +1,12 @@
+schema_version: 1
+agent_id: migration-langchain-demo
+source_kind: data_candidate
+data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
+data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
+source_experiment: EXP-migration-langchain-demo-001-rfa4065d93d85
+source_candidate_path: evolution/experiments/EXP-migration-langchain-demo-001-rfa4065d93d85/candidate/dsh
+agent_path: agents/migration-langchain-demo/agent
+tree_sha256: sha256:3055d6d4ed9dc59e3664f6819e8213ac48de6b4a73052245dad48df1599b2a21
+file_count: 7
+excluded_paths:
+- workspace/.env

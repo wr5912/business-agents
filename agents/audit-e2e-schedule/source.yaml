@@ -1,0 +1,12 @@
+schema_version: 1
+agent_id: audit-e2e-schedule
+source_kind: data_candidate
+data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
+data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
+source_experiment: EXP-audit-e2e-schedule-001-r82683feb2e78
+source_candidate_path: evolution/experiments/EXP-audit-e2e-schedule-001-r82683feb2e78/candidate/dsh
+agent_path: agents/audit-e2e-schedule/agent
+tree_sha256: sha256:9472d35d813da3916bc8557e767fe64a6b2cd667325c98cf43b8f3506fb55e38
+file_count: 5
+excluded_paths:
+- workspace/.env

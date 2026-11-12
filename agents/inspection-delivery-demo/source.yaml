@@ -1,0 +1,12 @@
+schema_version: 1
+agent_id: inspection-delivery-demo
+source_kind: data_candidate
+data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
+data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
+source_experiment: EXP-inspection-delivery-demo-001-rf841e4415364
+source_candidate_path: evolution/experiments/EXP-inspection-delivery-demo-001-rf841e4415364/candidate/dsh
+agent_path: agents/inspection-delivery-demo/agent
+tree_sha256: sha256:818c378948c56963a6c031248fef93b3a68e563a426a5470a998a062e7346148
+file_count: 6
+excluded_paths:
+- workspace/.env
