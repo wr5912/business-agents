@@ -1,12 +1,11 @@
 schema_version: 1
 agent_id: audit-e2e-migrate
-source_kind: data_candidate
 data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
 data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
 source_experiment: EXP-audit-e2e-migrate-001-r21862857f1d8
-source_candidate_path: evolution/experiments/EXP-audit-e2e-migrate-001-r21862857f1d8/candidate/dsh
+source_candidate_path: evolution/experiments/EXP-audit-e2e-migrate-001-r21862857f1d8/candidate
 agent_path: agents/audit-e2e-migrate/agent
-tree_sha256: sha256:72e3f9a3015e1f275e26064ffedae8d80bc36a0ba169c14548b85be8ae6df3da
+tree_sha256: sha256:cb8ace85d74ab375726f6e2b223907092953ec76a5a8dfe350cfdc418352a29d
 file_count: 5
 excluded_paths:
-- workspace/.env
+- dsh/workspace/.env

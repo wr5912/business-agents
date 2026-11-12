@@ -1,12 +1,11 @@
 schema_version: 1
 agent_id: migration-dsh-demo
-source_kind: data_candidate
 data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
 data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
 source_experiment: EXP-migration-dsh-demo-001-r20ef75d026f1
-source_candidate_path: evolution/experiments/EXP-migration-dsh-demo-001-r20ef75d026f1/candidate/dsh
+source_candidate_path: evolution/experiments/EXP-migration-dsh-demo-001-r20ef75d026f1/candidate
 agent_path: agents/migration-dsh-demo/agent
-tree_sha256: sha256:35a6b729d2840d76561f3599e49e4656a696cf996f36933f876eb299c747bac9
+tree_sha256: sha256:5700032ddb0969c7a1de74bf1495d3b05c125e1153537ce71f07118198fbe28b
 file_count: 9
 excluded_paths:
-- workspace/.env
+- dsh/workspace/.env

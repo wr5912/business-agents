@@ -1,12 +1,11 @@
 schema_version: 1
 agent_id: multi-step-research-analyst
-source_kind: data_candidate
 data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
-data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
+data_commit: ce10900cf97b1cd5d72497a09f6590b509ce5562
 source_experiment: EXP-multi-step-research-analyst-001-r97fa04b7c613
-source_candidate_path: evolution/experiments/EXP-multi-step-research-analyst-001-r97fa04b7c613/candidate/dsh
+source_candidate_path: evolution/experiments/EXP-multi-step-research-analyst-001-r97fa04b7c613/candidate
 agent_path: agents/multi-step-research-analyst/agent
-tree_sha256: sha256:f84a334ff33aad8a0cec190ac0547703cd268a9c48eeed353ebc94dfd9185798
+tree_sha256: sha256:365b1e91e2084b27d0df85d3384810df39713d405be6023842897b3a4a5c91e9
 file_count: 9
 excluded_paths:
-- workspace/.env
+- dsh/workspace/.env

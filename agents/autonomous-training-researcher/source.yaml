@@ -1,12 +1,11 @@
 schema_version: 1
 agent_id: autonomous-training-researcher
-source_kind: data_candidate
 data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
-data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
+data_commit: ce10900cf97b1cd5d72497a09f6590b509ce5562
 source_experiment: EXP-autonomous-training-researcher-001-redf6be6240bf
-source_candidate_path: evolution/experiments/EXP-autonomous-training-researcher-001-redf6be6240bf/candidate/dsh
+source_candidate_path: evolution/experiments/EXP-autonomous-training-researcher-001-redf6be6240bf/candidate
 agent_path: agents/autonomous-training-researcher/agent
-tree_sha256: sha256:29c63d52e3c974078f8ad5d635c2f16fd08c6616db7013d621dd9b2e4af71446
+tree_sha256: sha256:f227e0108a281e5f21f1fc3622aac5b83fe4ea21e42bfff61ecc6f03ea780d8c
 file_count: 6
 excluded_paths:
-- workspace/.env
+- dsh/workspace/.env

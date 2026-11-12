@@ -1,0 +1,11 @@
+schema_version: 1
+agent_id: security-operations-expert
+data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
+data_commit: ce10900cf97b1cd5d72497a09f6590b509ce5562
+source_experiment: EXP-security-operations-expert-027-f-r92ea65e6316b
+source_candidate_path: evolution/experiments/EXP-security-operations-expert-027-f-r92ea65e6316b/candidate
+agent_path: agents/security-operations-expert/versions/EXP-security-operations-expert-027-f-r92ea65e6316b/agent
+tree_sha256: sha256:3709f26ada31f2f9681d6ab86ed4ac37f0b6e8f4e22fa269cc6df55893efbc96
+file_count: 331
+excluded_paths:
+- dsh/workspace/.env
