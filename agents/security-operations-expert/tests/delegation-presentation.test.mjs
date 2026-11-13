@@ -17,7 +17,7 @@ test('启动回执提供中文角色与任务，聊天正文不暴露内部会�
     ['delegate_response_planning', '响应规划子智能体'],
   ]) {
     const receipt = delegationReceipt(tool, content, args)
-    assert.equal(receipt.title, `已启动${role}`)
+    assert.equal(receipt.title, tool === 'delegate_threat_analysis' ? '威胁研判任务已开始' : `已启动${role}`)
     assert.equal(receipt.subagentId, 'test-child-session')
     assert.match(receipt.markdown, /INC-20261026-000022/)
     assert.match(receipt.markdown, /结果将在任务结束后返回/)

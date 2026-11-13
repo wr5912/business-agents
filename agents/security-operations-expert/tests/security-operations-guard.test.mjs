@@ -1,44 +1,32 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createSecurityOperationsGuard, visibleToolsForDepth } from '../dsh/managed/security-operations-guard.mjs'
-import { setEmergencyConfirmationTurn } from '../dsh/managed/emergency-action-guard.mjs'
 
-test('巡检 Skill 锁定本轮能力，策略和应急工具不能越界', () => {
-  const guard = createSecurityOperationsGuard()
+test('主会话的 Skill 切换不阻断已注册 MCP、定时任务及用户后续问题', () => {
+  const registered = new Set(['mcp__inspection__list_executable_inspections', 'mcp__new-service__query'])
+  const guard = createSecurityOperationsGuard({ registeredMcp: exec => registered.has(exec.name) })
   const agent = { session: { header: { delegationDepth: 0 } } }
   const decide = (name, args = {}) => guard.decide({ agent, name, arguments: args })
-
-  guard.beginTurn(agent, '只列出巡检项')
-  assert.match(decide('mcp__policy-configuration__get_policy_configuration_status'), /必须先加载/)
+  guard.beginTurn(agent, '巡检后统计事件')
   assert.equal(decide('skill', { name: 'security-inspection' }), undefined)
   assert.equal(decide('mcp__inspection__list_executable_inspections'), undefined)
-  assert.equal(decide('mcp__inspection__start_inspection'), undefined)
-  assert.equal(decide('mcp__inspection__get_inspection_result'), undefined)
-  assert.ok(visibleToolsForDepth(0).includes('schedule_create'))
-  assert.ok(!visibleToolsForDepth(1).includes('schedule_create'))
-  assert.equal(decide('schedule_create'), undefined)
-  assert.match(decide('mcp__inspection__inspection_capabilities_list'), /未列入当前角色/)
-  assert.match(decide('mcp__policy-configuration__get_policy_configuration_status'), /必须先加载/)
-  assert.match(decide('mcp__emergency-action__list_emergency_actions'), /必须先加载/)
-
-  guard.beginTurn(agent, '新增网络访问策略')
   assert.equal(decide('skill', { name: 'policy-configuration' }), undefined)
-  assert.equal(decide('mcp__policy-configuration__get_policy_configuration_status'), undefined)
-  assert.match(decide('mcp__inspection__list_executable_inspections'), /不能调用其他业务能力/)
-  assert.match(decide('schedule_create'), /不能调用其他业务能力/)
-  assert.match(decide('analyze_pending_threat_incidents'), /不能调用其他业务能力/)
-  assert.match(decide('skill', { name: 'security-inspection' }), /不能跨能力/)
+  assert.equal(decide('mcp__new-service__query'), undefined)
+  assert.equal(decide('schedule_create'), undefined)
+  assert.equal(decide('schedule_delete'), undefined)
+  assert.equal(decide('analyze_pending_threat_incidents'), undefined)
+  assert.ok(decide('mcp__unknown__write'))
 })
 
-test('应急确认轮次仍能查询当前操作结果', () => {
-  const guard = createSecurityOperationsGuard()
-  const agent = { session: { header: { delegationDepth: 0 } } }
-  const operationId = `op_${'a'.repeat(32)}`
-  guard.beginTurn(agent, '确认执行')
-  setEmergencyConfirmationTurn(agent, true, operationId)
-  try {
-    assert.equal(guard.decide({ agent, name: 'mcp__emergency-action__get_emergency_action_result', arguments: { operationId } }), undefined)
-  } finally {
-    setEmergencyConfirmationTurn(agent, false)
-  }
+test('注册目录不能越过永久禁用与专用子角色边界', () => {
+  const guard = createSecurityOperationsGuard({ registeredMcp: () => true })
+  const root = { session: { header: { delegationDepth: 0 } } }
+  const child = { session: { header: { delegationDepth: 1 } } }
+  assert.match(guard.decide({ agent: root, name: 'mcp__policy-configuration__confirm_policy_configuration' }), /永久禁用/)
+  assert.match(guard.decide({ agent: root, name: 'analyze_threat_incident' }), /专用子 Agent/)
+  assert.equal(guard.decide({ agent: child, name: 'analyze_threat_incident' }), undefined)
+  assert.match(guard.decide({ agent: child, name: 'schedule_delete' }), /主 Agent/)
+  assert.match(guard.decide({ agent: child, name: 'mcp__new-service__write' }), /当前子角色/)
+  assert.ok(visibleToolsForDepth(0).includes('schedule_create'))
+  assert.ok(!visibleToolsForDepth(1).includes('schedule_create'))
 })
