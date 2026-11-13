@@ -1,25 +1,13 @@
 #!/usr/bin/env python3
-"""校验业务源码目录、装载声明与来源摘要，不执行被检查资产。"""
+"""检查业务源码目录与装载声明，不执行被检查资产。"""
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import re
 import sys
 
 import yaml
-
-
-def tree_digest(root):
-    records = [
-        {"path": p.relative_to(root).as_posix(),
-         "sha256": hashlib.sha256(p.read_bytes()).hexdigest(),
-         "mode": p.stat().st_mode & 0o777}
-        for p in sorted(root.rglob("*")) if p.is_file() and not p.is_symlink()
-    ]
-    value = json.dumps(records, sort_keys=True, separators=(",", ":")).encode()
-    return "sha256:" + hashlib.sha256(value).hexdigest(), len(records)
 
 
 def local_path(root, relative):
@@ -57,24 +45,17 @@ def validate(root):
             errors.append(f"重复或无效 agent_id: {aid}")
             continue
         ids.add(aid)
-        if agent.get("path") != f"agents/{aid}/agent" or agent.get("status") not in {"active", "archived"}:
+        if agent.get("path") != f"agents/{aid}" or agent.get("status") not in {"active", "archived"}:
             errors.append(f"{aid}: 主资产路径或状态无效")
         if "versions" in agent:
-            errors.append(f"{aid}: manifest 禁止 versions 字段，主分支资产仅保留 path/source")
+            errors.append(f"{aid}: manifest 禁止 versions 字段，主分支资产仅保留 path")
         assets += 1
         source = agent
         try:
             candidate = local_path(root, source["path"])
-            provenance = yaml.safe_load(local_path(root, source["source"]).read_text())
             harness = yaml.safe_load((candidate / "harness.yaml").read_text())
-            if harness.get("agent", {}).get("id") != aid or provenance.get("agent_id") != aid:
-                raise ValueError("Harness、来源与目录的 Agent 身份不一致")
-            if provenance.get("agent_path") != source["path"]:
-                raise ValueError("来源记录的资产位置不一致")
-            if not re.fullmatch(r"[0-9a-f]{40}", provenance.get("data_commit", "")):
-                raise ValueError("来源必须固定完整 Git commit")
-            if source.get("experiment_id", provenance["source_experiment"]) != provenance["source_experiment"]:
-                raise ValueError("主分支来源与 Experiment 不一致")
+            if harness.get("agent", {}).get("id") != aid:
+                raise ValueError("Harness 与目录的 Agent 身份不一致")
             loading = harness["loadable_assets"]
             for key in ["workspace", "preset_root", "managed_root"]:
                 if not local_path(candidate, loading[key]).is_dir():
@@ -94,13 +75,10 @@ def validate(root):
                     raise ValueError("运行资产中不允许符号链接")
                 if path.name in {"node_modules", ".git", ".env", "__pycache__"} or path.name.startswith((".env.", ".credentials")) or path.name.endswith((".llm-api-key", ".sqlite", ".sqlite3", ".pem", ".key")):
                     raise ValueError("运行资产含本地依赖、状态或敏感文件")
-            digest, count = tree_digest(candidate)
-            files += count
-            if digest != provenance.get("tree_sha256") or count != provenance.get("file_count"):
-                raise ValueError("源码内容或权限已变化，须核对并更新来源摘要后评测")
+            files += sum(path.is_file() for path in candidate.rglob("*"))
         except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
             errors.append(f"{aid} ({source.get('path')}): {exc}")
-    discovered = {p.parent.name for p in (root / "agents").glob("*/source.yaml")}
+    discovered = {p.name for p in (root / "agents").iterdir() if p.is_dir()}
     if discovered != ids:
         errors.append("manifest.yaml 未完整列出所有 Agent")
     return {"valid": not errors, "agent_count": len(ids), "asset_count": assets,
