@@ -1,0 +1,31 @@
+# 凭据与环境
+.env
+.env.*
+*.llm-api-key
+*.secret
+*.secrets
+*.token
+*.key
+*.pem
+.credentials*
+credentials.*
+
+# 运行状态
+sessions/
+logs/
+cache/
+tmp/
+runtime/
+state/
+attachments/
+storages/
+indexes/
+.local/
+
+# 依赖与生成缓存
+node_modules/
+**/node_modules/
+__pycache__/
+*.py[cod]
+*.sqlite
+*.sqlite3

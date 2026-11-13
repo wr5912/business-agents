@@ -1,0 +1,11 @@
+schema_version: 1
+agent_id: migration-langgraph-demo
+data_repository: git@github.com:wr5912/harness-engineering-platform-data.git
+data_commit: 240c95e2c2dcad102bba9613c8d8dbcc008b848c
+source_experiment: EXP-migration-langgraph-demo-001-rac1e3af8bc94
+source_candidate_path: evolution/experiments/EXP-migration-langgraph-demo-001-rac1e3af8bc94/candidate
+agent_path: agents/migration-langgraph-demo/agent
+tree_sha256: sha256:06db940cff7a990ebe68828abb655ac6a934d942e25fbad92b98030c1f309ed6
+file_count: 7
+excluded_paths:
+- dsh/workspace/.env
