@@ -15,7 +15,7 @@ class PathTests(unittest.TestCase):
     def test_harness_load_paths_survive_migration(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            asset = root / "agents/example/agent"
+            asset = root / "agents/example"
             for name in ["workspace", "managed", "presets/example"]:
                 (asset / "dsh" / name).mkdir(parents=True)
             (asset / "dsh/workspace/AGENTS.md").write_text("运行规则")
@@ -26,13 +26,8 @@ class PathTests(unittest.TestCase):
                 "preset_root": "dsh/presets", "preset_id": "example",
                 "profile_patch": "dsh/managed/example.patch.yml"}}
             (asset / "harness.yaml").write_text(yaml.safe_dump(harness))
-            digest, count = checker.tree_digest(asset)
-            provenance = {"agent_id": "example", "data_commit": "a" * 40,
-                          "source_experiment": "EXP-example-001", "agent_path": "agents/example/agent",
-                          "tree_sha256": digest, "file_count": count}
-            (asset.parent / "source.yaml").write_text(yaml.safe_dump(provenance))
             manifest = {"schema_version": 1, "agents": [{"agent_id": "example", "status": "active",
-                        "path": "agents/example/agent", "source": "agents/example/source.yaml"}]}
+                        "path": "agents/example"}]}
             (root / "manifest.yaml").write_text(yaml.safe_dump(manifest))
             clean = checker.validate(root)
             self.assertTrue(clean["valid"])
@@ -63,18 +58,12 @@ class PathTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     checker.local_path(root, value)
 
-    def test_digest_detects_changed_bytes_and_permissions(self):
+    def test_unlisted_agent_without_metadata_is_discovered(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
-            file = root / "tool.mjs"
-            file.write_text("export const value = 1")
-            first = checker.tree_digest(root)
-            file.write_text("export const value = 2")
-            second = checker.tree_digest(root)
-            file.chmod(0o755)
-            third = checker.tree_digest(root)
-            self.assertNotEqual(first, second)
-            self.assertNotEqual(second, third)
+            (root / "agents/unlisted").mkdir(parents=True)
+            (root / "manifest.yaml").write_text("schema_version: 1\nagents: []\n")
+            self.assertFalse(checker.validate(root)["valid"])
 
 
 if __name__ == "__main__":

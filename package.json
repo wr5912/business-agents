@@ -1,0 +1,29 @@
+{
+  "name": "harness-business-agents",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@11.28.5",
+  "engines": {
+    "node": ">=24.9.0"
+  },
+  "scripts": {
+    "build": "node agents/security-operations-expert/dsh/managed/mcp-manager/build.mjs && node agents/security-operations-expert/dsh/managed/threat-analysis/build.mjs",
+    "check:build": "node agents/security-operations-expert/dsh/managed/mcp-manager/build.mjs --check && node agents/security-operations-expert/dsh/managed/threat-analysis/build.mjs --check",
+    "test": "node --test agents/security-operations-expert/tests/*.test.mjs"
+  },
+  "devDependencies": {
+    "@deepseek-ai/cordis": "4.1.0",
+    "@deepseek-ai/dsh-mcp-client": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-mcp-resources": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-scope": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-system-prompt": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-tool-executor-native": "0.2.2-rc.2",
+    "@deepseek-ai/dsh-tools": "0.2.2-rc.2",
+    "@deepseek-ai/schemastery": "3.19.0",
+    "@modelcontextprotocol/client": "2.0.0",
+    "@modelcontextprotocol/node": "2.0.0",
+    "@modelcontextprotocol/server": "2.0.0",
+    "js-yaml": "4.1.1",
+    "typescript": "5.9.3"
+  }
+}
