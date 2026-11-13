@@ -76,6 +76,7 @@
               off: null
               xhigh: xhigh
             compat:
+              supportsDeveloperRole: false
               thinkingFormat: qwen-chat-template
               maxTokensField: max_tokens
 
