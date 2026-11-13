@@ -2,90 +2,68 @@ schema_version: 1
 repository: git@github.com:wr5912/business-agents.git
 agents:
 - agent_id: asset-discovery-assistant
-  path: agents/asset-discovery-assistant/agent
-  source: agents/asset-discovery-assistant/source.yaml
+  path: agents/asset-discovery-assistant
   status: active
 - agent_id: audit-e2e-assistant-sdk
-  path: agents/audit-e2e-assistant-sdk/agent
-  source: agents/audit-e2e-assistant-sdk/source.yaml
+  path: agents/audit-e2e-assistant-sdk
   status: archived
 - agent_id: audit-e2e-assistant-web
-  path: agents/audit-e2e-assistant-web/agent
-  source: agents/audit-e2e-assistant-web/source.yaml
+  path: agents/audit-e2e-assistant-web
   status: archived
 - agent_id: audit-e2e-migrate
-  path: agents/audit-e2e-migrate/agent
-  source: agents/audit-e2e-migrate/source.yaml
+  path: agents/audit-e2e-migrate
   status: archived
 - agent_id: audit-e2e-multiturn
-  path: agents/audit-e2e-multiturn/agent
-  source: agents/audit-e2e-multiturn/source.yaml
+  path: agents/audit-e2e-multiturn
   status: archived
 - agent_id: audit-e2e-notice-code
-  path: agents/audit-e2e-notice-code/agent
-  source: agents/audit-e2e-notice-code/source.yaml
+  path: agents/audit-e2e-notice-code
   status: archived
 - agent_id: audit-e2e-notice-hybrid
-  path: agents/audit-e2e-notice-hybrid/agent
-  source: agents/audit-e2e-notice-hybrid/source.yaml
+  path: agents/audit-e2e-notice-hybrid
   status: archived
 - agent_id: audit-e2e-schedule
-  path: agents/audit-e2e-schedule/agent
-  source: agents/audit-e2e-schedule/source.yaml
+  path: agents/audit-e2e-schedule
   status: archived
 - agent_id: audit-e2e-ui-sdk
-  path: agents/audit-e2e-ui-sdk/agent
-  source: agents/audit-e2e-ui-sdk/source.yaml
+  path: agents/audit-e2e-ui-sdk
   status: archived
 - agent_id: audit-e2e-ui-web
-  path: agents/audit-e2e-ui-web/agent
-  source: agents/audit-e2e-ui-web/source.yaml
+  path: agents/audit-e2e-ui-web
   status: archived
 - agent_id: autonomous-training-researcher
-  path: agents/autonomous-training-researcher/agent
-  source: agents/autonomous-training-researcher/source.yaml
+  path: agents/autonomous-training-researcher
   status: active
 - agent_id: daily-inspection-assistant
-  path: agents/daily-inspection-assistant/agent
-  source: agents/daily-inspection-assistant/source.yaml
+  path: agents/daily-inspection-assistant
   status: active
 - agent_id: inspection-delivery-demo
-  path: agents/inspection-delivery-demo/agent
-  source: agents/inspection-delivery-demo/source.yaml
+  path: agents/inspection-delivery-demo
   status: active
 - agent_id: migration-agentscope-demo
-  path: agents/migration-agentscope-demo/agent
-  source: agents/migration-agentscope-demo/source.yaml
+  path: agents/migration-agentscope-demo
   status: archived
 - agent_id: migration-dsh-demo
-  path: agents/migration-dsh-demo/agent
-  source: agents/migration-dsh-demo/source.yaml
+  path: agents/migration-dsh-demo
   status: archived
 - agent_id: migration-langchain-demo
-  path: agents/migration-langchain-demo/agent
-  source: agents/migration-langchain-demo/source.yaml
+  path: agents/migration-langchain-demo
   status: archived
 - agent_id: migration-langgraph-demo
-  path: agents/migration-langgraph-demo/agent
-  source: agents/migration-langgraph-demo/source.yaml
+  path: agents/migration-langgraph-demo
   status: archived
 - agent_id: migration-opencode-demo
-  path: agents/migration-opencode-demo/agent
-  source: agents/migration-opencode-demo/source.yaml
+  path: agents/migration-opencode-demo
   status: archived
 - agent_id: multi-step-research-analyst
-  path: agents/multi-step-research-analyst/agent
-  source: agents/multi-step-research-analyst/source.yaml
+  path: agents/multi-step-research-analyst
   status: active
 - agent_id: rc5-ui-acceptance-20261102
-  path: agents/rc5-ui-acceptance-20261102/agent
-  source: agents/rc5-ui-acceptance-20261102/source.yaml
+  path: agents/rc5-ui-acceptance-20261102
   status: active
 - agent_id: security-operations-expert
-  path: agents/security-operations-expert/agent
-  source: agents/security-operations-expert/source.yaml
+  path: agents/security-operations-expert
   status: active
 - agent_id: test01
-  path: agents/test01/agent
-  source: agents/test01/source.yaml
+  path: agents/test01
   status: active
