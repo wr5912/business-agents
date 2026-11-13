@@ -1,16 +1,11 @@
-# 业务智能体聚合仓库
+# 业务智能体源码
 
-本仓库保存平台纳管的业务智能体运行源码。每个 `agents/<agent-id>/` 是一个独立业务资产，唯一运行入口为 `agent/`，使用同级 `source.yaml` 固定来源与内容摘要，并由根级 `manifest.yaml` 索引。
+每个 `agents/<agent-id>/` 保存一个业务的主线运行资产，由根级 `manifest.yaml` 索引。运行行为指令位于各资产的 `dsh/workspace/AGENTS.md`。
 
-提交前检查：
+维护时保持 `harness.yaml` 声明的相对装载路径完整；每个业务只保留一份主线源码。Experiment、评测、发布来源和运行记录由 `harness-engineering-platform-data` 管理。凭据、会话、日志、缓存和依赖目录保持本地忽略。
 
-- `agent_id` 与目录一致，且 `manifest.yaml` 的 `path` 固定为 `agents/<agent-id>/agent`；
-- `agent/harness.yaml`、Preset、Managed 和 workspace 结构完整；
-- 每个业务只保留一个可提取的主分支运行资产；历史实验结果由数据仓库管理；
-- 凭据、`.env`、Session、日志、缓存、附件和依赖安装目录不进入 Git；
-- 评测口径继续由 `harness-engineering-platform-data/agents/<agent-id>/evaluation.md` 维护；
-- Experiment、数据提交和源码摘要写入资产同级的 `source.yaml`。
+提交前运行 `python3 tools/check_agents.py`、相关构建与测试；业务行为变化还须通过平台实际评测。
 
-运行 `python3.10 tools/check_agents.py` 检查全量资产。修改源码后核对来源、更新该资产的摘要并重新执行实际评测；静态校验通过不等于业务效果通过。
+原生 MCP 配置随所属业务 Harness 的 DSH 文件保存；MCP 框架属于 harness-engineering-platform，用户配置的服务和组合编排属于 harness-engineering-platform-data，配置与开发方法属于 platform-manager-dsh-home。Harness 不存数据库，不增加 `agent/` 包装层或逐智能体的研发 AGENTS.md、README.md、source.yaml。
 
-平台程序与控制数据不放入本仓库。
+这里是源码维护身份，读取 `dsh/workspace/AGENTS.md` 不切换成该业务角色。跨仓事项查阅父工作区 AGENTS.md（存在时）；从本仓启动的开发工具使用本文件，不假设自动继承父仓上下文。
