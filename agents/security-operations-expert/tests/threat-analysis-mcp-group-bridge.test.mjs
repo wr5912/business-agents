@@ -20,17 +20,7 @@ if (programRoot) {
   const managerDirectory = await mkdtemp(join(tmpdir(), 'threat-mcp-manager-'))
   after(() => rm(managerDirectory, { recursive: true, force: true }))
   await symlink(join(pluginRoot, 'node_modules'), join(managerDirectory, 'node_modules'), 'dir')
-  const buildSource = await readFile(join(pluginRoot, 'build.mjs'), 'utf8')
-  const adapterStart = buildSource.indexOf('export const managerSource =')
-  const adapterEnd = buildSource.indexOf('\nasync function main()', adapterStart)
-  assert.ok(adapterStart > 0 && adapterEnd > adapterStart)
-  const adapterFile = join(managerDirectory, 'adapter.mjs')
-  await writeFile(adapterFile, `import { readFile } from 'node:fs/promises'; import { resolve as pathResolve } from 'node:path';
-  const resolve = (...parts) => pathResolve(${JSON.stringify(pluginRoot)}, ...parts);
-  ` + buildSource.slice(adapterStart, adapterEnd).replace(
-    /fileURLToPath\(new URL\('..\/..\/plugins\/mcp-manager', import.meta.url\)\)/,
-    JSON.stringify(join(programRoot, 'plugins/mcp-manager'))))
-  const { managerSources } = await import(pathToFileURL(adapterFile))
+  const { managerSources } = await import(pathToFileURL(join(pluginRoot, 'build.mjs')))
   const managerFile = join(managerDirectory, 'manager.mjs')
   await build({ stdin: { contents: "export * from 'harness-mcp-manager-server'", resolveDir: pluginRoot, loader: 'ts' },
     outfile: managerFile, bundle: true, platform: 'node', format: 'esm', packages: 'external', plugins: [managerSources] })
