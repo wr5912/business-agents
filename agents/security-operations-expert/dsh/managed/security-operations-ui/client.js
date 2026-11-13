@@ -472,6 +472,8 @@ ${JSON.stringify(context, null, 2)}`;
         return null;
       }
       const css = `
+      table:has(th a[href="#source-tcp-probe-result"]) :is(th,td){border:0!important}
+      table:has(th a[href="#source-tcp-probe-result"]) th a{color:inherit;text-decoration:none}
       .soc-brand-mark{display:block;object-fit:contain}
       .soc-brand-name{font-size:14px;font-weight:600;white-space:nowrap}
       .soc-hero-brand{display:inline-flex;align-items:center;gap:12px;white-space:nowrap}
