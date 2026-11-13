@@ -20,26 +20,18 @@ function allowedTools(ctx, role) {
 export function apply(ctx, config) {
   if (ctx.get?.('businessRuntime')?.requiresAuthentication?.() === false) return
   if (!roles.has(config?.role)) throw new Error('invalid security-operations child role')
-  const restricted = new WeakSet()
-  const analyzed = new Set()
-  ctx.on('session/event', (session, event) => {
-    if (event.type === 'turn/end' || event.type === 'session/dispose') analyzed.delete(session.id)
-  })
+  const restrictions = new WeakMap()
+  const anonymous = () => ctx.get?.('businessRuntime')?.requiresAuthentication?.() === false
   ctx.on('agent/pre-step', async ({ agent }, next) => {
-    if (!restricted.has(agent)) {
+    restrictions.get(agent)?.()
+    restrictions.delete(agent)
+    if (!anonymous()) {
       const allow = [...allowedTools(ctx, config.role)].filter(name => ctx.tools.get(name, agent) !== undefined)
-      try { agent.ctx.tools.restrict({ allow }) }
+      try { restrictions.set(agent, agent.ctx.tools.restrict({ allow })) }
       catch (error) { ctx.logger?.warn?.(`child tool restriction unavailable role=${config.role}: ${error?.message ?? error}`) }
-      restricted.add(agent)
     }
     return next()
   })
-  ctx.tools.guard(exec => {
-    if (!allowedTools(ctx, config.role).has(exec.name)) return `当前 ${config.role} 子 Agent 未授权此工具`
-    if (config.role !== 'threat' || exec.name !== 'analyze_threat_incident') return
-    const id = exec.agent?.session?.id
-    if (!id) return '研判调用缺少 Session'
-    if (analyzed.has(id)) return '同一轮只允许一次研判调用'
-    analyzed.add(id)
-  })
+  ctx.tools.guard(exec => anonymous() || allowedTools(ctx, config.role).has(exec.name)
+    ? undefined : `当前 ${config.role} 子 Agent 未授权此工具`)
 }

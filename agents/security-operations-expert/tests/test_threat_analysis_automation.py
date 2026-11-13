@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import sys
 import tempfile
@@ -168,12 +169,12 @@ class ThreatAnalysisAutomationTest(unittest.TestCase):
             self.assertEqual(run_id, client.write.call_args.args[2]["runId"])
             self.assertEqual(result, repeated)
 
-    def test_fixed_runtime_contract_contains_pending_and_report_tools(self) -> None:
+    def test_fixed_runtime_contract_contains_soc_tools_without_remote_report_storage(self) -> None:
         self.assertIn(
             ("ai_soc_correlate", "ai_soc_correlate__get_correlate_incident_judge_pending"),
             FIXED_RUNTIME_TOOLS,
         )
-        self.assertIn(("report-write", "save_persistence_result"), FIXED_RUNTIME_TOOLS)
+        self.assertNotIn(("report-write", "save_persistence_result"), FIXED_RUNTIME_TOOLS)
 
     def test_gateway_sends_legacy_contract_to_authorized_run_bridge(self) -> None:
         class Response:
@@ -300,31 +301,33 @@ class ThreatAnalysisAutomationTest(unittest.TestCase):
             invoke.call_args_list,
         )
 
-    def test_report_uses_shared_gateway_and_failure_is_non_blocking(self) -> None:
-        run = {
-            "run_id": "run-test", "incident_id": "INC-20261010-000001",
-        }
+    def test_report_retains_local_bytes_and_failure_is_non_blocking(self) -> None:
+        run = {"run_id": "run-11111111-1111-4111-8111-111111111111",
+               "incident_id": "INC-20261010-000001", "report_revision": 1}
+        html = "<html>研判报告</html>"
         gateway = MagicMock()
-        gateway.invoke_trusted.return_value = {
-            "status": "success", "status_code": 200,
-            "result": {"code": "200", "data": {
-                "id": "report-test", "downloadUrl": "http://report.invalid/file",
-            }},
-        }
-        state = persist(run, "<html>report</html>", gateway)["report"]
-        self.assertEqual("saved", state["status"])
-        self.assertEqual("report-test", state["id"])
-        call = gateway.invoke_trusted.call_args
-        self.assertEqual("report-write", call.kwargs["resource"])
-        self.assertEqual("save_persistence_result", call.kwargs["tool_name"])
-        self.assertEqual("run-test", call.kwargs["arguments"]["businessId"])
-
-        gateway.invoke_trusted.return_value = {
-            "status": "error", "status_code": 502, "result": None,
-        }
-        failed = persist(run, "<html>report</html>", gateway)["report"]
-        self.assertEqual("failed", failed["status"])
-        self.assertEqual("ValueError", failed["error_type"])
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / run["run_id"]
+            output.mkdir()
+            gateway.raw_directory = output / "fusion/raw"
+            report = output / "report.html"
+            report.write_text(html, encoding="utf-8")
+            state = persist(run, html, gateway)["report"]
+            self.assertEqual("saved", state["status"])
+            self.assertEqual("local", state["storage"])
+            self.assertEqual(run["run_id"], state["id"])
+            self.assertEqual(hashlib.sha256(html.encode()).hexdigest(), state["sha256"])
+            self.assertEqual(len(html.encode()), state["size_bytes"])
+            self.assertEqual(0o600, report.stat().st_mode & 0o777)
+            self.assertEqual(html, report.read_text(encoding="utf-8"))
+            self.assertNotIn("download_url", state)
+            failed = persist(run, "different report", gateway)["report"]
+            self.assertEqual("failed", failed["status"])
+            self.assertEqual("ValueError", failed["error_type"])
+            self.assertEqual(html, report.read_text(encoding="utf-8"))
+            report.unlink()
+            self.assertEqual("FileNotFoundError", persist(run, html, gateway)["report"]["error_type"])
+        gateway.invoke_trusted.assert_not_called()
 
     def test_model_output_accepts_only_raw_json_or_complete_json_fence(self) -> None:
         def response(content: str) -> dict:

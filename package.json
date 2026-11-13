@@ -9,7 +9,7 @@
   "scripts": {
     "build": "node agents/security-operations-expert/dsh/managed/mcp-manager/build.mjs && node agents/security-operations-expert/dsh/managed/threat-analysis/build.mjs",
     "check:build": "node agents/security-operations-expert/dsh/managed/mcp-manager/build.mjs --check && node agents/security-operations-expert/dsh/managed/threat-analysis/build.mjs --check",
-    "test": "node --test agents/security-operations-expert/tests/*.test.mjs"
+    "test": "node --test agents/security-operations-expert/tests/*.test.mjs agents/security-operations-expert/dsh/managed/test-threat-*.mjs agents/security-operations-expert/dsh/managed/security-operations-ui/test-notification-actions.mjs && node agents/security-operations-expert/dsh/managed/security-operations-ui/test-ui.mjs && node agents/security-operations-expert/dsh/managed/security-operations-ui/test-overview.mjs && python3 -m unittest discover -s agents/security-operations-expert/tests -p 'test_*.py'"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.1.0",
