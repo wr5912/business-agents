@@ -118,6 +118,8 @@ function normalizeNotification(row, isRead) {
   const eventId = payload.event_id === undefined ? undefined : String(payload.event_id)
   const alertId = payload.alert_id === undefined ? undefined : String(payload.alert_id)
   const type = String(payload.type ?? row.type)
+  const incidentName = safeText(payload.incident_name) || safeText(payload.title)
+  const incidentDescription = safeText(payload.incident_description) || safeText(payload.description) || safeText(payload.summary)
   const severity = safeText(payload.severity)
   const link = safeLink(payload.link)
   let title = TYPE_LABELS[type] ?? 'SOC 威胁通知'
@@ -132,7 +134,7 @@ function normalizeNotification(row, isRead) {
   if (type === 'COLLECTION_ALERT') summary = `采集绑定 ${safeText(payload.binding_id, '未知')} 的判定：${safeText(payload.verdict, '未知')}。`
   return {
     eventKey: row.eventKey, type, label: TYPE_LABELS[type] ?? 'SOC 威胁通知', receivedAt: row.receivedAt,
-    eventId, alertId, incidentId, incidentIds, severity, title,
+    eventId, alertId, incidentId, incidentIds, incidentName, incidentDescription, severity, title,
     summary, status: safeText(payload.to_status ?? payload.status),
     fromStatus: safeText(payload.from_status), toStatus: safeText(payload.to_status),
     confidence: payload.confidence === undefined ? undefined : String(payload.confidence),

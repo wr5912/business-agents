@@ -77,6 +77,15 @@ assert.deepEqual(notifications.items, [])
 assert.equal(notifications.unreadCount, 0)
 assert.equal((await invoke('/api/security-operations/notifications/read', 'POST', JSON.stringify({ eventKey: 'missing' }))).status, 404)
 
+notificationEvents.set('incident-details', { eventKey: 'incident-details', topic: 'notify.ws.incident', type: 'INCIDENT',
+  userNames: ['admin'], receivedAt: Date.now(), payload: { type: 'INCIDENT', incident_id: 'INC-DETAILS', status: 'NEW',
+    incident_name: '异常登录', description: '同一账号在异地频繁登录。' } })
+const detailedIncident = (await readNotifications()).items[0]
+assert.equal(detailedIncident.incidentName, '异常登录')
+assert.equal(detailedIncident.incidentDescription, '同一账号在异地频繁登录。')
+assert.equal(detailedIncident.status, 'NEW')
+notificationEvents.clear()
+
 const exec = (name, callId, sessionId = 'parent-1') => ({ name, callId, agent: { session: { id: sessionId } } })
 activities.set('old', { sessionId: 'parent-1', at: Date.now() - 25 * 3_600_000, toolCalls: 1, skillLoads: 1 })
 await handlers.get('tools/execute')(exec('delegate_threat_analysis', 'call-1'), async () => {

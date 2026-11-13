@@ -45,29 +45,37 @@
     const visible = showWithoutId ? items : items.filter((item) => notificationIncidentIds(item).length > 0);
     return { items: visible, unreadCount: visible.filter((item) => !item.isRead).length, hiddenCount: items.length - visible.length };
   }
+  var PENDING = /* @__PURE__ */ new Set(["NEW", "OPEN", "PENDING"]);
+  var RUNNING = /* @__PURE__ */ new Set(["INVESTIGATING", "IN_PROGRESS", "ANALYZING"]);
+  var COMPLETED = /* @__PURE__ */ new Set(["INVESTIGATED", "ANALYZED", "COMPLETED", "RESOLVED", "CLOSED"]);
+  var investigationStateLabels = { pending: "\u5F85\u7814\u5224", running: "\u7814\u5224\u4E2D", completed: "\u5DF2\u7814\u5224", unknown: "\u72B6\u6001\u5F85\u786E\u8BA4" };
+  function investigationState(item) {
+    if (item.type === "AI_INVESTIGATION_READY") return "completed";
+    const status = item.status?.trim().toUpperCase() ?? "";
+    return COMPLETED.has(status) ? "completed" : RUNNING.has(status) ? "running" : PENDING.has(status) ? "pending" : "unknown";
+  }
   function notificationAction(item, visible) {
     const ids = notificationIncidentIds(item);
-    const ready = new Set(visible.filter((row) => row.type === "AI_INVESTIGATION_READY").flatMap(notificationIncidentIds));
-    const readyIds = ids.filter((id) => ready.has(id));
-    const review = ids.length > 0 && readyIds.length === ids.length;
-    return { ids, readyIds, review, label: review ? "\u5C06\u4E8B\u4EF6\u4E0A\u4E0B\u6587\u586B\u5165\u8F93\u5165\u6846\uFF0C\u590D\u6838\u5DF2\u6709\u7814\u5224" : "\u5C06\u4E8B\u4EF6\u4E0A\u4E0B\u6587\u586B\u5165\u8F93\u5165\u6846\uFF0C\u6838\u5BF9\u5E76\u7814\u5224" };
+    const states = ids.map((id) => {
+      const related = [...visible, item].filter((row) => notificationIncidentIds(row).includes(id)).sort((a, b) => (b.receivedAt ?? 0) - (a.receivedAt ?? 0) || Number(investigationState(b) === "running") - Number(investigationState(a) === "running"));
+      const notification = related.find((row) => row.type === "AI_INVESTIGATION_READY") ?? related.find((row) => investigationState(row) !== "unknown") ?? item;
+      return { id, state: investigationState(notification), notification };
+    });
+    return { ids, states, pendingIds: states.filter((row) => row.state === "pending").map((row) => row.id) };
   }
-  function investigationDraft(item, ids, readyIds = []) {
+  function investigationDraft(item, ids) {
     if (!ids.length) return "";
-    const context = {
-      incident_ids: [...ids],
-      ready_notification_incident_ids: [...readyIds],
-      notification_type: item.type,
-      title: item.title,
-      summary: item.summary,
-      notified_status: item.status,
-      severity: item.severity
-    };
-    const review = readyIds.length === ids.length;
-    return `${review ? "\u8BF7\u67E5\u8BE2\u5E76\u590D\u6838\u5DF2\u6709\u7814\u5224\u7ED3\u679C" : "\u8BF7\u6838\u5BF9\u5E76\u7814\u5224\u4EE5\u4E0B\u5A01\u80C1\u4E8B\u4EF6"}\uFF1A${ids.join("\u3001")}\u3002
-\u5148\u6309\u4E8B\u4EF6 ID \u67E5\u8BE2\u5B8C\u6574\u8BE6\u60C5\u3001\u8BC1\u636E\u548C\u5F53\u524D\u7814\u5224\u72B6\u6001\uFF1B\u82E5\u5DF2\u7ECF\u7814\u5224\u6216\u6B63\u5728\u7814\u5224\uFF0C\u8BF7\u544A\u77E5\u5DF2\u6709\u7ED3\u679C\u6216\u8FDB\u5EA6\uFF0C\u4E0D\u8981\u91CD\u590D\u542F\u52A8\u3002${review ? "\u672C\u6B21\u4EC5\u590D\u6838\u73B0\u6709\u7ED3\u8BBA\u53CA\u8BC1\u636E\u7F3A\u53E3\uFF0C\u4E0D\u91CD\u65B0\u542F\u52A8\u7814\u5224\u3002" : "\u4EC5\u5BF9\u786E\u8BA4\u5F85\u7814\u5224\u7684\u4E8B\u4EF6\u8FDB\u884C\u7814\u5224\uFF0C\u8BF4\u660E\u7ED3\u8BBA\u548C\u8BC1\u636E\u7F3A\u53E3\u3002"}\u4E0D\u6267\u884C\u5904\u7F6E\u52A8\u4F5C\u3002
-\u8BF7\u7814\u5224\u4EE5\u4E0B\u4E8B\u4EF6\uFF1A
-${JSON.stringify(context, null, 2)}`;
+    const name = item.incidentName?.trim();
+    const description = item.incidentDescription?.trim();
+    return `\u8BF7\u7814\u5224\u4EE5\u4E0B\u5A01\u80C1\u4E8B\u4EF6\uFF1A${ids.join("\u3001")}${name ? `\uFF08${name}\uFF09` : ""}${description ? `
+\u4E8B\u4EF6\u63CF\u8FF0\uFF1A${description}` : ""}`;
+  }
+  function draftIncidentIds(ids, draft, lastInserted, now) {
+    return ids.filter((id) => {
+      const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const present = new RegExp(`(^|[^A-Za-z0-9_-])${escaped}(?=$|[^A-Za-z0-9_-])`).test(draft);
+      return !present && now - (lastInserted.get(id) ?? -Infinity) >= 3e3;
+    });
   }
 
   // client.tsx
@@ -333,6 +341,7 @@ ${JSON.stringify(context, null, 2)}`;
         const [actionNotice, setActionNotice] = React.useState("");
         const [expandedKey, setExpandedKey] = React.useState(null);
         const notificationsRef = React.useRef(null);
+        const expansionVersion = React.useRef(0);
         const pending = queued + submitting;
         const completed = attempted && !running && !awaiting && !failed ? 1 : 0;
         const message = failed ? "\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u67E5\u770B\u5F53\u524D\u4F1A\u8BDD\u8BE6\u60C5\u3002" : running || awaiting ? "\u5F53\u524D\u4F1A\u8BDD\u6B63\u5728\u6267\u884C\u3002" : pending > 0 ? `\u5F53\u524D\u4F1A\u8BDD\u6709 ${pending} \u9879\u5F85\u5904\u7406\u6D88\u606F\u3002` : completed ? "\u5F53\u524D\u4F1A\u8BDD\u6700\u8FD1\u4E00\u6B21\u6267\u884C\u5DF2\u5B8C\u6210\u3002" : "\u6682\u65E0\u7CFB\u7EDF\u6D88\u606F\u3002";
@@ -361,32 +370,39 @@ ${JSON.stringify(context, null, 2)}`;
           const timer = setInterval(() => void refresh(), 5e3);
           return () => {
             active = false;
+            expansionVersion.current++;
             clearInterval(timer);
           };
         }, [threatOnly]);
-        async function markRead(eventKey) {
+        async function toggleNotification(item) {
+          const version = ++expansionVersion.current;
+          setActionNotice("");
+          if (expandedKey === item.eventKey) {
+            setExpandedKey(null);
+            return;
+          }
+          setExpandedKey(item.eventKey);
           try {
-            const response = await fetch(new URL("api/security-operations/notifications/read", document.baseURI), {
+            const response = await fetch(new URL(`api/security-operations/notifications${item.isRead ? "" : "/read"}`, document.baseURI), item.isRead ? { credentials: "same-origin" } : {
               method: "POST",
               credentials: "same-origin",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ eventKey })
+              body: JSON.stringify({ eventKey: item.eventKey })
             });
-            if (!response.ok) return;
+            if (!response.ok) throw new Error(`notifications ${response.status}`);
             const data = await response.json();
-            setNotifications(Array.isArray(data.items) ? data.items : []);
+            if (expansionVersion.current !== version) return;
+            const latest = Array.isArray(data.items) ? data.items : [];
+            setNotifications(latest);
+            setNotificationError("");
+            const current = latest.find((row) => row.eventKey === item.eventKey);
+            if (!current) return;
+            const action = notificationAction(current, latest);
+            if (!action.pendingIds.length) return;
+            const result = appendDraft?.(current, action.pendingIds);
+            setActionNotice(result === "applied" ? "\u5DF2\u586B\u5165\u8F93\u5165\u6846\uFF0C\u53EF\u7F16\u8F91\u540E\u53D1\u9001\u3002" : result === "duplicate" ? "\u8BE5\u4E8B\u4EF6\u5DF2\u5728\u8F93\u5165\u6846\u4E2D\uFF0C\u6216\u521A\u521A\u586B\u5165\u3002" : "\u8F93\u5165\u6846\u6682\u4E0D\u53EF\u7F16\u8F91\uFF0C\u8BF7\u7A0D\u540E\u91CD\u65B0\u5C55\u5F00\u3002");
           } catch {
-          }
-        }
-        function quickInvestigate(item) {
-          const action = notificationAction(item, notifications);
-          const prompt = investigationDraft(item, action.ids, action.readyIds);
-          if (!prompt) return;
-          try {
-            const result = appendDraft?.(prompt);
-            setActionNotice(result === "applied" ? "\u5DF2\u8FFD\u52A0\u4E8B\u4EF6\u4E0A\u4E0B\u6587\uFF0C\u4FDD\u7559\u539F\u6709\u8349\u7A3F\uFF1B\u8BF7\u6838\u5BF9\u540E\u53D1\u9001\u3002" : "\u804A\u5929\u8F93\u5165\u6846\u6682\u4E0D\u53EF\u7F16\u8F91\uFF0C\u672A\u66F4\u6539\u8349\u7A3F\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
-          } catch {
-            setActionNotice("\u672A\u80FD\u586B\u5165\u804A\u5929\u8F93\u5165\u6846\uFF0C\u539F\u6709\u8349\u7A3F\u5DF2\u4FDD\u7559\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+            if (expansionVersion.current === version) setActionNotice("\u6682\u65F6\u65E0\u6CD5\u786E\u8BA4\u7814\u5224\u72B6\u6001\uFF0C\u8BF7\u7A0D\u540E\u91CD\u65B0\u5C55\u5F00\u3002");
           }
         }
         function focusUnread() {
@@ -396,12 +412,18 @@ ${JSON.stringify(context, null, 2)}`;
           target.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "center", inline: "nearest" });
         }
         function details(item) {
+          const action = notificationAction(item, notifications);
+          const latest = action.states.map((row) => row.notification);
+          const conclusion = latest.find((row) => row.conclusion)?.conclusion || item.conclusion;
+          const investigation = latest.find((row) => row.investigation)?.investigation || item.investigation;
           const lines = [
             item.eventId && `\u4E8B\u4EF6\u6D41\u6C34 ID\uFF1A${item.eventId}`,
             item.alertId && `\u544A\u8B66 ID\uFF1A${item.alertId}`,
             item.incidentId && `\u4E8B\u4EF6 ID\uFF1A${item.incidentId}`,
             item.incidentIds.length > 0 && `\u4E8B\u4EF6 ID\uFF1A${item.incidentIds.join("\u3001")}`,
-            item.status && `\u5F53\u524D\u72B6\u6001\uFF1A${item.status}`,
+            item.incidentName && `\u4E8B\u4EF6\u540D\u79F0\uFF1A${item.incidentName}`,
+            item.incidentDescription && `\u4E8B\u4EF6\u63CF\u8FF0\uFF1A${item.incidentDescription}`,
+            ...action.states.map((row) => `${row.id}\uFF1A${investigationStateLabels[row.state]}${row.notification.status ? `\uFF08${row.notification.status}\uFF09` : ""}`),
             item.severity && `\u4E25\u91CD\u6027\uFF1A${item.severity}`,
             item.confidence && `\u7F6E\u4FE1\u5EA6\uFF1A${item.confidence}`,
             item.affectedAssetId && `\u5173\u8054\u8D44\u4EA7\uFF1A${item.affectedAssetId}`,
@@ -416,7 +438,7 @@ ${JSON.stringify(context, null, 2)}`;
             item.verdict && `\u5224\u5B9A\uFF1A${item.verdict}`,
             item.recovered !== void 0 && `\u5DF2\u6062\u590D\uFF1A${item.recovered ? "\u662F" : "\u5426"}`
           ].filter(Boolean);
-          return /* @__PURE__ */ React.createElement(React.Fragment, null, lines.length > 0 && /* @__PURE__ */ React.createElement("ul", { className: "soc-notification__facts" }, lines.map((line) => /* @__PURE__ */ React.createElement("li", { key: line }, line))), item.conclusion && /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("strong", null, "\u7814\u5224\u7ED3\u8BBA\uFF1A"), item.conclusion), item.investigation && /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("strong", null, "\u7814\u5224\u8FC7\u7A0B\uFF1A"), item.investigation), item.alertDetail && /* @__PURE__ */ React.createElement("pre", null, JSON.stringify(item.alertDetail, null, 2)), item.refreshRequired && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__pending" }, "\u8BE5\u6D88\u606F\u662F\u5237\u65B0\u4FE1\u53F7\uFF0C\u5B8C\u6574\u4E8B\u4EF6\u8BE6\u60C5\u4ECD\u5F85\u67E5\u8BE2\u3002"), /* @__PURE__ */ React.createElement("p", { className: "soc-notification__context-hint" }, notificationAction(item, notifications).ids.length === 0 ? "\u8BE5\u901A\u77E5\u672A\u63D0\u4F9B\u5A01\u80C1\u4E8B\u4EF6 ID\uFF0C\u6682\u4E0D\u652F\u6301\u5FEB\u901F\u7814\u5224\u3002" : notificationAction(item, notifications).review ? "\u5DF2\u6709\u7814\u5224\u5B8C\u6210\u901A\u77E5\uFF1B\u9776\u6807\u6309\u94AE\u53EF\u51C6\u5907\u590D\u6838\u8349\u7A3F\uFF0C\u4E0D\u91CD\u590D\u542F\u52A8\u7814\u5224\u3002" : "\u5F53\u524D\u7814\u5224\u72B6\u6001\u5F85\u6838\u5BF9\uFF1B\u9776\u6807\u6309\u94AE\u4EC5\u586B\u5165\u8349\u7A3F\uFF0C\u53D1\u9001\u540E\u5148\u67E5\u8BE2\u771F\u5B9E\u72B6\u6001\u3002"), item.links.length > 0 && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__links" }, item.links.map((link) => /* @__PURE__ */ React.createElement("a", { key: link, href: link, target: "_blank", rel: "noopener noreferrer" }, "\u6253\u5F00\u8BE6\u60C5"))));
+          return /* @__PURE__ */ React.createElement(React.Fragment, null, lines.length > 0 && /* @__PURE__ */ React.createElement("ul", { className: "soc-notification__facts" }, lines.map((line) => /* @__PURE__ */ React.createElement("li", { key: line }, line))), conclusion && /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("strong", null, "\u7814\u5224\u7ED3\u8BBA\uFF1A"), conclusion), investigation && /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("strong", null, "\u7814\u5224\u8FC7\u7A0B\uFF1A"), investigation), item.alertDetail && /* @__PURE__ */ React.createElement("pre", null, JSON.stringify(item.alertDetail, null, 2)), item.refreshRequired && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__pending" }, "\u8BE5\u6D88\u606F\u662F\u5237\u65B0\u4FE1\u53F7\uFF0C\u5B8C\u6574\u4E8B\u4EF6\u8BE6\u60C5\u4ECD\u5F85\u67E5\u8BE2\u3002"), /* @__PURE__ */ React.createElement("p", { className: "soc-notification__context-hint" }, !action.ids.length ? "\u8BE5\u901A\u77E5\u672A\u63D0\u4F9B\u5A01\u80C1\u4E8B\u4EF6 ID\u3002" : action.pendingIds.length ? "\u5C55\u5F00\u65F6\u5C06\u5F85\u7814\u5224\u4E8B\u4EF6\u586B\u5165\u8F93\u5165\u6846\uFF0C\u53EF\u7F16\u8F91\u540E\u53D1\u9001\u3002" : action.states.some((row) => row.state === "unknown") ? "\u7814\u5224\u72B6\u6001\u5F85\u786E\u8BA4\u3002" : "\u4E8B\u4EF6\u6B63\u5728\u7814\u5224\u6216\u5DF2\u5B8C\u6210\u7814\u5224\u3002"), item.links.length > 0 && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__links" }, item.links.map((link) => /* @__PURE__ */ React.createElement("a", { key: link, href: link, target: "_blank", rel: "noopener noreferrer" }, "\u6253\u5F00\u8BE6\u60C5"))));
         }
         return /* @__PURE__ */ React.createElement("section", { className: "soc-status", "aria-label": threatOnly ? "\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5" : "\u7CFB\u7EDF\u6D88\u606F" }, /* @__PURE__ */ React.createElement("header", { className: threatOnly ? "soc-notifications__header" : void 0 }, /* @__PURE__ */ React.createElement("strong", null, threatOnly ? "\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5" : "\u7CFB\u7EDF\u6D88\u606F"), threatOnly ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "soc-notifications__counts" }, /* @__PURE__ */ React.createElement("span", null, "\u5171 ", display.items.length, " \u6761"), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: focusUnread, disabled: unreadCount === 0, "aria-label": `\u5B9A\u4F4D\u7B2C\u4E00\u6761\u672A\u8BFB\u6D88\u606F\uFF0C\u5F53\u524D ${unreadCount} \u6761\u672A\u8BFB`, title: "\u5B9A\u4F4D\u7B2C\u4E00\u6761\u672A\u8BFB\u6D88\u606F" }, "\u672A\u8BFB ", unreadCount, " \u6761")), /* @__PURE__ */ React.createElement("div", { className: "soc-notifications__filter" }, /* @__PURE__ */ React.createElement(
           "button",
@@ -433,31 +455,17 @@ ${JSON.stringify(context, null, 2)}`;
           /* @__PURE__ */ React.createElement("span", null, "\u663E\u793A\u65E0\u4E8B\u4EF6 ID \u6D88\u606F")
         ))) : /* @__PURE__ */ React.createElement("span", null, "\u5F53\u524D\u4F1A\u8BDD")), !threatOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "soc-status__metrics" }, metrics.map(([value, label]) => /* @__PURE__ */ React.createElement("div", { key: label }, /* @__PURE__ */ React.createElement("strong", null, value), /* @__PURE__ */ React.createElement("span", null, label)))), /* @__PURE__ */ React.createElement("p", { className: failed ? "soc-status__message soc-status__message--error" : "soc-status__message" }, message)), threatOnly && actionNotice && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__action-notice", role: "status" }, actionNotice), threatOnly && /* @__PURE__ */ React.createElement("section", { className: "soc-notifications", "aria-label": "\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5" }, notificationError && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__error", role: "status" }, notificationError), display.items.length === 0 && !notificationError && /* @__PURE__ */ React.createElement("p", { className: "soc-notifications__empty" }, display.hiddenCount > 0 ? "\u6682\u65E0\u5305\u542B\u5A01\u80C1\u4E8B\u4EF6 ID \u7684\u6D88\u606F\u3002\u53EF\u6253\u5F00\u4E0A\u65B9\u5F00\u5173\u67E5\u770B\u5176\u4ED6\u901A\u77E5\u3002" : "\u6682\u65E0\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5\u3002"), /* @__PURE__ */ React.createElement("div", { className: "soc-notifications__list", ref: notificationsRef }, display.items.map((item) => {
           const expanded = expandedKey === item.eventKey;
-          const action = notificationAction(item, notifications);
           return /* @__PURE__ */ React.createElement("article", { key: item.eventKey, "data-event-key": item.eventKey, className: `soc-notification${item.isRead ? "" : " soc-notification--unread"}` }, /* @__PURE__ */ React.createElement("div", { className: "soc-notification__row" }, /* @__PURE__ */ React.createElement(
             "button",
             {
               type: "button",
               className: "soc-notification__toggle",
               "aria-expanded": expanded,
-              onClick: () => {
-                setExpandedKey(expanded ? null : item.eventKey);
-                if (!expanded && !item.isRead) void markRead(item.eventKey);
-              }
+              onClick: () => void toggleNotification(item)
             },
-            /* @__PURE__ */ React.createElement("span", { className: "soc-notification__title" }, /* @__PURE__ */ React.createElement("strong", null, item.title), !item.isRead && /* @__PURE__ */ React.createElement("em", null, "\u672A\u8BFB")),
-            /* @__PURE__ */ React.createElement("span", { className: "soc-notification__summary" }, item.summary),
+            /* @__PURE__ */ React.createElement("span", { className: "soc-notification__title" }, /* @__PURE__ */ React.createElement("strong", null, item.incidentName || item.title), !item.isRead && /* @__PURE__ */ React.createElement("em", null, "\u672A\u8BFB")),
+            /* @__PURE__ */ React.createElement("span", { className: "soc-notification__summary" }, item.incidentDescription || item.summary),
             /* @__PURE__ */ React.createElement("time", { dateTime: new Date(item.receivedAt).toISOString() }, notificationTime(item.receivedAt))
-          ), threatOnly && action.ids.length > 0 && /* @__PURE__ */ React.createElement(
-            "button",
-            {
-              type: "button",
-              className: "soc-notification__investigate",
-              "aria-label": action.label,
-              title: action.label,
-              onClick: () => quickInvestigate(item)
-            },
-            /* @__PURE__ */ React.createElement("svg", { width: "16", height: "16", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.6", "aria-hidden": "true", focusable: "false" }, /* @__PURE__ */ React.createElement("circle", { cx: "12", cy: "12", r: "7" }), /* @__PURE__ */ React.createElement("circle", { cx: "12", cy: "12", r: "2" }), /* @__PURE__ */ React.createElement("path", { d: "M12 2v5m0 10v5M2 12h5m10 0h5" }))
           )), expanded && /* @__PURE__ */ React.createElement("div", { className: "soc-notification__details" }, details(item)));
         }))));
       }
@@ -584,10 +592,7 @@ ${JSON.stringify(context, null, 2)}`;
       .soc-notification--unread{border-left:3px solid var(--dsw-alias-brand-primary,#1677ff);background:linear-gradient(90deg,#1677ff0a,transparent 45%),var(--dsw-alias-bg-base,#fff)}
       .soc-notification__row{display:flex;align-items:stretch;min-width:0}
       .soc-notification__row .soc-notification__toggle{flex:1;min-width:0}
-      .soc-notification__investigate{display:grid;place-items:center;flex:none;align-self:center;margin:0 8px 0 0;padding:0;width:28px;height:28px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-brand-primary);cursor:pointer}
       .soc-notification__context-hint{color:var(--dsw-alias-label-secondary);font-size:11px}
-      .soc-notification__investigate:hover{background:var(--dsw-alias-bg-subtle,#f5f7fa)}
-      .soc-notification__investigate:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#1677ff);outline-offset:2px}
       .soc-notification__toggle{display:grid;width:100%;gap:5px;padding:11px 12px;border:0;background:transparent;color:inherit;cursor:pointer;font:inherit;text-align:left}
       .soc-notification__toggle:hover{background:var(--dsw-alias-bg-subtle,#f5f7fa)}
       .soc-notification__toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#1677ff);outline-offset:-2px}
@@ -596,7 +601,7 @@ ${JSON.stringify(context, null, 2)}`;
       .soc-notification__title em{flex:none;padding:2px 6px;border-radius:99px;background:var(--dsw-alias-brand-primary,#1677ff);color:#fff;font-size:10px;font-style:normal}
       .soc-notification__summary{display:block;color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.5}
       .soc-notification__toggle time{color:var(--dsw-alias-label-tertiary,#98a2b3);font-size:11px}
-      .soc-notification__details{max-height:260px;overflow:auto;padding:10px 12px;border-top:1px solid var(--dsw-alias-border-l2,#e4e7ec);color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.6}
+      .soc-notification__details{padding:10px 12px;border-top:1px solid var(--dsw-alias-border-l2,#e4e7ec);color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
       .soc-notification__details p{margin:6px 0}
       .soc-notification__details pre{max-height:180px;overflow:auto;margin:7px 0;padding:8px;border-radius:6px;background:var(--dsw-alias-bg-subtle,#f5f7fa);white-space:pre-wrap;overflow-wrap:anywhere}
       .soc-notification__facts{margin:0;padding-left:18px}
@@ -702,14 +707,23 @@ ${JSON.stringify(context, null, 2)}`;
           title: () => "\u7CFB\u7EDF\u6D88\u606F",
           guide: [{ order: 5, title: () => "\u7CFB\u7EDF\u6D88\u606F", description: () => "\u67E5\u770B\u5F53\u524D\u4F1A\u8BDD\u6267\u884C\u72B6\u6001" }]
         }), "security-operations-ui: status type");
+        const draftInsertions = /* @__PURE__ */ new WeakMap();
         ctx.effect(() => ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register(
           { name: "sidebar.right.pane.tab", key: THREAT_PLUGIN_ID, inject: (sessionId) => ({
-            appendDraft(prompt) {
+            appendDraft(item, ids) {
               const binding = ctx.sessions.binding(sessionId);
               if (!binding) return "blocked";
+              const input = ctx.conversation.input.for(binding.ctx);
+              const lastInserted = draftInsertions.get(binding) ?? /* @__PURE__ */ new Map();
+              const now = Date.now();
+              const freshIds = draftIncidentIds(ids, input.state.getSnapshot().draft, lastInserted, now);
+              if (!freshIds.length) return "duplicate";
+              const prompt = investigationDraft(item, freshIds);
               const result = ctx.conversation.input.requestDraftInitialization(binding, { prompt, whenDraftExists: "append" });
-              if (result === "applied" && ctx.sidebarRight.mounted.getSnapshot() === sessionId) {
-                ctx.conversation.input.for(binding.ctx).focus();
+              if (result === "applied") {
+                for (const id of freshIds) lastInserted.set(id, now);
+                draftInsertions.set(binding, lastInserted);
+                if (ctx.sidebarRight.mounted.getSnapshot() === sessionId) input.focus();
               }
               return result;
             }

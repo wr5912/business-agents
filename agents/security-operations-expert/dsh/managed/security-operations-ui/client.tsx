@@ -2,7 +2,7 @@ import type * as ReactTypes from 'react'
 import avatarUrl from './assets/live-chatbot.gif'
 import logoUrl from './assets/logo-v1.webp'
 import { DELEGATE_ROLES, delegationReceipt } from './delegation'
-import { investigationDraft, notificationAction, notificationList } from './notification-actions'
+import { draftIncidentIds, investigationDraft, investigationStateLabels, notificationAction, notificationList } from './notification-actions'
 
 type InputActions = {
   captureInsertion(): { start: number; end: number; draftRev: number }
@@ -26,6 +26,8 @@ type Notification = {
   alertId?: string
   incidentId?: string
   incidentIds: string[]
+  incidentName?: string
+  incidentDescription?: string
   severity?: string
   title: string
   summary: string
@@ -406,6 +408,7 @@ type ModuleLoader = {
       const [actionNotice, setActionNotice] = React.useState('')
       const [expandedKey, setExpandedKey] = React.useState<string | null>(null)
       const notificationsRef = React.useRef<HTMLDivElement | null>(null)
+      const expansionVersion = React.useRef(0)
       const pending = queued + submitting
       const completed = attempted && !running && !awaiting && !failed ? 1 : 0
       const message = failed
@@ -441,31 +444,39 @@ type ModuleLoader = {
         }
         void refresh()
         const timer = setInterval(() => void refresh(), 5000)
-        return () => { active = false; clearInterval(timer) }
+        return () => { active = false; expansionVersion.current++; clearInterval(timer) }
       }, [threatOnly])
 
-      async function markRead(eventKey: string) {
+      async function toggleNotification(item: Notification) {
+        const version = ++expansionVersion.current
+        setActionNotice('')
+        if (expandedKey === item.eventKey) {
+          setExpandedKey(null)
+          return
+        }
+        setExpandedKey(item.eventKey)
         try {
-          const response = await fetch(new URL('api/security-operations/notifications/read', document.baseURI), {
+          const response = await fetch(new URL(`api/security-operations/notifications${item.isRead ? '' : '/read'}`, document.baseURI), item.isRead ? { credentials: 'same-origin' } : {
             method: 'POST', credentials: 'same-origin',
             headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ eventKey }),
+            body: JSON.stringify({ eventKey: item.eventKey }),
           })
-          if (!response.ok) return
+          if (!response.ok) throw new Error(`notifications ${response.status}`)
           const data = await response.json() as NotificationResponse
-          setNotifications(Array.isArray(data.items) ? data.items : [])
-        } catch { /* 展开仍然可用，下一次轮询会重试已读状态 */ }
-      }
-
-      function quickInvestigate(item: Notification) {
-        const action = notificationAction(item, notifications)
-        const prompt = investigationDraft(item, action.ids, action.readyIds)
-        if (!prompt) return
-        try {
-          const result = appendDraft?.(prompt)
-          setActionNotice(result === 'applied' ? '已追加事件上下文，保留原有草稿；请核对后发送。' : '聊天输入框暂不可编辑，未更改草稿，请稍后重试。')
+          if (expansionVersion.current !== version) return
+          const latest = Array.isArray(data.items) ? data.items : []
+          setNotifications(latest)
+          setNotificationError('')
+          const current = latest.find(row => row.eventKey === item.eventKey)
+          if (!current) return
+          const action = notificationAction(current, latest)
+          if (!action.pendingIds.length) return
+          const result = appendDraft?.(current, action.pendingIds)
+          setActionNotice(result === 'applied' ? '已填入输入框，可编辑后发送。'
+            : result === 'duplicate' ? '该事件已在输入框中，或刚刚填入。'
+              : '输入框暂不可编辑，请稍后重新展开。')
         } catch {
-          setActionNotice('未能填入聊天输入框，原有草稿已保留，请稍后重试。')
+          if (expansionVersion.current === version) setActionNotice('暂时无法确认研判状态，请稍后重新展开。')
         }
       }
 
@@ -477,12 +488,18 @@ type ModuleLoader = {
       }
 
       function details(item: Notification) {
+        const action = notificationAction(item, notifications)
+        const latest = action.states.map(row => row.notification)
+        const conclusion = latest.find(row => row.conclusion)?.conclusion || item.conclusion
+        const investigation = latest.find(row => row.investigation)?.investigation || item.investigation
         const lines = [
           item.eventId && `事件流水 ID：${item.eventId}`,
           item.alertId && `告警 ID：${item.alertId}`,
           item.incidentId && `事件 ID：${item.incidentId}`,
           item.incidentIds.length > 0 && `事件 ID：${item.incidentIds.join('、')}`,
-          item.status && `当前状态：${item.status}`,
+          item.incidentName && `事件名称：${item.incidentName}`,
+          item.incidentDescription && `事件描述：${item.incidentDescription}`,
+          ...action.states.map(row => `${row.id}：${investigationStateLabels[row.state]}${row.notification.status ? `（${row.notification.status}）` : ''}`),
           item.severity && `严重性：${item.severity}`,
           item.confidence && `置信度：${item.confidence}`,
           item.affectedAssetId && `关联资产：${item.affectedAssetId}`,
@@ -499,11 +516,11 @@ type ModuleLoader = {
         ].filter(Boolean) as string[]
         return <>
           {lines.length > 0 && <ul className="soc-notification__facts">{lines.map(line => <li key={line}>{line}</li>)}</ul>}
-          {item.conclusion && <p><strong>研判结论：</strong>{item.conclusion}</p>}
-          {item.investigation && <p><strong>研判过程：</strong>{item.investigation}</p>}
+          {conclusion && <p><strong>研判结论：</strong>{conclusion}</p>}
+          {investigation && <p><strong>研判过程：</strong>{investigation}</p>}
           {item.alertDetail && <pre>{JSON.stringify(item.alertDetail, null, 2)}</pre>}
           {item.refreshRequired && <p className="soc-notification__pending">该消息是刷新信号，完整事件详情仍待查询。</p>}
-          <p className="soc-notification__context-hint">{notificationAction(item, notifications).ids.length === 0 ? '该通知未提供威胁事件 ID，暂不支持快速研判。' : notificationAction(item, notifications).review ? '已有研判完成通知；靶标按钮可准备复核草稿，不重复启动研判。' : '当前研判状态待核对；靶标按钮仅填入草稿，发送后先查询真实状态。'}</p>
+          <p className="soc-notification__context-hint">{!action.ids.length ? '该通知未提供威胁事件 ID。' : action.pendingIds.length ? '展开时将待研判事件填入输入框，可编辑后发送。' : action.states.some(row => row.state === 'unknown') ? '研判状态待确认。' : '事件正在研判或已完成研判。'}</p>
           {item.links.length > 0 && <p className="soc-notification__links">{item.links.map(link => <a key={link} href={link} target="_blank" rel="noopener noreferrer">打开详情</a>)}</p>}
         </>
       }
@@ -536,22 +553,14 @@ type ModuleLoader = {
             <div className="soc-notifications__list" ref={notificationsRef}>
               {display.items.map(item => {
                 const expanded = expandedKey === item.eventKey
-                const action = notificationAction(item, notifications)
                 return <article key={item.eventKey} data-event-key={item.eventKey} className={`soc-notification${item.isRead ? '' : ' soc-notification--unread'}`}>
                   <div className="soc-notification__row">
                     <button type="button" className="soc-notification__toggle" aria-expanded={expanded}
-                      onClick={() => { setExpandedKey(expanded ? null : item.eventKey); if (!expanded && !item.isRead) void markRead(item.eventKey) }}>
-                      <span className="soc-notification__title"><strong>{item.title}</strong>{!item.isRead && <em>未读</em>}</span>
-                      <span className="soc-notification__summary">{item.summary}</span>
+                      onClick={() => void toggleNotification(item)}>
+                      <span className="soc-notification__title"><strong>{item.incidentName || item.title}</strong>{!item.isRead && <em>未读</em>}</span>
+                      <span className="soc-notification__summary">{item.incidentDescription || item.summary}</span>
                       <time dateTime={new Date(item.receivedAt).toISOString()}>{notificationTime(item.receivedAt)}</time>
                     </button>
-                    {threatOnly && action.ids.length > 0 && <button type="button" className="soc-notification__investigate"
-                      aria-label={action.label} title={action.label}
-                      onClick={() => quickInvestigate(item)}>
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true" focusable="false">
-                        <circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2" /><path d="M12 2v5m0 10v5M2 12h5m10 0h5" />
-                      </svg>
-                    </button>}
                   </div>
                   {expanded && <div className="soc-notification__details">{details(item)}</div>}
                 </article>
@@ -687,10 +696,7 @@ type ModuleLoader = {
       .soc-notification--unread{border-left:3px solid var(--dsw-alias-brand-primary,#1677ff);background:linear-gradient(90deg,#1677ff0a,transparent 45%),var(--dsw-alias-bg-base,#fff)}
       .soc-notification__row{display:flex;align-items:stretch;min-width:0}
       .soc-notification__row .soc-notification__toggle{flex:1;min-width:0}
-      .soc-notification__investigate{display:grid;place-items:center;flex:none;align-self:center;margin:0 8px 0 0;padding:0;width:28px;height:28px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-brand-primary);cursor:pointer}
       .soc-notification__context-hint{color:var(--dsw-alias-label-secondary);font-size:11px}
-      .soc-notification__investigate:hover{background:var(--dsw-alias-bg-subtle,#f5f7fa)}
-      .soc-notification__investigate:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#1677ff);outline-offset:2px}
       .soc-notification__toggle{display:grid;width:100%;gap:5px;padding:11px 12px;border:0;background:transparent;color:inherit;cursor:pointer;font:inherit;text-align:left}
       .soc-notification__toggle:hover{background:var(--dsw-alias-bg-subtle,#f5f7fa)}
       .soc-notification__toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#1677ff);outline-offset:-2px}
@@ -699,7 +705,7 @@ type ModuleLoader = {
       .soc-notification__title em{flex:none;padding:2px 6px;border-radius:99px;background:var(--dsw-alias-brand-primary,#1677ff);color:#fff;font-size:10px;font-style:normal}
       .soc-notification__summary{display:block;color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.5}
       .soc-notification__toggle time{color:var(--dsw-alias-label-tertiary,#98a2b3);font-size:11px}
-      .soc-notification__details{max-height:260px;overflow:auto;padding:10px 12px;border-top:1px solid var(--dsw-alias-border-l2,#e4e7ec);color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.6}
+      .soc-notification__details{padding:10px 12px;border-top:1px solid var(--dsw-alias-border-l2,#e4e7ec);color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
       .soc-notification__details p{margin:6px 0}
       .soc-notification__details pre{max-height:180px;overflow:auto;margin:7px 0;padding:8px;border-radius:6px;background:var(--dsw-alias-bg-subtle,#f5f7fa);white-space:pre-wrap;overflow-wrap:anywhere}
       .soc-notification__facts{margin:0;padding-left:18px}
@@ -818,14 +824,23 @@ type ModuleLoader = {
         guide: [{ order: 5, title: () => '系统消息', description: () => '查看当前会话执行状态' }],
       }), 'security-operations-ui: status type')
 
+      const draftInsertions = new WeakMap<object, Map<string, number>>()
       ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
         { name: 'sidebar.right.pane.tab', key: THREAT_PLUGIN_ID, inject: (sessionId: string) => ({
-          appendDraft(prompt: string) {
+          appendDraft(item: Notification, ids: string[]) {
             const binding = ctx.sessions.binding(sessionId)
             if (!binding) return 'blocked'
+            const input = ctx.conversation.input.for(binding.ctx)
+            const lastInserted = draftInsertions.get(binding) ?? new Map<string, number>()
+            const now = Date.now()
+            const freshIds = draftIncidentIds(ids, input.state.getSnapshot().draft, lastInserted, now)
+            if (!freshIds.length) return 'duplicate'
+            const prompt = investigationDraft(item, freshIds)
             const result = ctx.conversation.input.requestDraftInitialization(binding, { prompt, whenDraftExists: 'append' })
-            if (result === 'applied' && ctx.sidebarRight.mounted.getSnapshot() === sessionId) {
-              ctx.conversation.input.for(binding.ctx).focus()
+            if (result === 'applied') {
+              for (const id of freshIds) lastInserted.set(id, now)
+              draftInsertions.set(binding, lastInserted)
+              if (ctx.sidebarRight.mounted.getSnapshot() === sessionId) input.focus()
             }
             return result
           },
