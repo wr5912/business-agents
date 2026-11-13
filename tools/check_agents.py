@@ -45,8 +45,21 @@ def validate(root):
             errors.append(f"重复或无效 agent_id: {aid}")
             continue
         ids.add(aid)
-        if agent.get("path") != f"agents/{aid}" or agent.get("status") not in {"active", "archived"}:
+        status = agent.get("status")
+        if agent.get("path") != f"agents/{aid}" or status not in {"active", "archived"}:
             errors.append(f"{aid}: 主资产路径或状态无效")
+        evaluation_path = agent.get("evaluation_path")
+        if status == "active":
+            if evaluation_path != f"agents/{aid}/evaluation.md":
+                errors.append(f"{aid}: active Agent 必须声明 evaluation_path")
+            elif not local_path(root, evaluation_path).is_file():
+                errors.append(f"{aid}: evaluation_path 不存在")
+        elif evaluation_path is not None:
+            try:
+                if not local_path(root, evaluation_path).is_file():
+                    errors.append(f"{aid}: evaluation_path 不存在")
+            except ValueError as exc:
+                errors.append(f"{aid}: evaluation_path 无效: {exc}")
         if "versions" in agent:
             errors.append(f"{aid}: manifest 禁止 versions 字段，主分支资产仅保留 path")
         assets += 1
