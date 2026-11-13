@@ -4,13 +4,14 @@ import { once } from 'node:events'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
-import { readFile, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { startMcpGroupBridge } from './threat-analysis/mcp-group-bridge.mjs'
 import { delegationReceipt } from './security-operations-ui/delegation.js'
+import { isThreatNotice, manualThreatDelivery, settledThreatMarkdown, startedThreatMarkdown, threatTaskGroups } from './threat-task-delivery.mjs'
 
 export const name = 'threat-analysis'
-export const inject = ['tools', 'llm', 'mcpSessionManager']
+export const inject = ['tools', 'llm', 'mcpSessionManager', 'sessionQuery']
 export const TOOL_ROUTES = { tools: ['analyze_threat_incident', 'analyze_pending_threat_incidents'] }
 const executeFile = promisify(execFile)
 const runner = fileURLToPath(new URL('./threat-analysis/dsh_runner.py', import.meta.url))
@@ -21,7 +22,6 @@ const manualToolTimeoutMs = 36 * 60 * 1000
 const automationToolTimeoutMs = 45 * 60 * 1000
 const pendingTimeoutMs = 2 * 60 * 1000
 const processedOccurrenceLimit = 256
-
 export function apply(ctx, config = {}, dependencies = {}) {
   const openMcpGroupBridge = dependencies.openMcpGroupBridge ?? startMcpGroupBridge
   // 让 Runtime 正常持久化助手回复；此专用路由只回放固定摘要，不访问模型服务。
@@ -29,6 +29,7 @@ export function apply(ctx, config = {}, dependencies = {}) {
   const pending = new Map()
   const automation = new Map()
   const scheduledSteps = new Map()
+  const admittedSteps = new Map()
   const originalRoutes = new Map()
   let activeAutomation
   let lastAutomationFinishedAt = 0
@@ -36,7 +37,23 @@ export function apply(ctx, config = {}, dependencies = {}) {
   // request/header 和本步 user/message 尚未落盘；只冻结原生 inbox 本次实际接纳的来源。
   ctx.on('agent/pre-step', async ({ agent, turn, step, messages, signal }, next) => {
     scheduledSteps.delete(agent.id)
-    const decision = await next()
+    admittedSteps.delete(agent.id)
+    let decision = await next()
+    if (!signal.aborted && decision.kind === 'enter') {
+      const groups = threatTaskGroups(agent.session.snapshotEvents())
+      const notices = decision.messages.filter(message => messages.some(original => original.id === message.id
+        && original.source?.kind === 'subagent-settled') && isThreatNotice(message, groups))
+      if (notices.length && decision.messages.some(message => ['user', 'schedule'].includes(message.source?.kind)
+        || message.source?.kind === 'subagent-settled' && !notices.includes(message))) {
+        // 完成回执另起原生一轮，避免固定交付器吞掉同时到达的用户问题。
+        for (const message of notices) {
+          if (!agent.inbox.nextTurn.some(queued => queued.id === message.id)) agent.inbox.append('next-turn', message)
+        }
+        const ids = new Set(notices.map(message => message.id))
+        decision = { ...decision, messages: decision.messages.filter(message => !ids.has(message.id)) }
+      }
+      admittedSteps.set(agent.id, { turn, step, signal, messages: structuredClone(decision.messages) })
+    }
     if (signal.aborted || decision.kind !== 'enter' || step !== 1 || !messages.length) return decision
     if (messages.some(message => !message.id || message.source?.kind !== 'schedule'
       || scheduledBatch([{ type: 'user/message', data: message }]) === undefined)) return decision
@@ -50,14 +67,32 @@ export function apply(ctx, config = {}, dependencies = {}) {
     return decision
   }, { prepend: true })
   ctx.on('session/event', (session, event) => {
-    if (event.type === 'turn/end') { scheduledSteps.delete(session.id); automation.delete(session.id) }
+    if (event.type === 'turn/end') {
+      scheduledSteps.delete(session.id); automation.delete(session.id)
+      admittedSteps.delete(session.id)
+    }
   })
-  ctx.on('agent/request', async ({ agent, turn, step }, next) => {
+  const realModelRoute = (agent, events, config) => {
+    const fixed = [deliveryProvider, automationProvider]
+    const valid = route => typeof route?.provider === 'string' && route.provider
+      && typeof route.model === 'string' && route.model && !fixed.includes(route.provider)
+    return [config, originalRoutes.get(agent.id),
+      events.findLast(event => event.type === 'request/header' && valid(event.data?.header?.config))?.data.header.config,
+      agent.options].find(valid)
+  }
+  ctx.on('agent/request', async ({ agent, turn, step, signal }, next) => {
     const config = await next()
+    signal.throwIfAborted()
     if (![deliveryProvider, automationProvider].includes(config.provider)) originalRoutes.set(agent.id, config)
     const events = agent.session.snapshotEvents()
-    const markdown = deliveryMarkdown(events, turn)
-    if (typeof markdown === 'string') {
+    const admitted = admittedSteps.get(agent.id)
+    const notices = admitted?.turn === turn && admitted.step === step && !admitted.signal.aborted ? admitted.messages : []
+    // 本步用户消息尚未落盘；有新指令时交回模型，不能用上一条工具摘要结束这一轮。
+    const markdown = notices.some(message => message.source?.kind === 'user') ? undefined
+      : await settledThreatMarkdown(agent.id, events, notices, id => ctx.sessionQuery.readSession(id))
+        ?? manualThreatDelivery(events, turn, agent.session.header) ?? deliveryMarkdown(events, turn)
+    signal.throwIfAborted()
+    if (markdown !== undefined) {
       pending.set(agent.id, markdown)
       return { provider: deliveryProvider, model: 'fixed-summary' }
     }
@@ -70,12 +105,9 @@ export function apply(ctx, config = {}, dependencies = {}) {
       return { provider: automationProvider, model: 'scheduled-batch' }
     }
     automation.delete(agent.id)
-    // 后续用户消息继续使用原模型，不能继承上一轮的本地交付路由。
+    // 只恢复本插件自己的固定路由；不能抢走其它原生操作交付器的合法输出。
     if ([deliveryProvider, automationProvider].includes(config.provider)) {
-      const original = originalRoutes.get(agent.id) ?? events.findLast(event => event.type === 'request/header'
-        && ![deliveryProvider, automationProvider].includes(event.data.header.config.provider))?.data.header.config ?? agent.options
-      if (!original) throw new Error('missing original threat-analysis model route')
-      return original
+      return realModelRoute(agent, events, config) ?? agent.options
     }
     return config
   })
@@ -91,13 +123,23 @@ export function apply(ctx, config = {}, dependencies = {}) {
     },
     async *stream(request) {
       const text = pending.get(request.sessionId)
-      if (typeof text !== 'string') throw new Error('missing threat-analysis delivery')
+      if (text === undefined) throw new Error('missing threat-analysis delivery')
       pending.delete(request.sessionId)
       request.signal?.throwIfAborted()
-      yield { type: 'block-start', index: 0, blockType: 'text' }
-      yield { type: 'text-delta', index: 0, text }
-      yield { type: 'block-end', index: 0, block: { type: 'text', text } }
-      yield { type: 'finish', reason: { kind: 'stop' } }
+      if (typeof text !== 'string') {
+        const id = `manual-threat-${randomUUID()}`, args = JSON.stringify(text)
+        yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+        yield { type: 'tool-call-delta', index: 0, id, name: 'analyze_threat_incident', argumentsDelta: args }
+        yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: 'analyze_threat_incident', arguments: args } }
+        yield { type: 'finish', reason: { kind: 'tool-calls' } }
+      } else {
+        if (text) {
+          yield { type: 'block-start', index: 0, blockType: 'text' }
+          yield { type: 'text-delta', index: 0, text }
+          yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+        }
+        yield { type: 'finish', reason: { kind: 'stop' } }
+      }
     },
   })
   ctx.llm.registerAdapter([automationProvider], {
@@ -122,7 +164,7 @@ export function apply(ctx, config = {}, dependencies = {}) {
     },
   })
   ctx.on('agent/disposed', ({ agent }) => {
-    pending.delete(agent.id); automation.delete(agent.id); scheduledSteps.delete(agent.id); originalRoutes.delete(agent.id)
+    pending.delete(agent.id); automation.delete(agent.id); scheduledSteps.delete(agent.id); admittedSteps.delete(agent.id); originalRoutes.delete(agent.id)
   })
   ctx.tools.register({
     name: 'analyze_threat_incident',
@@ -214,11 +256,11 @@ export function apply(ctx, config = {}, dependencies = {}) {
             activeAutomation.incidentId = incidentId
             const result = await runIncident(ctx, config, exec, incidentId, deliveryProvider, openMcpGroupBridge)
             if (result.status === 'claim_failed' && Number(result.error_code) === 409) {
-              results.push({ incident_id: incidentId, status: 'skipped_locked', run_id: result.run_id })
+              results.push({ incident_id: incidentId, status: 'skipped_claim_rejected', run_id: result.run_id, reason: result.business_message })
               continue
             }
             attempted += 1
-            results.push({ incident_id: incidentId, status: result.status, run_id: result.run_id })
+            results.push({ incident_id: incidentId, status: result.status, run_id: result.run_id, reason: result.business_message })
           } catch (error) {
             attempted += 1
             results.push({ incident_id: incidentId, status: 'execution_failed',
@@ -226,9 +268,9 @@ export function apply(ctx, config = {}, dependencies = {}) {
           }
         }
         const completed = results.filter(item => item.status === 'completed').length
-        const skippedLocked = results.filter(item => item.status === 'skipped_locked').length
+        const skippedRejected = results.filter(item => item.status === 'skipped_claim_rejected').length
         return { schema_version: '1.1', status: 'completed', requested: args.batch_size,
-          found: incidentIds.length, attempted, completed, skipped_locked: skippedLocked,
+          found: incidentIds.length, attempted, completed, skipped_claim_rejected: skippedRejected,
           failed: attempted - completed, stopped_reason: stoppedReason, results }
       } finally {
         lastAutomationFinishedAt = Date.now()
@@ -250,10 +292,30 @@ async function runIncident(ctx, config, exec, incidentId, deliveryProvider, open
   const route = originalRoute(exec, deliveryProvider)
   const sessionId = exec.agent?.session?.id
   if (typeof sessionId !== 'string' || !sessionId) throw new Error('missing threat-analysis Session identity')
-  const connection = runtimeGroupConnection(ctx, config, sessionId)
-  const mcpBridge = await openMcpGroupBridge({ ...connection,
-    mode: 'manual', signal: exec.signal })
   const runId = `run-${randomUUID()}`
+  let mcpBridge, connection
+  try {
+    connection = runtimeGroupConnection(ctx, config, sessionId)
+    mcpBridge = await openMcpGroupBridge({ ...connection, mode: 'manual', signal: exec.signal })
+  } catch (error) {
+    exec.signal.throwIfAborted()
+    const missing = error?.missingMappings ?? []
+    const reason = error?.code === 'MCP_MAPPING_UNAVAILABLE'
+      ? `SOC 工具或资源暂不可用：${missing.join('、')}。请恢复对应 MCP 来源后再发起研判；本次没有认领事件。`
+      : /threat_connection_conflict/.test(error?.message ?? '')
+        ? 'MCP 连接目标发生变化，未向变更后的目标发送请求；请核对连接配置。'
+        : '无法连接或发现研判所需的 MCP 来源，请核对来源服务和连接配置。'
+    const result = { schema_version: '1.0', run_id: runId, incident_id: incidentId,
+      status: 'preflight_failed', error_type: error?.code ?? error?.constructor?.name ?? 'Error',
+      missing_mappings: missing, unavailable_sources: error?.unavailableSources ?? [], business_message: reason, llm_invoked: false,
+      delivery: { status: 'not_generated', markdown: `### 研判未开始\n\n失败阶段：MCP 连接与工具预检。${reason}\n\n未调用研判模型，未生成正式结论或报告。\n\n运行 ID：${runId}\n` } }
+    if (process.env.DSH_HOME) {
+      const output = join(process.env.DSH_HOME, 'threat-analysis', runId)
+      await mkdir(output, { recursive: true })
+      await writeFile(join(output, 'result.json'), JSON.stringify(result, null, 2), { mode: 0o600 })
+    }
+    return result
+  }
   let bridge
   try {
     bridge = await modelBridge(ctx, route, exec.signal)
@@ -337,7 +399,7 @@ export function runtimeGroupConnection(ctx, config, sessionId) {
 }
 
 export function pythonRuntimeConfig(config, mcpBridge, analysisModel) {
-  const { connections: _connections, ...safe } = config
+  const { connections: _connections, ruleReviewContext: _ruleReviewContext, ...safe } = config
   return { ...safe, connections: { runtime: { bridgeUrl: mcpBridge.url, bridgeKey: mcpBridge.key } },
     ...(analysisModel === undefined ? {} : { analysisModel }) }
 }
@@ -349,7 +411,7 @@ export function pythonEnvironment(overrides, environment = process.env) {
 
 function batchResult(status, requested, stoppedReason) {
   return { schema_version: '1.1', status, requested, found: 0, attempted: 0,
-    completed: 0, skipped_locked: 0, failed: 0, stopped_reason: stoppedReason, results: [] }
+    completed: 0, skipped_claim_rejected: 0, failed: 0, stopped_reason: stoppedReason, results: [] }
 }
 
 function rememberOccurrence(processedOccurrences, key) {
@@ -424,8 +486,8 @@ function batchMarkdown(value) {
   if (value.status === 'skipped_busy') return `自动威胁研判心跳已跳过：${value.active_incident_id
     ? `事件 ${value.active_incident_id} 仍在研判中` : '上一轮仍在读取待研判事件'}，没有新增排队任务。`
   if (value.status === 'failed') return `自动威胁研判未开始：待研判事件读取失败（${value.error_type}）。`
-  const details = value.results.map(item => `- ${item.incident_id}：${item.status}${item.run_id ? `（${item.run_id}）` : ''}`)
-  return [`自动威胁研判批次完成：发现 ${value.found} 条，尝试 ${value.attempted} 条，完成 ${value.completed} 条，锁定跳过 ${value.skipped_locked} 条，未完成 ${value.failed} 条。`, ...details].join('\n')
+  const details = value.results.map(item => `- ${item.incident_id}：${item.status === 'preflight_failed' ? '研判未开始' : item.status}${item.reason ? `：${item.reason}` : ''}${item.run_id ? `（${item.run_id}）` : ''}`)
+  return [`自动威胁研判批次完成：发现 ${value.found} 条，尝试 ${value.attempted} 条，完成 ${value.completed} 条，认领被拒跳过 ${value.skipped_claim_rejected ?? value.skipped_locked ?? 0} 条，未完成 ${value.failed} 条。`, ...details].join('\n')
 }
 
 // 从已持久化的专用工具结果交付；不依赖进程内父子映射，刷新和恢复仍可核对。
@@ -445,8 +507,20 @@ export function deliveryMarkdown(events, turn) {
   if (block.isError) return undefined
   if (call?.data.name !== 'delegate_threat_analysis') return undefined
   if (!block.content?.every(item => item.type === 'text')) return undefined
-  return delegationReceipt(call.data.name, block.content, call.data.arguments)?.markdown
-    ?? (block.content.map(item => item.text).join('') || undefined)
+  const started = startedThreatMarkdown(events, turn)
+  if (started !== undefined) return started
+  const delegationResults = events.filter(event => event.type === 'tool/result'
+    && event.data.turn === turn && event.data.message?.isError === false)
+    .map(event => {
+      const message = event.data.message
+      const delegateCall = events.findLast(item => item.type === 'tool/call'
+        && item.data.callId === message.toolCallId && item.data.name === 'delegate_threat_analysis')
+      return delegateCall && message.content?.every(item => item.type === 'text')
+        ? delegationReceipt(delegateCall.data.name, message.content, delegateCall.data.arguments)
+        : undefined
+    }).filter(Boolean)
+  return delegationResults.map(item => item.markdown).join('\n\n')
+    || (block.content.map(item => item.text).join('') || undefined)
 }
 
 export async function inferFrozen(ctx, route, payload, signal) {

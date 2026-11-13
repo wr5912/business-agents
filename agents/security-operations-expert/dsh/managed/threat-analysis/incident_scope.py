@@ -147,16 +147,14 @@ def derive_effective_time_range(
         for parsed in (parse_datetime_utc(row.get("event_time")) for row in records)
         if parsed is not None
     )
-    if times:
-        return [_iso(times[0]), _iso(times[-1])]
-    start = parse_datetime_utc(
+    start = times[0] if times else parse_datetime_utc(
         _first(
             incident.get("firstSeenTime"),
             incident.get("first_seen_time"),
             incident.get("firstSeen"),
         )
     )
-    end = parse_datetime_utc(
+    end = times[-1] if times else parse_datetime_utc(
         _first(
             incident.get("lastSeenTime"),
             incident.get("last_seen_time"),
@@ -167,6 +165,9 @@ def derive_effective_time_range(
         raise ValueError("incident has no valid contributing-alert or incident time range")
     if end < start:
         raise ValueError("incident time range is reversed")
+    # 查询接口要求严格递增的毫秒窗口；单点告警仍保留其真实起始时间。
+    if end == start:
+        end += timedelta(milliseconds=1)
     return [_iso(start), _iso(end)]
 
 
@@ -818,12 +819,10 @@ def build_forward_slices(
 ) -> list[tuple[str, str]]:
     start_time = parse_datetime_utc(start)
     end_time = parse_datetime_utc(end)
-    if start_time is None or end_time is None or end_time < start_time:
+    if start_time is None or end_time is None or end_time <= start_time:
         raise ValueError("invalid effective time range")
     if max_slices < 1:
         raise ValueError("max_slices must be positive")
-    if start_time == end_time:
-        return [(_iso(start_time), _iso(end_time))]
     duration = end_time - start_time
     slice_count = min(max_slices, max(1, int(duration.total_seconds() // 3600) + 1))
     width = duration / slice_count
