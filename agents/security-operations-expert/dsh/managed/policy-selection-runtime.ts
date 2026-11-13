@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { continueWithModel, queueControlledOutput, queuePostDeliveryInteraction } from './operation-result-delivery.mjs'
-import { actionConstraintFromText, cancelPolicyBinding, policyCommandKind, setPolicyAction, setPolicySelectedDevice } from './policy-configuration-guard.mjs'
+import { actionConstraintFromText, cancelPolicyBinding, policyCommandKind, recordResolvedCandidateSet, setPolicyAction, setPolicySelectedDevice } from './policy-configuration-guard.mjs'
 
 export const name = 'policy-selection-runtime'
 export const inject = ['userQuestions', 'mcpSessionManager']
@@ -252,6 +252,12 @@ export function apply(ctx: any) {
     if (downstream.kind !== 'accept' || (exec.agent?.session?.header?.delegationDepth ?? 0) !== 0) return downstream
     const data = projection(result)
     const resolvedName = canonical(exec.name)
+    if ([RESOLVE, CHOOSE].includes(resolvedName) && data && typeof data === 'object') {
+      const requestId = exec.arguments?.body?.request_id ?? data.request_id
+      if (data.request_id === requestId && /^sha256:[0-9a-f]{64}$/.test(data.candidate_set_digest ?? '')) {
+        recordResolvedCandidateSet(exec.agent, requestId, data.candidate_set_digest)
+      }
+    }
     const endpoints = [RESOLVE, CHOOSE].includes(resolvedName) ? endpointChoice(data, exec.arguments?.body) : null
     const firewall = [STATUS, PREPARE].includes(resolvedName) ? firewallChoice(data) : null
     if (!endpoints && !firewall || firewall && isPolicyStatusQuery(exec.agent.id)) return downstream
@@ -273,7 +279,7 @@ export function apply(ctx: any) {
             const candidates = endpoints.data[side].candidates
             const selected = endpoints.data[side].selected_candidate_id
             if (selected && candidates.some((candidate: Candidate) => candidate.candidate_id === selected)) { chosen[side] = selected; continue }
-            if (candidates.length === 1) { chosen[side] = candidates[0].candidate_id; continue }
+            if (candidates.length === 1 && candidates[0].fuzzy !== true) { chosen[side] = candidates[0].candidate_id; continue }
             const decision = await ask(ctx, active, `${exec.agent.id}\n${binding}\n${data.candidate_set_digest}`, side, candidates)
             if (!live()) return '本次候选选择已失效，请按当前任务继续。'
             if (decision.kind === 'unavailable') { steer(exec.agent, '原生候选面暂不可用，请列出本次冻结候选并等待用户用编号或IP明确选择；不得自动选择、prepare或执行。'); return }

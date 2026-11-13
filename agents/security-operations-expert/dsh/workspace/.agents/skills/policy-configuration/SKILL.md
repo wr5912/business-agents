@@ -1,11 +1,34 @@
 ---
 name: policy-configuration
-description: 用户明确要求以资产名称、IPv4 或 IPv4 CIDR 新增网络访问策略时，经 AI Platform 解析端点并准备普通或指定设备 DRAFT；多候选选择，确认前不下发。
+description: 部门或组织集合策略先走高层计划、本地意图任务或严格草稿分支；独立单点新增网络访问策略仍经 AI Platform 解析资产名称、IPv4 或 IPv4 CIDR 并准备 DRAFT，确认前不下发。
 ---
 
 # 网络访问策略配置（迁移候选）
 
 从识别出本 Skill 意图到最终结果，所有面向用户的过程说明都必须使用中文。装载 Skill 前不得输出英文计划或工具旁白；完整参数进入流程时，只允许使用本 Skill 锁定的中文过渡语。
+
+## 表格附件输入（先于参数补问）
+
+附件提取源码已归入本候选，但插件默认停用、尚未完成当前目标的装载与边界验证；只有本会话真实目录存在且获准时才可使用 `read_attachment_table`。未装载时如实说明当前不能读取表格，不猜本机路径、不读附件缓存、不把附件名或粘贴摘要当作已读取内容。
+
+可用后先列当前会话的真实用户附件，再用回执中的 `attachment_id` 提取工作表、原表头、原值、四个策略字段和问题清单。缺失、歧义、未支持字段、公式、宏、外链与截断如实保留；提取只是用户事实，不构成配置或执行授权。先依据原请求判断部门或 single：部门/组织请求仍走下节专用分支，不循环 single.prepare；只有原本属于独立 single 的多行请求才逐行解析，不能合并未知意图或批量执行。
+
+## 部门专用分流（先于 single）
+
+先判断用户是否要求部门、组织或集合范围；是则先读 [部门策略合同](references/department-policy.md)，不套用 single 固定过渡语，也不进入下文 single 的端点解析、自动 prepare、候选选择、公开摘要或原生执行确认规则。即使最终合格子集只有一台，也不改走 single，不循环 `prepare_policy_configuration`。本节与 reference 仅限定部门分支，不修改独立 single 的流程及公开脱敏条款。下文 operation 名标识业务操作，不保证存在同名工具；统一来源的状态、结果及部门计划/Task/Draft回读共5个资源模板，须从本会话真实模板发现入口并按合同填参。本轮测试授权止于草稿，不触发确认或执行；未来用户明确授权时仍保留正常 single 受信确认机制。
+
+- 部署主线统一使用 `policy-configuration` 单一真实来源及 HEP 已保存的签名组地址，不另建部门来源。平台目录为12个 tools及5个 resource templates；部门九项 operation 对应6个 tools及计划、Task、Draft回读的3个资源模板，部门目录走 `list_policy_departments` 工具。后台26113统一 OAS 的17项操作已部署并返回200，平台 MCP 来源组已配置；业务27新装载、草稿和新会话行为仍待本轮验证，不以此声称已经可调用或业务通过。只调用当前目录中真实存在且获准的入口；入口缺失或权限不足时说明具体停点，不猜工具、不增设 MCP/HTTP 代理、不改网络或借底层能力绕行。Task 结果保留当前已准入原模型正常中文解释，不切自定义 fixed provider/model、不伪装 provider、不绕过模型目录或平台策略，也不保证最终逐字。
+- `create_department_policy_task` 的本地 REST 源码仅供同宿主探索，本容器 Preset 默认禁用，不是当前可用能力或优先路线。网络已核为 private bridge（宿主仅127端口绑定），不能把容器 `127.0.0.1` 当作宿主服务。只有未来真实目录确实存在此工具、授权和可达性均有证据时才可调用 `{}`；其真实用户整句、授权、计划与任务 GET 由 Runtime 内部验证，不套模型侧 MCP 三引用。当前不得因源码存在而调用不存在工具或声称连通。仅分析或不保存时，原生创建工具和 MCP Task.prepare 均禁止。代码、测试通过不代表部署就绪或真实业务验收完成。
+- 部门是候选集合，不是资产。动态目录、成员与资产主数据、声明 IP、规则和数量均以本会话高层回执为准；不固定研发部、101 或任何计数规则，不自造资产 ID 或规则。只取合格子集，同时保留未纳入成员及原因；目录/地址有歧义时只问必要选择，目的多声明 IP 必须选择其中一个声明 IP。
+- 先通过原七项能力中已装载且获准的只读入口按 `list → targets → dest → plan` 推进。用户仅查看或分析时不 prepare；用户最初已明确“生成草稿/开通策略”且计划允许准备时，直接接续部门 `prepare → get`，不机械追加第二次确认。一次草稿可含多个 changes，不按成员逐个 prepare。
+- `prepare_policy_department_draft` 的 `body` 严格仅含 `request_id`、`plan_id`、`expected_plan_digest`；计划 ID/摘要只能复制本会话真实计划回执，其他调用参数按实际目录合同。`get_policy_department_draft` 的 `operationId` 必须来自本会话真实回执，不接受文档示例、用户粘贴或其他会话的操作号。
+- 请求已发无回执、`UNKNOWN` 或 `PREPARING` 时禁止换号重写；已知 operationId 仅 get，无真实 ID 则报告未知并停止，不能靠重新 prepare 查账。`541` 不认作新成功，不触发换号或重写。
+- 展示本次规则、纳入及排除原因、真实配置与回滚预览；不由模型生成命令。`DRAFT_READY` 仅表示已保存的绑定证据，不是当前 SOC 状态刷新；预检 `NOT_RUN`、scope/direction/current-policy `UNVERIFIED` 与 `execution_allowed=false` 分别说明，不声称执行成功，不触发旧 single 原生执行确认、审批或 SOC 写接口。
+- 原七项高层 operation 保留，新增 `prepare_policy_department_task` / `get_policy_department_task`；九项 operation 在统一 `policy-configuration` 来源下按6个工具及3个资源模板办理，不另猜部门来源。计划、Task、Draft回读须从本会话真实资源模板取得入口与参数，不把 operation 名当作同名工具。按当前路线核对真实目录与矩阵/Guard；入口、权限或合同缺口时失败关闭，不调用底层 SOC、旧 single 或其他来源兜底。平台来源已配置不等于业务27的 loader、装载或新会话模型行为已通过。
+- 用户明确创建/保存任务且当前 `task_preparation.ready_for_task=true` 时，完整真实意图可生成本地分组策略任务：选中真实主机及声明 IPv4、READY 目的、ADD/ALLOW、TCP/UDP、单目的端口完整；即使 authority/SOC 阻塞也可保存，每项保留分析状态和阻塞原因，不能绕过 authority。未知资产、缺地址、多地址未选仍须选择或排除；0 完整意图拒空任务，一个坏成员不连坐其他完整意图。仅分析或不保存绝不 Task.prepare。例：`为部门“某真实部门”创建策略任务，允许访问172.16.2.100 TCP443，不执行`。
+- 以下三引用与 helper 绑定仅用于实际装载且获准的 MCP Task 入口，不套用于上述原生高层工具。Task prepare 的对象 body 也严格仅 `request_id/plan_id/expected_plan_digest`；Task get 的业务参数仅 `taskId=本会话真实prepare回执ID`，按实际发现的资源模板填参读取，不猜同名工具或 URI；任务 ID 为 `pgt-` 加60位小写十六进制，不能用整数 SOC 任务号替代。回读真实任务 ID、原意图和每项状态；当次 helper 绑定成功且 `schema_version=policy-department-task/v1`、`persisted=true`、`execution_allowed=false`、`soc_task_id=null`、`task_precheck_status=NOT_RUN` 才将可信中文 `result_markdown` 供原模型解释；坏当前回执只给待核提示，不借历史成功正文建立当前成功结论。MCP 入口仅有 admitted 消息投影，尚未证明可过滤全部历史 ModelContext；不应将其称为最终输出的强制过滤或逐字保证。这是本地意图任务，不是 SOC DRAFT，未审批、未执行；不能补 SOC 命令或进入旧确认链。未知只保守待核，不重复创建、不换号或跨 Task/Draft 绕锁。原 strict draft 仍必须满足 `preparation.ready_for_draft=true` 的 ready 子集，Task 可保存不证明 SOC 草稿就绪。
+
+## 独立 single 流程（以下原规则不用于部门）
 
 本 Skill 选择性迁移旧链路能力。只覆盖明确要求新增允许访问或新增阻断访问的 `ADD`，对象为资产名称、IPv4 或网络地址对齐的 IPv4 CIDR 标识的主机/网段到主机/网段、TCP/UDP 单目的端口。`operation=ADD` 表示新增，`action=ALLOW|DENY` 分别表示允许或阻断；阻断、拒绝、禁止访问使用 `ADD + DENY`，不能提交成允许策略；用户询问、故障排查、巡检以及 MODIFY/DELETE 不进入本轮策略写入路线。超出能力时说明当前边界并停止，不调用准备工具。带源、目的、协议、端口的阻断仍属于本策略路线；不得改述为放通或转为不含相同范围的应急封禁。DSH 主 Agent 是低权限协议客户端；源/目资产名称解析、设备身份、拓扑可达或直接防火墙兜底、候选冻结、Preview 和 DRAFT 均由 Platform 判断，不能自行调用 SOC 资产搜索、查询拓扑、设备映射、直接调用 Preview 或猜测设备。
 
@@ -34,6 +57,7 @@ description: 用户明确要求以资产名称、IPv4 或 IPv4 CIDR 新增网络
   "protocol": "TCP",
   "destination_port": 443
 }
+```
 
 当前目录若缺少或重复对应工具，应停止并报告能力发现问题，不能改用其他来源的相似工具。
 
@@ -48,8 +72,6 @@ description: 用户明确要求以资产名称、IPv4 或 IPv4 CIDR 新增网络
 **禁止自行解析资产（会被门禁拒绝）**：不得调用 `SOC 拓扑查询能力`、`SOC 事件关联能力`、`SOC 资产查询能力` 等 SOC 工具去查资产、拓扑或设备——它们不在本角色授权集合内，调用必被拒绝且重试无意义。资产解析**只能**通过 `端点解析工具` 交给 Platform 完成；被拒绝后不得换其它 SOC 工具重试，也不得据此推断资产不存在。
 
 **意图判定**：“允许 X 访问 Y 的 TCP 443”这类表述**已同时给出新增与动作**（ADD + ALLOW），不得再追问“是否新增”。只有源、目的、协议、目的端口、动作（ALLOW/DENY）中确有缺失时才澄清；用户已说“允许/阻断”即动作明确。
-
-```
 
 例如用户说“请在防火墙上开通 192.0.2.97 到 198.51.100.97 的 TCP 18097”，解析请求必须含 `"device_query": "防火墙"`。
 

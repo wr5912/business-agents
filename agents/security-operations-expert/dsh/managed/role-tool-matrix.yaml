@@ -40,11 +40,13 @@ parent_direct_tools:
     - glob
     - grep
     - skill
+  attachment:
+    - read_attachment_table
   schedule:
     - schedule_create
     - schedule_list
-    - schedule_update
     - schedule_delete
+    - schedule_update
   mcp:
     policy:
       - mcp__policy-configuration__resolve_policy_endpoints
@@ -53,6 +55,17 @@ parent_direct_tools:
       - mcp__policy-configuration__get_policy_configuration_status
       - mcp__policy-configuration__select_policy_configuration_candidate
       - mcp__policy-configuration__get_policy_configuration_result
+    # 同一真实来源；部门6工具与plan/task/draft三查询模板分别由运行时核验，不表示9个可调用工具。
+    department-policy:
+      - mcp__policy-configuration__list_policy_departments
+      - mcp__policy-configuration__preview_policy_department_targets
+      - mcp__policy-configuration__resolve_policy_department_destination
+      - mcp__policy-configuration__preview_policy_department_plan
+      - mcp__policy-configuration__get_policy_department_plan
+      - mcp__policy-configuration__prepare_policy_department_draft
+      - mcp__policy-configuration__get_policy_department_draft
+      - mcp__policy-configuration__prepare_policy_department_task
+      - mcp__policy-configuration__get_policy_department_task
     emergency-action:
       - mcp__emergency-action__prepare_emergency_action
       - mcp__emergency-action__revise_emergency_action
@@ -62,16 +75,22 @@ parent_direct_tools:
       - mcp__emergency-action__cancel_emergency_action
     inspection:
       - mcp__inspection__list_executable_inspections
-      - mcp__inspection__prepare_inspection
       - mcp__inspection__start_inspection
       - mcp__inspection__get_inspection_result
       - mcp__inspection__get_inspection_report_details
+    diagnosis:
+      - mcp__troubleshooting__list_troubleshooting_playbooks
+      - mcp__troubleshooting__start_diagnosis
+      - mcp__troubleshooting__get_diagnosis_result
   delegates:
     - delegate_threat_analysis
     - delegate_fault_analysis
     - delegate_response_planning
   threat-automation:
     - analyze_pending_threat_incidents
+  # 此同宿主原生REST试验入口在容器Preset中禁用，不作为已装载能力。
+  department-task-workflow:
+    - create_department_policy_task
 denied_mcp_tools:
   - mcp__sec-ops__prepare_policy_configuration
   - mcp__sec-ops__get_policy_configuration_status
@@ -90,15 +109,19 @@ runtime_capabilities:
     - glob
     - grep
     - skill
+    - read_attachment_table
     - analyze_threat_incident
     - analyze_pending_threat_incidents
     - delegate_threat_analysis
     - delegate_fault_analysis
     - delegate_response_planning
+    - create_department_policy_task
   local_model_routes:
     - provider: threat-analysis-automation
       model: scheduled-batch
     - provider: threat-analysis-delivery
       model: fixed-summary
+    - provider: threat-analysis-continuation
+      model: bound-recommendation
     - provider: security-operation-delivery
       model: fixed-operation-result

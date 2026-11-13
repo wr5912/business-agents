@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
+import { policyResourceIdentity, singlePolicyResourceExecution } from './policy-resource-identity.mjs';
 import { continueWithModel, queueControlledOutput, queuePostDeliveryInteraction } from './operation-result-delivery.mjs';
-import { actionConstraintFromText, cancelPolicyBinding, policyCommandKind, setPolicyAction, setPolicySelectedDevice } from './policy-configuration-guard.mjs';
+import { actionConstraintFromText, cancelPolicyBinding, policyCommandKind, recordResolvedCandidateSet, setPolicyAction, setPolicySelectedDevice } from './policy-configuration-guard.mjs';
 export const name = 'policy-selection-runtime';
 export const inject = ['userQuestions', 'mcpSessionManager'];
 const RESOLVE = 'mcp__policy-configuration__resolve_policy_endpoints';
@@ -173,7 +174,7 @@ export async function* controlledPolicyStream(stream, transition, onTransition, 
     const controlledTools = chunks.some(chunk => {
         if (chunk.type !== 'block-end' || chunk.block?.type !== 'tool-call')
             return false;
-        if (isPolicyTool(chunk.block.name))
+        if (isPolicyTool(chunk.block.name, chunk.block.arguments))
             return true;
         if (chunk.block.name !== 'skill')
             return false;
@@ -219,7 +220,13 @@ export function publicSelectionError(error) {
 }
 export function apply(ctx) {
     const actual = (rawName) => ctx.mcpSessionManager.resolveTool('policy-configuration', rawName);
-    const isPolicyTool = (value) => typeof value === 'string' && POLICY_RAW_NAMES.some(rawName => actual(rawName) === value);
+    const isPolicyTool = (value, args) => {
+        if (typeof value === 'string' && POLICY_RAW_NAMES.some(rawName => actual(rawName) === value)) return true;
+        if (value !== 'read_mcp_resource') return false;
+        let parsed = args;
+        if (typeof args === 'string') { try { parsed = JSON.parse(args); } catch { return false; } }
+        return policyResourceIdentity(parsed)?.kind.startsWith('single-') === true;
+    };
     const canonical = (value) => {
         const rawName = typeof value === 'string' ? POLICY_RAW_NAMES.find(item => actual(item) === value) : undefined;
         return rawName ? `mcp__policy-configuration__${rawName}` : value;
@@ -233,7 +240,8 @@ export function apply(ctx) {
             return decision;
         pending.delete(agent);
         const text = user.content?.filter((block) => block.type === 'text').map((block) => block.text).join('') ?? '';
-        const prior = policyTurns.has(agent.id) || isPolicyTool(agent.session?.snapshotEvents?.().findLast((event) => event.type === 'tool/call')?.data?.name);
+        const priorCall = agent.session?.snapshotEvents?.().findLast((event) => event.type === 'tool/call')?.data;
+        const prior = policyTurns.has(agent.id) || isPolicyTool(priorCall?.name, priorCall?.arguments);
         const command = policyCommandKind(text);
         const query = command === 'query' || prior && command === 'execute';
         const policy = /策略|开通|放通/.test(text) || /(?:阻断|禁止访问|放行|允许)/.test(text) && /到|至/.test(text) && /(?:TCP|UDP)\s*\d+/i.test(text) ||
@@ -243,7 +251,7 @@ export function apply(ctx) {
         else
             policyTurns.delete(agent.id);
         if (policy && query)
-            return { ...decision, messages: [...decision.messages, { id: randomUUID(), role: 'user', source: { kind: name, form: 'latest-state-query' }, content: [{ type: 'text', text: '本轮需要核验策略任务最新状态。必须实际调用 get_policy_configuration_status 查询本会话对应 operation_id；不要 prepare、重新选择设备或调用模型确认工具。操作不明确时先用中文澄清要查询哪一项，平台结果由固定中文交付。' }] }] };
+            return { ...decision, messages: [...decision.messages, { id: randomUUID(), role: 'user', source: { kind: name, form: 'latest-state-query' }, content: [{ type: 'text', text: '本轮需要核验策略任务最新状态。必须通过 policy-configuration 已发现的单点状态资源模板读取本会话对应 operation_id；只有当前目录确有 get_policy_configuration_status 工具时才可使用该兼容入口。不要 prepare、重新选择设备或调用模型确认工具。操作不明确时先用中文澄清要查询哪一项，平台结果由固定中文交付。' }] }] };
         const effect = actionConstraintFromText(text);
         if (!/(?:新增|添加|配置|开通).*(?:策略|访问)/.test(text) || !/到|至|source_query/.test(text) || (effect && effect !== 'CONFLICT'))
             return decision;
@@ -281,8 +289,15 @@ export function apply(ctx) {
         const downstream = await next();
         if (downstream.kind !== 'accept' || (exec.agent?.session?.header?.delegationDepth ?? 0) !== 0)
             return downstream;
-        const data = projection(result);
-        const resolvedName = canonical(exec.name);
+        const resource = singlePolicyResourceExecution(exec, result);
+        const data = resource ? resource.value.data : projection(result);
+        const resolvedName = resource?.name ?? canonical(exec.name);
+        if ([RESOLVE, CHOOSE].includes(resolvedName) && data && typeof data === 'object') {
+            const requestId = exec.arguments?.body?.request_id ?? data.request_id;
+            if (data.request_id === requestId && /^sha256:[0-9a-f]{64}$/.test(data.candidate_set_digest ?? '')) {
+                recordResolvedCandidateSet(exec.agent, requestId, data.candidate_set_digest);
+            }
+        }
         const endpoints = [RESOLVE, CHOOSE].includes(resolvedName) ? endpointChoice(data, exec.arguments?.body) : null;
         const firewall = [STATUS, PREPARE].includes(resolvedName) ? firewallChoice(data) : null;
         if (!endpoints && !firewall || firewall && isPolicyStatusQuery(exec.agent.id))
@@ -308,7 +323,7 @@ export function apply(ctx) {
                             chosen[side] = selected;
                             continue;
                         }
-                        if (candidates.length === 1) {
+                        if (candidates.length === 1 && candidates[0].fuzzy !== true) {
                             chosen[side] = candidates[0].candidate_id;
                             continue;
                         }

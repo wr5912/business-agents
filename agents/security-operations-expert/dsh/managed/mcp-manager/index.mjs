@@ -555,6 +555,10 @@ export function apply(ctx, config) {
     ctx.provide('mcpSessionManager', { currentGroup(id, version = 1) {
             const target = currentGroup(id);
             return target ? { id, version, token: config.sharedToken.get(), targetDigest: groupTargetDigest(target, version) } : undefined;
+        }, sourceStatus(serverId) {
+            // 仅公开装配布尔状态；不返回URL、认证值或读取凭据。
+            const server = snapshot(config).servers.find(item => item.id === serverId);
+            return { configured: Boolean(server && server.enabled !== false && (server.specUrl || server.url)) };
         }, resolveTool(serverId, rawName) {
             const server = snapshot(config).servers.find(item => item.id === serverId && item.enabled !== false);
             if (!server || server.tools?.mode === 'selected' && !server.tools.names.includes(rawName))

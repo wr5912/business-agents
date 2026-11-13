@@ -9,6 +9,7 @@
 *.pem
 .credentials*
 credentials.*
+!agents/security-operations-expert/dsh/managed/dsh-decision-engine/lib/credentials.js
 
 # 运行状态
 sessions/

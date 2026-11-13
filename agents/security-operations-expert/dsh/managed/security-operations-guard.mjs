@@ -8,8 +8,15 @@
 import { createHash } from 'node:crypto'
 import { isAbsolute, resolve, sep } from 'node:path'
 import { createSecurityOperationsGuard as createPolicyGuard, isPolicyConfirmationTurn, setPolicyUserRequest } from './policy-configuration-guard.mjs'
-import { createGuard as createEmergencyGuard, emergencyConfirmationOperation } from './emergency-action-guard.mjs'
+import { createDepartmentGuard, DEPARTMENT_SOURCE_ID, DEPARTMENT_TOOL_NAMES, isDepartmentResource,
+  isDepartmentDraftResultBound, resultEnvelope } from './policy-department-guard.mjs'
+import { createDepartmentTaskGuard, isDepartmentTaskTool, isDepartmentTaskResource,
+  isDepartmentTaskResultBound } from './policy-department-task-guard.mjs'
+import { nativeTaskPermission, restoreRuntimeJournal,
+  TOOL_NAME as DEPARTMENT_TASK_WORKFLOW } from './policy-department-task-runtime.mjs'
+import { createGuard as createEmergencyGuard, emergencyConfirmationOperation, emergencyOperation } from './emergency-action-guard.mjs'
 import { canonicalToolName } from './mcp-tool-identity.mjs'
+import { POLICY_SOURCE_ID, policyResourceKind } from './policy-resource-identity.mjs'
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager']
@@ -24,6 +31,7 @@ export const TOOL_ROUTES = Object.freeze({
     'grep',
     'skill',
   ]),
+  attachment: Object.freeze(['read_attachment_table']),
   policy: Object.freeze([
     'mcp__policy-configuration__resolve_policy_endpoints',
     'mcp__policy-configuration__choose_ambiguous_policy_endpoints',
@@ -32,6 +40,8 @@ export const TOOL_ROUTES = Object.freeze({
     'mcp__policy-configuration__select_policy_configuration_candidate',
     'mcp__policy-configuration__get_policy_configuration_result',
   ]),
+  department: DEPARTMENT_TOOL_NAMES,
+  departmentTaskWorkflow: Object.freeze([DEPARTMENT_TASK_WORKFLOW]),
   emergency: Object.freeze([
     'mcp__emergency-action__prepare_emergency_action',
     'mcp__emergency-action__revise_emergency_action',
@@ -39,6 +49,7 @@ export const TOOL_ROUTES = Object.freeze({
     'mcp__emergency-action__list_emergency_actions',
     'mcp__emergency-action__get_emergency_action_result',
     'mcp__emergency-action__cancel_emergency_action',
+    'mcp__emergency-action__preview_disposition',
   ]),
   resources: Object.freeze([
     'list_mcp_resources',
@@ -53,10 +64,14 @@ export const TOOL_ROUTES = Object.freeze({
   ]),
   inspection: Object.freeze([
     'mcp__inspection__list_executable_inspections',
-    'mcp__inspection__prepare_inspection',
     'mcp__inspection__start_inspection',
     'mcp__inspection__get_inspection_result',
     'mcp__inspection__get_inspection_report_details',
+  ]),
+  diagnosis: Object.freeze([
+    'mcp__troubleshooting__list_troubleshooting_playbooks',
+    'mcp__troubleshooting__start_diagnosis',
+    'mcp__troubleshooting__get_diagnosis_result',
   ]),
   faultAnalysis: Object.freeze([
     'mcp__sec-ops__search_graph_assets',
@@ -90,23 +105,35 @@ export const TOOL_ROUTES = Object.freeze({
 
 const DELEGATE_TOOLS = new Set(TOOL_ROUTES.delegates)
 const POLICY_TOOLS = new Set(TOOL_ROUTES.policy)
+const DEPARTMENT_TOOLS = new Set(TOOL_ROUTES.department)
 const POLICY_RESOLVER = 'mcp__policy-configuration__resolve_policy_endpoints'
 const POLICY_MOUNT_SENTINELS = Object.freeze([
   'mcp__policy-configuration__prepare_policy_configuration',
   'mcp__policy-configuration__choose_ambiguous_policy_endpoints',
 ])
 const EMERGENCY_TOOLS = new Set(TOOL_ROUTES.emergency)
+// 处置运行时注册的本地工具（非 MCP 前缀），供研判后的处置准备与草案查询/取消使用。
+const DISPOSITION_TOOLS = new Set([
+  'disposition_preview', 'disposition_prepare', 'disposition_get', 'disposition_revise', 'disposition_cancel',
+])
 const SCHEDULE_TOOLS = new Set(TOOL_ROUTES.schedule)
 const INSPECTION_TOOLS = new Set(TOOL_ROUTES.inspection)
+const DIAGNOSIS_TOOLS = new Set(TOOL_ROUTES.diagnosis)
 const FAULT_TOOLS = new Set(TOOL_ROUTES.faultAnalysis)
 const WORKSPACE_TOOLS = new Set(TOOL_ROUTES.workspace.filter(tool => tool !== 'skill'))
+const ATTACHMENT_TOOLS = new Set(TOOL_ROUTES.attachment)
 const ROOT_VISIBLE_TOOLS = Object.freeze([
   ...TOOL_ROUTES.resources,
   ...TOOL_ROUTES.workspace,
+  ...TOOL_ROUTES.attachment,
   ...TOOL_ROUTES.policy,
+  ...TOOL_ROUTES.department,
+  ...TOOL_ROUTES.departmentTaskWorkflow,
   ...TOOL_ROUTES.emergency,
+  ...DISPOSITION_TOOLS,
   ...TOOL_ROUTES.schedule,
   ...TOOL_ROUTES.inspection,
+  ...TOOL_ROUTES.diagnosis,
   ...TOOL_ROUTES.threatAutomation,
   ...TOOL_ROUTES.delegates,
 ])
@@ -312,12 +339,81 @@ function responseInput(exec, environment) {
   return { input }
 }
 
+// 原生高层工作流没有先验 plan，不能借它绕过已发 MCP Task/Draft 的未知写入锁。
+// 这里只重放原始会话证明，不把工具名后缀、正文自报 ID 或错误回执当作成功。
+export function departmentWorkflowWriteBarrier(events, normalize = name => name) {
+  if (!Array.isArray(events)) return '会话日志不可读，不能证明没有未知部门写入。'
+  try {
+    const canonical = events.map(event => event?.type !== 'tool/call' ? event : {
+      ...event, data: { ...event.data, name: normalize(event.data?.name) },
+    })
+    const pending = new Map(), calls = new Map()
+    let lastSeq
+    for (let index = 0; index < canonical.length; index++) {
+      const event = canonical[index], raw = events[index]
+      if (event?.seq !== undefined) {
+        if (!Number.isSafeInteger(event.seq) || (lastSeq === undefined && event.seq !== 1)
+          || (lastSeq !== undefined && event.seq !== lastSeq + 1)) return '会话日志不完整，不能绕过未知部门写入锁。'
+        lastSeq = event.seq
+      }
+      if (event?.type === 'tool/call') {
+        const d = event.data, id = d?.callId
+        if (typeof id !== 'string' || !id || calls.has(id)) return '会话工具编号异常，不能证明部门写入已核实。'
+        calls.set(id, d)
+        const canonicalPrepare = d.name?.match(/^mcp__policy-configuration__(prepare_policy_department_(?:task|draft))$/u)?.[1]
+        // 真实身份映射决定正常识别；陌生后缀只能加未知锁，绝不建立成功证明。
+        const operation = canonicalPrepare ?? raw.data?.name?.match(/__(prepare_policy_department_(?:task|draft))$/u)?.[1]
+        if (operation) pending.set(id, { kind: operation.endsWith('_task') ? 'task' : 'draft', operationId: undefined })
+        continue
+      }
+      if (event?.type !== 'tool/result') continue
+      const id = event.data?.message?.source?.callId, call = calls.get(id)
+      if (!call) continue
+      let args
+      try { args = JSON.parse(call.arguments) } catch { continue }
+      const data = resultEnvelope(event, id, call.name === 'read_mcp_resource' ? args?.uri : undefined)
+      if (!data) continue
+      const prefix = canonical.slice(0, index + 1)
+      if (isDepartmentTaskResultBound(prefix, event)) {
+        if (pending.get(id)?.kind === 'task') pending.delete(id)
+      } else if (isDepartmentDraftResultBound(prefix, event)) {
+        const entry = pending.get(id)
+        if (entry?.kind === 'draft') entry.operationId = data.operation_id
+        if (['DRAFT_READY', 'FAILED', 'CANCELLED'].includes(data.phase)) {
+          for (const [key, write] of pending) {
+            if (write.kind === 'draft' && write.operationId === data.operation_id) pending.delete(key)
+          }
+        }
+      }
+    }
+    return pending.size ? '已有未核实的部门Task或Draft准备请求；不能换号或借原生高层工作流重建，已知ID仅查询原操作。' : undefined
+  } catch { return '会话日志或来源映射异常，不能绕过未知部门写入锁。' }
+}
+
+// 反向互锁只消费 Runtime 公开的当前 Session 可信 journal 投影；不解析自然语言结果认领任务。
+function nativeDepartmentWriteBarrier(agent) {
+  try {
+    const events = agent.session.snapshotEvents()
+    if (!Array.isArray(events)) throw new Error('会话日志不是数组')
+    const records = restoreRuntimeJournal(events, agent.session.id)
+    const latestUser = events.findLast(event => event?.type === 'user/message' && event.data?.source?.kind === 'user')
+    for (const state of records.values()) {
+      if (state.phase !== 'done') return '原生部门Task保存仍未核实；禁止换MCP Task/Draft路径重建，已知ID仅查询原任务。'
+      if (state.userMessageId === latestUser?.data?.id) return '当前真实用户指令已由原生工作流保存Task；不能再通过MCP Task/Draft重复创建。'
+    }
+    return undefined
+  } catch { return '原生部门Task账本不可核实，不能通过MCP准备新Task或Draft。' }
+}
+
 export function createSecurityOperationsGuard(options = {}) {
   const environment = options.environment ?? process.env
   const canonicalName = options.canonicalName ?? (name => name)
+  const trustedRuntime = options.trustedRuntime ?? (() => false)
   const mode = environment.DSH_HARNESS_MODE === 'authoring' ? 'authoring' : 'verification'
   const responseInputs = new WeakMap()
   const policyGuard = createPolicyGuard()
+  const departmentGuard = createDepartmentGuard({ canonicalName })
+  const departmentTaskGuard = createDepartmentTaskGuard({ canonicalName })
   const emergencyGuard = createEmergencyGuard()
   const activeDomains = new WeakMap()
   const loadedDomains = new WeakMap()
@@ -340,6 +436,7 @@ export function createSecurityOperationsGuard(options = {}) {
     }
     activeDomains.delete(agent)
     setPolicyUserRequest(agent, text)
+    departmentGuard.beginTurn(agent, text)
   }
 
   const domainDecision = (agent, domain) => {
@@ -375,10 +472,17 @@ export function createSecurityOperationsGuard(options = {}) {
       return undefined
     }
 
+    if (ATTACHMENT_TOOLS.has(tool)) {
+      if (depth !== 0) return '附件读取工具只允许主 Agent 调用'
+      // 只读事实提取；不切换业务域、不授予策略准备或执行权限。
+      return undefined
+    }
+
     if (tool === 'skill') {
       if (depth > 0) return '角色子 Agent 不得加载额外 Skill 扩大能力'
       const skill = exec.arguments?.name
       const domain = skill === 'policy-configuration' || skill === 'emergency-action' ? skill : 'existing'
+      if (departmentGuard.isActive(agent) && domain !== 'policy-configuration') return '部门策略流程尚未退出，不能加载其他业务Skill'
       const conflict = domainDecision(agent, domain)
       if (conflict) return conflict
       activeDomains.set(agent, domain)
@@ -387,8 +491,11 @@ export function createSecurityOperationsGuard(options = {}) {
       loadedDomains.set(agent, loaded)
       return undefined
     }
-    if (['policy-configuration', 'emergency-action'].includes(activeDomains.get(agent)) &&
-        (DELEGATE_TOOLS.has(tool) || SCHEDULE_TOOLS.has(tool) || INSPECTION_TOOLS.has(tool) || FAULT_TOOLS.has(tool) || TOOL_ROUTES.threatAnalysis.includes(tool) || TOOL_ROUTES.threatAutomation.includes(tool))) {
+    if (departmentGuard.isActive(agent) && (EMERGENCY_TOOLS.has(tool) || emergencyOperation(tool) !== null || DISPOSITION_TOOLS.has(tool))) {
+      return '部门策略流程不能调用应急或处置写入能力'
+    }
+    if ((departmentGuard.isActive(agent) || ['policy-configuration', 'emergency-action'].includes(activeDomains.get(agent))) &&
+        (DELEGATE_TOOLS.has(tool) || SCHEDULE_TOOLS.has(tool) || INSPECTION_TOOLS.has(tool) || DIAGNOSIS_TOOLS.has(tool) || FAULT_TOOLS.has(tool) || TOOL_ROUTES.threatAnalysis.includes(tool) || TOOL_ROUTES.threatAutomation.includes(tool))) {
       return '本轮已进入策略或应急流程，不能调用其他业务能力'
     }
     if (DELEGATE_TOOLS.has(tool)) {
@@ -403,17 +510,58 @@ export function createSecurityOperationsGuard(options = {}) {
       activeDomains.set(agent, 'existing')
       return undefined
     }
+    if (tool === DEPARTMENT_TASK_WORKFLOW) {
+      if (depth !== 0) return '部门Task原生工作流只允许主 Agent 调用'
+      if (!exactKeys(exec.arguments, [])) return '部门Task原生工作流参数必须严格为空对象；意图只取当前真实用户完整命令。'
+      if (activeDomains.get(agent) !== 'policy-configuration' && !loadedDomains.get(agent)?.has('policy-configuration')) return '策略工具必须先加载策略配置 Skill'
+      const conflict = domainDecision(agent, 'policy-configuration')
+      if (conflict) return conflict
+      let events
+      try { events = agent.session.snapshotEvents() } catch { return '会话日志不可读，不能准备本地部门Task。' }
+      if (!Array.isArray(events)) return '会话日志不可读，不能准备本地部门Task。'
+      // 复用 Runtime 公开纯权限合同：根身份、当前轮真实User、Skill成功回执及待处理改参/取消。
+      // 不以历史完整句式、模型参数或一次skill调用意图代替当前用户及实际装载证明。
+      let permission
+      try { permission = nativeTaskPermission({ ...exec, name: tool }) }
+      catch { return '当前真实用户或原生会话身份无法核实，不能准备本地部门Task。' }
+      if (permission?.reason) return permission.reason
+      if (!permission?.message) return '当前真实用户完整任务指令未核实，不能准备本地部门Task。'
+      const reason = departmentWorkflowWriteBarrier(events, canonicalName)
+      if (reason) return reason
+      activeDomains.set(agent, 'policy-configuration')
+      return undefined
+    }
+    if (DEPARTMENT_TOOLS.has(tool)) {
+      if (depth > 0) return '策略能力只允许主 Agent 按显式路由调用'
+      if (activeDomains.get(agent) !== 'policy-configuration' && !loadedDomains.get(agent)?.has('policy-configuration')) return '策略工具必须先加载策略配置 Skill'
+      const conflict = domainDecision(agent, 'policy-configuration')
+      if (conflict) return conflict
+      const departmentExec = { ...exec, name: tool }
+      if (['mcp__policy-configuration__prepare_policy_department_task', 'mcp__policy-configuration__prepare_policy_department_draft'].includes(tool)) {
+        const nativeInterlock = nativeDepartmentWriteBarrier(agent)
+        if (nativeInterlock) return nativeInterlock
+      }
+      const interlock = departmentTaskGuard.guardDraft(departmentExec)
+      if (interlock) return interlock
+      const reason = isDepartmentTaskTool(tool)
+        ? departmentTaskGuard.decide(departmentExec) : departmentGuard.decide(departmentExec)
+      if (reason) return reason
+      activeDomains.set(agent, 'policy-configuration')
+      return undefined
+    }
     if (POLICY_TOOLS.has(tool)) {
       if (depth > 0) return '策略能力只允许主 Agent 按显式路由调用'
       if (activeDomains.get(agent) !== 'policy-configuration' && !loadedDomains.get(agent)?.has('policy-configuration')) return '策略工具必须先加载策略配置 Skill'
       const conflict = domainDecision(agent, 'policy-configuration')
       if (conflict) return conflict
+      const legacyReason = departmentGuard.guardLegacy({ ...exec, name: tool })
+      if (legacyReason) return legacyReason
       const reason = policyGuard.decide({ ...exec, name: tool })
       if (reason) return reason
       activeDomains.set(agent, 'policy-configuration')
       return undefined
     }
-    if (EMERGENCY_TOOLS.has(tool)) {
+    if (EMERGENCY_TOOLS.has(tool) || emergencyOperation(tool) !== null) {
       if (depth > 0) return '应急能力只允许主 Agent 按显式路由调用'
       if (activeDomains.get(agent) !== 'emergency-action' && !loadedDomains.get(agent)?.has('emergency-action') && confirmationOperation === undefined) {
         return '应急工具必须先加载本轮应急指令 Skill'
@@ -425,6 +573,13 @@ export function createSecurityOperationsGuard(options = {}) {
       activeDomains.set(agent, 'emergency-action')
       return undefined
     }
+    if (DISPOSITION_TOOLS.has(tool)) {
+      if (depth !== 0) return '处置工具只允许主 Agent 调用'
+      if (activeDomains.get(agent) === 'policy-configuration') return '本轮已进入策略配置，不能调用处置工具'
+      // 研判后的处置准备与应急草案查询都归入应急域；不因此放行其他业务能力。
+      activeDomains.set(agent, 'emergency-action')
+      return undefined
+    }
     if (SCHEDULE_TOOLS.has(tool)) {
       if (depth !== 0) return '自动化任务只允许主 Agent 调用'
       activeDomains.set(agent, 'existing')
@@ -432,10 +587,33 @@ export function createSecurityOperationsGuard(options = {}) {
     }
     if (TOOL_ROUTES.resources.includes(tool)) {
       if (depth > 1) return '资源工具只允许当前主 Agent 或子 Agent 调用'
+      const resourceExec = { ...exec, name: tool }
+      const departmentResource = isDepartmentResource(resourceExec)
+      const policyResource = departmentResource || exec.arguments?.server === POLICY_SOURCE_ID
+        || policyResourceKind(exec.arguments?.uri) !== undefined
+      if (policyResource) {
+        if (depth !== 0) return '策略部门资源只允许主 Agent 调用'
+        if (activeDomains.get(agent) !== 'policy-configuration' && !loadedDomains.get(agent)?.has('policy-configuration')) return '策略部门资源必须先加载策略配置 Skill'
+        const conflict = domainDecision(agent, 'policy-configuration')
+        if (conflict) return conflict
+      }
+      const reason = isDepartmentTaskResource(resourceExec)
+        ? departmentTaskGuard.guardResource(resourceExec) : departmentGuard.guardResource(resourceExec)
+      if (reason) return reason
+      if (departmentResource) activeDomains.set(agent, 'policy-configuration')
       return undefined
     }
     if (INSPECTION_TOOLS.has(tool)) {
       if (depth !== 0) return '巡检工具只能由主 Agent 调用'
+      if (['mcp__inspection__start_inspection', 'mcp__inspection__get_inspection_result'].includes(tool)
+        && !trustedRuntime(exec, 'inspection')) return '巡检工具未通过运行插件校验，请核对当前实例的插件版本和加载状态'
+      activeDomains.set(agent, 'existing')
+      return undefined
+    }
+    if (DIAGNOSIS_TOOLS.has(tool)) {
+      if (depth !== 0) return '平台诊断工具只能由主 Agent 调用'
+      if (['mcp__troubleshooting__start_diagnosis', 'mcp__troubleshooting__get_diagnosis_result'].includes(tool)
+        && !trustedRuntime(exec, 'diagnosis')) return '诊断工具未通过运行插件校验，请核对当前实例的插件版本和加载状态'
       activeDomains.set(agent, 'existing')
       return undefined
     }
@@ -475,7 +653,8 @@ export function createSecurityOperationsGuard(options = {}) {
     return validateResponsePlanOutput(output, input)
   }
 
-  return { decide, validateResponseResult, beginTurn, mode }
+  return { decide, validateResponseResult, beginTurn, mode,
+    departmentActive: agent => departmentGuard.isActive(agent) }
 }
 
 export function apply(ctx) {
@@ -494,41 +673,82 @@ export function apply(ctx) {
   const actualName = canonical => {
     if (!canonical.startsWith('mcp__')) return canonical
     const split = canonical.indexOf('__', 5)
-    return ctx.mcpSessionManager?.resolveTool(canonical.slice(5, split), canonical.slice(split + 2))
+    return ctx.mcpSessionManager?.resolveTool?.(canonical.slice(5, split), canonical.slice(split + 2))
   }
-  const guard = createSecurityOperationsGuard({ canonicalName })
+  const guard = createSecurityOperationsGuard({ canonicalName, trustedRuntime: (exec, domain) => {
+    const tool = ctx.tools.get(exec.name, exec.agent)
+    return tool?.[Symbol.for(`security-operations.${domain}.runtime`)] === true
+  } })
   const restrictedAgents = new WeakSet()
+  const restrictionDeferred = (agent, creating = false) => {
+    // 子角色不等待根策略源；延续创建即隔离，depth > 1 也不借用 depth 1 名单。
+    if (creating && delegationDepth(agent) > 0) return false
+    // 缺少挂载状态/身份映射时，不在根创建阶段冻结可能尚未完成的目录。
+    // 保留原 pre-step 的兼容路径及逐调用门禁；此时不保证首请求已隐藏角色外工具。
+    if (creating && delegationDepth(agent) === 0 &&
+        (typeof ctx.mcpSessionManager?.resolveTool !== 'function' ||
+         typeof ctx.mcpSessionManager?.sourceStatus !== 'function')) {
+      ctx.logger?.warn?.('security guard deferred creation restriction: MCP mount APIs unavailable')
+      return true
+    }
+    // OpenAPI 刷新可先注册旧入口再注册新 resolver；不能永久冻结部分允许集。
+    if (POLICY_MOUNT_SENTINELS.some(tool => actualName(tool) && ctx.tools.get(actualName(tool), agent) !== undefined)
+        && (!actualName(POLICY_RESOLVER) || ctx.tools.get(actualName(POLICY_RESOLVER), agent) === undefined)) {
+      ctx.logger?.warn?.('security guard deferred tool restriction until policy resolver mount completes')
+      return true
+    }
+    // 已核目录为六个部门工具（含 list）及三个 GET 模板；不等待不存在的 GET 工具。
+    const departmentRequired = [
+      'list_policy_departments', 'preview_policy_department_targets', 'resolve_policy_department_destination',
+      'preview_policy_department_plan', 'prepare_policy_department_draft', 'prepare_policy_department_task',
+    ].map(op => `mcp__${DEPARTMENT_SOURCE_ID}__${op}`)
+    const mountedDepartment = departmentRequired.map(actualName)
+      .filter(tool => tool && ctx.tools.get(tool, agent) !== undefined)
+    const hasDepartmentSourceStatus = typeof ctx.mcpSessionManager?.sourceStatus === 'function'
+    let departmentSourceStatus
+    try {
+      if (hasDepartmentSourceStatus) departmentSourceStatus = ctx.mcpSessionManager.sourceStatus(DEPARTMENT_SOURCE_ID)
+    } catch (error) {
+      ctx.logger?.warn?.(`security guard department source status unavailable: ${error?.message ?? error}`)
+      if (creating && delegationDepth(agent) === 0) return true
+    }
+    const configuredDepartment = departmentSourceStatus?.configured === true
+    // 明确无源不因部门意图等待；只有旧 manager 缺少状态 API 才沿用意图 fallback。
+    if (delegationDepth(agent) === 0 && (configuredDepartment || mountedDepartment.length > 0 ||
+        (!hasDepartmentSourceStatus && guard.departmentActive(agent))) &&
+        mountedDepartment.length !== departmentRequired.length) {
+      ctx.logger?.warn?.('security guard deferred tool restriction until department tools mount completes')
+      return true
+    }
+    return false
+  }
+  const restrictAgent = agent => {
+    const allow = visibleToolsForDepth(delegationDepth(agent))
+      .map(actualName).filter(tool => tool && ctx.tools.get(tool, agent) !== undefined)
+    try {
+      // SDK restriction 仍归 agent.ctx 生命周期管理，不使用额外权限或通用 deny 兜底。
+      agent.ctx.tools.restrict({ allow })
+    } catch (error) {
+      // 可见不等于可限制：global/祖先工具可收紧，自身层工具可能令整次 restrict 失败。
+      // 失败不能标记完成，后续 step 仍须重试；逐调用拒绝门禁保持独立生效。
+      ctx.logger?.warn?.(`security guard tool restriction unavailable: ${error?.message ?? error}`)
+      return
+    }
+    restrictedAgents.add(agent)
+  }
+  // 根和子 Agent 都须在 assemble 之前隔离首帧；pre-step 晚于工具目录快照。
+  // 当前 MCP manager 的 prepend agent/created 已 await 首次挂载；异常/部分挂载则保守延期。
+  ctx.on('agent/created', ({ agent }) => {
+    if (!restrictionDeferred(agent, true)) restrictAgent(agent)
+  })
   ctx.on('agent/pre-step', async ({ agent, messages, step }, next) => {
     if (step === 1) {
       const user = messages.filter(message => message.source?.kind === 'user').at(-1)
       const text = user?.content?.filter(item => item.type === 'text').map(item => item.text).join('') ?? ''
       guard.beginTurn(agent, text)
     }
-    if (!restrictedAgents.has(agent)) {
-      // The profile-scoped MCP manager finishes its asynchronous mount during
-      // agent/created. Restrict immediately before the first model step, when
-      // those tools are present, so the registry snapshot cannot race creation.
-      // A refreshed OpenAPI source can register a newly added operation only
-      // at the next agent step after the older operations. Do not freeze a
-      // partial snapshot: the guard still denies every unauthorized call, and
-      // the next pre-step will retry once the resolver has been registered.
-      if (POLICY_MOUNT_SENTINELS.some(tool => actualName(tool) && ctx.tools.get(actualName(tool), agent) !== undefined)
-          && (!actualName(POLICY_RESOLVER) || ctx.tools.get(actualName(POLICY_RESOLVER), agent) === undefined)) {
-        ctx.logger?.warn?.('security guard deferred tool restriction until policy resolver mount completes')
-        return next()
-      }
-      const allow = visibleToolsForDepth(delegationDepth(agent))
-        .map(actualName).filter(tool => tool && ctx.tools.get(tool, agent) !== undefined)
-      try {
-        agent.ctx.tools.restrict({ allow })
-      } catch (error) {
-        // DSH 的 restrict 只接受 global 工具名，而 schedule 等插件在 agent 作用域注册工具
-        // （scoped），命中时会抛 unknown global tools 并中断整个 turn。
-        // 此处降级为告警；强制边界仍由下方 ctx.tools.guard(guard.decide) 执行。
-        ctx.logger?.warn?.(`security guard tool restriction unavailable: ${error?.message ?? error}`)
-      }
-      restrictedAgents.add(agent)
-    }
+    // 创建期未就绪或 restrict 失败时继续异步挂载/失败重试；不把失败标为完成。
+    if (!restrictedAgents.has(agent) && !restrictionDeferred(agent)) restrictAgent(agent)
     return next()
   })
   ctx.tools.guard((exec) => {

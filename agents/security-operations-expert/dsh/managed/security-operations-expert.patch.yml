@@ -80,6 +80,9 @@
               maxTokensField: max_tokens
 
 - insert:
+    - id: instance-confirmation-config
+      name: /opt/dsh-managed/instance-confirmation-config.mjs
+
     - id: preset-security-operations-expert
       name: '@deepseek-ai/dsh-agent-preset'
       config:
@@ -122,6 +125,11 @@
 
     - id: security-operations-ui
       name: /opt/dsh-managed/security-operations-ui/index.js
+
+    - id: security-network-space
+      name: /opt/dsh-managed/security-network-space/index.js
+      config:
+        groupId: network-space-monitoring
 
     - id: voice-mode
       name: /opt/dsh-managed/dsh-voice-hub/lib/index.js
@@ -166,3 +174,16 @@
         backgroundMode: one-shot
         maxDepth: 1
         agentPreset: security-operations-threat-analysis
+
+    - id: disposition-runtime
+      name: file:///opt/dsh-managed/disposition-runtime/index.mjs
+      config:
+        groupId: emergency-action
+        secOpsUrl: http://172.16.138.228:18120/hep/mcp/groups/soc-readonly/v2
+        respActionsUrl: http://172.16.138.228:18120/hep/mcp/groups/soc-readonly/v2
+        token: !!js process.env.DISPOSITION_MCP_TOKEN
+
+    # 继承附件源码但暂不启用；完成会话身份、解压配额和输出边界验证后再单独启用。
+    - id: attachment-reader-runtime
+      name: file:///opt/dsh-managed/attachment-reader/index.mjs
+      disabled: true

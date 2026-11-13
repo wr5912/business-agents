@@ -1,25 +1,37 @@
 import { resolve, sep } from 'node:path'
+import { POLICY_SERVER_IDS, policyOperation, policyToolNames } from './policy-tool-names.mjs'
 
 export const name = 'policy-configuration-guard'
 export const inject = ['tools']
 
 const WORKSPACE = '/work/harness/workspace'
+
+/** 会话内最近一次成功 resolve/choose 的候选集，用于 prepare 的新鲜度门禁。 */
+const resolvedCandidateSets = new Map()
+const RESOLVED_SET_TTL_MS = 10 * 60 * 1000
+
+export function recordResolvedCandidateSet(agent, requestId, digest) {
+  if (!agent || typeof requestId !== 'string' || typeof digest !== 'string' || !requestId || !digest) return
+  resolvedCandidateSets.set(agent, { requestId, digest, at: Date.now() })
+}
+
+function hasFreshResolvedCandidateSet(agent, requestId, digest) {
+  const entry = resolvedCandidateSets.get(agent)
+  if (!entry) return false
+  if (entry.requestId !== requestId || entry.digest !== digest) return false
+  return Date.now() - entry.at <= RESOLVED_SET_TTL_MS
+}
 export const TOOL_ROUTES = Object.freeze({
   workspace: Object.freeze(['read', 'glob', 'grep', 'skill']),
-  policy: Object.freeze([
-    'mcp__policy-configuration__resolve_policy_endpoints',
-    'mcp__policy-configuration__choose_ambiguous_policy_endpoints',
-    'mcp__policy-configuration__prepare_policy_configuration',
-    'mcp__policy-configuration__get_policy_configuration_status',
-    'mcp__policy-configuration__select_policy_configuration_candidate',
-    'mcp__policy-configuration__get_policy_configuration_result',
-  ]),
+  policy: Object.freeze(policyToolNames()),
   inspection: Object.freeze([]),
   faultAnalysis: Object.freeze([]),
   delegates: Object.freeze([]),
   denied: Object.freeze([
-    'mcp__policy-configuration__confirm_policy_configuration',
-    'mcp__policy-configuration__decide_policy_configuration',
+    ...POLICY_SERVER_IDS.flatMap(id => [
+      `mcp__${id}__confirm_policy_configuration`,
+      `mcp__${id}__decide_policy_configuration`,
+    ]),
     'mcp__sec-ops__prepare_policy_configuration',
     'mcp__sec-ops__select_policy_configuration_candidate',
     'mcp__sec-ops__decide_policy_configuration',
@@ -129,9 +141,11 @@ export function setPolicySelectedDevice(agent, device) {
   deviceConstraints.set(agent, device)
 }
 
-const PREPARE = 'mcp__policy-configuration__prepare_policy_configuration'
-const RESOLVE_ENDPOINTS = 'mcp__policy-configuration__resolve_policy_endpoints'
-const SELECT_ENDPOINTS = 'mcp__policy-configuration__choose_ambiguous_policy_endpoints'
+const PREPARE = 'prepare_policy_configuration'
+const RESOLVE_ENDPOINTS = 'resolve_policy_endpoints'
+const SELECT_ENDPOINTS = 'choose_ambiguous_policy_endpoints'
+const SELECT_CANDIDATE = 'select_policy_configuration_candidate'
+const DENIED_OPERATIONS = new Set(['confirm_policy_configuration', 'decide_policy_configuration'])
 const SUPPORTED_INTENT_FIELDS = new Set([
   'schema_version', 'policy_kind', 'operation', 'action', 'source', 'destination',
   'protocol', 'destination_port', 'target_external_id', 'device_query', 'validity', 'change_reason',
@@ -258,21 +272,27 @@ export function createSecurityOperationsGuard() {
       if (normalizedBody !== exec?.arguments?.body)
         exec = { ...exec, arguments: { ...exec?.arguments, body: normalizedBody } }
       const tool = exec?.name
-      if (DENIED_SET.has(tool)) return '策略确认、决策和旧策略路由永久禁用'
+      const operation = policyOperation(tool)
+      if (DENIED_SET.has(tool) || (operation && DENIED_OPERATIONS.has(operation))) {
+        return '策略确认、决策和旧策略路由永久禁用'
+      }
+      if (operation && String(tool).startsWith('mcp__sec-ops__')) {
+        return '策略工具只能走 policy server，旧 sec-ops 路由禁用'
+      }
       if (!exec?.agent) return '工具调用缺少 Agent 运行身份'
       if (confirmationTurns.has(exec.agent)) return '策略确认轮次禁止模型继续调用工具'
       if (depthOf(exec) !== 0) return '策略能力只允许主 Agent 调用'
-      if (!ALLOWED_SET.has(tool)) return '未列入策略角色授权集合的工具被拒绝'
-      if ([RESOLVE_ENDPOINTS, SELECT_ENDPOINTS, PREPARE, 'mcp__policy-configuration__select_policy_configuration_candidate'].includes(tool) &&
+      if (!ALLOWED_SET.has(tool) && !(operation && !DENIED_OPERATIONS.has(operation))) return '未列入策略角色授权集合的工具被拒绝'
+      if ([RESOLVE_ENDPOINTS, SELECT_ENDPOINTS, PREPARE, SELECT_CANDIDATE].includes(operation) &&
           cancelledBindings.get(exec.agent)?.has(exec.arguments?.body?.request_id ?? exec.arguments?.operationId)) {
-        return tool === PREPARE ? '策略准备前置校验：必须先调用 resolve_policy_endpoints，当前请求已作废，请使用新 request_id 重新解析' : '当前策略选择已取消或作废，请使用新请求重新解析'
+        return operation === PREPARE ? '策略准备前置校验：必须先调用 resolve_policy_endpoints，当前请求已作废，请使用新 request_id 重新解析' : '当前策略选择已取消或作废，请使用新请求重新解析'
       }
-      if ((tool === SELECT_ENDPOINTS || tool === PREPARE) &&
+      if ((operation === SELECT_ENDPOINTS || operation === PREPARE) &&
           activeRequests.get(exec.agent) !== exec.arguments?.body?.request_id) {
         return '策略准备前置校验：必须先调用 resolve_policy_endpoints，并使用当前请求的冻结解析结果；旧请求不能替代本轮任务'
       }
-      if (tool === RESOLVE_ENDPOINTS || tool === SELECT_ENDPOINTS || tool === PREPARE) {
-        const action = tool === PREPARE ? exec.arguments?.body?.intent?.action : exec.arguments?.body?.action
+      if (operation === RESOLVE_ENDPOINTS || operation === SELECT_ENDPOINTS || operation === PREPARE) {
+        const action = operation === PREPARE ? exec.arguments?.body?.intent?.action : exec.arguments?.body?.action
         const requiredAction = actionConstraints.get(exec.agent)
         if (requiredAction === 'UNSPECIFIED') return '用户尚未明确允许或阻断动作，请先选择策略动作'
         if (requiredAction === 'CONFLICT') return '用户同时指定允许和阻断，请先澄清策略动作'
@@ -280,21 +300,25 @@ export function createSecurityOperationsGuard() {
           return `策略动作必须与用户要求一致：${requiredAction === 'DENY' ? '阻断' : '允许'}`
         }
       }
-      if (tool === RESOLVE_ENDPOINTS || tool === SELECT_ENDPOINTS) {
-        const reason = validateEndpointRequest(exec.arguments?.body, tool === SELECT_ENDPOINTS)
+      if (operation === RESOLVE_ENDPOINTS || operation === SELECT_ENDPOINTS) {
+        const reason = validateEndpointRequest(exec.arguments?.body, operation === SELECT_ENDPOINTS)
         if (reason) return reason
         const requiredDevice = deviceConstraints.get(exec.agent)
         if (requiredDevice && exec.arguments.body.device_query !== requiredDevice) {
           return `用户指定设备必须原样传入 device_query：${requiredDevice}`
         }
       }
-      if (tool === PREPARE) {
+      if (operation === PREPARE) {
         const proof = exec.arguments?.body?.endpoint_resolution
         if (proof === undefined) {
           return '策略准备前置校验：必须先调用 resolve_policy_endpoints，并将其返回的 prepare_body 原样传给 prepare_policy_configuration'
         }
         if (!validEndpointProof(proof)) {
           return '端点解析证明无效，停止本次准备'
+        }
+        if (!hasFreshResolvedCandidateSet(
+            exec.agent, exec.arguments?.body?.request_id, proof.candidate_set_digest)) {
+          return '策略准备前置校验：本次请求没有可用的端点解析结果（可能已超时或过期），请重新调用 resolve_policy_endpoints 后再准备'
         }
         const intent = exec.arguments?.body?.intent
         if (!intent || typeof intent !== 'object' || Array.isArray(intent)) {
@@ -333,7 +357,7 @@ export function createSecurityOperationsGuard() {
           }
         }
       }
-      if (tool === RESOLVE_ENDPOINTS) activeRequests.set(exec.agent, exec.arguments.body.request_id)
+      if (operation === RESOLVE_ENDPOINTS) activeRequests.set(exec.agent, exec.arguments.body.request_id)
       return undefined
     },
   }

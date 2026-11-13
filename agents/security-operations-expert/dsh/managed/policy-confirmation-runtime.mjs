@@ -2,6 +2,9 @@ import { createHash, createPrivateKey, randomUUID, sign } from 'node:crypto'
 import { readFile, mkdir, writeFile, rename, chmod } from 'node:fs/promises'
 import { join } from 'node:path'
 import { cancelPolicyBinding, setPolicyConfirmationTurn, setPolicyUserRequest } from './policy-configuration-guard.mjs'
+import { blocksLegacyDraft, DEPARTMENT_SOURCE_ID, DEPARTMENT_OPERATIONS, resultEnvelope } from './policy-department-guard.mjs'
+import { policyResourceIdentity, singlePolicyResourceExecution } from './policy-resource-identity.mjs'
+import { isDepartmentTaskTool, isDepartmentTaskResource, TASK_OPERATIONS } from './policy-department-task-guard.mjs'
 import {
   continueWithModel, controlledContextMessage, queueControlledOutput,
   queuePostDeliveryInteraction,
@@ -54,9 +57,16 @@ function confirmationExpiry(value) {
 
 /** Extract only a real, bound Platform DRAFT from the result tool execution. */
 export function draftFromExecution(exec, result) {
+  if (exec?.name === 'read_mcp_resource' && !result?.isError) {
+    const single = singlePolicyResourceExecution(exec, result)
+    if (!single || single.kind !== 'single-result') return null
+    return draftFromExecution({ ...exec, name: RESULT, arguments: single.args }, { value: single.value })
+  }
   if (exec?.name !== RESULT || result?.isError) return null
   const value = resultProjection(result)
-  if (!value || exec.arguments?.operationId !== value.operation_id ||
+  if (!value || value.schema_version === 'policy-department-task/v1'
+      || (typeof value.task_id === 'string' && value.task_id.startsWith('pgt-'))
+      || exec.arguments?.operationId !== value.operation_id ||
       value.task_status !== 'DRAFT' || value.confirmation_required !== true ||
       value.result_code !== 'DRAFT_READY' || typeof value.operation_id !== 'string' ||
       !/^sha256:[0-9a-f]{64}$/.test(value.candidate_digest ?? '') ||
@@ -110,6 +120,32 @@ function resultOf(event) {
   try { return projection(JSON.parse(raw)) } catch { return null }
 }
 
+/** Task 调用即建立域屏障；只允许屏障后真实新 single prepare 回执建立新确认对象。 */
+export function blocksTaskDomainDraft(events, operationId) {
+  let barrier = -1
+  const calls = new Map()
+  let preparedAfterBarrier = false
+  for (let index = 0; index < events.length; index++) {
+    const event = events[index]
+    if (event?.type === 'tool/call') {
+      let args
+      try { args = JSON.parse(event.data?.arguments ?? '{}') } catch { args = {} }
+      const call = { ...event.data, args, index }
+      calls.set(call.callId, call)
+      if (call.name === 'create_department_policy_task'
+          || isDepartmentTaskTool(call.name) || isDepartmentTaskResource({ name: call.name, arguments: args })) {
+        barrier = index
+        preparedAfterBarrier = false
+      }
+    }
+    if (event?.type !== 'tool/result' || barrier < 0) continue
+    const call = calls.get(event.data?.message?.source?.callId)
+    if (call?.index > barrier && call.name === 'mcp__policy-configuration__prepare_policy_configuration'
+        && resultOf(event)?.operation_id === operationId) preparedAfterBarrier = true
+  }
+  return barrier >= 0 && !preparedAfterBarrier
+}
+
 export function latestDraft(events) {
   const calls = new Map()
   const projections = []
@@ -119,11 +155,22 @@ export function latestDraft(events) {
     if (event.type === 'tool/call') calls.set(event.data?.callId, event.data)
     if (event.type !== 'tool/result') continue
     const call = calls.get(event.data?.message?.source?.callId)
-    if (!call || ![RESULT, STATUS].includes(call.name)) continue
+    if (!call) continue
     let args
     try { args = JSON.parse(call.arguments) } catch { continue }
-    const value = resultOf(event)
-    if (value && args?.operationId === value.operation_id) projections.push({ ...value, seq: event.seq, name: call.name })
+    let value, operation = call.name
+    if (operation === 'read_mcp_resource') {
+      const resource = policyResourceIdentity(args)
+      if (!resource?.kind.startsWith('single-') || events.filter(item => item.type === 'tool/call'
+          && item.data?.callId === call.callId).length !== 1) continue
+      value = resultEnvelope(event, call.callId, args.uri)
+      args = { operationId: resource.id }
+      operation = resource.kind === 'single-result' ? RESULT : STATUS
+    } else {
+      if (![RESULT, STATUS].includes(operation)) continue
+      value = resultOf(event)
+    }
+    if (value && args?.operationId === value.operation_id) projections.push({ ...value, seq: event.seq, name: operation })
   }
   const current = projections.at(-1)
   const newerUsers = current ? userEvents.filter(event => event.seq > current.seq) : []
@@ -138,6 +185,10 @@ export function latestDraft(events) {
   if (projections.some(item => item.operation_id === current.operation_id &&
       item.candidate_digest && item.candidate_digest !== current.candidate_digest)) return null
   if (!Number.isInteger(current.version) || current.version < 1) return null
+  if (current.schema_version === 'policy-department-task/v1'
+      || (typeof current.task_id === 'string' && current.task_id.startsWith('pgt-'))
+      || blocksTaskDomainDraft(events, current.operation_id)
+      || blocksLegacyDraft(events, current.operation_id)) return null
   return { operationId: current.operation_id, candidateDigest: current.candidate_digest,
     taskId: current.task_id, version: current.version,
     confirmationExpiresAt: current.confirmation_expires_at }
@@ -292,7 +343,7 @@ function validateResult(value, draft) {
   return item
 }
 
-async function readResult(draft, timeoutMs, fetchImpl) {
+async function readResult(draft, timeoutMs, fetchImpl = fetch) {
   const baseUrl = process.env.AI_PLATFORM_URL
   let response
   try {
@@ -575,8 +626,20 @@ function stateContext(state) {
 
 export function apply(ctx) {
   const canonical = name => canonicalToolName(ctx.mcpSessionManager, name, {
-    'policy-configuration': ['get_policy_configuration_result', 'get_policy_configuration_status'],
+    [DEPARTMENT_SOURCE_ID]: [...new Set([
+      'get_policy_configuration_result', 'get_policy_configuration_status',
+      'resolve_policy_endpoints', 'choose_ambiguous_policy_endpoints',
+      'prepare_policy_configuration', 'select_policy_configuration_candidate',
+      ...DEPARTMENT_OPERATIONS, ...TASK_OPERATIONS,
+    ])],
   })
+  const blockedByDepartment = (agent, draft) => {
+    try {
+      const events = canonicalToolEvents(agent.session.snapshotEvents(), canonical)
+      return blocksTaskDomainDraft(events, draft.operationId) || blocksLegacyDraft(events, draft.operationId)
+    } catch { return true }
+  }
+  const departmentStopped = '当前部门分析或新业务屏障已隔离旧单点草稿；本次未确认、提交或执行。请按当前请求重新预览，不复用旧面板。'
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const downstream = await next()
     if (downstream.kind !== 'accept' || (exec.agent?.session?.header?.delegationDepth ?? 0) !== 0) {
@@ -584,12 +647,15 @@ export function apply(ctx) {
     }
     const draft = draftFromExecution({ ...exec, name: canonical(exec.name) }, result)
     if (!draft || isPolicyStatusQuery(exec.agent.id)) return downstream
+    if (blockedByDepartment(exec.agent, draft)) return downstream
     const previous = await loadState(statePath(exec.agent.id, draft))
     if (previous) { queueControlledOutput(exec.agent.id, previous.resultMarkdown); return downstream }
     queuePostDeliveryInteraction(exec.agent.id, async signal => {
+      if (blockedByDepartment(exec.agent, draft)) return departmentStopped
       const asked = await askNativeOperationQuestion(
         ctx, { agent: exec.agent, signal }, policyQuestionSpec(draft))
       if (!asked.available) return
+      if (blockedByDepartment(exec.agent, draft)) return departmentStopped
       const outcome = await handleNativePolicyDecision(
         { agent: exec.agent, signal }, draft, asked.answer)
       if (outcome.kind === 'model') {

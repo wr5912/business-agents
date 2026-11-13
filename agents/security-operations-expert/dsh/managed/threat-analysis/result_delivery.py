@@ -6,6 +6,7 @@ import json
 import re
 import urllib.parse
 from pathlib import Path
+from rule_report import render_rule_suggestions
 
 SOURCES = {'alert_whitelist': '告警白名单', 'intel_whitelist': '情报白名单', 'intel_blacklist': '情报黑名单'}
 FULL_FIELDS = ('primary_claim', 'secondary_findings', 'confidence_score', 'attack_stage',
@@ -273,8 +274,7 @@ def full_view(view, raw, report, run=None):
         view.html_block('<p class="section-note">以下为研判建议，尚未执行任何处置。</p>')
         view.html_block(actions_html(raw.get('recommended_actions', [])))
         view.heading('规则优化建议')
-        view.table(['规则层级', '规则 ID', '规则名称', '优化建议'],
-                   ((r.get('rule', {}).get('level'), r.get('rule', {}).get('id'), r.get('rule', {}).get('name'), r.get('suggestion')) for r in raw.get('rule_optimization_suggestions', [])))
+        render_rule_suggestions(view, raw.get('rule_optimization_suggestions', []))
         view.heading('证据引用明细')
         view.html_block(evidence_appendix_html(claims))
         view.paragraph('历史研判查询当前尚未接入；五源结构不表示每个来源都有实际证据。')
@@ -285,8 +285,8 @@ def full_view(view, raw, report, run=None):
 
 
 def build_delivery(run, storage=None, analyzed_at=None):
-    if run['status'] != 'completed':
-        raise ValueError('formal delivery requires completed analysis')
+    if run['status'] != 'completed' or run.get('validation', {}).get('status') == 'failed':
+        raise ValueError('formal delivery requires completed and validated analysis')
     raw = run['result']
     analyzed_at = analyzed_at or ((run.get('delivery') or {}).get('analyzed_at'))
     fast = run['route'] == 'fast_classification'
@@ -344,8 +344,8 @@ def build_delivery(run, storage=None, analyzed_at=None):
             view.heading('保存与下载')
             for key, label in [('summary', '摘要存储'), ('report', '报告存储')]:
                 state = (storage or {}).get(key, {})
-                view.field(label, {'saved': '已保存', 'failed': '保存失败'}.get(state.get('status'), '待接入'))
-                if state.get('status') == 'failed':
+                view.field(label, {'saved': '已保存', 'failed': '保存失败', 'unknown': '结果未知，待核验', 'not_configured': '未配置'}.get(state.get('status'), '待接入'))
+                if state.get('status') in ('failed', 'unknown'):
                     view.field(label + '错误', state.get('error') or state.get('error_type'))
             report_state = (storage or {}).get('report', {})
             url = report_state.get('download_url')
@@ -369,7 +369,10 @@ def build_delivery(run, storage=None, analyzed_at=None):
 
 
 def failure_markdown(run):
-    status = {'claim_failed': 'SOC 事件认领失败，未开始取证', 'evidence_failed': '取证失败', 'model_failed': '模型调用失败', 'contract_failed': '模型输出无法解析为研判 JSON 对象'}.get(run['status'], '研判未完成')
-    if run['status'] == 'claim_failed' and run.get('error_code') == 409:
-        status = '该事件已被认领且锁未过期，未重复开始研判'
+    status = {'claim_failed': 'SOC 事件认领失败，未开始取证', 'evidence_failed': '取证失败', 'model_failed': '模型调用失败', 'contract_failed': '模型输出格式或证据引用校验未通过，请查看本轮校验记录'}.get(run['status'], '研判未完成')
+    if run['status'] == 'claim_failed':
+        if run.get('business_message'):
+            status += '；SOC 返回：' + md(run['business_message'])
+        elif run.get('error_code') is not None:
+            status += '（错误码 ' + md(str(run['error_code'])) + '）'
     return f'### 研判未完成\n\n{status}。当前没有可发布的正式结论，未生成正式摘要与报告。\n\n运行 ID：{md(run["run_id"])}\n'

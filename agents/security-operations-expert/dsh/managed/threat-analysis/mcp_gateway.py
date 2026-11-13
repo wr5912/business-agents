@@ -21,6 +21,7 @@ FIXED_RUNTIME_TOOLS = frozenset(
         ("ai_soc_correlate", "ai_soc_correlate__update_incident_judgement_result"),
         ("ai_soc_correlate", "ai_soc_correlate__create_correlate_incident_judgement_fail"),
         ("report-write", "save_persistence_result"),
+        ("report-write", "get_persistence_result"),
     }
 )
 

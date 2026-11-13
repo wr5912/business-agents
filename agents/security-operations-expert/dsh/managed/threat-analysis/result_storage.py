@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import base64
 import copy
+import hashlib
 import json
 import urllib.parse
 from pathlib import Path
@@ -57,10 +58,11 @@ def build_writeback(run, report_html):
 
 
 class SocWriteError(RuntimeError):
-    def __init__(self, code=None, error_type=None):
+    def __init__(self, code=None, error_type=None, business_message=None):
         super().__init__('SOC judgement MCP request failed')
         self.code = code
         self.error_type = error_type
+        self.business_message = business_message
 
 
 class SocJudgementClient:
@@ -91,7 +93,8 @@ class SocJudgementClient:
         if classify_response(response) not in (CallOutcome.SUCCESS_WITH_DATA, CallOutcome.SUCCESS_EMPTY):
             inner = response.get('result')
             code = inner.get('code', response.get('status_code')) if isinstance(inner, dict) else response.get('status_code')
-            raise SocWriteError(code, response.get('error_type'))
+            message = inner.get('msg') or inner.get('message') if isinstance(inner, dict) else None
+            raise SocWriteError(code, response.get('error_type'), message if isinstance(message, str) else None)
         return extract_result_data(response)
 
     def claim(self, incident_id):
@@ -146,20 +149,42 @@ def _persistence_data(response):
 
 
 def persist(run, report_html, gateway: McpGateway):
-    common = {'businessId': run['run_id'], 'sourceModule': 'threat-analysis', 'revision': 1}
     states = {'summary': {'status': 'not_configured'}}
+    stored_id = None
+    submitted = False
     try:
-        if len(report_html.encode('utf-8')) > LIMIT:
+        # revision 是可信运行创建时冻结的唯一报告修订，不是模型、模板或插件版本。
+        revision = run.get('report_revision')
+        if type(revision) is not int or revision < 1:
+            raise ValueError('missing trusted report business revision')
+        content_bytes = report_html.encode('utf-8')
+        if len(content_bytes) > LIMIT:
             raise ValueError('reportHtml exceeds 1048576 UTF-8 bytes')
-        args = dict(common, resultType='report', contentType='text/html',
-                    fileName=run['incident_id'] + '-' + run['run_id'] + '.html',
-                    fileContentBase64=base64.b64encode(report_html.encode('utf-8')).decode('ascii'))
+        args = {'businessId': run['run_id'], 'sourceModule': 'threat-analysis',
+                'revision': revision, 'resultType': 'report',
+                'content': {'contentType': 'text/html',
+                            'fileName': run['incident_id'] + '-' + run['run_id'] + '.html',
+                            'fileContentBase64': base64.b64encode(content_bytes).decode('ascii')}}
+        submitted = True
         response = gateway.invoke_trusted(
             resource='report-write', tool_name='save_persistence_result', arguments=args)
         data = _persistence_data(response)
-        if not isinstance(data.get('id'), str) or not data['id']:
+        stored_id = data.get('id')
+        if not isinstance(stored_id, str) or not stored_id:
             raise ValueError('persistence MCP missing storage id')
-        state = {'status': 'saved', 'id': data['id']}
+        # 文件不承诺同键盲重试；仅用本次真实保存返回的 id 做只读 GET 核对。
+        lookup = gateway.invoke_trusted(
+            resource='report-write', tool_name='get_persistence_result', arguments={'id': stored_id})
+        loaded = _persistence_data(lookup)
+        if loaded.get('id') != stored_id:
+            raise ValueError('persistence MCP GET storage id mismatch')
+        for field in ('businessId', 'sourceModule', 'revision', 'resultType'):
+            if loaded.get(field) != args[field]:
+                raise ValueError('persistence MCP GET ' + field + ' mismatch')
+        if loaded.get('sha256') != hashlib.sha256(content_bytes).hexdigest():
+            raise ValueError('persistence MCP GET report content mismatch')
+        state = {'status': 'saved', 'id': stored_id}
+        # 下载地址由 SAVE 回执提供；GET 只核对实际落库身份和内容，不返回地址。
         url_value = data.get('downloadUrl')
         if isinstance(url_value, str):
             parsed = urllib.parse.urlsplit(url_value)
@@ -167,8 +192,11 @@ def persist(run, report_html, gateway: McpGateway):
                 state['download_url'] = url_value
         states['report'] = state
     except Exception as error:
-        # 不回显网络异常中的地址或认证信息；保存失败不改变研判结论。
-        states['report'] = {'status': 'failed', 'error_type': type(error).__name__}
+        # 写入回执不明时不重试文件保存；GET失败时保留已核实的id，但不交付未经核对的链接。
+        status = 'saved_unverified' if stored_id else 'unknown' if submitted else 'failed'
+        states['report'] = {'status': status, 'error_type': type(error).__name__}
+        if stored_id:
+            states['report']['id'] = stored_id
         if isinstance(error, ValueError):
             states['report']['error'] = str(error)
     return states

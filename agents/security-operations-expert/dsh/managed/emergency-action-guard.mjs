@@ -5,11 +5,29 @@ export const inject = ['tools']
 
 const WORKSPACE = '/work/harness/workspace'
 const WORKSPACE_TOOLS = ['read', 'glob', 'grep', 'skill']
-const ACTION_TOOLS = [
+const EMERGENCY_PREFIX = 'mcp__emergency-action__'
+// 组端点的实际工具名带成员前缀，长名会被截断并追加摘要；按操作名解析，不做精确名硬编码。
+const EMERGENCY_ACTIONS = Object.freeze([
   'prepare_emergency_action', 'revise_emergency_action',
-  'get_emergency_action', 'list_emergency_actions',
-  'get_emergency_action_result', 'cancel_emergency_action',
-].map(operation => `mcp__emergency-action__${operation}`)
+  'get_emergency_action', 'get_emergency_action_result',
+  'list_emergency_actions', 'cancel_emergency_action', 'preview_disposition',
+])
+
+/** 从实际注册名解析应急操作；无法识别时返回 null。 */
+export function emergencyOperation(name) {
+  if (typeof name !== 'string' || !name.startsWith(EMERGENCY_PREFIX)) return null
+  const rest = name.slice(EMERGENCY_PREFIX.length)
+  const tail = rest.split('__').pop() ?? ''
+  const exact = EMERGENCY_ACTIONS.find(action => tail === action)
+  if (exact) return exact
+  // 截断名保留原操作名前缀；取最长匹配，避免 get_emergency_action 抢占 result 变体。
+  const candidates = EMERGENCY_ACTIONS
+    .filter(action => action.length > 10 && tail.startsWith(action.slice(0, 10)))
+    .sort((a, b) => b.length - a.length)
+  return candidates[0] ?? null
+}
+
+const ACTION_TOOLS = Object.freeze(EMERGENCY_ACTIONS.map(operation => `mcp__emergency-action__${operation}`))
 export const ALLOWED_TOOLS = Object.freeze([...WORKSPACE_TOOLS, ...ACTION_TOOLS])
 export const TOOL_ROUTES = Object.freeze({
   workspace: WORKSPACE_TOOLS,
@@ -17,10 +35,10 @@ export const TOOL_ROUTES = Object.freeze({
   inspection: [],
   faultAnalysis: [],
   delegates: ACTION_TOOLS,
-  readOnly: ACTION_TOOLS.slice(2, 5),
-  mutations: [...ACTION_TOOLS.slice(0, 2), ACTION_TOOLS[5]],
+  readOnly: ['get_emergency_action', 'get_emergency_action_result', 'list_emergency_actions', 'preview_disposition'],
+  mutations: ['prepare_emergency_action', 'revise_emergency_action', 'cancel_emergency_action'],
 })
-const ALLOWED = new Set(ALLOWED_TOOLS)
+const ALLOWED = new Set(WORKSPACE_TOOLS)
 const confirmationTurns = new WeakMap()
 
 export function setEmergencyConfirmationTurn(agent, active, operationId = null) {
@@ -56,15 +74,15 @@ export function createGuard() {
   return {
     decide(exec) {
       if (!exec?.agent) return '缺少 Agent 运行身份'
+      const tool = exec.name
+      const operation = emergencyOperation(tool)
       if (confirmationTurns.has(exec.agent) &&
-          (!(exec.name === 'mcp__emergency-action__get_emergency_action' ||
-             exec.name === 'mcp__emergency-action__get_emergency_action_result') ||
+          (!(operation === 'get_emergency_action' || operation === 'get_emergency_action_result') ||
            exec.arguments?.operationId !== confirmationTurns.get(exec.agent))) {
         return '确认轮次仅允许查询当前操作结果'
       }
       if ((exec.agent.session?.header?.delegationDepth ?? 0) !== 0) return '应急工具只允许主 Agent 调用'
-      const tool = exec.name
-      if (!ALLOWED.has(tool)) return '工具不在应急角色授权集合'
+      if (!ALLOWED.has(tool) && operation === null) return '工具不在应急角色授权集合'
       const args = exec.arguments ?? {}
       if (WORKSPACE_TOOLS.includes(tool)) {
         for (const key of ['file_path', 'path', 'directory', 'cwd']) {
@@ -74,11 +92,11 @@ export function createGuard() {
           }
         }
       }
-      if (tool.startsWith('mcp__emergency-action__')) {
-        const operation = tool.slice('mcp__emergency-action__'.length)
+      if (operation !== null) {
         const topKeys = operation === 'prepare_emergency_action' ? ['body']
           : operation === 'revise_emergency_action' || operation === 'cancel_emergency_action' ? ['operationId', 'body']
-          : operation === 'list_emergency_actions' ? ['limit', 'cursor'] : ['operationId']
+          : operation === 'list_emergency_actions' ? ['limit', 'cursor']
+          : operation === 'preview_disposition' ? ['body'] : ['operationId']
         if (!onlyKeys(args, topKeys)) return '应急工具参数含未授权字段'
         if (operation === 'prepare_emergency_action' &&
             !onlyKeys(args.body, ['request_id', 'intent', 'action_key', 'params', 'target_hint'])) return '准备请求字段无效'
@@ -86,6 +104,8 @@ export function createGuard() {
             !onlyKeys(args.body, ['request_id', 'expected_version', 'intent', 'action_key', 'params', 'target_hint'])) return '修订请求字段无效'
         if (operation === 'cancel_emergency_action' &&
             !onlyKeys(args.body, ['request_id', 'expected_version'])) return '取消请求字段无效'
+        if (operation === 'preview_disposition' &&
+            (!isObject(args.body) || !nonemptyString(args.body.action))) return '处置预览缺少动作文本'
         if (operation === 'prepare_emergency_action' || operation === 'revise_emergency_action') {
           if (!nonemptyString(args.body.request_id) || !nonemptyString(args.body.intent)) {
             return '准备或修订缺少请求号或意图'

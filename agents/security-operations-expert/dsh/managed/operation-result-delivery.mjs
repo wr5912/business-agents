@@ -1,6 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import { currentPolicyStatus, isPolicyStatusQuery } from './policy-selection-runtime.mjs'
 import { canonicalToolName, canonicalToolEvents } from './mcp-tool-identity.mjs'
+import { POLICY_SOURCE_ID, policyResourceIdentity, policyResourceKind, singlePolicyResourceResult } from './policy-resource-identity.mjs'
+import { isDepartmentDraftBound, isDepartmentDraftResultBound, resultEnvelope } from './policy-department-guard.mjs'
+import {
+  isDepartmentTaskId, isDepartmentTaskResultBound, isDepartmentTaskTool,
+  isDepartmentTaskResource, TASK_OPERATIONS,
+} from './policy-department-task-guard.mjs'
 
 export const name = 'operation-result-delivery'
 export const inject = ['llm', 'mcpSessionManager']
@@ -9,6 +15,11 @@ const DELIVERY_PROVIDER = 'security-operation-delivery'
 export const CONTROLLED_OUTPUT_MARKER = '[security-operation-controlled-output/v1]'
 const POLICY_PREFIX = 'mcp__policy-configuration__'
 const EMERGENCY_PREFIX = 'mcp__emergency-action__'
+const DEPARTMENT_PREFIX = `mcp__${POLICY_SOURCE_ID}__`
+const DEPARTMENT_PREPARE = `${DEPARTMENT_PREFIX}prepare_policy_department_draft`
+const DEPARTMENT_GET = `${DEPARTMENT_PREFIX}get_policy_department_draft`
+const DEPARTMENT_UNVERIFIED = '部门草稿回执未核实，请勿重复创建'
+const DEPARTMENT_UNKNOWN = '部门草稿结果未知，请勿重复创建；已知操作号仅可查询原操作'
 const POLICY_PREFLIGHT_TOOLS = new Set([
   `${POLICY_PREFIX}resolve_policy_endpoints`,
   `${POLICY_PREFIX}choose_ambiguous_policy_endpoints`,
@@ -18,10 +29,15 @@ const POLICY_STATUS = `${POLICY_PREFIX}get_policy_configuration_status`
 const POLICY_RESULT = `${POLICY_PREFIX}get_policy_configuration_result`
 const POLICY_SEQUENCE_RETRY = '策略准备前置校验：必须先调用 resolve_policy_endpoints'
 const DELIVERY_SOURCES = Object.freeze({
-  'policy-configuration': [
+  // 同源 single/dept 显式合并；不能以重复对象键覆盖 single 身份集合。
+  [POLICY_SOURCE_ID]: [
     'resolve_policy_endpoints', 'choose_ambiguous_policy_endpoints',
     'prepare_policy_configuration', 'get_policy_configuration_status',
     'select_policy_configuration_candidate', 'get_policy_configuration_result',
+    'list_policy_departments', 'preview_policy_department_targets',
+    'resolve_policy_department_destination', 'preview_policy_department_plan',
+    'get_policy_department_plan', 'prepare_policy_department_draft', 'get_policy_department_draft',
+    ...TASK_OPERATIONS,
   ],
   'emergency-action': [
     'prepare_emergency_action', 'revise_emergency_action', 'get_emergency_action',
@@ -36,12 +52,40 @@ const CONFIRMATION_SOURCES = new Set([
 const queuedOutputs = new Map()
 const modelContinuations = new Set()
 const postDeliveryInteractions = new Map()
+const INTERACTION_METADATA = Symbol('operation-delivery-interaction')
 const originalRoutes = new Map()
 
 /** 首轮固定交付前尚无原生请求头；只读复用同一模块捕获的实际路由。 */
 export function getOriginalRoute(sessionId) {
   const route = originalRoutes.get(sessionId)
   return route ? { provider: route.provider, model: route.model } : undefined
+}
+
+/** 本步路由前只读观察已有输送队列；不建旁路操作账本，不改变确认。 */
+export function peekOperationDelivery(agentId) {
+  const markdown = queuedOutputs.get(agentId)
+  const metadata = postDeliveryInteractions.get(agentId)?.[INTERACTION_METADATA]
+  return Object.freeze({
+    markdown: typeof markdown === 'string' ? markdown : undefined,
+    interactionQueued: postDeliveryInteractions.has(agentId),
+    interactionToken: metadata?.token,
+    interactionBinding: metadata?.binding,
+    modelContinuation: modelContinuations.has(agentId),
+  })
+}
+
+/** 只撤销同一次入队且同操作/版本/摘要的应急交互；不运行回调、不取消后端草案。 */
+export function discardEmergencyInteraction(agentId, snapshot, expected) {
+  const metadata = postDeliveryInteractions.get(agentId)?.[INTERACTION_METADATA]
+  const binding = metadata?.binding
+  if (!metadata || metadata.token !== snapshot?.interactionToken || binding?.domain !== 'emergency'
+    || binding.operationId !== expected?.operationId || binding.version !== expected?.version
+    || binding.snapshotDigest !== expected?.snapshotDigest) return false
+  postDeliveryInteractions.delete(agentId)
+  if (typeof snapshot.markdown === 'string' && queuedOutputs.get(agentId) === snapshot.markdown) {
+    queuedOutputs.delete(agentId)
+  }
+  return true
 }
 
 function record(value) {
@@ -86,6 +130,13 @@ function toolResult(events, event) {
   const rawText = toolText(message)
   let value = null
   try { value = JSON.parse(rawText) } catch { /* Transport and tool errors are often plain text. */ }
+  if (call.data.name === 'read_mcp_resource') {
+    const single = singlePolicyResourceResult(args, value)
+    if (single && resultEnvelope(event, callId, args.uri)
+        && events.filter(item => item.type === 'tool/call' && item.data?.callId === callId).length === 1) {
+      return { ...single, isError: false, rawText: JSON.stringify(single.value) }
+    }
+  }
   return {
     name: call.data.name,
     args: record(args) ?? {},
@@ -146,6 +197,187 @@ function authorityUnknown(operationIdValue) {
     operationLine(operationIdValue),
     operationIdValue ? '下一步：请稍后只查询该操作。' : '下一步：请核对服务状态后重试。',
   )
+}
+
+const departmentOperationId = value => typeof value === 'string'
+  && /^pdop-[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(value)
+const positiveInteger = value => Number.isSafeInteger(value) && value > 0
+const departmentReference = value => typeof value === 'string' && value.trim().length > 0
+  && value.length <= 128 && !/[\u0000-\u001f\u007f-\u009f]/u.test(value)
+const exactKeys = (value, keys) => !!record(value) && Object.keys(value).length === keys.length
+  && keys.every(key => Object.hasOwn(value, key))
+
+function conservativeDepartmentEvidence(data) {
+  return !!record(data) && data.execution_allowed === false && data.task_precheck_status === 'NOT_RUN'
+    && data.coverage_assessment === 'NOT_ASSESSED' && data.scope_evidence === 'UNVERIFIED'
+    && data.direction_evidence === 'UNVERIFIED' && data.current_policy_evidence === 'UNVERIFIED'
+    && (!Object.hasOwn(data, 'execution') || data.execution === false)
+    && (!Object.hasOwn(data, 'confirmation_required') || data.confirmation_required === false)
+}
+
+function departmentDraftReady(data) {
+  const binding = record(data.binding)
+  const commands = value => Array.isArray(value) && value.length > 0
+    && value.every(item => !!record(item) && Object.keys(item).length > 0)
+  return positiveInteger(data.task_id) && conservativeDepartmentEvidence(binding)
+    && binding.task_id === data.task_id && binding.task_status === 'DRAFT' && binding.device_count === 1
+    && positiveInteger(binding.change_count) && binding.change_count === data.included_asset_ids.length
+    && Array.isArray(binding.rendered_changes) && binding.rendered_changes.length === binding.change_count
+    && binding.rendered_changes.every(row => !!record(row)
+      && commands(row.renderedCommands) && commands(row.renderedRollbackCommands))
+    && typeof data.observed_at === 'string' && Number.isFinite(Date.parse(data.observed_at))
+}
+
+/** 只消费既有工具事件，不新增 HTTP、持久化或确认调用。 */
+function departmentDelivery(result, events, event) {
+  const message = event?.data?.message
+  let content = message?.content
+  const callId = message?.source?.callId
+  if (result.isError || result.value?.isError === true || event?.isError === true || event?.data?.isError === true || !result.value) return DEPARTMENT_UNKNOWN
+  if (message?.source?.kind !== 'tool' || typeof callId !== 'string' || !callId
+      || !Array.isArray(content) || content.length !== 1) return DEPARTMENT_UNVERIFIED
+  if (content[0]?.type === 'tool-result') {
+    const wrapped = content[0]
+    if (wrapped.isError === true) return DEPARTMENT_UNKNOWN
+    if (wrapped.toolCallId !== callId || !Array.isArray(wrapped.content)) return DEPARTMENT_UNVERIFIED
+    content = wrapped.content
+  }
+  if (content.length !== 1 || content[0]?.type !== 'text') return DEPARTMENT_UNVERIFIED
+  if (content[0].isError === true) return DEPARTMENT_UNKNOWN
+  const index = events.lastIndexOf(event)
+  const calls = events.slice(0, index).filter(item => item.type === 'tool/call' && item.data?.callId === callId)
+  if (calls.length !== 1 || !Object.hasOwn(result.value, 'code')
+      || !['200', 200].includes(result.value.code)) return DEPARTMENT_UNVERIFIED
+  const data = record(result.value.data)
+  if (!data || data.schema_version !== 'policy-department-draft/v1' || !departmentOperationId(data.operation_id)
+      || !conservativeDepartmentEvidence(data) || data.coverage !== 'NOT_ASSESSED'
+      || data.task_status_fresh !== false || !Array.isArray(data.included_asset_ids)
+      || data.included_asset_ids.length === 0 || !data.included_asset_ids.every(positiveInteger)
+      || new Set(data.included_asset_ids).size !== data.included_asset_ids.length
+      || !Array.isArray(data.excluded) || !(data.task_id === null || positiveInteger(data.task_id))
+      || typeof data.result_markdown !== 'string' || !data.result_markdown.trim()) return DEPARTMENT_UNVERIFIED
+  if (result.name === DEPARTMENT_GET) {
+    if (!exactKeys(result.args, ['operationId']) || result.args.operationId !== data.operation_id) return DEPARTMENT_UNVERIFIED
+  } else {
+    const body = result.args.body
+    if (!exactKeys(result.args, ['body']) || !exactKeys(body, ['request_id', 'plan_id', 'expected_plan_digest'])
+        || !departmentReference(body.request_id) || !departmentReference(body.plan_id)
+        || typeof body.expected_plan_digest !== 'string' || !/^sha256:[0-9a-fA-F]{64}$/.test(body.expected_plan_digest)) return DEPARTMENT_UNVERIFIED
+  }
+  // 授权/计划/子集证明只复用 Guard 的同会话纯投影，不由 markdown 或 data 自报建立。
+  try {
+    if (!isDepartmentDraftBound(events, data.operation_id)) return DEPARTMENT_UNVERIFIED
+    // 历史操作号绑定不证明本次 GET 的子集/任务；必须核对当前原始结果事件（含资源封包）。
+    if (!isDepartmentDraftResultBound(events, event)) return DEPARTMENT_UNVERIFIED
+    // 本次 prepare 回执必须新建立绑定；旧绑定不能遮蔽后来不合法的重复 prepare。
+    if (result.name === DEPARTMENT_PREPARE && isDepartmentDraftBound(events.slice(0, index), data.operation_id)) return DEPARTMENT_UNVERIFIED
+  } catch { return DEPARTMENT_UNVERIFIED }
+  if (['UNKNOWN', 'PREPARING', 'ACCEPTED'].includes(data.phase)) return DEPARTMENT_UNKNOWN
+  if (data.phase !== 'DRAFT_READY' || !departmentDraftReady(data)) return DEPARTMENT_UNVERIFIED
+  // 后台完整正文含真实配置/回滚预览；绑定的是已保存证据，绝不进入 single 确认链。
+  return data.result_markdown
+}
+
+function departmentDraftResource(result) {
+  const draftPath = uri => policyResourceKind(uri) === 'drafts'
+  return result.name === 'read_mcp_resource' && (draftPath(result.args.uri)
+    || (Array.isArray(result.value?.contents) && result.value.contents.some(item => draftPath(item?.uri))))
+}
+
+/** 本地直连 manager 返回 {contents:[{uri,mimeType,text}]}；不接受分组代理或解码路径。 */
+function departmentResourceDelivery(result, events, event) {
+  const resource = policyResourceIdentity(result.args)
+  if (resource?.kind !== 'drafts') return DEPARTMENT_UNKNOWN
+  const id = resource.id
+  const contents = result.value?.contents
+  if (result.isError || result.value?.isError === true || !Array.isArray(contents) || contents.length !== 1 || !record(contents[0])
+      || contents[0].isError === true || contents[0].uri !== result.args.uri || typeof contents[0].text !== 'string') return DEPARTMENT_UNKNOWN
+  let value
+  try { value = JSON.parse(contents[0].text) } catch { return DEPARTMENT_UNKNOWN }
+  if (!record(value) || value.data?.operation_id !== id) return DEPARTMENT_UNKNOWN
+  const markdown = departmentDelivery({ ...result, name: DEPARTMENT_GET, args: { operationId: id }, value }, events, event)
+  return markdown === DEPARTMENT_UNVERIFIED ? DEPARTMENT_UNKNOWN : markdown
+}
+
+const DEPARTMENT_TASK_UNKNOWN = '本地部门策略任务结果待核实；尚无可交付的可信保存回执。'
+const NATIVE_DEPARTMENT_TASK = 'create_department_policy_task'
+const isTaskResult = result => !!result && (result.name === NATIVE_DEPARTMENT_TASK
+  || isDepartmentTaskTool(result.name) || isDepartmentTaskResource(result))
+
+/** Task 是本地持久化意图，不复用 SOC DRAFT、single 摘要或任何确认链。 */
+function departmentTaskDelivery(result, events, event) {
+  try {
+    // 必须先证明数组内当次事件；旧成功、markdown 或自报字段不能建立信任。
+    if (!isDepartmentTaskResultBound(events, event)) return DEPARTMENT_TASK_UNKNOWN
+    let value = result.value
+    if (isDepartmentTaskResource(result)) {
+      const contents = value?.contents
+      if (!Array.isArray(contents) || contents.length !== 1
+          || contents[0]?.uri !== result.args.uri || typeof contents[0]?.text !== 'string') return DEPARTMENT_TASK_UNKNOWN
+      value = JSON.parse(contents[0].text)
+    }
+    const data = record(value?.data)
+    if (result.isError || !['200', 200].includes(value?.code)
+        || data?.schema_version !== 'policy-department-task/v1' || !isDepartmentTaskId(data.task_id)
+        || data.storage_phase !== 'ACCEPTED' || data.persisted !== true
+        || data.execution_allowed !== false || data.soc_task_id !== null
+        || data.task_precheck_status !== 'NOT_RUN'
+        || !['READY_FOR_SOC', 'PARTIALLY_READY', 'EXTERNAL_BLOCKED'].includes(data.task_status)
+        || (Object.hasOwn(data, 'execution') && data.execution !== false)
+        || (Object.hasOwn(data, 'confirmation_required') && data.confirmation_required !== false)
+        || typeof data.result_markdown !== 'string' || !/[\u3400-\u9fff]/u.test(data.result_markdown)) return DEPARTMENT_TASK_UNKNOWN
+    // 校验后的服务端正文原样进入原模型上下文，不切 provider，不补 SOC 命令或确认提示。
+    return data.result_markdown
+  } catch { return DEPARTMENT_TASK_UNKNOWN }
+}
+
+/** 只改模型可见的 MCP Task 回执；原生高层工具由 Runtime 验证，不套三引用合同。
+ * 不改原始事件、不造 assistant 消息。只覆盖本次 admitted messages，不保证改写全部历史 ModelContext。
+ * 在这份投影内历史成功不证明当前结果，坏正文仅替换为待核提示；不是完整请求的强制过滤证明。
+ */
+export function projectDepartmentTaskMessages(messages, events) {
+  const calls = new Map()
+  const tasks = new Map()
+  for (const event of events) {
+    if (event?.type === 'tool/call') {
+      let args
+      try { args = JSON.parse(event.data?.arguments ?? '{}') } catch { args = {} }
+      const call = { name: event.data?.name, args }
+      calls.set(event.data?.callId, call)
+      if (call.name !== NATIVE_DEPARTMENT_TASK && isTaskResult(call)) tasks.set(event.data?.callId, undefined)
+    }
+    if (event?.type !== 'tool/result') continue
+    const id = event.data?.message?.source?.callId
+    const call = calls.get(id)
+    if (call && call.name !== NATIVE_DEPARTMENT_TASK && isTaskResult(call)) tasks.set(id, event)
+  }
+  if (!tasks.size) return messages
+  const last = events.findLast(event => ['tool/result', 'assistant/message', 'user/message'].includes(event.type))
+  return messages.map(message => {
+    if (message?.source?.kind !== 'tool') return message
+    const sourceId = message.source.callId
+    const rewrite = (blocks, callId) => blocks.map(block => {
+      const id = block.type === 'tool-result' ? block.toolCallId : callId
+      if (block.type === 'tool-result') return { ...block, content: rewrite(block.content ?? [], id) }
+      if (block.type !== 'text') return block
+      if (!tasks.has(id) && !tasks.has(sourceId)) return block
+      const event = tasks.get(id) ?? tasks.get(sourceId)
+      // 匹配消息必须仍是原始回执正文；不能将其他插件改写后的文字标成可信。
+      const current = !!event && event === last
+      const rawMatches = !!event && block.text === toolText(event.data?.message)
+      const result = event ? toolResult(events, event) : null
+      const markdown = current && rawMatches && result ? departmentTaskDelivery(result, events, event) : DEPARTMENT_TASK_UNKNOWN
+      const trusted = current && rawMatches && markdown !== DEPARTMENT_TASK_UNKNOWN
+      return { ...block, text: JSON.stringify({
+        schema_version: 'policy-department-task-delivery/v1', trusted_current_result: trusted,
+        result_markdown: markdown,
+        instruction: trusted
+          ? '仅依据这份当次可信本地策略任务正文用中文说明真实任务ID、原意图与逐项状态。不是SOC草稿，未审批、未执行；不补命令，不进入旧确认链。'
+          : '仅说明任务结果待核实；不得引用历史成功正文宣称当前已保存，不得重建、换号或切换Draft绕锁。',
+      }) }
+    })
+    return { ...message, content: rewrite(message.content ?? [], sourceId) }
+  })
 }
 
 function sameEndpointProof(left, right) {
@@ -497,6 +729,163 @@ export function emergencyDraftMarkdown(data, nativeQuestion = false) {
   ].filter(Boolean).join('\n\n')
 }
 
+
+const DISPOSITION_PREPARE = 'disposition_prepare'
+const THREAT_DELEGATE_TOOL = 'delegate_threat_analysis'
+const INCIDENT_ID_PATTERN = /INC-\d{8}-\d{6}/
+const SUMMARY_KEY_LIMIT = 8000
+
+function incidentIdIn(value) {
+  return INCIDENT_ID_PATTERN.exec(String(value ?? ''))?.[0] ?? null
+}
+
+/** 工具结果正文：合并全部文本块（研判摘要可能由多个文本块拼成）。 */
+function joinedToolText(message) {
+  if (!Array.isArray(message?.content)) return null
+  const block = message.content.find(item => item?.type === 'tool-result')
+  const content = Array.isArray(block?.content) ? block.content : message.content
+  const text = content.filter(item => item?.type === 'text').map(item => item?.text ?? '').join('')
+  return text.trim() ? text : null
+}
+
+function noEnglishEnums(text) {
+  return typeof text === 'string' && text.trim() ? text.trim() : null
+}
+
+/** 处置准备返回的处置项（兼容 data.items 与平铺在顶层的 items）。 */
+function emergencyItems(result) {
+  const { data } = envelope(result)
+  const source = Array.isArray(data?.items) ? data.items
+    : (Array.isArray(result?.value?.items) ? result.value.items : [])
+  return source.map(record).filter(Boolean)
+}
+
+function emergencyItemTarget(item) {
+  const raw = item?.target
+  if (typeof raw === 'string') return raw.trim() || null
+  const target = record(raw) ?? {}
+  const hint = record(target.hint) ?? target
+  const device = record(target.device) ?? {}
+  const agent = record(target.agent) ?? {}
+  const labels = [
+    compactText(device.device_name ?? device.name ?? device.label, 96),
+    compactText(agent.agent_name ?? agent.name ?? agent.agent_id, 96),
+    compactText(hint.host_name, 96),
+    compactText(hint.ip, 64),
+    compactText(hint.asset_id, 64),
+    typeof hint.raw === 'string' ? compactText(hint.raw, 96) : null,
+    typeof item?.recommended_target === 'string' ? compactText(item.recommended_target, 96) : null,
+  ].filter(Boolean)
+  return [...new Set(labels)].join(' / ') || null
+}
+
+function emergencyItemDisplay(item) {
+  const display = item?.display
+  if (typeof display === 'string') return display.trim() || null
+  const object = record(display)
+  if (!object) return null
+  if (typeof object.text === 'string' && object.text.trim()) return object.text.trim()
+  return joinLines(
+    object.conclusion ? `结论：${object.conclusion}` : null,
+    object.reason ? `原因：${object.reason}` : null,
+    Array.isArray(object.next_steps) && object.next_steps.length
+      ? ['后续建议：', ...object.next_steps.map(step => `- ${step}`)] : null,
+  ) || null
+}
+
+function emergencyRecommendationLines(items) {
+  const lines = []
+  for (const item of items) {
+    const action = noEnglishEnums(String(item?.action ?? '').trim())
+    const target = noEnglishEnums(emergencyItemTarget(item))
+    const display = noEnglishEnums(emergencyItemDisplay(item))
+    if (item?.executable === true) {
+      const parts = [action, target ? `目标：${target}` : null].filter(Boolean).join('；')
+      if (parts) lines.push(`- 可执行：${parts}`)
+      continue
+    }
+    const label = item?.manual === true ? '暂不能自动处置（需人工核验）' : '暂不能自动处置'
+    const parts = [action, display].filter(Boolean).join('；')
+    if (parts) lines.push(`- ${label}：${parts}`)
+  }
+  return lines
+}
+
+function emergencySummaryExcerpt(text) {
+  if (typeof text !== 'string') return null
+  const body = text.trim()
+  if (!body) return null
+  if (body.length <= SUMMARY_KEY_LIMIT) return body
+  const download = body.indexOf('保存与下载')
+  if (download > 0) {
+    const head = body.slice(0, Math.max(0, SUMMARY_KEY_LIMIT - 600)).trim()
+    const tail = body.slice(download).trim()
+    return `${head}\n\n…\n\n${tail}`.trim()
+  }
+  return `${body.slice(0, SUMMARY_KEY_LIMIT)}…`
+}
+
+function prepareIncidentId(result) {
+  const { data } = envelope(result)
+  const snapshot = emergencySnapshot(data)
+  const candidates = [
+    result?.args?.incident_id,
+    record(result?.args?.body)?.incident_id,
+    result?.value?.incident_id,
+    data?.incident_id,
+    snapshotValue(snapshot, ['incident_id', 'incidentId']),
+    record(result?.args?.body)?.intent,
+    result?.args?.intent,
+    snapshotValue(snapshot, ['intent']),
+  ]
+  for (const candidate of candidates) {
+    const id = incidentIdIn(candidate)
+    if (id) return id
+  }
+  return null
+}
+
+export function emergencyUnderstandingMarkdown(events, operationIdValue) {
+  if (typeof operationIdValue !== 'string' || !operationIdValue) return undefined
+  const list = Array.isArray(events) ? events : []
+  let prepare
+  let prepareIndex = -1
+  for (let index = list.length - 1; index >= 0; index--) {
+    const event = list[index]
+    if (event?.type !== 'tool/result') continue
+    const result = toolResult(list, event)
+    if (result?.name !== DISPOSITION_PREPARE) continue
+    const { data } = envelope(result)
+    const bound = data?.operation_id ?? result.value?.operation_id ?? null
+    if (bound === operationIdValue) {
+      prepare = result
+      prepareIndex = index
+      break
+    }
+  }
+  if (!prepare) return undefined
+
+  const recommendations = emergencyRecommendationLines(emergencyItems(prepare))
+  let summary = null
+  const incident = prepareIncidentId(prepare)
+  if (incident) {
+    for (let index = prepareIndex - 1; index >= 0; index--) {
+      const event = list[index]
+      if (event?.type !== 'tool/result') continue
+      const result = toolResult(list, event)
+      if (result?.name !== THREAT_DELEGATE_TOOL) continue
+      const text = joinedToolText(event.data?.message)
+      const normalized = typeof text === 'string' ? text.replace(/\\-/g, '-') : text
+      if (normalized && normalized.includes(incident)) summary = emergencySummaryExcerpt(normalized)
+      break
+    }
+  }
+  const sections = []
+  if (summary) sections.push(`### 研判摘要\n\n${summary}`)
+  if (recommendations.length) sections.push(`### 处置建议\n\n${recommendations.join('\n')}`)
+  return sections.length ? sections.join('\n\n') : undefined
+}
+
 function emergencyDelivery(result) {
   const { data, code } = envelope(result)
   const op = operationId(result, data)
@@ -583,11 +972,26 @@ export function continueWithModel(agentId) {
  * native DSH boundary where the composer can be taken over without moving the
  * draft itself into the question panel.
  */
-export function queuePostDeliveryInteraction(agentId, interaction) {
+export function queuePostDeliveryInteraction(agentId, interaction, emergencyBinding) {
   if (typeof agentId !== 'string' || !agentId || typeof interaction !== 'function') {
     throw new Error('invalid post-delivery interaction')
   }
-  postDeliveryInteractions.set(agentId, interaction)
+  if (emergencyBinding !== undefined && (emergencyBinding?.domain !== 'emergency'
+    || !/^op_[a-f0-9]{32}$/.test(emergencyBinding.operationId ?? '')
+    || !Number.isInteger(emergencyBinding.version) || emergencyBinding.version < 1
+    || !/^sha256:[a-f0-9]{64}$/.test(emergencyBinding.snapshotDigest ?? ''))) {
+    throw new Error('invalid emergency interaction binding')
+  }
+  // 每次入队有独立不透明标记；保留原队列的函数形态，读取快照不会暴露可执行回调。
+  const queued = signal => interaction(signal)
+  Object.defineProperty(queued, INTERACTION_METADATA, { value: Object.freeze({
+    token: Symbol('queued-interaction'),
+    binding: emergencyBinding === undefined ? undefined : Object.freeze({
+      domain: 'emergency', operationId: emergencyBinding.operationId,
+      version: emergencyBinding.version, snapshotDigest: emergencyBinding.snapshotDigest,
+    }),
+  }) })
+  postDeliveryInteractions.set(agentId, queued)
 }
 
 export async function runPostDeliveryInteraction(agentId, signal) {
@@ -604,6 +1008,12 @@ export function deliveryMarkdown(events, turn) {
   if (last?.type !== 'tool/result' || last.data?.turn !== turn) return undefined
   const result = toolResult(events, last)
   if (!result) return undefined
+  if (isDepartmentTaskTool(result.name) || isDepartmentTaskResource(result)) return departmentTaskDelivery(result, events, last)
+  if ([DEPARTMENT_PREPARE, DEPARTMENT_GET].includes(result.name)) return departmentDelivery(result, events, last)
+  if (departmentDraftResource(result)) return departmentResourceDelivery(result, events, last)
+  if (result.name === 'read_mcp_resource' && policyResourceKind(result.args.uri) === 'single-invalid') {
+    return authorityUnknown(policyResourceIdentity(result.args)?.id)
+  }
   if (result.name === `${POLICY_PREFIX}get_policy_configuration_result`) {
     const batch = new Map()
     for (const event of events) {
@@ -619,8 +1029,16 @@ export function deliveryMarkdown(events, turn) {
     if (batch.size > 1) return [...batch].map(([op, markdown], index) =>
       `### 策略操作 ${index + 1}\n\n${operationLine(op)}\n\n${markdown}`).join('\n\n---\n\n')
   }
-  if (result.name.startsWith(POLICY_PREFIX)) return policyDelivery(result, events)
-  if (result.name.startsWith(EMERGENCY_PREFIX)) return emergencyDelivery(result)
+  if ([...POLICY_PREFLIGHT_TOOLS, POLICY_PREPARE, POLICY_STATUS, POLICY_RESULT,
+    `${POLICY_PREFIX}select_policy_configuration_candidate`].includes(result.name)) return policyDelivery(result, events)
+  if (result.name.startsWith(EMERGENCY_PREFIX)) {
+    const markdown = emergencyDelivery(result)
+    const op = operationId(result, envelope(result).data)
+    const understanding = emergencyUnderstandingMarkdown(events, op)
+    return understanding && typeof markdown === 'string'
+      ? `${understanding}\n\n---\n\n${markdown}`
+      : markdown
+  }
   return undefined
 }
 
@@ -720,9 +1138,10 @@ async function latestPolicyResults(events, turn, signal, logger, query) {
 }
 
 function modelRoute(config, events, captured) {
-  if (config.provider !== DELIVERY_PROVIDER) return config
+  // 研判续接也是临时固定路由，不能把它当作真实模型恢复。
+  if (![DELIVERY_PROVIDER, 'threat-analysis-continuation'].includes(config.provider)) return config
   const original = captured ?? events.findLast(event => event.type === 'request/header'
-    && event.data.header.config.provider !== DELIVERY_PROVIDER)?.data.header.config
+    && ![DELIVERY_PROVIDER, 'threat-analysis-continuation'].includes(event.data.header.config.provider))?.data.header.config
   if (!original) throw new Error('missing original operation-result model route')
   return original
 }
@@ -730,11 +1149,39 @@ function modelRoute(config, events, captured) {
 export function apply(ctx) {
   const pending = new Map()
   const canonical = name => canonicalToolName(ctx.mcpSessionManager, name, DELIVERY_SOURCES)
+  ctx.on('agent/pre-step', async ({ agent }, next) => {
+    const decision = await next()
+    if (decision.kind !== 'enter') return decision
+    const events = canonicalToolEvents(agent.session.snapshotEvents(), canonical)
+    return { ...decision, messages: projectDepartmentTaskMessages(decision.messages, events) }
+  })
   ctx.on('agent/request', async ({ agent, turn, signal }, next) => {
     const config = await next()
     // 首轮原生动作澄清会先交付 fixed，再产生首个模型调用；此时尚无原始 request/header。
-    if (config.provider !== DELIVERY_PROVIDER) originalRoutes.set(agent.id, config)
+    if (![DELIVERY_PROVIDER, 'threat-analysis-continuation'].includes(config.provider)) originalRoutes.set(agent.id, config)
     const events = canonicalToolEvents(agent.session.snapshotEvents(), canonical)
+    const last = events.findLast(event => ['tool/result', 'assistant/message', 'user/message'].includes(event.type))
+    const result = last?.type === 'tool/result' && last.data?.turn === turn ? toolResult(events, last) : null
+    const lastCall = !result && last?.type === 'tool/result' && last.data?.turn === turn
+      ? events.findLast(event => event.type === 'tool/call') : null
+    let unpairedCall = lastCall && { name: lastCall.data?.name, args: {} }
+    try { if (unpairedCall) unpairedCall.args = JSON.parse(lastCall.data?.arguments ?? '{}') } catch { /* 保留工具域身份，不以无效参数授信。 */ }
+    // 当前Task请求失败后，后续被拒的跨域查询不能把根因改写成应急服务故障。
+    // 仅保留原模型路由，不将历史Task或新用户轮次变成可信保存证明。
+    const taskInCurrentTurn = events.some(event => event.type === 'tool/call'
+      && event.data?.turn === turn && isTaskResult({ name: event.data?.name }))
+    const task = isTaskResult(result) || isTaskResult(unpairedCall) || taskInCurrentTurn
+    if (task || (result && ([DEPARTMENT_PREPARE, DEPARTMENT_GET].includes(result.name) || departmentDraftResource(result)))) {
+      // 部门交付不继承旧 single/应急的正文、模型接续或原生确认回调。
+      queuedOutputs.delete(agent.id)
+      modelContinuations.delete(agent.id)
+      postDeliveryInteractions.delete(agent.id)
+    }
+    if (task) {
+      // Task 只续用已准入的原模型；不将自定义 fixed provider/model 作为策略绕行入口。
+      pending.delete(agent.id)
+      return modelRoute(config, events, originalRoutes.get(agent.id))
+    }
     if (modelContinuations.delete(agent.id)) {
       pending.delete(agent.id)
       queuedOutputs.delete(agent.id)
