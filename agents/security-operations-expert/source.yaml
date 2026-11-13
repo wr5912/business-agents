@@ -5,7 +5,7 @@ data_commit: ce10900cf97b1cd5d72497a09f6590b509ce5562
 source_experiment: EXP-security-operations-expert-024-rad80a907c628
 source_candidate_path: evolution/experiments/EXP-security-operations-expert-024-rad80a907c628/candidate
 agent_path: agents/security-operations-expert/agent
-tree_sha256: sha256:df7960b402a9ded0e2ce85746dc35aae2247dad2155d830f4853376222dfbaf8
+tree_sha256: sha256:b8deb4c8a286f9e1c03716d0c0c31b124663bc0b255bdf19fbcdef26b097d898
 file_count: 224
 excluded_paths:
 - dsh/workspace/.env
