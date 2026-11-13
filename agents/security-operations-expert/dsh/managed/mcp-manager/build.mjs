@@ -9,6 +9,7 @@ const ts = require('typescript')
 for (const [source, output, module, jsx] of [
   ['index.ts', 'index.mjs', ts.ModuleKind.ESNext, undefined],
   ['openapi.ts', 'openapi.mjs', ts.ModuleKind.ESNext, undefined],
+  ['connection.ts', 'connection.mjs', ts.ModuleKind.ESNext, undefined],
   ['client.tsx', 'client.js', ts.ModuleKind.ESNext, ts.JsxEmit.React],
 ]) {
   const result = ts.transpileModule(readFileSync(join(root, source), 'utf8'), {

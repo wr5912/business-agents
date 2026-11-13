@@ -47,7 +47,11 @@ function harness(events) {
       for (const provider of providers) adapters.set(provider, adapter)
     } },
     mcpSessionManager: { groupUrl: () => groupUrl, groupFetch: () => fetch },
-    on(event, callback) { hooks.set(event, callback) },
+    on(event, callback) {
+      hooks.set(event, event === 'agent/request'
+        ? (request, next) => callback({ signal: new AbortController().signal, ...request }, next)
+        : callback)
+    },
   }, { connections: { runtimeGroup: { id: 'threat-analysis-runtime', url: groupUrl } } }, {
     openMcpGroupBridge: async () => ({ key: 'test-run-key', url: 'http://127.0.0.1:1', async close() {} }),
   })
@@ -184,7 +188,7 @@ test('Schedule 桥固定生成单条批处理调用且批次结果逐字交付',
   assert.equal(chunks[1].argumentsDelta, '{"batch_size":1}')
 
   const batch = { status: 'completed', found: 1, attempted: 1, completed: 1,
-    skipped_locked: 0, failed: 0,
+    skipped_claim_rejected: 0, failed: 0,
     results: [{ incident_id: 'INC-20261010-000001', status: 'completed', run_id: 'run-test' }] }
   assert.match(deliveryMarkdown([{ type: 'tool/result', data: {
     turn: 2, meta: { threat_analysis_batch: batch },
@@ -298,7 +302,7 @@ fi
     await instance.prepare([events[0].data])
     assert.deepEqual(await tool.execute({ batch_size: 1 }, instance.execute('empty')),
       { schema_version: '1.1', status: 'completed', requested: 1, found: 0,
-        attempted: 0, completed: 0, skipped_locked: 0, failed: 0,
+        attempted: 0, completed: 0, skipped_claim_rejected: 0, failed: 0,
         stopped_reason: 'empty', results: [] })
     await assert.rejects(tool.execute({ batch_size: 1 }, instance.execute('duplicate')),
       /trusted Schedule trigger required/, '同一接纳消息不能重复执行')
@@ -352,9 +356,9 @@ fi
     const value = await tool.execute({ batch_size: 1 }, instance.execute('locked'))
     assert.equal(value.found, 2)
     assert.equal(value.attempted, 1)
-    assert.equal(value.skipped_locked, 1)
+    assert.equal(value.skipped_claim_rejected, 1)
     assert.deepEqual(value.results.map(item => [item.incident_id, item.status, item.run_id]), [
-      ['INC-20261010-000001', 'skipped_locked', 'run-locked'],
+      ['INC-20261010-000001', 'skipped_claim_rejected', 'run-locked'],
       ['INC-20261010-000002', 'completed', 'run-completed'],
     ])
 

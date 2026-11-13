@@ -5,7 +5,7 @@ window.__ModuleLoader__.load({
         const React = require('react');
         const { useEffect, useState } = React;
         const formName = 'mcp-session-manager';
-        const defaultSpec = '';
+        const defaultSpec = 'http://172.16.138.232:18087/v3/api-docs/mcp';
         const emptyServer = () => ({ id: '', description: '', specUrl: '', authType: 'credential',
             apiKey: '', authHeader: 'Authorization', loginUrl: '', loginUsername: '', loginPassword: '', loginTokenPath: 'data.token',
             enabled: true, tools: { mode: 'all', names: [] } });
