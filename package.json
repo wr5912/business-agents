@@ -4,7 +4,7 @@
   "type": "module",
   "packageManager": "pnpm@11.28.5",
   "engines": {
-    "node": ">=24"
+    "node": ">=24.9.0"
   },
   "scripts": {
     "build": "node agents/security-operations-expert/dsh/managed/mcp-manager/build.mjs && node agents/security-operations-expert/dsh/managed/threat-analysis/build.mjs",
