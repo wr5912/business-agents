@@ -1,6 +1,6 @@
 # business-agents
 
-本仓库专门存储和版本管理业务智能体的 Harness 资产，以及对应的业务设计、需求和当前验收标准。[manifest.yaml](manifest.yaml) 索引各业务智能体；每个 `agents/<agent-id>/` 保存一份主线资产，由 `harness.yaml` 声明原生装载入口，active Agent 的 `evaluation_path` 指向当前业务验收文件。主源为 [GitLab](http://172.16.138.233/ai-soc/business-agents)，GitHub 保持同步。
+本仓库专门存储和版本管理业务智能体的 Harness 资产，以及对应的业务设计、需求和当前验收标准。[manifest.yaml](manifest.yaml) 索引各业务智能体；每个 `agents/<agent-id>/` 保存一份主线资产，由 `harness.yaml` 声明原生装载入口，active Agent 的 `evaluation_path` 指向当前业务验收文件。在 `172.16.*.*` 环境优先使用 [GitLab](http://172.16.138.233/ai-soc/business-agents)，其他环境优先使用 [GitHub](https://github.com/wr5912/business-agents)。两端 `main` 保持同步；工作区初始化和拉取按本机 IPv4 地址选择优先来源，连接失败时尝试另一端。
 
 | 路径 | 内容 |
 | --- | --- |
