@@ -1,5 +1,5 @@
 schema_version: 1
-repository: git@github.com:wr5912/business-agents.git
+repository: http://172.16.138.233/ai-soc/business-agents.git
 agents:
 - agent_id: asset-discovery-assistant
   path: agents/asset-discovery-assistant

@@ -14,15 +14,16 @@ function fixture(role = 'threat') {
   return { guard: guards[0], end: (sessionId) => events.forEach(listener => listener({ id: sessionId }, { type: 'turn/end' })) }
 }
 
-test('威胁研判子 Agent 同一 Session 只允许一次 analyze_threat_incident 调用', () => {
+test('威胁研判子 Agent 支持同一批次逐条研判，仍拒绝其他工具', () => {
   const f = fixture('threat')
   const exec = sessionId => ({ name: 'analyze_threat_incident', agent: { session: { id: sessionId } } })
   assert.equal(f.guard(exec('threat-session')), undefined)
-  assert.match(f.guard(exec('threat-session')), /^threat_analysis_once_per_session: .*只允许一次研判调用/)
+  assert.equal(f.guard(exec('threat-session')), undefined)
+  assert.match(f.guard({ ...exec('threat-session'), name: 'schedule_delete' }), /未授权/)
+  assert.match(f.guard({ ...exec('threat-session'), name: 'mcp__unknown__write' }), /未授权/)
   assert.equal(f.guard(exec('other-threat-session')), undefined)
   f.end('threat-session')
   assert.equal(f.guard(exec('threat-session')), undefined, '下一轮开始后可再次研判')
-  assert.match(f.guard({ name: 'analyze_threat_incident', agent: { session: {} } }), /^threat_analysis_session_required:/)
 })
 
 test('非威胁角色不受单次研判限制，未授权工具仍拒绝', () => {

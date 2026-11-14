@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
+import { setTimeout as delay } from 'node:timers/promises';
 import { runtimeRequire as resolveRuntimeRequire } from '../mcp-manager/runtime.mjs';
 const MAX_BODY = 4 * 1024 * 1024;
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
@@ -11,7 +12,7 @@ const mapping = (resource, tool, target) => ({ resource, tool, target });
 const mcpTool = (sourceId, rawName) => ({ kind: 'tool', sourceId, rawName });
 const resource = (sourceId, name) => ({ kind: 'resource', sourceId, name });
 const template = (sourceId, name, ...variables) => ({ kind: 'template', sourceId, name, variables });
-// 固定流程继续使用原有 logical resource/tool；这里是唯一的 MCP 分组路由表。
+// 仅保留基础取证与研判保存映射；报告为本地存储，后置规则建议不新增MCP读取或校验。
 export const LOGICAL_MAPPINGS = [
     mapping('ai_soc_correlate', 'ai_soc_correlate__get_correlate_incident_judge_pending', mcpTool('ai-soc-correlate', 'get_correlate_incident_judge_pending')),
     mapping('ai_soc_correlate', 'ai_soc_correlate__create_incident_judgement_claim', mcpTool('ai-soc-correlate', 'create_incident_judgement_claim')),
@@ -32,19 +33,15 @@ export const LOGICAL_MAPPINGS = [
     mapping('ai_soc_graph', 'ai_soc_graph__get_graph_identity_asset_accounts', template('ai-soc-graph', 'get_graph_identity_asset_accounts', 'assetId')),
     mapping('ai_soc_graph', 'ai_soc_graph__get_graph_lm_login_sequence', mcpTool('ai-soc-graph', 'get_graph_lm_login_sequence')),
     mapping('ai_soc_graph', 'ai_soc_graph__get_graph_flow_host_pair_ports', mcpTool('ai-soc-graph', 'get_graph_flow_host_pair_ports')),
-    mapping('report-write', 'save_persistence_result', mcpTool('report-write', 'save_persistence_result')),
 ];
 const keyOf = (resourceName, tool) => `${resourceName}\u0000${tool}`;
 const mappingByKey = new Map(LOGICAL_MAPPINGS.map(item => [keyOf(item.resource, item.tool), item]));
-export const PENDING_REQUIRED = [
-    keyOf('ai_soc_correlate', 'ai_soc_correlate__get_correlate_incident_judge_pending'),
-];
+export const PENDING_REQUIRED = [keyOf('ai_soc_correlate', 'ai_soc_correlate__get_correlate_incident_judge_pending')];
 export const MANUAL_REQUIRED = LOGICAL_MAPPINGS
-    .filter(item => item.resource !== 'report-write' && !PENDING_REQUIRED.includes(keyOf(item.resource, item.tool)))
+    .filter(item => !PENDING_REQUIRED.includes(keyOf(item.resource, item.tool)))
     .map(item => keyOf(item.resource, item.tool));
 function proxyOwner(uri, groupId, sourceId, kind) {
-    return typeof uri === 'string'
-        && uri.startsWith(`mcp-group:/${groupId}/${sourceId}/${kind}/`)
+    return typeof uri === 'string' && uri.startsWith(`mcp-group:/${groupId}/${sourceId}/${kind}/`)
         && (kind === 'r' ? /^[-_A-Za-z0-9]+$/ : /^[-_A-Za-z0-9]+\{\?[A-Za-z0-9_,.-]+\}$/)
             .test(uri.slice(`mcp-group:/${groupId}/${sourceId}/${kind}/`.length));
 }
@@ -56,26 +53,27 @@ export function resolveMappings(discovery, groupId = 'threat-analysis-runtime') 
     for (const item of LOGICAL_MAPPINGS) {
         let discovered;
         if (item.target.kind === 'tool') {
-            const matches = tools.filter(tool => {
+            const matches = tools.filter((tool) => {
                 const source = tool?._meta?.['io.deepseek.dsh/mcp-group-tool'];
                 return source?.serverId === item.target.sourceId && source.kind === 'tool' && source.sourceName === item.target.rawName;
             });
-            if (matches.length > 1)
+            if (matches.length > 1) {
                 throw new Error(`threat-analysis MCP mapping ambiguous: ${item.target.sourceId}/${item.target.rawName}`);
+            }
             discovered = matches[0];
         }
         else if (item.target.kind === 'resource') {
-            const matches = resources.filter(value => value?.name === item.target.name
-                && proxyOwner(value?.uri, groupId, item.target.sourceId, 'r'));
-            if (matches.length > 1)
+            const matches = resources.filter((value) => value?.name === item.target.name && proxyOwner(value?.uri, groupId, item.target.sourceId, 'r'));
+            if (matches.length > 1) {
                 throw new Error(`threat-analysis MCP mapping ambiguous: ${item.target.sourceId}/${item.target.name}`);
+            }
             discovered = matches[0];
         }
         else {
-            const matches = templates.filter(value => value?.name === item.target.name
-                && proxyOwner(value?.uriTemplate, groupId, item.target.sourceId, 't'));
-            if (matches.length > 1)
+            const matches = templates.filter((value) => value?.name === item.target.name && proxyOwner(value?.uriTemplate, groupId, item.target.sourceId, 't'));
+            if (matches.length > 1) {
                 throw new Error(`threat-analysis MCP mapping ambiguous: ${item.target.sourceId}/${item.target.name}`);
+            }
             discovered = matches[0];
             if (discovered) {
                 const actual = new UriTemplate(discovered.uriTemplate).variableNames;
@@ -95,17 +93,15 @@ export function assertPreflight(resolved, mode, discovery, groupId = 'threat-ana
     if (missing.length) {
         const labels = missing.map(key => mappingByKey.get(key)?.tool ?? key);
         const counts = discovery ? ` tools=${discovery.tools.length} resources=${discovery.resources.length} templates=${discovery.resourceTemplates.length}` : '';
-        throw new Error(`threat-analysis runtime group=${groupId} version=2 digest=${discovery?.targetDigest ?? 'unknown'}${counts} missing required SOC mappings: ${labels.join(', ')}`);
+        throw Object.assign(new Error(`threat-analysis runtime group=${groupId} version=2 digest=${discovery?.targetDigest ?? 'unknown'}${counts} missing required SOC mappings: ${labels.join(', ')}`), { code: 'MCP_MAPPING_UNAVAILABLE', missingMappings: labels,
+            unavailableSources: [...new Set(discovery?.unavailable ?? [])] });
     }
 }
 async function defaultClientFactory(options) {
     const { Client, StreamableHTTPClientTransport } = runtimeRequire('@modelcontextprotocol/client');
-    const client = new Client({ name: 'threat-analysis-runtime', version: '0.1.0' }, {
-        versionNegotiation: { mode: 'auto' },
-    });
+    const client = new Client({ name: 'threat-analysis-runtime', version: '0.1.0' }, { versionNegotiation: { mode: 'auto' } });
     const transport = new StreamableHTTPClientTransport(new URL(options.groupUrl), {
-        ...(options.token ? { requestInit: { headers: { authorization: `Bearer ${options.token}` } } } : {}),
-        fetch: options.fetch,
+        ...(options.token ? { requestInit: { headers: { authorization: `Bearer ${options.token}` } } } : {}), fetch: options.fetch,
     });
     try {
         await client.connect(transport, { signal: options.signal, timeout: options.requestTimeoutMs });
@@ -127,7 +123,8 @@ async function discover(client, signal, timeout, mode) {
         || listed.some(value => value?._meta?.[GROUP_TARGET_META_KEY]?.digest !== digest
             || value?._meta?.[GROUP_TARGET_META_KEY]?.version !== 2))
         throw new Error('threat_connection_conflict');
-    return { tools: listed[0].tools, resources: listed[1]?.resources ?? [], resourceTemplates: listed[2]?.resourceTemplates ?? [], targetDigest: digest };
+    return { tools: listed[0].tools, resources: listed[1]?.resources ?? [], resourceTemplates: listed[2]?.resourceTemplates ?? [], targetDigest: digest,
+        unavailable: listed.flatMap(value => value?._meta?.['io.deepseek.dsh/mcp-group-discovery']?.unavailable ?? []) };
 }
 function parseText(text) {
     if (!text)
@@ -167,13 +164,9 @@ function failure(error, result) {
     if (targetConflict(error))
         return { status: 'error', status_code: 409, error_type: 'ConnectionConflict' };
     const payload = result === undefined ? undefined : resultPayload(result);
-    return {
-        status: 'error',
-        status_code: statusCode(result?._meta?.[OPENAPI_RESPONSE_META_KEY])
+    return { status: 'error', status_code: statusCode(result?._meta?.[OPENAPI_RESPONSE_META_KEY])
             ?? statusCode(payload) ?? statusCode(error) ?? 502,
-        ...(payload === undefined ? {} : { result: payload }),
-        error_type: error?.constructor?.name ?? 'McpInvocationError',
-    };
+        ...(payload === undefined ? {} : { result: payload }), error_type: error?.constructor?.name ?? 'McpInvocationError' };
 }
 function expandTemplate(uriTemplate, variables, args) {
     const values = {};
@@ -198,8 +191,7 @@ async function invoke(client, resolved, payload, signal, timeout, targetDigest) 
                 return failure(new Error('MCP tool returned an error'), result);
             return { status: 'success', status_code: 200, result: resultPayload(result) };
         }
-        const uri = selected.mapping.target.kind === 'resource'
-            ? selected.discovered.uri
+        const uri = selected.mapping.target.kind === 'resource' ? selected.discovered.uri
             : expandTemplate(selected.discovered.uriTemplate, selected.mapping.target.variables, args);
         const result = await client.readResource({ uri, _meta }, { signal, timeout });
         return { status: 'success', status_code: 200, result: resourcePayload(result) };
@@ -226,11 +218,9 @@ async function bodyOf(request) {
         chunks.push(chunk);
     }
     const value = JSON.parse(Buffer.concat(chunks).toString('utf8'));
-    if (!value || typeof value !== 'object' || Array.isArray(value)
-        || typeof value.resource !== 'string' || typeof value.tool !== 'string'
-        || !value.args || typeof value.args !== 'object' || Array.isArray(value.args)) {
+    if (!value || typeof value !== 'object' || Array.isArray(value) || typeof value.resource !== 'string' || typeof value.tool !== 'string'
+        || !value.args || typeof value.args !== 'object' || Array.isArray(value.args))
         throw new Error('invalid threat-analysis bridge request');
-    }
     return value;
 }
 function send(response, status, value) {
@@ -252,14 +242,28 @@ export async function startMcpGroupBridge(options) {
     const signal = options.signal ? AbortSignal.any([controller.signal, options.signal]) : controller.signal;
     const timeout = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     const factory = options.clientFactory ?? defaultClientFactory;
-    const client = await factory({ groupUrl: groupUrl.href, token: options.token, signal,
-        requestTimeoutMs: timeout, fetch: options.fetch });
+    const client = await factory({ groupUrl: groupUrl.href, token: options.token, signal, requestTimeoutMs: timeout, fetch: options.fetch });
     let server;
     try {
-        const discovery = await discover(client, signal, timeout, options.mode);
+        let discovery = await discover(client, signal, timeout, options.mode);
         if (options.expectedTargetDigest !== undefined && options.expectedTargetDigest !== discovery.targetDigest)
             throw new Error('threat_connection_conflict');
-        const resolved = resolveMappings(discovery, groupId);
+        let resolved = resolveMappings(discovery, groupId);
+        const required = options.mode === 'pending' ? PENDING_REQUIRED : MANUAL_REQUIRED;
+        for (const delayMs of [500, 1000]) {
+            const transientMissing = required.some(key => {
+                const sourceId = mappingByKey.get(key)?.target.sourceId;
+                return !resolved.has(key) && discovery.unavailable.some((source) => source === sourceId || source.startsWith(`${sourceId}: `));
+            });
+            if (!transientMissing)
+                break;
+            await delay(delayMs, undefined, { signal });
+            const retry = await discover(client, signal, timeout, options.mode);
+            if (retry.targetDigest !== discovery.targetDigest)
+                throw new Error('threat_connection_conflict');
+            discovery = retry;
+            resolved = resolveMappings(discovery, groupId);
+        }
         assertPreflight(resolved, options.mode, discovery, groupId);
         const key = randomBytes(32).toString('hex');
         server = createServer(async (request, response) => {
@@ -276,23 +280,17 @@ export async function startMcpGroupBridge(options) {
                 send(response, 200, value);
             }
             catch (error) {
-                send(response, 400, { status: 'error', status_code: 400,
-                    error_type: error?.constructor?.name ?? 'InvalidRequest' });
+                send(response, 400, { status: 'error', status_code: 400, error_type: error?.constructor?.name ?? 'InvalidRequest' });
             }
         });
         await new Promise((resolve, reject) => {
             const failed = (error) => reject(error);
             server.once('error', failed);
-            server.listen(0, '127.0.0.1', () => {
-                server.off('error', failed);
-                resolve();
-            });
+            server.listen(0, '127.0.0.1', () => { server.off('error', failed); resolve(); });
         });
         let closed = false;
         return {
-            key,
-            targetDigest: discovery.targetDigest,
-            url: `http://127.0.0.1:${server.address().port}`,
+            key, targetDigest: discovery.targetDigest, url: `http://127.0.0.1:${server.address().port}`,
             async close() {
                 if (closed)
                     return;

@@ -8,30 +8,24 @@ import { promisify } from 'node:util'
 import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL, fileURLToPath } from 'node:url'
+import { pathToFileURL } from 'node:url'
 // 使用启动器挂载的共享源码与构建适配，不使用 Candidate 中停用的历史副本。
-const programRoot = process.env.HARNESS_PROGRAM_ROOT || fileURLToPath(new URL('../../../../harness-engineering-platform/', import.meta.url))
-const pluginRoot = join(programRoot, 'platform/plugin')
-const programRequire = createRequire(join(pluginRoot, 'package.json'))
-const { build } = programRequire('esbuild')
-const managerDirectory = await mkdtemp(join(tmpdir(), 'threat-mcp-manager-'))
-after(() => rm(managerDirectory, { recursive: true, force: true }))
-await symlink(join(pluginRoot, 'node_modules'), join(managerDirectory, 'node_modules'), 'dir')
-const buildSource = await readFile(join(pluginRoot, 'build.mjs'), 'utf8')
-const adapterStart = buildSource.indexOf('export const managerSource =')
-const adapterEnd = buildSource.indexOf('\nasync function main()', adapterStart)
-assert.ok(adapterStart > 0 && adapterEnd > adapterStart)
-const adapterFile = join(managerDirectory, 'adapter.mjs')
-await writeFile(adapterFile, `import { readFile } from 'node:fs/promises'; import { resolve as pathResolve } from 'node:path';
-const resolve = (...parts) => pathResolve(${JSON.stringify(pluginRoot)}, ...parts);
-` + buildSource.slice(adapterStart, adapterEnd).replace(
-  /fileURLToPath\(new URL\('..\/..\/plugins\/mcp-manager', import.meta.url\)\)/,
-  JSON.stringify(join(programRoot, 'plugins/mcp-manager'))))
-const { managerSources } = await import(pathToFileURL(adapterFile))
-const managerFile = join(managerDirectory, 'manager.mjs')
-await build({ stdin: { contents: "export * from 'harness-mcp-manager-server'", resolveDir: pluginRoot, loader: 'ts' },
-  outfile: managerFile, bundle: true, platform: 'node', format: 'esm', packages: 'external', plugins: [managerSources] })
-const { apply: applyMcpManager } = await import(pathToFileURL(managerFile))
+const programRoot = process.env.HARNESS_PROGRAM_ROOT
+const platformIntegration = { skip: !programRoot && '需设置 HARNESS_PROGRAM_ROOT 并安装平台依赖' }
+let applyMcpManager
+if (programRoot) {
+  const pluginRoot = join(programRoot, 'platform/plugin')
+  const programRequire = createRequire(join(pluginRoot, 'package.json'))
+  const { build } = programRequire('esbuild')
+  const managerDirectory = await mkdtemp(join(tmpdir(), 'threat-mcp-manager-'))
+  after(() => rm(managerDirectory, { recursive: true, force: true }))
+  await symlink(join(pluginRoot, 'node_modules'), join(managerDirectory, 'node_modules'), 'dir')
+  const { managerSources } = await import(pathToFileURL(join(pluginRoot, 'build.mjs')))
+  const managerFile = join(managerDirectory, 'manager.mjs')
+  await build({ stdin: { contents: "export * from 'harness-mcp-manager-server'", resolveDir: pluginRoot, loader: 'ts' },
+    outfile: managerFile, bundle: true, platform: 'node', format: 'esm', packages: 'external', plugins: [managerSources] })
+  ;({ apply: applyMcpManager } = await import(pathToFileURL(managerFile)))
+}
 
 import {
   LOGICAL_MAPPINGS,
@@ -236,7 +230,7 @@ test('受信平台分组地址和 Session 签名 fetch 绑定，Python 配置不
   }), { PATH: '/bin', EXTRA: 'kept' })
 })
 
-test('真实 SDK 从多级基址分组连通并将取消传到 SOC 上游一次', async () => {
+test('真实 SDK 从多级基址分组连通并将取消传到 SOC 上游一次', platformIntegration, async () => {
   const require = runtimeRequire()
   const { McpServer, createMcpHandler } = require('@modelcontextprotocol/server')
   const { toNodeHandler } = require('@modelcontextprotocol/node')
@@ -305,7 +299,7 @@ test('真实 SDK 从多级基址分组连通并将取消传到 SOC 上游一次'
   }
 })
 
-test('真实管理分组冻结工具与资源目标；插件凭据轮换不改变身份，改同ID地址后拒绝所有后续调用', async () => {
+test('真实管理分组冻结工具与资源目标；插件凭据轮换不改变身份，改同ID地址后拒绝所有后续调用', platformIntegration, async () => {
   const require = runtimeRequire()
   const { McpServer, createMcpHandler } = require('@modelcontextprotocol/server')
   const { Client, StreamableHTTPClientTransport } = require('@modelcontextprotocol/client')
