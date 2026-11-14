@@ -20,6 +20,7 @@ const checks = [
   ['baseline-data-testid', client.includes('data-testid')],
   ['baseline-data-view', client.includes('data-view')],
   ['event-bridge', ['view.change', 'evidence.select', 'review.submit', 'download.request'].every(name => client.includes(name))],
+  ['live-export-route', client.includes('/plugins/ai-proposal-workbench/export?format=') && client.includes('dataset.download')],
   ['no-iframe', !client.toLowerCase().includes('<iframe')],
   ['no-external-resource', !client.includes('http://') && !client.includes('https://')],
   ['scoped-css', client.includes('.proposal-workbench-native')],

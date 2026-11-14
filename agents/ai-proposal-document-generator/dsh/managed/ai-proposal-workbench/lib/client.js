@@ -166,6 +166,10 @@ window.__ModuleLoader__.load({
         content.dataset.stateMode = 'fixture';
         content.dataset.source = 'references/ui-baseline/方案文档生成工具-静态验收原型.html';
         content.innerHTML = BASE_BODY;
+        const markdownDownload = content.querySelector('#downloadMdBtn');
+        const docxDownload = content.querySelector('#exportBtn');
+        if (markdownDownload) markdownDownload.dataset.download = 'markdown';
+        if (docxDownload) docxDownload.dataset.download = 'docx';
         root.appendChild(content);
         const saveState = content.querySelector('[data-testid="save-state"]');
         if (saveState) saveState.innerHTML = '<span class="save-dot"></span><span>项目工作区状态读取中…</span>';
@@ -191,7 +195,7 @@ window.__ModuleLoader__.load({
         root.appendChild(script);
         void loadLiveState(content);
         const onClick = event => {
-          const target = event.target.closest?.('[data-nav], [data-evidence], [data-download], #submitBtn, [data-selection-command], #selectionApply');
+          const target = event.target.closest?.('[data-nav], [data-evidence], [data-download], #downloadMdBtn, #exportBtn, #submitBtn, [data-selection-command], #selectionApply');
           if (!target || !content.contains(target)) return;
           if (target.dataset.download && content.dataset.stateMode === 'live') { event.preventDefault(); event.stopPropagation(); emit('download.request', { format: target.dataset.download, stateMode: 'live' }); void downloadLive(content, target.dataset.download); return; }
           if (target.dataset.nav) { emit('view.change', { view: target.dataset.nav, stateMode: content.dataset.stateMode || 'fixture' }); setTimeout(() => applyViewState(content, content.__liveState), 0); }
