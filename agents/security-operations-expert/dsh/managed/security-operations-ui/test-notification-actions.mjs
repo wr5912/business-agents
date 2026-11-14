@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { draftIncidentIds, notificationIncidentIds, notificationAction, investigationDraft, notificationList } from './notification-actions.ts'
+import { draftIncidentIds, notificationIncidentIds, notificationAction, investigationDraft, notificationList, investigationConclusion, incidentPresentation, notificationTone } from './notification-actions.ts'
 
 const activity = { type: 'INCIDENT_ACTIVITY', incidentId: ' INC-A ', incidentIds: ['INC-A', 'INC-B', '', null, {}], status: 'NEW' }
 const completed = { type: 'AI_INVESTIGATION_READY', incidentId: 'INC-A', isRead: true }
@@ -13,48 +13,53 @@ test('无事件 ID 的采集告警不产生研判草稿', () => {
   assert.deepEqual(notificationAction(item, []).ids, [])
   assert.equal(investigationDraft(item, []), '')
 })
-test('已读的完成通知也阻止旧消息再次填入', () => {
-  const action = notificationAction({ type: 'INCIDENT_STATE', incidentId: 'INC-A' }, [completed])
-  assert.equal(action.states[0].state, 'completed')
-  assert.deepEqual(action.pendingIds, [])
-})
-test('混合批量仅填入待研判事件', () => {
-  const action = notificationAction(activity, [completed, activity])
-  assert.deepEqual(action.ids, ['INC-A', 'INC-B'])
-  assert.deepEqual(action.pendingIds, ['INC-B'])
-  assert.equal(investigationDraft(activity, action.pendingIds), '请研判以下威胁事件：INC-B')
-})
-test('研判中、已研判和状态未知的事件均不填入', () => {
-  for (const [status, state] of [['INVESTIGATING', 'running'], ['COMPLETED', 'completed'], ['', 'unknown']]) {
-    const item = { type: 'INCIDENT_STATE', incidentId: 'INC-C', status }
-    const action = notificationAction(item, [item])
-    assert.equal(action.states[0].state, state)
-    assert.deepEqual(action.pendingIds, [])
+const current = (state, canDraft = false, fresh = true) => ({ state, canDraft, fresh })
+test('旧 NEW 和旧完成通知均服从权威研判状态', () => {
+  for (const item of [activity, completed]) {
+    for (const state of ['running', 'completed', 'failed', 'stale', 'unknown']) {
+      const action = notificationAction(item, { 'INC-A': current(state) })
+      assert.equal(action.states[0].state, state)
+      assert.deepEqual(action.pendingIds, [])
+    }
   }
 })
-test('完成通知本身仅展示已有研判', () => {
-  const action = notificationAction(completed, [completed])
-  assert.equal(action.states[0].state, 'completed')
-  assert.deepEqual(action.pendingIds, [])
-  assert.deepEqual(action.ids, ['INC-A'])
+test('混合批量仅填入刚核实且从未研判的事件', () => {
+  const states = { 'INC-A': current('completed'), 'INC-B': current('pending', true) }
+  assert.deepEqual(notificationAction(activity, states).pendingIds, ['INC-B'])
+  assert.deepEqual(notificationAction(activity, { 'INC-B': current('pending', true, false) }).pendingIds, [])
+  assert.deepEqual(notificationAction(activity, {}).pendingIds, [])
 })
-test('未见本人完成通知也不推断为待研判', () => {
-  const item = { type: 'INCIDENT_ACTIVITY', incidentIds: ['INC-A'] }
-  assert.deepEqual(notificationAction(item, [item]).pendingIds, [])
+test('业务结论翻译为中文并区分风险，未知结论不冒充安全或攻击', () => {
+  for (const [verdict, label, tone] of [
+    ['TRUE_POSITIVE', '真实告警', 'danger'], ['攻击', '攻击', 'danger'],
+    ['SUSPICIOUS', '可疑', 'warning'], ['疑似', '疑似', 'warning'],
+    ['FALSE_POSITIVE', '误报', 'safe'], ['BENIGN', '正常行为', 'safe'],
+    ['INCONCLUSIVE', '无法确定', 'neutral'], ['', '未提供结论', 'neutral'],
+    ['NEW_UNRECOGNIZED_VALUE', '结论待确认', 'neutral'],
+  ]) assert.deepEqual(investigationConclusion(verdict), { label, tone })
 })
-test('草稿使用自然文案，仅补充实际提供的名称和描述', () => {
-  const item = { type: 'INCIDENT', title: 'SOC 威胁通知', summary: '收到一条 SOC 威胁通知。' }
+test('待复核使用结论文案和待复核底色，进行中的旧结果有明确标记', () => {
+  const detail = { ...current('stale'), verdict: 'SUSPICIOUS' }
+  assert.deepEqual(incidentPresentation('stale', detail), { tone: 'stale', conclusion: { label: '可疑', tone: 'warning', prefix: '结论' } })
+  assert.equal(incidentPresentation('running', detail).conclusion.prefix, '上次结论')
+  assert.equal(incidentPresentation('pending', detail).conclusion, undefined)
+  assert.equal(incidentPresentation('completed', { ...detail, verdict: 'TRUE_POSITIVE' }).tone, 'danger')
+})
+test('批量通知不会因部分完成或误报而掩盖其他事件的状态', () => {
+  const tone = (a, b) => notificationTone(notificationAction(activity, { 'INC-A': a, 'INC-B': b }).states)
+  const safe = { ...current('completed'), verdict: 'FALSE_POSITIVE' }
+  assert.equal(tone(safe, current('running')), 'running')
+  assert.equal(tone(safe, current('pending', true)), 'pending')
+  assert.equal(tone(safe, current('failed')), 'failed')
+  assert.equal(tone(safe, current('stale')), 'stale')
+  assert.equal(tone(safe, undefined), 'neutral')
+  assert.equal(tone(safe, { ...current('completed'), verdict: 'TRUE_POSITIVE' }), 'danger')
+})
+test('自然文案不使用失败摘要，批量名称和描述各自对应', () => {
+  const item = { type: 'INCIDENT', title: 'SOC 威胁通知', summary: '失败的旧摘要' }
   assert.equal(investigationDraft(item, ['INC-X']), '请研判以下威胁事件：INC-X')
-  assert.equal(investigationDraft({ ...item, incidentName: ' 异常登录 ', incidentDescription: '同一账号在异地频繁登录。' }, ['INC-X']),
-    '请研判以下威胁事件：INC-X（异常登录）\n事件描述：同一账号在异地频繁登录。')
-})
-test('旧待研判通知服从同一事件的最新状态，刷新信号不抹去状态', () => {
-  const old = { type: 'INCIDENT', incidentId: 'INC-X', status: 'NEW', receivedAt: 1 }
-  const running = { ...old, status: 'INVESTIGATING', receivedAt: 2 }
-  const refresh = { ...old, type: 'INCIDENT_ACTIVITY', status: '', receivedAt: 3 }
-  const action = notificationAction(old, [refresh, old, running])
-  assert.equal(action.states[0].state, 'running')
-  assert.deepEqual(action.pendingIds, [])
+  const states = { 'INC-X': { incidentName: '异常登录', incidentDescription: '异地登录。' }, 'INC-Y': { incidentName: '异常进程' } }
+  assert.equal(investigationDraft(item, ['INC-X', 'INC-Y'], states), '请研判以下威胁事件：INC-X（异常登录）\n事件描述：异地登录。\n\n请研判以下威胁事件：INC-Y（异常进程）')
 })
 test('按事件去重，三秒后且草稿已清空才可再次填入', () => {
   const ids = ['INC-A', 'INC-B']

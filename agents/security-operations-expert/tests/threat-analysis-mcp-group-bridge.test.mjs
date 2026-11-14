@@ -31,6 +31,7 @@ import {
   LOGICAL_MAPPINGS,
   MANUAL_REQUIRED,
   PENDING_REQUIRED,
+  createIncidentResourceReader,
   startMcpGroupBridge,
 } from '../dsh/managed/threat-analysis/mcp-group-bridge.mjs'
 import {
@@ -120,6 +121,78 @@ async function invoke(bridge, body, key = bridge.key) {
     body: JSON.stringify(body) })
   return { status: response.status, body: await response.json() }
 }
+
+test('侧栏状态读取只发现及读取事件资源，不发现或调用写工具', async () => {
+  const client = fakeClient(discovery())
+  const reader = await createIncidentResourceReader({
+    groupUrl: 'http://127.0.0.1:3094/mcp/groups/threat-analysis-runtime/v2',
+    clientFactory: async () => client,
+  })
+  try {
+    const result = await reader.read('INC-20261010-000001')
+    assert.equal(result.data.incidentId, 'INC-20261010-000001')
+    assert.deepEqual(client.discoveryCalls, ['resourceTemplates'])
+    assert.equal(client.calls.length, 1)
+    assert.equal(client.calls[0][0], 'resource')
+    assert.match(client.calls[0][1], /\?incidentId=INC-20261010-000001$/)
+  } finally { await reader.close() }
+  assert.equal(client.closed, 1)
+})
+
+test('侧栏资源发现缺失或目标摘要无效时关闭连接且不执行操作', async () => {
+  for (const client of [fakeClient(discovery([])), fakeClient(discovery(), { digest: 'invalid' })]) {
+    await assert.rejects(createIncidentResourceReader({
+      groupUrl: 'http://127.0.0.1:3094/mcp/groups/threat-analysis-runtime/v2',
+      clientFactory: async () => client,
+    }), /incident resource unavailable|threat_connection_conflict/)
+    assert.equal(client.closed, 1)
+    assert.deepEqual(client.calls, [])
+  }
+})
+
+test('侧栏读取的超时从每次读取开始，排队不会耗尽后续事件的超时', async () => {
+  const client = fakeClient(discovery(), { onResource: async (request, { signal }) => {
+    signal.throwIfAborted()
+    return { contents: [{ uri: request.uri, text: JSON.stringify({ code: 200, data: { incidentId: 'INC-20261010-000001' } }) }] }
+  } })
+  const reader = await createIncidentResourceReader({
+    groupUrl: 'http://127.0.0.1:3094/mcp/groups/threat-analysis-runtime/v2',
+    requestTimeoutMs: 20, clientFactory: async () => client,
+  })
+  try {
+    await reader.read('INC-20261010-000001')
+    await new Promise(resolve => setTimeout(resolve, 40))
+    assert.equal((await reader.read('INC-20261010-000001')).code, 200)
+  } finally { await reader.close() }
+})
+
+test('侧栏单次读取仍会超时，关闭和调用方取消会中止在途读取', async () => {
+  for (const cancel of ['timeout', 'close', 'caller']) {
+    const controller = new AbortController()
+    let started
+    const ready = new Promise(resolve => { started = resolve })
+    const client = fakeClient(discovery(), { onResource: async (_request, { signal }) => {
+      started()
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 200)
+        signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason) }, { once: true })
+        if (signal.aborted) { clearTimeout(timer); reject(signal.reason) }
+      })
+    } })
+    const reader = await createIncidentResourceReader({
+      groupUrl: 'http://127.0.0.1:3094/mcp/groups/threat-analysis-runtime/v2',
+      requestTimeoutMs: cancel === 'timeout' ? 40 : 1000, signal: controller.signal, clientFactory: async () => client,
+    })
+    const reading = reader.read('INC-20261010-000001')
+    const failed = assert.rejects(reading, /incident resource 502/)
+    await ready
+    if (cancel === 'close') await reader.close()
+    if (cancel === 'caller') controller.abort()
+    await failed
+    if (cancel !== 'close') await reader.close()
+    assert.equal(client.closed, 1)
+  }
+})
 
 test('手工预检固定为 18 项 SOC，报告工具缺失不阻断', async () => {
   assert.equal(MANUAL_REQUIRED.length, 18)

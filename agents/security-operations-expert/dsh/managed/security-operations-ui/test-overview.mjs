@@ -1,10 +1,13 @@
 import assert from 'node:assert/strict'
-import { apply } from './index.js'
+import { apply, inject } from './index.js'
+
+assert(inject.includes('mcpSessionManager'), '原生服务依赖必须声明，避免启动后查询不可用')
 
 const records = new Map()
 const activities = new Map()
 const notificationEvents = new Map()
 const notificationReads = new Map()
+const incidentActivity = new Map()
 const handlers = new Map()
 const routes = new Map()
 let route
@@ -22,16 +25,18 @@ const ctx = {
   effect: async callback => { dispose = await callback() },
   on: (name, handler) => { handlers.set(name, handler); return () => handlers.delete(name) },
   storageDomain: { open: async spec => {
-    assert(['security_operations_overview', 'security_operations_notifications'].includes(spec.name))
+    assert(['security_operations_overview', 'security_operations_notifications', 'security_operations_notification_activity'].includes(spec.name))
     const notification = spec.name === 'security_operations_notifications'
+    const table = name => spec.name === 'security_operations_notification_activity' ? incidentActivity
+      : notification ? name === 'events' ? notificationEvents : notificationReads : name === 'calls' ? records : activities
     return { table: name => ({
-      get: key => (notification ? name === 'events' ? notificationEvents : notificationReads : name === 'calls' ? records : activities).get(key),
+      get: key => table(name).get(key),
       put: async (key, value) => {
-        const target = notification ? name === 'events' ? notificationEvents : notificationReads : name === 'calls' ? records : activities
+        const target = table(name)
         target.set(key, spec.tables[name].valueSchema.parse(value))
       },
-      delete: async key => { (notification ? name === 'events' ? notificationEvents : notificationReads : name === 'calls' ? records : activities).delete(key) },
-      entries: () => (notification ? name === 'events' ? notificationEvents : notificationReads : name === 'calls' ? records : activities).entries(),
+      delete: async key => { table(name).delete(key) },
+      entries: () => table(name).entries(),
     }), close: async () => {} }
   } },
   webServer: { register: options => {
@@ -84,7 +89,48 @@ const detailedIncident = (await readNotifications()).items[0]
 assert.equal(detailedIncident.incidentName, '异常登录')
 assert.equal(detailedIncident.incidentDescription, '同一账号在异地频繁登录。')
 assert.equal(detailedIncident.status, 'NEW')
+assert.equal(detailedIncident.eventKey, 'incident:INC-DETAILS')
+for (const body of ['{', '{}', '{"incidentIds":[]}', '{"incidentIds":["../other"]}',
+  '{"incidentIds":["INC-DETAILS"],"refresh":"true"}']) {
+  assert.equal((await invoke('/api/security-operations/incidents/state', 'POST', body)).status, 400)
+}
+assert.equal((await invoke('/api/security-operations/incidents/state')).status, 405)
+assert.equal((await invoke('/api/security-operations/incidents/state', 'POST', '{"incidentIds":["INC-HIDDEN"]}')).status, 404)
+assert.equal((await invoke('/api/security-operations/incidents/state', 'POST', '{"incidentIds":["INC-DETAILS","INC-HIDDEN"]}')).status, 404)
 notificationEvents.clear()
+
+const message = (key, at, payload) => ({ eventKey: key, topic: 'notify.ws.incident', type: payload.type,
+  userNames: ['admin'], receivedAt: at, payload })
+notificationEvents.set('a-new', message('a-new', 100, { type: 'INCIDENT', incident_id: 'INC-A', incident_name: '异常登录' }))
+notificationEvents.set('batch', message('batch', 200, { type: 'INCIDENT_ACTIVITY', incident_ids: ['INC-A', 'INC-B', 'INC-A'] }))
+let feed = await readNotifications()
+assert.equal(feed.items.length, 2)
+assert.equal(feed.unreadCount, 2)
+assert(feed.items.every(row => row.incidentIds.length === 1))
+assert.equal(feed.items.find(row => row.incidentId === 'INC-A').incidentName, '异常登录')
+await invoke('/api/security-operations/notifications/read', 'POST', JSON.stringify({ eventKey: 'incident:INC-A', updatedAt: 200 }))
+feed = await readNotifications()
+assert.equal(feed.items.find(row => row.incidentId === 'INC-A').isRead, true)
+assert.equal(feed.items.find(row => row.incidentId === 'INC-B').isRead, false, '同批次的其他事件独立保留未读')
+notificationEvents.set('a-ready', message('a-ready', 300, { type: 'AI_INVESTIGATION_READY', incident_id: 'INC-A', conclusion: '攻击' }))
+feed = await readNotifications()
+assert.equal(feed.items.length, 2)
+assert.equal(feed.items[0].eventKey, 'incident:INC-A')
+assert.equal(feed.items[0].conclusion, '攻击')
+assert.equal(feed.items[0].isRead, false)
+await invoke('/api/security-operations/notifications/read', 'POST', JSON.stringify({ eventKey: 'incident:INC-A', updatedAt: 200 }))
+assert.equal((await readNotifications()).items[0].isRead, false, '延迟的已读请求不能覆盖新版本')
+await invoke('/api/security-operations/notifications/read', 'POST', JSON.stringify({ eventKey: 'incident:INC-A', updatedAt: 300 }))
+await invoke('/api/security-operations/notifications/read', 'POST', JSON.stringify({ eventKey: 'incident:INC-A', updatedAt: 200 }))
+assert.equal((await readNotifications()).items[0].isRead, true, '延迟的旧已读请求也不能撤销已读的新版本')
+incidentActivity.set(JSON.stringify(['admin', 'INC-B']), { userKey: 'admin', incidentId: 'INC-B', signature: 'state-change', updatedAt: 400 })
+feed = await readNotifications()
+assert.equal(feed.items[0].eventKey, 'incident:INC-B', '没有新通知时，状态更新也使原卡片前移')
+assert.equal(feed.items[0].updatedAt, 400)
+assert.equal((await invoke('/api/security-operations/notifications/read', 'POST', JSON.stringify({ eventKey: 'incident:INC-B', updatedAt: 'bad' }))).status, 400)
+notificationEvents.clear()
+notificationReads.clear()
+incidentActivity.clear()
 
 const exec = (name, callId, sessionId = 'parent-1') => ({ name, callId, agent: { session: { id: sessionId } } })
 activities.set('old', { sessionId: 'parent-1', at: Date.now() - 25 * 3_600_000, toolCalls: 1, skillLoads: 1 })
@@ -148,4 +194,23 @@ assert.equal((await invoke('/api/security-operations/overview')).status, 503)
 listFails = false
 await dispose()
 assert.equal(handlers.size, 0)
+
+let identity = { id: 'analyst-a' }
+const runtime = { currentIdentity: () => identity }
+ctx.get = name => name === 'businessRuntime' ? runtime : undefined
+await apply(ctx, { anonymousUserName: 'admin', nats: { url: 'not-a-nats-url' } })
+notificationEvents.set('private-a', { eventKey: 'private-a', topic: 'notify.ws.incident', type: 'INCIDENT',
+  userNames: ['analyst-a'], receivedAt: Date.now(), payload: { type: 'INCIDENT', incident_id: 'INC-PRIVATE-A' } })
+notificationEvents.set('owner-only', { eventKey: 'owner-only', topic: 'notify.ws.incident', type: 'INCIDENT',
+  userNames: ['admin'], receivedAt: Date.now(), payload: { type: 'INCIDENT', incident_id: 'INC-OWNER' } })
+assert.deepEqual((await readNotifications()).items.map(row => row.eventKey), ['incident:INC-PRIVATE-A'])
+assert.equal((await invoke('/api/security-operations/notifications/read', 'POST', '{"eventKey":"incident:INC-OWNER"}')).status, 404)
+identity = { id: 'analyst-b' }
+assert.deepEqual((await readNotifications()).items, [])
+for (const unknown of [undefined, { id: 'admin', shared: true }, { id: 'admin', identitySource: 'gateway-shared' }]) {
+  identity = unknown
+  assert.deepEqual((await readNotifications()).items, [])
+  assert.equal((await invoke('/api/security-operations/incidents/state', 'POST', '{"incidentIds":["INC-OWNER"]}')).status, 404)
+}
+await dispose()
 console.log('运行概览采集、持久记录、事件顺序、失败状态通过')

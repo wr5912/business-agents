@@ -2,7 +2,7 @@
  * security-operations-expert 的 DSH 原生单调 Guard。
  *
  * 本插件只会拒绝调用或阻断不合格的响应规划结果，绝不授予权限。
- * 业务状态和接口校验由原服务负责；无需登录的实例沿用平台原生放行规则。
+ * 业务状态和接口校验由原服务负责；父子角色的职责边界在共享实例中同样生效。
  */
 
 import { createHash, randomUUID } from 'node:crypto'
@@ -571,8 +571,6 @@ export function createSecurityOperationsGuard(options = {}) {
 }
 
 export function apply(ctx) {
-  const anonymous = () => ctx.get?.('businessRuntime')?.requiresAuthentication?.() === false
-  if (anonymous()) return
   const known = [
     ...Object.values(TOOL_ROUTES).flat(),
     ...PERMANENTLY_DENIED,
@@ -616,8 +614,7 @@ export function apply(ctx) {
   }
   const restrictAgent = agent => {
     release(agent)
-    if (anonymous()) return
-    const root = delegationDepth(agent) === 0
+      const root = delegationDepth(agent) === 0
     const selected = root
       ? [...PERMANENTLY_DENIED, ...TOOL_ROUTES.assetOnboardingSoc, ...TOOL_ROUTES.faultAnalysis, ...TOOL_ROUTES.threatAnalysis]
       : visibleToolsForDepth(delegationDepth(agent))
@@ -634,14 +631,12 @@ export function apply(ctx) {
       return
     }
   }
-  // businessRuntime 异步装载，事件执行时再核对实际访问模式。
+  // 角色职责限制不依赖实例是否需要登录。
   ctx.on('agent/created', ({ agent }) => {
-    if (anonymous()) return
     if (!restrictionDeferred(agent, true)) restrictAgent(agent)
   })
   ctx.on('agent/pre-step', async ({ agent, messages, step }, next) => {
     release(agent)
-    if (anonymous()) return next()
     if (step === 1) {
       const user = messages.filter(message => message.source?.kind === 'user').at(-1)
       const text = user?.content?.filter(item => item.type === 'text').map(item => item.text).join('') ?? ''
@@ -652,7 +647,6 @@ export function apply(ctx) {
     return next()
   })
   ctx.tools.guard((exec) => {
-    if (anonymous()) return
     const reason = guard.decide(exec)
     if (reason !== undefined) ctx.logger?.warn?.(`security guard denied tool=${exec.name} call=${String(exec.callId)} reason=${reason}`)
     return reason
@@ -660,7 +654,6 @@ export function apply(ctx) {
   // 两类故障回显：本轮结束前校验，违规时注入结构化摘要要求更正；不拦截工具、不改 Run/HTML/证据。
   const echoChecked = new WeakMap()
   ctx.on('agent/turn-stopping', async ({ agent, turn }) => {
-    if (anonymous()) return
     const checked = echoChecked.get(agent) ?? new Set()
     if (checked.has(turn)) return
     let events = []
@@ -677,7 +670,6 @@ export function apply(ctx) {
     } catch { /* 会话不可写入时保持原回显，不阻断 */ }
   })
   ctx.on('tools/post-execute', async (exec, result, next) => {
-    if (anonymous()) return next()
     const reason = guard.validateResponseResult(exec, result)
     if (reason === undefined) return next()
     return { kind: 'block', feedback: [{ type: 'text', text: reason }] }

@@ -125,6 +125,17 @@
       name: /opt/dsh-managed/security-operations-ui/index.js
       config:
         anonymousUserName: admin
+        # 独立图标；留空沿用内置图标。支持 HTTP(S) 图片或相对实例页面的路径。
+        icons:
+          hero: ""
+          mainAgent: ""
+          childAgents:
+            delegate_threat_analysis: ""
+            delegate_fault_analysis: ""
+            delegate_response_planning: ""
+          employees:
+            threat-analysis: ""
+            fault-diagnosis: ""
         nats:
           url: nats://172.16.138.223:14222
           subjects:

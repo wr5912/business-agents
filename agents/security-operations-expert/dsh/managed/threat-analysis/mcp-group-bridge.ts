@@ -231,6 +231,42 @@ function send(response: any, status: number, value: any): void {
   response.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
   response.end(JSON.stringify(value))
 }
+/** Sidebar reads need only the incident resource, never the forensic/write tool set. */
+export async function createIncidentResourceReader(options: Omit<StartOptions, 'mode'>) {
+  const url = new URL(options.groupUrl)
+  const match = /(?:^|\/)mcp\/groups\/([A-Za-z0-9_-]{1,32})\/v2\/?$/.exec(url.pathname)
+  if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password || url.search || url.hash || !match) {
+    throw new Error('invalid platform MCP group v2 URL')
+  }
+  const timeout = options.requestTimeoutMs ?? 5000
+  const lifetime = new AbortController()
+  const signal = options.signal ? AbortSignal.any([lifetime.signal, options.signal]) : lifetime.signal
+  const requestSignal = () => AbortSignal.any([signal, AbortSignal.timeout(timeout)])
+  const client = await (options.clientFactory ?? defaultClientFactory)({ ...options, signal, requestTimeoutMs: timeout })
+  try {
+    const listed = await client.listResourceTemplates(undefined, { signal: requestSignal(), timeout })
+    const target = listed?._meta?.[GROUP_TARGET_META_KEY]
+    if (target?.version !== 2 || !/^[a-f0-9]{64}$/.test(target.digest ?? '')) throw new Error('threat_connection_conflict')
+    const key = keyOf('ai_soc_correlate', 'ai_soc_correlate__get_correlate_incident_by_incident_id')
+    const resolved = resolveMappings({ tools: [], resources: [], resourceTemplates: listed.resourceTemplates }, match[1])
+    if (!resolved.has(key)) throw new Error('incident resource unavailable')
+    return {
+      targetDigest: target.digest as string,
+      async read(incidentId: string) {
+        const result = await invoke(client, resolved, { resource: 'ai_soc_correlate',
+          tool: 'ai_soc_correlate__get_correlate_incident_by_incident_id', args: { incidentId } }, requestSignal(), timeout, target.digest)
+        if (result.status !== 'success') throw new Error(`incident resource ${result.status_code}`)
+        return result.result
+      },
+      close: () => { lifetime.abort(); return client.close() },
+    }
+  } catch (error) {
+    lifetime.abort()
+    await client.close().catch(() => undefined)
+    throw error
+  }
+}
+
 export async function startMcpGroupBridge(options: StartOptions): Promise<{
   key: string; url: string; targetDigest: string; close: () => Promise<void>
 }> {
