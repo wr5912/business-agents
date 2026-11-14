@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { runInNewContext } from 'node:vm'
 
 const entries = new Map()
+const registrations = new Map()
 const storage = new Map()
 const groupModes = []
 const styleTexts = []
@@ -11,18 +12,33 @@ let states = []
 let cursor = 0
 let effects
 const requests = []
+let now = Date.now()
+let notificationGate
+let notificationFailure = false
+class TestDate extends Date { static now() { return now } }
 const pageDocument = { baseURI: 'http://localhost/', createElement() { return { dataset: {} } }, head: { appendChild(style) { styleTexts.push(style.textContent) } } }
 const responseOverview = {
   windowHours: 24, parent: { state: 'idle', active: 0, sessions: 0, toolCalls: 0, skillLoads: 0 },
   roles: ['delegate_threat_analysis', 'delegate_fault_analysis', 'delegate_response_planning'].map(id =>
     ({ id, title: id, state: 'idle', active: 0, completed: 0, failed: 0, noChild: 0, unknown: 0, toolCalls: 0, skillLoads: 0, recent: [] })),
 }
+const responseNotifications = {
+  unreadCount: 1,
+  items: [{ eventKey: 'event-1', type: 'INCIDENT_STATE', label: '威胁状态变化', title: '威胁状态变化', receivedAt: Date.now(),
+    incidentId: 'INC-QUICK-001', incidentIds: [], summary: 'INC-QUICK-001：OPEN → INVESTIGATING', status: 'INVESTIGATING',
+    severity: 'high', links: [], isRead: false, refreshRequired: false }],
+}
 const React = {
   createElement(type, props, ...children) { return { type, props: { ...props, children } } },
   useState(initial) {
     const position = cursor++
     if (!(position in states)) states[position] = typeof initial === 'function' ? initial() : initial
-    return [states[position], value => { states[position] = value }]
+    return [states[position], value => { states[position] = typeof value === 'function' ? value(states[position]) : value }]
+  },
+  useRef(initial) {
+    const position = cursor++
+    if (!(position in states)) states[position] = { current: initial }
+    return states[position]
   },
   useEffect(effect) { effects?.push(effect) },
 }
@@ -38,8 +54,20 @@ runInNewContext(readFileSync(new URL('./client.js', import.meta.url), 'utf8'), {
   window: { confirm() { return true }, __ModuleLoader__: { load(value) { plugin = value } } },
   crypto: { randomUUID() { return 'new-employee' } },
   localStorage: { getItem(key) { return storage.get(key) ?? null }, setItem(key, value) { storage.set(key, value) } },
-  document: pageDocument, URL, setImmediate,
-  async fetch(url, options) { requests.push({ url: String(url), options }); return { ok: true, json: async () => responseOverview } },
+  document: pageDocument, URL, setImmediate, Date: TestDate,
+  async fetch(url, options) {
+    requests.push({ url: String(url), options })
+    if (String(url).includes('/notifications')) {
+      if (notificationGate) await notificationGate
+      if (notificationFailure) return { ok: false, status: 503 }
+      if (options?.method === 'POST') {
+        const { eventKey } = JSON.parse(options.body)
+        responseNotifications.items.forEach(item => { if (item.eventKey === eventKey) item.isRead = true })
+      }
+      return { ok: true, json: async () => responseNotifications }
+    }
+    return { ok: true, json: async () => responseOverview }
+  },
   setInterval() { return 1 }, clearInterval() {},
 })
 assert.equal(plugin.id, 'dsh-security-operations-ui')
@@ -56,6 +84,10 @@ const layoutView = {
   getSnapshot() { return { layoutInfo: { rightbar: null } } },
   actions: { setRightbar() {} },
 }
+const binding = { ctx: {} }
+const nativeInput = { draft: '已有草稿', focusCount: 0 }
+const draftRequests = []
+let draftResult = 'applied'
 const context = {
   effect(effect) { effect() },
   locale: { setLocale(id) { selectedLocales.push(id) } },
@@ -76,10 +108,27 @@ const context = {
     inject(_name, register) { register() },
     register(options, component) {
       entries.set(options.name, component)
-      if (options.key) entries.set(`${options.name}:${options.key}`, component)
+      if (options.key) {
+        entries.set(`${options.name}:${options.key}`, component)
+        registrations.set(`${options.name}:${options.key}`, options)
+      }
     },
   },
-  sidebarRight: { openTab() {} },
+  sessions: { binding(id) { return id === 'test-session' ? binding : undefined } },
+  conversation: { input: {
+    for(ctx) {
+      assert.equal(ctx, binding.ctx)
+      return { state: { getSnapshot: () => nativeInput }, focus() { nativeInput.focusCount++ } }
+    },
+    requestDraftInitialization(target, options) {
+      assert.equal(target, binding)
+      assert.equal(options.whenDraftExists, 'append')
+      draftRequests.push(options.prompt)
+      if (draftResult === 'applied') nativeInput.draft += `${nativeInput.draft ? '\n' : ''}${options.prompt}`
+      return draftResult
+    },
+  } },
+  sidebarRight: { openTab() {}, mounted: { getSnapshot: () => 'test-session' } },
   sidebarRightTabs: { register() {} },
 }
 apply(context)
@@ -121,7 +170,7 @@ for (const [toolName, role] of [
   assert.equal(view.type, 'details')
   assert.equal(view.props.open, undefined)
   const summary = textContent(view.props.children[0])
-  assert.match(summary, new RegExp(`已启动${role}`))
+  assert.match(summary, toolName === 'delegate_threat_analysis' ? /研判任务详情/ : new RegExp(`已启动${role}`))
   assert.match(summary, /INC-20261026-000022/)
   assert.doesNotMatch(summary, /test-child-session|started subagent|已完成/)
   assert.match(textContent(view), /结果将在任务结束后返回/)
@@ -139,6 +188,9 @@ for (const [toolName, role] of [
   assert.doesNotMatch(textContent(failed), /已启动|结果将在任务结束后返回/)
   const other = component({ toolName, phase: 'result', block: { content: [{ type: 'text', text: '其他回执' }] } })
   assert.equal(textContent(other.props.children[0]), `${role}已返回回执`)
+  const linked = component({ toolName, phase: 'result', sessionId: 'parent-task', block: { call: { argsRaw }, content, isError: false } })
+  nodes(linked, node => node.type === 'button' && textContent(node) === '查看任务详情')[0].props.onClick()
+  assert.equal(JSON.stringify(opened.pop()), JSON.stringify({ parentSessionId: 'parent-task', childSessionId: 'test-child-session', mode: 'continuable' }))
 }
 function render() {
   cursor = 0
@@ -151,7 +203,9 @@ function render() {
       insertText(value) { inserted.push(value); return true },
     },
   })
-  return dock.type(dock.props)
+  const quickActions = nodes(dock, node => node.type?.name === 'QuickActions')[0]
+  assert(quickActions, '输入框 dock 应保留快捷入口组件')
+  return quickActions.type(quickActions.props)
 }
 const inserted = []
 const cards = tree => nodes(tree, node => node.type === 'button' && node.props.className?.includes('soc-quick__card'))
@@ -262,4 +316,145 @@ for (const prefix of ['/', '/assistant/', '/portal/apps/assistant/']) {
   assert.deepEqual(nodes(overview, item => item.props?.['data-runtime-state']).map(item => item.props['data-runtime-state']), ['idle', 'idle', 'idle', 'idle'])
   cleanup()
 }
-console.log('概览展开、数字员工增改删与持久化、快捷入口、三种应用前缀及通用工作区控件保留通过')
+const threatSlot = 'sidebar.right.pane.tab:dsh-security-operations-threat-notifications'
+const ThreatPanel = entries.get(threatSlot)
+const threatProps = {
+  ...registrations.get(threatSlot).inject('test-session'),
+  useInput: select => select({ queue: [] }),
+  useSession: select => select({ pendingSubmissions: [], running: false, promptAttempted: false,
+    awaitingFirstTurn: false, lastAgentError: null, promptError: null, openError: null }),
+}
+const pendingEvent = { ...responseNotifications.items[0], type: 'INCIDENT', status: 'NEW',
+  incidentName: '异常登录', incidentDescription: '同一账号在异地频繁登录。' }
+responseNotifications.items = [pendingEvent]
+pageDocument.baseURI = 'https://portal.example/assistant/'
+states = []; effects = []
+function renderThreat() {
+  cursor = 0
+  const panel = ThreatPanel(threatProps)
+  return panel.type(panel.props)
+}
+renderThreat()
+const cleanupThreat = effects[0]()
+await new Promise(resolve => setImmediate(resolve))
+effects = undefined
+let threatTree = renderThreat()
+const notificationToggle = (key = pendingEvent.eventKey) => nodes(
+  nodes(threatTree, node => node.props?.['data-event-key'] === key)[0],
+  node => node.props?.className === 'soc-notification__toggle',
+)[0]
+async function clickNotification() {
+  notificationToggle().props.onClick()
+  await new Promise(resolve => setImmediate(resolve))
+  threatTree = renderThreat()
+}
+assert.equal(nodes(threatTree, node => node.props?.className === 'soc-notification__investigate').length, 0)
+assert.equal(notificationToggle().props['aria-expanded'], false)
+await clickNotification()
+assert.equal(notificationToggle().props['aria-expanded'], true)
+assert.match(textContent(threatTree), /待研判/)
+assert.match(textContent(threatTree), /事件名称：异常登录/)
+assert.equal(draftRequests.length, 1)
+assert.equal(nativeInput.draft, '已有草稿\n请研判以下威胁事件：INC-QUICK-001（异常登录）\n事件描述：同一账号在异地频繁登录。')
+assert.equal(nativeInput.focusCount, 1)
+assert(requests.some(request => request.url.endsWith('/notifications/read') && request.options.method === 'POST'))
+await clickNotification() // 收起不填入
+await clickNotification() // 快速再次展开不重复
+assert.equal(draftRequests.length, 1)
+nativeInput.draft = ''
+await clickNotification()
+await clickNotification() // 即使刚清空输入框，三秒内仍不重复填入
+assert.equal(draftRequests.length, 1)
+now += 3001
+await clickNotification()
+await clickNotification()
+assert.equal(draftRequests.length, 2, '冷却后重新展开应再次填入')
+now += 3001
+await clickNotification()
+await clickNotification()
+assert.equal(draftRequests.length, 2, '已有同一事件时仍应去重')
+
+await clickNotification()
+nativeInput.draft = '保留用户草稿'
+const runningEvent = { ...pendingEvent, eventKey: 'running', status: 'INVESTIGATING', receivedAt: now + 1 }
+responseNotifications.items = [runningEvent, pendingEvent]
+await clickNotification() // 点击旧 NEW 消息也须使用服务端最新状态
+assert.match(textContent(threatTree), /研判中（INVESTIGATING）/)
+assert.equal(nativeInput.draft, '保留用户草稿')
+assert.equal(draftRequests.length, 2)
+await clickNotification()
+const readyEvent = { ...pendingEvent, eventKey: 'ready', type: 'AI_INVESTIGATION_READY', status: '',
+  conclusion: '已确认是正常登录。', investigation: '已核查账号及登录来源。', receivedAt: now + 2, isRead: true }
+responseNotifications.items = [readyEvent, runningEvent, pendingEvent]
+await clickNotification()
+assert.match(textContent(threatTree), /已研判/)
+assert.match(textContent(threatTree), /已确认是正常登录。/)
+assert.match(textContent(threatTree), /已核查账号及登录来源。/)
+assert.equal(draftRequests.length, 2)
+
+await clickNotification()
+responseNotifications.items = [{ ...pendingEvent, status: '' }]
+await clickNotification()
+assert.match(textContent(threatTree), /状态待确认/)
+assert.equal(draftRequests.length, 2)
+await clickNotification()
+responseNotifications.items = [pendingEvent]
+notificationFailure = true
+await clickNotification()
+assert.match(textContent(threatTree), /暂时无法确认研判状态/)
+assert.equal(draftRequests.length, 2)
+notificationFailure = false
+await clickNotification()
+draftResult = 'blocked'
+await clickNotification()
+assert.match(textContent(threatTree), /输入框暂不可编辑/)
+assert.equal(draftRequests.length, 3)
+await clickNotification()
+draftResult = 'applied'
+await clickNotification()
+assert.equal(draftRequests.length, 4, '未成功填入时不应进入冷却')
+assert.match(nativeInput.draft, /^保留用户草稿\n请研判以下威胁事件：/)
+
+// 网络响应晚于收起或卸载时，不得再写入草稿。
+await clickNotification()
+nativeInput.draft = ''
+now += 3001
+let releaseNotification
+notificationGate = new Promise(resolve => { releaseNotification = resolve })
+notificationToggle().props.onClick()
+threatTree = renderThreat()
+notificationToggle().props.onClick()
+threatTree = renderThreat()
+releaseNotification()
+await new Promise(resolve => setImmediate(resolve))
+assert.equal(draftRequests.length, 4)
+notificationGate = new Promise(resolve => { releaseNotification = resolve })
+notificationToggle().props.onClick()
+cleanupThreat()
+releaseNotification()
+await new Promise(resolve => setImmediate(resolve))
+notificationGate = undefined
+assert.equal(draftRequests.length, 4)
+
+// 面板重挂载不应绕过同一会话的冷却。
+states = []; effects = []
+now += 3001
+renderThreat()
+const cleanupRemount = effects[0]()
+await new Promise(resolve => setImmediate(resolve))
+effects = undefined
+threatTree = renderThreat()
+await clickNotification()
+assert.equal(draftRequests.length, 5)
+cleanupRemount()
+nativeInput.draft = ''
+states = []; effects = []
+renderThreat()
+const cleanupAgain = effects[0]()
+await new Promise(resolve => setImmediate(resolve))
+effects = undefined
+threatTree = renderThreat()
+await clickNotification()
+assert.equal(draftRequests.length, 5)
+cleanupAgain()
+console.log('概览、快捷入口、工作区前缀、通知展开、状态核对、草稿去重及异步取消通过')

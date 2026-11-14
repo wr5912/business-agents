@@ -14,7 +14,7 @@ export function delegationReceipt(toolName: string, content: unknown, argsRaw?: 
     const args = JSON.parse(argsRaw ?? '{}')
     if (typeof args?.description === 'string') task = args.description.trim() || undefined
   } catch { /* 流式或缺失的参数不影响已记录的启动回执。 */ }
-  const title = `已启动${role}`
+  const title = toolName === 'delegate_threat_analysis' ? '威胁研判任务已开始' : `已启动${role}`
   return {
     title, task, subagentId: match[1],
     markdown: `${title}。${task ? `\n\n任务：${task}` : ''}\n\n结果将在任务结束后返回。`,

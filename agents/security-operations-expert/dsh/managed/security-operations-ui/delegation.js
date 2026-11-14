@@ -14,7 +14,7 @@ function delegationReceipt(toolName, content, argsRaw) {
     if (typeof args?.description === "string") task = args.description.trim() || void 0;
   } catch {
   }
-  const title = `\u5DF2\u542F\u52A8${role}`;
+  const title = toolName === "delegate_threat_analysis" ? "\u5A01\u80C1\u7814\u5224\u4EFB\u52A1\u5DF2\u5F00\u59CB" : `\u5DF2\u542F\u52A8${role}`;
   return {
     title,
     task,
