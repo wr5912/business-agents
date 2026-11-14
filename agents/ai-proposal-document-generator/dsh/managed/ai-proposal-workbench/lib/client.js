@@ -93,7 +93,11 @@ window.__ModuleLoader__.load({
       const paperSummary = content.querySelector('[data-testid="document-title"] + p')
       if (paperSummary) paperSummary.textContent = `${state.requirements?.length || 0} 条要求 · ${state.evidence?.length || 0} 条证据 · ${state.publish?.blockerCount || 0} 项发布阻断`
       const saveState = content.querySelector('[data-testid="save-state"] span:last-child')
-      if (saveState) saveState.textContent = state.stateMode === 'live' ? '项目工作区状态 · 待核对' : '固定合成样本 · 状态待验证'
+      if (saveState) {
+        const persistence = state.persistence || {}
+        const persistenceLabel = persistence.status === 'ready' ? `事件已持久化 · ${persistence.eventCount || 0} 条` : `事件持久化：${persistence.status || '待验证'}`
+        saveState.textContent = `${state.stateMode === 'live' ? '项目工作区状态' : '固定合成样本'} · ${persistenceLabel}`
+      }
       if (state.stateMode === 'live') {
         for (const button of content.querySelectorAll('#downloadMdBtn, #exportBtn, #generateBtn')) {
           button.disabled = true
