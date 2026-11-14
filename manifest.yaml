@@ -1,5 +1,5 @@
 schema_version: 1
-repository: http://172.16.138.233/ai-soc/business-agents.git
+repository: git@github.com:wr5912/business-agents.git
 agents:
 - agent_id: ai-proposal-document-generator
   path: agents/ai-proposal-document-generator
