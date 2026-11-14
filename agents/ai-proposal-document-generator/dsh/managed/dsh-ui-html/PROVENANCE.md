@@ -90,3 +90,9 @@ GitHub：https://github.com/eaglezlee/dsh-ui-html
 容器内核对：`/home/node` 为只读文件系统（`touch /home/node/.write-test` 报 `Read-only file system`），pnpm 无法初始化 store；`command -v git` 无结果。即使 pnpm 可用，profile 的 `package.json` 也是只读挂载（`-r--r--r--`），`node_modules` 被 `verification-home-controls/module-deny` 以只读空目录覆盖，安装结果仍无法进入加载路径。
 
 因此本实例的业务插件不能通过页面安装、无法成为 profile 组合包；这是实例运行环境的既有约束，不是本插件的装配缺陷。若要让它出现在侧边栏插件页，需要平台侧提供可写 pnpm store 与 git、放开受控 profile 依赖安装，或让插件页枚举 managed 装载行；这些都不在本数据仓库的改动边界内。失败尝试的日志保留在实例 `$HOME/profiles/web/.plugin-manager/logs/`（`operation-4DCS1m`、`operation-KMpW77`、`operation-khCUVu`、`github-connection-CqhK6v`），未修改 profile 清单。
+
+## 本 Agent 的运行时适配
+
+- 上游源码与 MIT 许可证保持不变；为适配当前 DSH `0.2.2-rc.2`（来源锁定提交 `ddac96760b6edf8fa0fe17cbdcf0b512f4c12b2c`），Candidate 额外携带由该运行时现有包生成的扁平依赖闭包，位于 `node_modules/`，不执行网络安装或 package scripts。
+- 闭包包含 `@deepseek-ai/dsh-llm`、`@deepseek-ai/schemastery`、`@deepseek-ai/cordis`、`@deepseek-ai/dsh-error` 及其运行时依赖；依赖版本以当前来源锁定环境为准，不把 0.2.1 的历史闭包冒称当前运行时验证。
+- 该闭包只服务本 Agent 的 managed 插件，不能替代 profile 组合包；实际激活、客户端渲染和交互回传仍须以目标实例装载与页面证据为准。
