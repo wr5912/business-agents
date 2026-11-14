@@ -11,6 +11,8 @@
 | `agents/<agent-id>/dsh/managed/` | Profile、业务插件和 MCP 客户端连接配置 |
 | `tools/` | 仓库资产维护工具 |
 
+[XX设备真实MCP接入与内网调试交接说明](agents/security-operations-expert/dsh/workspace/docs/XX设备真实MCP接入与内网调试交接说明.md) 随安全运营智能体的工作区资产维护和交付。
+
 业务智能体通过 DSH 原生 MCP 客户端连接平台服务；连接地址及工具选择随所属 Harness 保存。MCP 服务框架、LFX 和组合执行器由 `harness-engineering-platform` 维护并在平台端运行；用户创建的组合、服务配置、执行记录、Experiment、Run、Decision、发布来源与历史证据由 `harness-engineering-platform-data` 管理，通过 registry 锁定本仓库提交；配置和开发方法由 `platform-manager-dsh-home` 维护。Harness 保持文件形式，不存入数据库。
 
 通过平台的资产导入、评测和部署入口使用本仓库的 Harness。独立部署保持智能体生命周期独立，使用平台组合服务仍需网络连接平台。依赖与凭据在目标环境准备；会话、报告、日志和缓存留在实例运行目录。
