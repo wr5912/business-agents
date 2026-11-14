@@ -62,7 +62,6 @@ const TYPE_LABELS = {
   COLLECTION_ALERT: '采集告警',
   'discovery.task.changed': '发现任务变化',
 }
-const DEFAULT_NATS_URL = 'nats://172.16.138.223:14222'
 const DEFAULT_SUBJECTS = ['notify.ws.incident']
 const MAX_NOTIFICATION_BODY = 16 * 1024
 const MAX_TEXT = 4000
@@ -252,7 +251,7 @@ function createNatsSubscriber({ url, subjects, onMessage, logger }) {
 export async function apply(ctx, config = {}) {
   const hours = 24
   const natsConfig = config?.nats ?? {}
-  const natsUrl = typeof natsConfig.url === 'string' ? natsConfig.url : DEFAULT_NATS_URL
+  const natsUrl = typeof natsConfig.url === 'string' ? natsConfig.url : ''
   const subjects = Array.isArray(natsConfig.subjects) && natsConfig.subjects.length
     ? natsConfig.subjects.filter(value => typeof value === 'string' && value.trim()) : DEFAULT_SUBJECTS
   const anonymousUserName = typeof config?.anonymousUserName === 'string' && config.anonymousUserName.trim()
@@ -578,8 +577,7 @@ export async function apply(ctx, config = {}) {
           sendJson(res, 400, { error: 'notification read failed' })
         }
       }}))
-      const stopNats = createNatsSubscriber({ url: natsUrl, subjects, onMessage: receiveNotification, logger: ctx.logger })
-      disposers.push(() => stopNats())
+      if (natsUrl) disposers.push(createNatsSubscriber({ url: natsUrl, subjects, onMessage: receiveNotification, logger: ctx.logger }))
       return async () => {
         for (const dispose of disposers.reverse()) await dispose()
         await queue

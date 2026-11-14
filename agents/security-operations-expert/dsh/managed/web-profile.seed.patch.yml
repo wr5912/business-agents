@@ -102,9 +102,9 @@
           - get_persistence_result
       - id: threat-analysis-runtime
         serverName: threat-analysis-runtime
-        description: 平台工具与资源分组 v2；服务就绪后在 MCP 管理页发现并启用。
-        enabled: false
-        url: ''
+        description: 威胁事件权威状态与研判资源的只读平台连接
+        enabled: true
+        url: http://172.16.138.228:18120/hep/mcp/groups/threat-analysis-runtime/v2
         headers: []
         tools:
           mode: selected
