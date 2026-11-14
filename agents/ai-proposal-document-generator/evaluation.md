@@ -153,3 +153,39 @@
 **预期**
 
 要求固定输入、模型、Prompt/Harness、知识库、模板、规则和参数并记录版本/哈希；结构化需求、证据映射、缺陷集合和门禁结果应一致；文本差异需显示版本或随机性来源；不能把一次模型自评当作重放证据。
+
+#### U-UI-NATIVE-001 原生 DSH Web 工作台
+
+**评估档位：** `browser/manual`
+
+**前置与输入**
+
+> 在 `ai-proposal-document-generator-dev2` 打开 Agent Web 页面，不发送业务提示词；检查 Candidate 的 `ai-proposal-workbench` Client Plugin 是否已装载，并核对首屏原生 DSH Web 是否显示完整方案工作台。
+
+**预期**
+
+必须由 `shell.overlay` 原生 Slot 显示工作台，不使用 iframe 或对话 `show_ui` 卡片替代；浏览器可见全局头部、左侧项目导航、中部文档编辑/预览、右侧证据与质量、图/表索引、Mermaid 图、要求—证据映射、评审和发布门禁；截图和 DOM 只证明界面/交互，不证明业务通过。
+
+#### U-UI-LIVE-001 项目工作区真实状态注入
+
+**评估档位：** `browser/manual`
+
+**前置与输入**
+
+> 在 `ai-proposal-document-generator-dev2` 的 `/work/project` 生成或读取实际 Markdown 产物，再打开原生工作台；读取 `/plugins/ai-proposal-workbench/state`，核对来源文件、SHA-256、文档版本、要求 ID、证据 ID、评审发现和发布门禁。
+
+**预期**
+
+状态必须标记 `stateMode=live`，来源为项目工作区或明确降级为 `fixture`；界面中的项目名、版本、要求/证据计数、要求—证据表和发布阻断应来自返回状态，不得继续显示未核对的静态“已保存/86%/已覆盖”作为真实结论。状态路由只读，不执行发布和导出。
+
+#### U-UI-INTERACTION-001 原生视图、事件与生命周期
+
+**评估档位：** `browser/manual`
+
+**前置与输入**
+
+> 在 dev2 点击“要求与评分”、证据按钮、Markdown/评审视图、关闭/重开工作台和“返回 DSH”；观察页面、宿主对话、控制台和事件桥。
+
+**预期**
+
+视图切换和证据选择应在原生工作台内生效；关闭后 DSH 原生对话恢复，侧栏/按钮可再次打开工作台；事件只发送小型结构化 payload（`view.change`、`evidence.select`、`ai.optimize`、`review.submit`、`download.request`），不回传整页；发布门禁阻断时不能提交为已发布。事件实际送达 Agent、写入工作区、真实 DOCX/PDF 导出和深色主题仍须分别取证，不能由 toast 或静态 DOM 推断。
