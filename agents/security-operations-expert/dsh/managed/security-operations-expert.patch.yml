@@ -178,7 +178,12 @@
     - id: threat-analysis
       name: /opt/dsh-managed/threat-analysis.mjs
       config:
-        # 模型由当前 DSH 会话继承；不再配置独立内层模型、地址或密钥。
+        # 可通过部署环境指定原生 Provider；留空继承当前会话模型。
+        analysisModel: !!js >-
+          (process.env.THREAT_ANALYSIS_MODEL_PROVIDER || process.env.THREAT_ANALYSIS_MODEL)
+            ? { provider: process.env.THREAT_ANALYSIS_MODEL_PROVIDER, model: process.env.THREAT_ANALYSIS_MODEL,
+                ...(process.env.THREAT_ANALYSIS_REASONING_EFFORT ? { reasoningEffort: process.env.THREAT_ANALYSIS_REASONING_EFFORT } : {}) }
+            : undefined
         connections:
           runtimeGroup:
             id: threat-analysis-runtime
@@ -196,6 +201,11 @@
         backgroundMode: one-shot
         maxDepth: 1
         agentPreset: security-operations-threat-analysis
+        agentOptions: !!js >-
+          (process.env.THREAT_ANALYSIS_MODEL_PROVIDER || process.env.THREAT_ANALYSIS_MODEL)
+            ? { provider: process.env.THREAT_ANALYSIS_MODEL_PROVIDER, model: process.env.THREAT_ANALYSIS_MODEL,
+                ...(process.env.THREAT_ANALYSIS_REASONING_EFFORT ? { reasoningEffort: process.env.THREAT_ANALYSIS_REASONING_EFFORT } : {}) }
+            : undefined
 
     # 继承附件源码但暂不启用；完成会话身份、解压配额和输出边界验证后再单独启用。
     - id: attachment-reader-runtime

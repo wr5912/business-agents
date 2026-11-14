@@ -730,6 +730,12 @@ function modelRoute(config, events, captured) {
 export function apply(ctx) {
   const pending = new Map()
   const canonical = name => canonicalToolName(ctx.mcpSessionManager, name, DELIVERY_SOURCES)
+  ctx.on('agent/created', ({ agent }) => {
+    const selected = agent.model.current()
+    if (selected?.provider === DELIVERY_PROVIDER) {
+      agent.model.select(modelRoute(selected, agent.session.snapshotEvents(), agent.options))
+    }
+  })
   ctx.on('agent/request', async ({ agent, turn, signal }, next) => {
     const config = await next()
     // 首轮原生动作澄清会先交付 fixed，再产生首个模型调用；此时尚无原始 request/header。
@@ -738,19 +744,19 @@ export function apply(ctx) {
     if (modelContinuations.delete(agent.id)) {
       pending.delete(agent.id)
       queuedOutputs.delete(agent.id)
-      return modelRoute(config, events, originalRoutes.get(agent.id))
+      return config
     }
     const queued = queuedOutputs.get(agent.id)
     queuedOutputs.delete(agent.id)
     const markdown = queued ?? await latestPolicyResults(events, turn, signal, ctx.logger, isPolicyStatusQuery(agent.id)) ?? deliveryMarkdown(events, turn)
     if (typeof markdown === 'string') {
       pending.set(agent.id, markdown)
-      return { provider: DELIVERY_PROVIDER, model: 'fixed-operation-result' }
+      return config
     }
     pending.delete(agent.id)
-    return modelRoute(config, events, originalRoutes.get(agent.id))
+    return config
   })
-  ctx.llm.registerAdapter([DELIVERY_PROVIDER], {
+  const deliveryAdapter = {
     providerInfo: provider => ({ id: provider, name: '安全操作结果（本地固定输出）' }),
     providerRetryPolicy: () => undefined,
     imageRequestPricing: () => undefined,
@@ -780,7 +786,9 @@ export function apply(ctx) {
       yield { type: 'block-end', index: 0, block: { type: 'text', text } }
       yield { type: 'finish', reason: { kind: 'stop' } }
     },
-  })
+  }
+  ctx.llm.registerAdapter([DELIVERY_PROVIDER], deliveryAdapter)
+  ctx.on('llm/stream', (request, next) => pending.has(request.sessionId) ? deliveryAdapter.stream(request) : next())
   ctx.on('agent/disposed', ({ agent }) => {
     pending.delete(agent.id)
     originalRoutes.delete(agent.id)

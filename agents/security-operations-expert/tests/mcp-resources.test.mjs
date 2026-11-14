@@ -42,16 +42,14 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   const native = { provider: 'fixture', model: 'fixture' }, signal = new AbortController().signal
   const checkRoute = async turn => {
     const route = await hooks.get('agent/request')({ agent, turn, step: 1, signal }, async () => native)
-    assert.ok(matrix.runtime_capabilities.local_model_routes.some(item => item.provider === route.provider && item.model === route.model),
-      `实际路由未声明：${route.provider}/${route.model}`)
-    assert.ok(adapters.has(route.provider), '声明的路由必须有实际适配器')
+    assert.strictEqual(route, native, '固定输出不得改变原生冻结模型')
     return route
   }
   const message = { id: 'trusted-contract', source: { kind: 'schedule' }, content: [{ type: 'text', text:
     `[SCHEDULE REMINDER]\nschedule_id_json: "schedule-contract"\noccurrence_at: ${new Date().toISOString()}\nreminder_prompt_json: ${JSON.stringify(JSON.stringify({ type: 'threat-analysis.pending', version: 1, batchSize: 1 }))}` }] }
   await hooks.get('agent/pre-step')({ agent, turn: 1, step: 1, messages: [message], signal }, async () => ({ kind: 'enter', messages: [message] }))
   const automation = await checkRoute(1)
-  for await (const chunk of adapters.get(automation.provider).stream({ sessionId: agent.id })) {
+  for await (const chunk of hooks.get('llm/stream')({ sessionId: agent.id }, () => assert.fail('本地调用不访问模型'))) {
     if (chunk.type === 'tool-call-delta') assert.ok(matrix.runtime_capabilities.local_tools.includes(chunk.name), '受信模型调用的工具也必须声明')
   }
   events.push({ type: 'tool/result', data: { turn: 2, meta: { threat_analysis_batch: { status: 'completed', found: 0, results: [] } } } })
@@ -66,9 +64,9 @@ test('实际新实例seed可通过manager snapshot，未配置资源的成员不
   const value = snapshot({ servers: { get: () => config.servers }, groups: { get: () => config.groups }, sharedToken: { get: () => config.sharedToken } })
   assert.equal(value.groups.some(group => group.id === 'threat-analysis-runtime'), false)
   const platformLink = value.servers.find(server => server.id === 'threat-analysis-runtime')
-  assert.equal(platformLink?.enabled, false)
+  assert.equal(platformLink?.enabled, true)
   assert.equal(platformLink?.serverName, 'threat-analysis-runtime')
-  assert.equal(platformLink?.url, '')
+  assert.match(new URL(platformLink.url).pathname, /\/mcp\/groups\/threat-analysis-runtime(?:\/v\d+)?$/)
   const patch = load(readFileSync(new URL('../dsh/managed/security-operations-expert.patch.yml', import.meta.url), 'utf8'),
     { schema: DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: value => value })) })
   const threat = patch.flatMap(item => item.insert ?? []).find(item => item.id === 'threat-analysis')

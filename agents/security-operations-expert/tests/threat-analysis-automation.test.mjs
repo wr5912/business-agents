@@ -86,7 +86,7 @@ test('新鲜首心跳在用户消息落盘前也固定路由，旧心跳不能�
     const reminder = recurringEvent([prompt])
     await instance.prepare([reminder.data], turn)
     const route = await instance.hooks.get('agent/request')({ agent: instance.agent, turn, step: 1 }, async () => native)
-    assert.equal(route.provider, 'threat-analysis-automation', '当前Schedule尚未落盘，也必须按当前真实投递路由')
+    assert.deepEqual(route, native, '定时固定调用保留已冻结模型')
     events.push(reminder)
     events.push({ type: 'request/header', data: { header: { config: route } } })
     events.push({ type: 'turn/end', data: { turn } })
@@ -95,7 +95,7 @@ test('新鲜首心跳在用户消息落盘前也固定路由，旧心跳不能�
   const command = { source: { kind: 'user' }, content: [{ type: 'text', text: '删除刚才自动任务' }] }
   await instance.prepare([command], 4)
   assert.equal(events.findLast(event => event.type === 'user/message').data.source.kind, 'schedule', '保留真实时序：当前删除请求尚未持久化')
-  const route = await instance.hooks.get('agent/request')({ agent: instance.agent, turn: 4, step: 1 }, async () => ({ provider: 'threat-analysis-automation', model: 'scheduled-batch' }))
+  const route = await instance.hooks.get('agent/request')({ agent: instance.agent, turn: 4, step: 1 }, async () => native)
   assert.deepEqual(route, native)
   await assert.rejects(instance.definitions.get('analyze_pending_threat_incidents').execute({ batch_size: 1 }, instance.execute('ordinary-delete')),
     /trusted Schedule trigger required/)
@@ -145,7 +145,7 @@ test('原生 runtime-context 快照和 model-selection notice 保留但不掩盖
   assert.strictEqual(await instance.hooks.get('agent/pre-step')({ agent: instance.agent, turn: 1, step: 1,
     messages: [reminder], signal: new AbortController().signal }, async () => decision), decision)
   const route = await instance.hooks.get('agent/request')({ agent: instance.agent, turn: 1, step: 1 }, async () => ({ provider: 'basic-native', model: 'basic-model' }))
-  assert.equal(route.provider, 'threat-analysis-automation')
+  assert.deepEqual(route, { provider: 'basic-native', model: 'basic-model' })
   assert.deepEqual(decision.messages, [reminder, ...sidecars], '不删除原生或插件附加的上下文')
 })
 
@@ -179,11 +179,9 @@ test('Schedule 桥固定生成单条批处理调用且批次结果逐字交付',
   const route = await hooks.get('agent/request')({ agent, turn: 1, step: 1 }, async () => ({
     provider: 'deepseek-official', model: 'deepseek-flash',
   }))
-  assert.deepEqual(route, { provider: 'threat-analysis-automation', model: 'scheduled-batch' })
-  const adapter = adapters.get(route.provider)
-  const prepared = await adapter.prepareCall(route.provider, route.model)
+  assert.deepEqual(route, { provider: 'deepseek-official', model: 'deepseek-flash' })
   const chunks = []
-  for await (const chunk of prepared.stream({ sessionId: agent.id })) chunks.push(chunk)
+  for await (const chunk of hooks.get('llm/stream')({ sessionId: agent.id }, () => assert.fail('定时调用不访问模型'))) chunks.push(chunk)
   assert.equal(chunks[1].name, 'analyze_pending_threat_incidents')
   assert.equal(chunks[1].argumentsDelta, '{"batch_size":1}')
 
@@ -204,7 +202,10 @@ test('Schedule 桥固定生成单条批处理调用且批次结果逐字交付',
   const failedRoute = await failed.hooks.get('agent/request')({ agent: failed.agent, turn: 3 }, async () => ({
     provider: 'local-qwen', model: 'Qwen3.8-27B',
   }))
-  assert.deepEqual(failedRoute, { provider: 'threat-analysis-delivery', model: 'fixed-summary' })
+  assert.deepEqual(failedRoute, { provider: 'local-qwen', model: 'Qwen3.8-27B' })
+  const failedChunks = []
+  for await (const chunk of failed.hooks.get('llm/stream')({ sessionId: failed.agent.id }, () => assert.fail('失败回执不访问模型'))) failedChunks.push(chunk)
+  assert.match(failedChunks.find(chunk => chunk.type === 'text-delta').text, /没有重试同一投递/)
 })
 
 test('待研判列表按 Gateway data.rows 提取合法 ID 并去重', () => {
@@ -245,8 +246,14 @@ test('后续普通消息不继承自动或交付专用路由', async () => {
     { provider: 'threat-analysis-delivery', model: 'fixed-summary' },
   ]) {
     const { agent, hooks } = harness(events)
-    const route = await hooks.get('agent/request')({ agent, turn: 4 }, async () => special)
+    let selected = special
+    agent.model = { current: () => selected, select: value => { selected = value } }
+    hooks.get('agent/created')({ agent })
+    assert.deepEqual(selected, original)
+    const route = await hooks.get('agent/request')({ agent, turn: 4 }, async () => selected)
     assert.deepEqual(route, original)
+    const passthrough = []
+    assert.strictEqual(hooks.get('llm/stream')({ sessionId: agent.id }, () => passthrough), passthrough)
   }
 })
 
