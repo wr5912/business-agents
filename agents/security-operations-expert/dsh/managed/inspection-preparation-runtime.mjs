@@ -1,4 +1,3 @@
-// ../../harness-engineering-platform-data/evolution/experiments/EXP-security-operations-expert-027-m-reab20c48f610/candidate/dsh/managed/inspection-preparation-runtime.ts
 import { createHash } from "node:crypto";
 var name = "inspection-preparation-runtime";
 var inject = ["tools", "mcpSessionManager"];

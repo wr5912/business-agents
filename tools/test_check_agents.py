@@ -66,6 +66,30 @@ class PathTests(unittest.TestCase):
             (root / "manifest.yaml").write_text("schema_version: 1\nagents: []\n")
             self.assertFalse(checker.validate(root)["valid"])
 
+    def test_release_manifest_matches_active_agents(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            asset = root / "agents/example"
+            for name in ["workspace", "managed", "presets/example"]:
+                (asset / "dsh" / name).mkdir(parents=True)
+            (asset / "dsh/workspace/AGENTS.md").write_text("运行规则")
+            (asset / "evaluation.md").write_text("# 验收\n")
+            (asset / "dsh/presets/example/agent.cordis.yml").write_text("[]")
+            (asset / "dsh/managed/example.patch.yml").write_text("[]")
+            (asset / "harness.yaml").write_text(yaml.safe_dump({"agent": {"id": "example"}, "loadable_assets": {
+                "workspace": "dsh/workspace", "managed_root": "dsh/managed", "preset_root": "dsh/presets",
+                "preset_id": "example", "profile_patch": "dsh/managed/example.patch.yml"}}))
+            (root / "manifest.yaml").write_text(yaml.safe_dump({"schema_version": 1, "agents": [{
+                "agent_id": "example", "status": "active", "path": "agents/example",
+                "evaluation_path": "agents/example/evaluation.md"}]}))
+            (root / "release-manifest.yaml").write_text(yaml.safe_dump({
+                "schema_version": 1, "kind": "BusinessAgentReleaseManifest",
+                "source_contract": "business:<agent-id>@<commit>", "active_agent_ids": ["other"],
+                "include": ["harness.yaml"], "forbidden_names": ["tests"], "forbidden_suffixes": [".key"]}))
+            result = checker.validate(root)
+            self.assertFalse(result["valid"])
+            self.assertIn("active_agent_ids 必须与 manifest.yaml", " ".join(result["errors"]))
+
     def test_active_agent_requires_evaluation_source(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

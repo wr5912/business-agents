@@ -1,0 +1,36 @@
+schema_version: 1
+kind: BusinessAgentReleaseManifest
+source_contract: business:<agent-id>@<commit>
+active_agent_ids:
+  - ai-proposal-document-generator
+  - asset-discovery-assistant
+  - autonomous-training-researcher
+  - daily-inspection-assistant
+  - inspection-delivery-demo
+  - multi-step-research-analyst
+  - rc5-ui-acceptance-20261102
+  - security-operations-expert
+  - test01
+include:
+  - harness.yaml
+  - evaluation.md
+  - dsh/workspace
+  - dsh/presets
+  - dsh/managed
+forbidden_names:
+  - node_modules
+  - .git
+  - __pycache__
+  - tests
+forbidden_suffixes:
+  - .llm-api-key
+  - .sqlite
+  - .sqlite3
+  - .pem
+  - .key
+forbidden_references:
+  - evolution/experiments
+  - experiment:
+  - candidate_root
+  - active_experiment
+  - source_experiment

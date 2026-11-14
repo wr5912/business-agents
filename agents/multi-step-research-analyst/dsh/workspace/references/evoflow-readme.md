@@ -12,7 +12,7 @@
 [![Docs](https://img.shields.io/badge/文档-evovexai.com-6366f1?style=flat-square)](https://www.evovexai.com/docs/chat/evopanel)
 [![Contact](https://img.shields.io/badge/联系-cloud%40evovexai.com-64748b?style=flat-square&logo=gmail&logoColor=white)](mailto:cloud@evovexai.com)
 
-[下载](https://github.com/EvovexAI/EvoFlow/releases) · [快速开始](#快速开始) · [文档](docs/index.md) · [贡献](CONTRIBUTING.md) · [English](README.en.md)
+[下载](https://github.com/EvovexAI/EvoFlow/releases) · [快速开始](#快速开始) · [文档](https://github.com/EvovexAI/EvoFlow/blob/main/docs/index.md) · [贡献](https://github.com/EvovexAI/EvoFlow/blob/main/CONTRIBUTING.md) · [English](https://github.com/EvovexAI/EvoFlow/blob/main/README.en.md)
 
 <sub>许可：源码可见（PolyForm Noncommercial）· 个人/研究/非商业可用 · 商用须书面授权 · <strong>不是</strong> OSI「开源」许可证。详见下方[授权](#授权)。</sub>
 
@@ -24,7 +24,7 @@
 
 EvoFlow 把长任务交给可协作的 Agent Teams：先澄清与规划，再在隔离上下文中执行工具与沙箱作业，失败可恢复，过程可验收。控制平面覆盖对话、Plan、Goal、任务中心、工作流与可观测性。
 
-延伸阅读：[为什么用 EvoFlow](docs/user/explanation/why-evoflow.md) · [生态对照（DF / 爱马仕 / Codex / 小龙虾）](docs/user/explanation/ecosystem-comparison.md) · [Agent 体系](docs/user/explanation/agent-system.md)
+延伸阅读：[为什么用 EvoFlow](https://github.com/EvovexAI/EvoFlow/blob/main/docs/user/explanation/why-evoflow.md) · [生态对照（DF / 爱马仕 / Codex / 小龙虾）](https://github.com/EvovexAI/EvoFlow/blob/main/docs/user/explanation/ecosystem-comparison.md) · [Agent 体系](https://github.com/EvovexAI/EvoFlow/blob/main/docs/user/explanation/agent-system.md)
 
 ---
 
@@ -61,7 +61,7 @@ xattr -cr /Applications/EvoFlow.app
 或在 **系统设置 → 隐私与安全性 → 仍要打开**。
 </details>
 
-详见：[5 分钟快速上手](docs/user/getting-started/quick-start.md) · [配置模型](docs/user/tutorials/configure-models.md)
+详见：[5 分钟快速上手](https://github.com/EvovexAI/EvoFlow/blob/main/docs/user/getting-started/quick-start.md) · [配置模型](https://github.com/EvovexAI/EvoFlow/blob/main/docs/user/tutorials/configure-models.md)
 
 ### 从源码运行
 
@@ -81,20 +81,20 @@ make check && make install && make dev
 
 Windows：`.\scripts\windows\dev-stack-isolated.bat`
 
-启动后打开入口地址，在界面完成模型配置，再验证对话。步骤说明见 [配置模型](docs/user/tutorials/configure-models.md)；开发环境见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+启动后打开入口地址，在界面完成模型配置，再验证对话。步骤说明见 [配置模型](https://github.com/EvovexAI/EvoFlow/blob/main/docs/user/tutorials/configure-models.md)；开发环境见 [CONTRIBUTING.md](https://github.com/EvovexAI/EvoFlow/blob/main/CONTRIBUTING.md)。
 
 ---
 
 ## 文档
 
-完整文档在 [`docs/`](docs/index.md)。常用入口：
+完整文档在 [`docs/`](https://github.com/EvovexAI/EvoFlow/blob/main/docs/index.md)。常用入口：
 
-- [下载与安装](docs/user/getting-started/downloads.md)
-- [配置模型](docs/user/tutorials/configure-models.md)
-- [Plan 模式](docs/user/guides/chat/plan-mode.md)
-- [技能](docs/user/guides/configuration/skill-management.md) · [MCP](docs/user/guides/configuration/tools-mcp.md)
-- [IM 渠道](docs/user/guides/integration/im-channels.md)
-- [FAQ](docs/user/guides/faq.md)
+- [下载与安装](https://github.com/EvovexAI/EvoFlow/blob/main/docs/user/getting-started/downloads.md)
+- [配置模型](https://github.com/EvovexAI/EvoFlow/blob/main/docs/user/tutorials/configure-models.md)
+- [Plan 模式](https://github.com/EvovexAI/EvoFlow/blob/main/docs/user/guides/chat/plan-mode.md)
+- [技能](https://github.com/EvovexAI/EvoFlow/blob/main/docs/user/guides/configuration/skill-management.md) · [MCP](https://github.com/EvovexAI/EvoFlow/blob/main/docs/user/guides/configuration/tools-mcp.md)
+- [IM 渠道](https://github.com/EvovexAI/EvoFlow/blob/main/docs/user/guides/integration/im-channels.md)
+- [FAQ](https://github.com/EvovexAI/EvoFlow/blob/main/docs/user/guides/faq.md)
 
 本地预览：`pip install -r requirements-docs.txt && mkdocs serve`
 
@@ -102,9 +102,9 @@ Windows：`.\scripts\windows\dev-stack-isolated.bat`
 
 ## 参与贡献
 
-欢迎缺陷报告、文档修正与 PR。请先阅读 [CONTRIBUTING.md](CONTRIBUTING.md)，提交前同意 [CLA.md](CLA.md)，并遵守 [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md)。安全问题请按 [SECURITY.md](SECURITY.md) 私密报告，勿在公开 Issue 中粘贴密钥。
+欢迎缺陷报告、文档修正与 PR。请先阅读 [CONTRIBUTING.md](https://github.com/EvovexAI/EvoFlow/blob/main/CONTRIBUTING.md)，提交前同意 [CLA.md](https://github.com/EvovexAI/EvoFlow/blob/main/CLA.md)，并遵守 [CODE_OF_CONDUCT.md](https://github.com/EvovexAI/EvoFlow/blob/main/CODE_OF_CONDUCT.md)。安全问题请按 [SECURITY.md](https://github.com/EvovexAI/EvoFlow/blob/main/SECURITY.md) 私密报告，勿在公开 Issue 中粘贴密钥。
 
-中文导读：[docs/contribute/](docs/contribute/index.md) · 支持渠道：[SUPPORT.md](SUPPORT.md)
+中文导读：[docs/contribute/](https://github.com/EvovexAI/EvoFlow/blob/main/docs/contribute/index.md) · 支持渠道：[SUPPORT.md](https://github.com/EvovexAI/EvoFlow/blob/main/SUPPORT.md)
 
 ---
 
@@ -122,13 +122,13 @@ Windows：`.\scripts\windows\dev-stack-isolated.bat`
 
 ## 授权
 
-版权所有 © 2026 **景银泰（EvovexAI）**。[PolyForm Noncommercial License 1.0.0](LICENSE)：源码可见（source-available），允许个人学习、研究与非商业使用；**商业使用须书面授权**（[cloud@evovexai.com](mailto:cloud@evovexai.com)）。**本许可证并非 OSI「开源」许可证。**第三方组件见 [NOTICE](NOTICE)；商业化与第三方许可证（含 zcode Apache-2.0）对 EvoFlow 的具体影响见 [docs/legal/zcode-license-impact.md](docs/legal/zcode-license-impact.md)；作者与贡献者权利见 [AUTHORS.md](AUTHORS.md)、[CLA.md](CLA.md)。
+版权所有 © 2026 **景银泰（EvovexAI）**。[PolyForm Noncommercial License 1.0.0](https://github.com/EvovexAI/EvoFlow/blob/main/LICENSE)：源码可见（source-available），允许个人学习、研究与非商业使用；**商业使用须书面授权**（[cloud@evovexai.com](mailto:cloud@evovexai.com)）。**本许可证并非 OSI「开源」许可证。**第三方组件见 [NOTICE](https://github.com/EvovexAI/EvoFlow/blob/main/NOTICE)；商业化与第三方许可证（含 zcode Apache-2.0）对 EvoFlow 的具体影响见 [docs/legal/zcode-license-impact.md](https://github.com/EvovexAI/EvoFlow/blob/main/docs/legal/zcode-license-impact.md)；作者与贡献者权利见 [AUTHORS.md](https://github.com/EvovexAI/EvoFlow/blob/main/AUTHORS.md)、[CLA.md](https://github.com/EvovexAI/EvoFlow/blob/main/CLA.md)。
 
 ---
 
 ## 致谢
 
-EvoFlow 是独立产品。开发中参考了 [DeerFlow](https://github.com/bytedance/deer-flow)、[Hermes Agent](https://github.com/NousResearch/hermes-agent)、[OpenClaw](https://github.com/openclaw/openclaw)、[OpenAI Codex](https://github.com/openai/codex)、[LangGraph](https://github.com/langchain-ai/langgraph) / [LangChain](https://github.com/langchain-ai/langchain)、[MCP](https://modelcontextprotocol.io)、[Tauri](https://tauri.app) 等项目的设计思路；同时 vendored / 借鉴了 [ZCode](https://github.com/zai-org/ZCode)（Z.AI Co., Ltd.，Apache-2.0）的部分 UI、协议与服务代码（详见 [NOTICE](NOTICE) 中 `ZCode (Apache License 2.0)` 一节）。完整版权与许可证说明见 [NOTICE](NOTICE)。
+EvoFlow 是独立产品。开发中参考了 [DeerFlow](https://github.com/bytedance/deer-flow)、[Hermes Agent](https://github.com/NousResearch/hermes-agent)、[OpenClaw](https://github.com/openclaw/openclaw)、[OpenAI Codex](https://github.com/openai/codex)、[LangGraph](https://github.com/langchain-ai/langgraph) / [LangChain](https://github.com/langchain-ai/langchain)、[MCP](https://modelcontextprotocol.io)、[Tauri](https://tauri.app) 等项目的设计思路；同时 vendored / 借鉴了 [ZCode](https://github.com/zai-org/ZCode)（Z.AI Co., Ltd.，Apache-2.0）的部分 UI、协议与服务代码（详见 [NOTICE](https://github.com/EvovexAI/EvoFlow/blob/main/NOTICE) 中 `ZCode (Apache License 2.0)` 一节）。完整版权与许可证说明见 [NOTICE](https://github.com/EvovexAI/EvoFlow/blob/main/NOTICE)。
 
 ---
 
@@ -142,6 +142,6 @@ EvoFlow 是独立产品。开发中参考了 [DeerFlow](https://github.com/byted
 
 <div align="center">
 
-Built by **EvovexAI** · [English](README.en.md)
+Built by **EvovexAI** · [English](https://github.com/EvovexAI/EvoFlow/blob/main/README.en.md)
 
 </div>

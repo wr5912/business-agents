@@ -18,7 +18,6 @@
 `2026-11-04T11:19:50Z` 读取目标 Candidate 摘要后，再次预览原位 Client 复用。下列是**已失败预览当时的输入身份**，不是可直接重放的最新执行参数；本记录保存后 Candidate 摘要会改变，恢复时必须重新读取。
 
 ```text
-target_source: experiment:EXP-security-operations-expert-027-reab20c48f610
 candidate_sha256_at_preview: 0e4c461e9c4f929a67cf6262f157e9ba7cb2602b40d651e9b65768efc3c1a3cd
 source_id: source-80c0b333-fb0b-4a11-a36f-883c06c4ce6b
 source_fingerprint: 1f62a06b2a511693b3732dd133dde1c7005ea8dce2f3b17d5de7a83d7c2e73bc

@@ -156,9 +156,9 @@
 
 #### U-UI-NATIVE-001 原生 DSH Web 工作台
 
-**评估档位：** `browser/manual`
+**评估档位：** `fast`
 
-**前置与输入**
+**用户输入**
 
 > 在 `ai-proposal-document-generator-dev2` 打开 Agent Web 页面，不发送业务提示词；检查 Candidate 的 `ai-proposal-workbench` Client Plugin 是否已装载，并核对首屏原生 DSH Web 是否显示完整方案工作台。
 
@@ -168,9 +168,9 @@
 
 #### U-UI-LIVE-001 项目工作区真实状态注入
 
-**评估档位：** `browser/manual`
+**评估档位：** `fast`
 
-**前置与输入**
+**用户输入**
 
 > 在 `ai-proposal-document-generator-dev2` 的 `/work/project` 生成或读取实际 Markdown 产物，再打开原生工作台；读取 `/plugins/ai-proposal-workbench/state`，核对来源文件、SHA-256、文档版本、要求 ID、证据 ID、评审发现和发布门禁。
 
@@ -180,11 +180,11 @@
 
 #### U-UI-INTERACTION-001 原生视图、事件与生命周期
 
-**评估档位：** `browser/manual`
+**评估档位：** `fast`
 
-**前置与输入**
+**用户输入**
 
-> 在 dev2 点击“要求与评分”、证据按钮、Markdown/评审视图、关闭/重开工作台和“返回 DSH”；观察页面、宿主对话、控制台和事件桥。
+> 在 dev2 点击“要求与评分”、证据按钮、Markdown/评审视图和“提交评审”；观察原生工作台、项目状态和事件桥。工作台按用户要求直接占用 Agent 页面，不保留 DSH 原生对话作为业务入口。
 
 **预期**
 

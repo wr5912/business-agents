@@ -1,4 +1,3 @@
-// evolution/experiments/EXP-migration-agentscope-demo-001-rd991aeb01b21/candidate/dsh/managed/tools.ts
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 var name = "migration-agentscope-version-tools";

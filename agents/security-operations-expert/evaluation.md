@@ -1,6 +1,6 @@
 # security-operations-expert 评测
 
-本文件维护当前业务 Case；通用评测与 Run 记录规则见[评测、证据与研究判断](../../docs/harness-research/evaluation-and-evidence.md#口径与输入)。
+本文件维护当前业务 Case；通用评测与 Run 记录规则见[评测、证据与研究判断](https://github.com/wr5912/harness-engineering-platform-data/blob/main/docs/harness-research/evaluation-and-evidence.md#口径与输入)。
 
 ## 安全巡检
 

@@ -91,8 +91,41 @@ def main() -> None:
     if not script_block:
         raise SystemExit("baseline interaction script block not found")
     body = body[: script_block.start()] + body[script_block.end() :]
-    state_helpers = r'''    function applyLiveState(content, state) {
+    state_helpers = r'''    function applyViewState(content, state) {
+      const host = content.querySelector('[data-testid="view-host"]')
+      const view = host?.querySelector('[data-view]')
+      if (!view || !state) return
+      const requirements = Array.isArray(state.requirements) ? state.requirements : []
+      const evidence = Array.isArray(state.evidence) ? state.evidence : []
+      if (view.dataset.view === 'requirements') {
+        const values = view.querySelectorAll('.metric-card .metric-value')
+        const metas = view.querySelectorAll('.metric-card .metric-meta')
+        if (values[0]) values[0].textContent = String(requirements.length)
+        if (values[1]) values[1].textContent = '待核对'
+        if (values[2]) values[2].textContent = '待核对'
+        if (values[3]) values[3].textContent = String(state.publish?.blockerCount || 0)
+        if (metas[0]) metas[0].textContent = state.stateMode === 'live' ? '来自项目工作区产物' : '来自固定参考材料'
+        if (metas[1]) metas[1].textContent = '评分权重待核对'
+        if (metas[2]) metas[2].textContent = '响应覆盖率待核对'
+        if (metas[3]) metas[3].textContent = `${state.publish?.blockerCount || 0} 项需要验证`
+        const body = view.querySelector('.view-table tbody')
+        if (body) body.innerHTML = requirements.slice(0, 12).map(row => `<tr><td>${String(row.id)}</td><td>待核对</td><td>待绑定章节</td><td>待核对</td><td><span class="status pending">${String(row.status || '待验证')}</span></td><td>待核对</td></tr>`).join('')
+      } else if (view.dataset.view === 'materials') {
+        const values = view.querySelectorAll('.metric-card .metric-value')
+        if (values[0]) values[0].textContent = String(evidence.length)
+        if (values[1]) values[1].textContent = String(evidence.length)
+        if (values[2]) values[2].textContent = '待核对'
+        if (values[3]) values[3].textContent = '待核对'
+      } else if (view.dataset.view === 'publish') {
+        const gate = view.querySelector('[data-testid="publish-gate"]')
+        if (gate) gate.querySelector('strong').textContent = state.publish?.status === 'blocked' ? '发布门禁：阻断' : '发布门禁：待验证'
+        if (gate) gate.querySelector('.status').textContent = `${state.publish?.blockerCount || 0} 项待处理`
+      }
+    }
+
+    function applyLiveState(content, state) {
       if (!state || typeof state !== 'object') return
+      content.__liveState = state
       content.dataset.stateMode = state.stateMode || 'fixture'
       content.dataset.stateSource = state.source || 'unknown'
       const marker = content.querySelector('[data-testid="workbench-state"]')
@@ -121,6 +154,13 @@ def main() -> None:
       if (paperSummary) paperSummary.textContent = `${state.requirements?.length || 0} 条要求 · ${state.evidence?.length || 0} 条证据 · ${state.publish?.blockerCount || 0} 项发布阻断`
       const saveState = content.querySelector('[data-testid="save-state"] span:last-child')
       if (saveState) saveState.textContent = state.stateMode === 'live' ? '项目工作区状态 · 待核对' : '固定合成样本 · 状态待验证'
+      if (state.stateMode === 'live') {
+        for (const button of content.querySelectorAll('#downloadMdBtn, #exportBtn, #generateBtn')) {
+          button.disabled = true
+          button.classList.add('blocked')
+          button.title = '真实导出/生成工具尚未接入；当前仅显示验收工作台'
+        }
+      }
       const navRequirements = content.querySelector('[data-testid="nav-requirements"] .nav-count')
       if (navRequirements && Array.isArray(state.requirements)) navRequirements.textContent = String(state.requirements.length)
       const navEvidence = content.querySelector('[data-testid="nav-evidence"] .nav-count')
@@ -135,6 +175,7 @@ def main() -> None:
       }
       const gate = content.querySelector('[data-testid="publish-risk"]')
       if (gate) gate.textContent = state.publish?.status === 'blocked' ? `发布门禁：阻断（${state.publish.blockerCount || 0} 项）` : '发布门禁：待验证'
+      applyViewState(content, state)
     }
 
     async function loadLiveState(content) {
@@ -177,6 +218,9 @@ def main() -> None:
     function emit(name, payload) {{
       try {{
         if (window.dsh && typeof window.dsh.emit === 'function') window.dsh.emit(name, payload);
+      }} catch (_) {{}}
+      try {{
+        fetch('/plugins/ai-proposal-workbench/event', {{ method: 'POST', credentials: 'same-origin', headers: {{ 'content-type': 'application/json', accept: 'application/json' }}, body: JSON.stringify({{ name, payload }}) }}).catch(() => fetch('plugins/ai-proposal-workbench/event', {{ method: 'POST', credentials: 'same-origin', headers: {{ 'content-type': 'application/json', accept: 'application/json' }}, body: JSON.stringify({{ name, payload }}) }}).catch(() => {{}}));
       }} catch (_) {{}}
     }}
 
@@ -224,11 +268,11 @@ def main() -> None:
         const onClick = event => {{
           const target = event.target.closest?.('[data-nav], [data-evidence], [data-download], #submitBtn, [data-selection-command], #selectionApply');
           if (!target || !content.contains(target)) return;
-          if (target.dataset.nav) emit('view.change', {{ view: target.dataset.nav, stateMode: 'fixture' }});
-          if (target.dataset.evidence) emit('evidence.select', {{ evidenceId: target.dataset.evidence, stateMode: 'fixture' }});
-          if (target.dataset.download) emit('download.request', {{ format: target.dataset.download, stateMode: 'fixture' }});
-          if (target.id === 'submitBtn') emit('review.submit', {{ blocked: true, reason: 'fixture-pending-evidence' }});
-          if (target.dataset.selectionCommand || target.id === 'selectionApply') emit('ai.optimize', {{ command: target.dataset.selectionCommand || 'custom', stateMode: 'fixture' }});
+          if (target.dataset.nav) {{ emit('view.change', {{ view: target.dataset.nav, stateMode: content.dataset.stateMode || 'fixture' }}); setTimeout(() => applyViewState(content, content.__liveState), 0); }}
+          if (target.dataset.evidence) emit('evidence.select', {{ evidenceId: target.dataset.evidence, stateMode: content.dataset.stateMode || 'fixture' }});
+          if (target.dataset.download) emit('download.request', {{ format: target.dataset.download, stateMode: content.dataset.stateMode || 'fixture' }});
+          if (target.id === 'submitBtn') emit('review.submit', {{ blocked: true, reason: 'live-pending-evidence', stateMode: content.dataset.stateMode || 'fixture' }});
+          if (target.dataset.selectionCommand || target.id === 'selectionApply') emit('ai.optimize', {{ command: target.dataset.selectionCommand || 'custom', stateMode: content.dataset.stateMode || 'fixture' }});
         }};
         content.addEventListener('click', onClick);
         return () => {{ content.removeEventListener('click', onClick); root.replaceChildren(); }};

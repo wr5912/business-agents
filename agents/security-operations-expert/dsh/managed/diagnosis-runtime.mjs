@@ -1,4 +1,3 @@
-// ../../harness-engineering-platform-data/evolution/experiments/EXP-security-operations-expert-027-reab20c48f610/candidate/dsh/managed/diagnosis-runtime.ts
 import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import { homedir } from "node:os";
