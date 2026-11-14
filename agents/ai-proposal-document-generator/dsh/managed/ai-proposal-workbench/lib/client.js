@@ -99,10 +99,10 @@ window.__ModuleLoader__.load({
         saveState.textContent = `${state.stateMode === 'live' ? '项目工作区状态' : '固定合成样本'} · ${persistenceLabel}`
       }
       if (state.stateMode === 'live') {
-        for (const button of content.querySelectorAll('#downloadMdBtn, #exportBtn, #generateBtn')) {
-          button.disabled = true
-          button.classList.add('blocked')
-          button.title = '真实导出/生成工具尚未接入；当前仅显示验收工作台'
+        for (const button of content.querySelectorAll('[data-download]')) {
+          button.disabled = false
+          button.classList.remove('blocked')
+          button.title = state.publish?.export?.formats?.includes(button.dataset.download) ? '下载当前来源摘要绑定的草稿产物' : '当前格式不可用'
         }
       }
       const navRequirements = content.querySelector('[data-testid="nav-requirements"] .nav-count')
@@ -132,6 +132,21 @@ window.__ModuleLoader__.load({
         } catch (_) {}
       }
       return null
+    }
+
+    async function downloadLive(content, format) {
+      try {
+        const response = await fetch(`/plugins/ai-proposal-workbench/export?format=${encodeURIComponent(format)}`, { credentials: 'same-origin' })
+        if (!response.ok) throw new Error(`导出失败（${response.status}）`)
+        const blob = await response.blob()
+        const link = document.createElement('a')
+        link.href = URL.createObjectURL(blob)
+        link.download = response.headers.get('content-disposition')?.match(/filename="([^"]+)"/)?.[1] || `ai-proposal.${format === 'markdown' ? 'md' : format}`
+        link.click()
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+      } catch (error) {
+        window.dsh?.emit?.('download.error', { format, message: error instanceof Error ? error.message : String(error) })
+      }
     }
 
     
@@ -178,14 +193,15 @@ window.__ModuleLoader__.load({
         const onClick = event => {
           const target = event.target.closest?.('[data-nav], [data-evidence], [data-download], #submitBtn, [data-selection-command], #selectionApply');
           if (!target || !content.contains(target)) return;
+          if (target.dataset.download && content.dataset.stateMode === 'live') { event.preventDefault(); event.stopPropagation(); emit('download.request', { format: target.dataset.download, stateMode: 'live' }); void downloadLive(content, target.dataset.download); return; }
           if (target.dataset.nav) { emit('view.change', { view: target.dataset.nav, stateMode: content.dataset.stateMode || 'fixture' }); setTimeout(() => applyViewState(content, content.__liveState), 0); }
           if (target.dataset.evidence) emit('evidence.select', { evidenceId: target.dataset.evidence, stateMode: content.dataset.stateMode || 'fixture' });
           if (target.dataset.download) emit('download.request', { format: target.dataset.download, stateMode: content.dataset.stateMode || 'fixture' });
           if (target.id === 'submitBtn') emit('review.submit', { blocked: true, reason: 'live-pending-evidence', stateMode: content.dataset.stateMode || 'fixture' });
           if (target.dataset.selectionCommand || target.id === 'selectionApply') emit('ai.optimize', { command: target.dataset.selectionCommand || 'custom', stateMode: content.dataset.stateMode || 'fixture' });
         };
-        content.addEventListener('click', onClick);
-        return () => { content.removeEventListener('click', onClick); root.replaceChildren(); };
+        content.addEventListener('click', onClick, true);
+        return () => { content.removeEventListener('click', onClick, true); root.replaceChildren(); };
       }, []);
       const shellStyle = { position: 'fixed', inset: 0, zIndex: 1000, pointerEvents: 'auto', display: 'block' };
       return h('div', { style: shellStyle, 'data-native-proposal-workbench': 'open' }, h('div', { ref: host, style: { width: '100%', height: '100%' } }));

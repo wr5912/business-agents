@@ -9,3 +9,4 @@
 - 生成产物：`lib/client.js`；生成文件应随模板变化重新生成，不手工编辑。
 - Host 状态合同：`lib/index.js` 注册只读 `/plugins/ai-proposal-workbench/state`，递归读取受控 `/work/project` 的 Markdown、JSONL、CSV、YAML 产物和固定 Demo Pack，返回来源文件、摘要、要求/证据/评审发现/证据缺口/发布门禁状态；没有 MCP 或领域工具时不伪造真实台账。
 - Host 事件合同：`POST /plugins/ai-proposal-workbench/event` 只接受白名单小 payload，写入项目工作副本 `.ai-proposal-workbench/events.jsonl` 和 `state.json`，返回 `persisted=true` 及事件序号；该回执只证明工作台事件观测已落盘，不宣称已送达 Agent、完成需求编译、真实导出或发布。
+- Host 导出合同：`GET /plugins/ai-proposal-workbench/export?format=markdown|docx|pdf` 生成绑定当前来源摘要的真实字节并返回产物 SHA-256；产物仍是草稿导出，发布门禁和完整发布包校验独立执行，不能由下载成功推断发布通过。

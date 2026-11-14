@@ -1,0 +1,2 @@
+requirement_id,type,title,statement,source_file,source_version,source_locator,priority,verification_method,owner,status
+REQ-FR-001,FR,原子要求抽取,"系统应从冻结基线中抽取原子要求并保留来源。",rfp-main.md,v1,p3,必须,测试,方案负责人,草稿

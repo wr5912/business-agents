@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
 import {
   appendFileSync,
   existsSync,
@@ -7,6 +8,7 @@ import {
   readFileSync,
   renameSync,
   statSync,
+  unlinkSync,
   writeFileSync,
 } from 'node:fs'
 import { basename, join, relative } from 'node:path'
@@ -16,6 +18,7 @@ export const inject = ['webServer']
 
 const ROUTE = '/plugins/ai-proposal-workbench/state'
 const EVENT_ROUTE = '/plugins/ai-proposal-workbench/event'
+const EXPORT_ROUTE = '/plugins/ai-proposal-workbench/export'
 const ALLOWED_EVENTS = new Set(['view.change', 'evidence.select', 'ai.optimize', 'review.submit', 'download.request'])
 const PROJECT_ROOT = '/work/project'
 const FIXED_ROOT = '/work/harness/workspace/references/demo-pack'
@@ -399,6 +402,114 @@ function collectBlockers(requirements, evidence, findings, text) {
   return blockers.filter((item, index, all) => all.findIndex(candidate => candidate.code === item.code && candidate.id === item.id && candidate.reason === item.reason) === index)
 }
 
+function xmlEscape(value) {
+  return String(value ?? '').replace(/[<>&'\"]/g, char => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;', "'": '&apos;', '\"': '&quot;' })[char])
+}
+
+function markdownFor(state) {
+  const lines = [`# ${state.project.name}`, '', `- 状态来源：${state.source}`, `- 状态摘要：${state.sourceSha256}`, `- 文档版本：${state.document.version}`, `- 基线：${state.document.baseline}`, '', '## 要求台账', '', '| ID | 类型 | 要求 | 来源 | 状态 |', '|---|---|---|---|---|']
+  for (const row of state.requirements) lines.push(`| ${row.id} | ${row.type} | ${row.text.replace(/\|/g, '\\|')} | ${row.source} | ${row.status} |`)
+  lines.push('', '## 证据登记', '', '| ID | 主张 | 来源 | 状态 |', '|---|---|---|---|')
+  for (const row of state.evidence) lines.push(`| ${row.id} | ${row.claim.replace(/\|/g, '\\|')} | ${row.source} | ${row.status} |`)
+  lines.push('', '## 评审发现', '')
+  for (const row of state.review.findings) lines.push(`- ${row.id}（${row.severity}）：${row.title}（${row.source}）`)
+  lines.push('', '## 发布门禁', '', `状态：**${state.publish.status}**`, '', `阻断项：${state.publish.blockerCount}`)
+  for (const row of state.publish.blockers) lines.push(`- ${row.code} ${row.id ?? ''}：${row.reason}（${row.source}）`)
+  return `${lines.join('\n')}\n`
+}
+
+function crc32(buffer) {
+  let crc = 0xffffffff
+  for (const byte of buffer) {
+    crc ^= byte
+    for (let bit = 0; bit < 8; bit += 1) crc = (crc >>> 1) ^ ((crc & 1) ? 0xedb88320 : 0)
+  }
+  return (crc ^ 0xffffffff) >>> 0
+}
+
+function zipStore(entries) {
+  const local = [], central = []
+  let offset = 0
+  for (const [name, content] of entries) {
+    const filename = Buffer.from(name)
+    const data = Buffer.isBuffer(content) ? content : Buffer.from(content, 'utf8')
+    const header = Buffer.alloc(30 + filename.length)
+    header.writeUInt32LE(0x04034b50, 0); header.writeUInt16LE(20, 4); header.writeUInt16LE(0x800, 6)
+    header.writeUInt32LE(crc32(data), 14); header.writeUInt32LE(data.length, 18); header.writeUInt32LE(data.length, 22)
+    header.writeUInt16LE(filename.length, 26); filename.copy(header, 30)
+    local.push(Buffer.concat([header, data]))
+    const record = Buffer.alloc(46 + filename.length)
+    record.writeUInt32LE(0x02014b50, 0); record.writeUInt16LE(20, 4); record.writeUInt16LE(20, 6); record.writeUInt16LE(0x800, 8)
+    record.writeUInt32LE(crc32(data), 16); record.writeUInt32LE(data.length, 20); record.writeUInt32LE(data.length, 24)
+    record.writeUInt16LE(filename.length, 28); record.writeUInt32LE(offset, 42); filename.copy(record, 46)
+    central.push(record); offset += header.length + data.length
+  }
+  const centralData = Buffer.concat(central)
+  const end = Buffer.alloc(22)
+  end.writeUInt32LE(0x06054b50, 0); end.writeUInt16LE(entries.length, 8); end.writeUInt16LE(entries.length, 10)
+  end.writeUInt32LE(centralData.length, 12); end.writeUInt32LE(offset, 16)
+  return Buffer.concat([...local, centralData, end])
+}
+
+function docxFor(markdown) {
+  const paragraphs = markdown.split(/\r?\n/).map(line => {
+    const text = xmlEscape(line.replace(/^#{1,6}\s*/, '').replace(/^[-|].*$/, line))
+    return `<w:p><w:r><w:t xml:space="preserve">${text || ' '}</w:t></w:r></w:p>`
+  }).join('')
+  const document = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?><w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${paragraphs}<w:sectPr/></w:body></w:document>`
+  return zipStore([
+    ['[Content_Types].xml', '<?xml version="1.0" encoding="UTF-8"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>'],
+    ['_rels/.rels', '<?xml version="1.0" encoding="UTF-8"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>'],
+    ['word/document.xml', document],
+  ])
+}
+
+function htmlFor(markdown) {
+  const body = markdown.split(/\r?\n/).map(line => {
+    const escaped = xmlEscape(line)
+    if (line.startsWith('# ')) return `<h1>${escaped.slice(2)}</h1>`
+    if (line.startsWith('## ')) return `<h2>${escaped.slice(3)}</h2>`
+    return `<p>${escaped || '&nbsp;'}</p>`
+  }).join('')
+  return `<!doctype html><meta charset="utf-8"><style>body{font-family:Arial,"Noto Sans CJK SC",sans-serif;line-height:1.55;margin:42px}h1{font-size:24px}h2{font-size:18px}p{white-space:pre-wrap}</style>${body}`
+}
+
+function pdfFor(markdown, outputPath) {
+  const htmlPath = `${outputPath}.html`
+  writeFileSync(htmlPath, htmlFor(markdown), { encoding: 'utf8', mode: 0o600 })
+  let error
+  for (const command of ['google-chrome', 'chromium', 'chromium-browser']) {
+    try {
+      execFileSync(command, ['--headless', '--no-sandbox', '--disable-gpu', `--print-to-pdf=${outputPath}`, htmlPath], { stdio: 'ignore', timeout: 30000 })
+      if (existsSync(outputPath)) {
+        const bytes = readFileSync(outputPath)
+        unlinkSync(htmlPath)
+        return bytes
+      }
+    } catch (caught) { error = caught }
+  }
+  try { unlinkSync(htmlPath) } catch {}
+  throw new Error(`PDF 导出工具不可用：${error?.message ?? '未找到 Chromium'}`)
+}
+
+function exportCapabilities() {
+  const formats = ['markdown', 'docx']
+  if (['/usr/bin/google-chrome', '/usr/bin/chromium', '/usr/bin/chromium-browser'].some(existsSync)) formats.push('pdf')
+  return { status: formats.length === 3 ? 'available' : 'partial', formats, reason: '导出产物绑定当前来源摘要并返回 SHA-256' }
+}
+
+function exportArtifact(format, state, projectRoot = PROJECT_ROOT) {
+  const markdown = markdownFor(state)
+  if (format === 'markdown') return { body: Buffer.from(markdown, 'utf8'), contentType: 'text/markdown; charset=utf-8', extension: 'md' }
+  if (format === 'docx') return { body: docxFor(markdown), contentType: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', extension: 'docx' }
+  if (format === 'pdf') {
+    const outputPath = join(projectRoot, STATE_DIR, `proposal-${state.sourceSha256}.pdf`)
+    mkdirSync(join(projectRoot, STATE_DIR), { recursive: true, mode: 0o700 })
+    return { body: pdfFor(markdown, outputPath), contentType: 'application/pdf', extension: 'pdf' }
+  }
+  throw new Error('仅支持 markdown、docx、pdf 导出')
+}
+
 export function buildState({ projectRoot = PROJECT_ROOT, fixedRoot = FIXED_ROOT, store = createWorkbenchStore(projectRoot) } = {}) {
   const projectFiles = discoverFiles(projectRoot)
   const live = projectFiles.length > 0
@@ -443,7 +554,7 @@ export function buildState({ projectRoot = PROJECT_ROOT, fixedRoot = FIXED_ROOT,
       status: blockers.length > 0 ? 'blocked' : '待验证',
       blockerCount: blockers.length,
       blockers,
-      export: { status: 'unavailable', formats: ['markdown', 'docx', 'pdf'], reason: '当前 Candidate 未装配真实导出工具' },
+      export: exportCapabilities(),
     },
   }
 }
@@ -504,7 +615,9 @@ async function handleEvent(req, res, workbenchStore = store) {
   const outcome = body.name === 'review.submit'
     ? (current.publish.status === 'blocked' ? { status: 'blocked', reason: 'publish-gate', blockerCount: current.publish.blockerCount } : { status: 'pending-human-approval', reason: '发布仍需人工确认' })
     : body.name === 'download.request'
-      ? { status: 'blocked', reason: 'export-unavailable', formats: current.publish.export.formats }
+      ? (current.publish.export.formats.includes(payload.format)
+        ? { status: current.publish.status === 'blocked' ? 'draft' : 'ready', reason: 'export-route', format: payload.format, publishStatus: current.publish.status, blockerCount: current.publish.blockerCount }
+        : { status: 'blocked', reason: 'export-unavailable', formats: current.publish.export.formats })
       : { status: 'observed' }
   const result = workbenchStore.persistEvent(body.name, { ...payload, outcome })
   if (!result.ok) {
@@ -512,6 +625,31 @@ async function handleEvent(req, res, workbenchStore = store) {
     return
   }
   json(res, 200, { ok: true, accepted: true, persisted: true, event: result.event, outcome, persistence: result.persistence })
+}
+
+function handleExport(req, res, workbenchStore = store) {
+  if (req.method !== 'GET') {
+    json(res, 405, { ok: false, code: 'method', message: '仅支持 GET' })
+    return
+  }
+  const format = new URL(req.url ?? '', 'http://localhost').searchParams.get('format') ?? 'markdown'
+  try {
+    const state = buildState({ projectRoot: workbenchStore.projectRoot ?? PROJECT_ROOT, store: workbenchStore })
+    const artifact = exportArtifact(format, state, workbenchStore.projectRoot ?? PROJECT_ROOT)
+    const digest = createHash('sha256').update(artifact.body).digest('hex')
+    res.statusCode = 200
+    res.setHeader('content-type', artifact.contentType)
+    res.setHeader('content-length', artifact.body.length)
+    res.setHeader('content-disposition', `attachment; filename="ai-proposal-${state.sourceSha256.slice(0, 12)}.${artifact.extension}"`)
+    res.setHeader('x-artifact-sha256', digest)
+    res.setHeader('x-source-sha256', state.sourceSha256)
+    res.setHeader('x-publish-status', state.publish.status)
+    res.setHeader('x-release-eligible', state.publish.status === 'blocked' ? 'false' : 'true')
+    res.setHeader('cache-control', 'no-store')
+    res.end(artifact.body)
+  } catch (error) {
+    json(res, 503, { ok: false, code: 'export-unavailable', message: error instanceof Error ? error.message : String(error) })
+  }
 }
 
 function handle(req, res, workbenchStore = store) {
@@ -526,6 +664,7 @@ export function createWorkbenchHandlers(workbenchStore = store) {
   return {
     handle: (req, res) => handle(req, res, workbenchStore),
     handleEvent: (req, res) => handleEvent(req, res, workbenchStore),
+    handleExport: (req, res) => handleExport(req, res, workbenchStore),
   }
 }
 
@@ -533,8 +672,9 @@ export function apply(ctx) {
   const handlers = createWorkbenchHandlers(store)
   const disposeState = ctx.webServer.register({ kind: 'exact', path: ROUTE, handler: handlers.handle })
   const disposeEvent = ctx.webServer.register({ kind: 'exact', path: EVENT_ROUTE, handler: handlers.handleEvent })
-  ctx.logger?.info?.(`[ai-proposal-workbench] 状态路由已注册：GET ${ROUTE}；事件路由已注册：POST ${EVENT_ROUTE}；事件持久化目录：${store.statePath}`)
-  return () => { disposeEvent(); disposeState() }
+  const disposeExport = ctx.webServer.register({ kind: 'prefix', path: EXPORT_ROUTE, handler: handlers.handleExport })
+  ctx.logger?.info?.(`[ai-proposal-workbench] 状态路由已注册：GET ${ROUTE}；事件路由已注册：POST ${EVENT_ROUTE}；导出路由已注册：GET ${EXPORT_ROUTE}?format=markdown|docx|pdf；事件持久化目录：${store.statePath}`)
+  return () => { disposeExport(); disposeEvent(); disposeState() }
 }
 
 apply.inject = inject

@@ -11,4 +11,4 @@
 - 页面中的指标当前标为“固定合成样本/状态待验证”；真实项目状态必须由 Agent 工具和工作区产物确认后再更新。
 - 页面事件通过 `window.dsh.emit` 和同源 Host 路由发送小型 `view.change`、`evidence.select`、`ai.optimize`、`review.submit` 和 `download.request` 事件；Host 将事件追加到项目工作副本的 `.ai-proposal-workbench/events.jsonl`，并用原子写入更新 `state.json`。事件持久化只证明工作台观测已落盘，不等于 Agent follow-up、需求编译、业务写入或导出成功。
 - Host 提供同源只读状态路由 `/plugins/ai-proposal-workbench/state`：递归读取 `/work/project` 中的版本化 Markdown、JSONL、CSV 和 YAML 产物，返回 `stateMode=live`、源文件、SHA-256、完整要求/证据/评审发现和证据缺口；没有项目产物时降级为 `fixture`。该路由不执行发布、不写入业务材料。
-- Host 事件路由 `/plugins/ai-proposal-workbench/event` 只接受白名单小 payload；响应中的 `persisted=true` 仅表示事件和状态摘要已写入工作副本。发布门禁阻断时会返回 `review.submit` 的阻断原因，真实 Markdown/DOCX/PDF 导出仍保持不可用边界。
+- Host 事件路由 `/plugins/ai-proposal-workbench/event` 只接受白名单小 payload；响应中的 `persisted=true` 仅表示事件和状态摘要已写入工作副本。Host 导出路由 `/plugins/ai-proposal-workbench/export?format=markdown|docx|pdf` 返回绑定来源 SHA-256 的真实产物；发布门禁仍单独阻断 `review.submit`，不把导出成功当作发布批准。

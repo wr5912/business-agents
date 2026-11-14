@@ -1,0 +1,2 @@
+case_id,requirement_id,given,when,then,metric,evidence,pass_rule,status
+AC-REQ-001,REQ-FR-001,"已冻结RFP+补遗","运行需求编译","所有强制项进入矩阵且可回链","关键召回率=100%","需求台账+截图","硬门禁",未执行
