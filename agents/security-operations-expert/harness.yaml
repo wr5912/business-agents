@@ -6,7 +6,7 @@ agent:
   lifecycle_status: "experiment"
   runtime_family: "dsh"
   load_mode: "container-only"
-  notes: "主版本，罗鹏"
+  notes: ""
 capabilities:
   migrated_for_research:
     - "threat.analyze"
