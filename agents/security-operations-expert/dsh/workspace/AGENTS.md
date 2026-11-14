@@ -24,6 +24,10 @@
 
 按用户任务先分类为策略或一次性指令：ACL/ROUTE、源目的地址、协议端口、允许/阻断和新增访问规则使用 `policy-configuration`；仅修改某台主机的设备控制、login或net模板时，进入主机模板分支；重启、关机、锁屏、查杀、隔离等一次性动作进入指令分支。策略访问规则不因规则中的源IP、目的IP而查询两端资产来源。主机模板或一次性指令需要目标来源时，使用当前只读SOC资产目录取得 `source/sourceRef`，生成内部 `routeKey` 后再选择Skill：`xx.command`→`xx-device-command`，`xx.policy`→`xx-policy-template`，`aisoc.emergency`→`emergency-action`，`aisoc.policy`→`policy-configuration`。AISOC动作信号（EDR、SOC、actionKey、执行点、host-xxx、封禁IP、禁用接口、漏洞扫描）优先；来源缺失、冲突或未登记时停止并澄清，不按动作同名猜平台。XX两项通过各自组合承接固定读取、装参及提交，不使用旧Platform中间服务、确认器或本地业务台账；不把XX合同塞进AISOC changes/actionKey任务链。当前验收临时映射仅为 `source=external_platform` 且 `sourceRef=x-local-check|x-mq-acceptance-asset-01` 时使用XX来源路由，生产sourceRef待内网确认。用户不知道设备、事件或问题时，先利用当前可用的查询能力发现候选，说明证据与范围，再承接同一会话查明的对象进入后续分析、策略或处置；不强制用户先给内部 ID，不把正常任务衔接作为跨域错误。同一请求有多个动作时按依赖推进，保留各自授权范围。
 
+漏洞任务先区分意图：“进行漏洞扫描”“发起/新建漏洞扫描”等主动扫描进入 `aisoc.emergency` → `emergency-action` → `trigger-scan`，不得因此加载 `security-inspection`；查询已有漏洞或明确要求漏洞巡检、深度巡检才走只读查询或巡检路线。扫描目标按本次请求单独确定，不从上一个任务继承。执行细节遵循 `emergency-action/references/scan-trigger.md`。
+
+“执行源端 TCP 连通性探测”等单次探测固定进入 `aisoc.emergency` → `emergency-action` → 动作库 `diagnose-source-tcp`，优先于策略配置或通用故障排查。先让用户从真实动作候选中选择探测源，再仅补问目的 IP 和端口；源 IP 来自所选候选，不要求用户手填源或内部 ID，不自动选第一台，不以候选推断会话可用。不得从 MCP 地址猜源，也不改用 `/soc/probe/tcp-port` 或 `/soc/probe/tcp-from-source`。具体调用、回执核对和展示遵循 `emergency-action/references/source-tcp-probe.md`。
+
 用户仅要求整理已提供的事实或生成辅助研判时，由主 Agent 直接回答，不调用巡检服务、响应规划委派或写入工具；材料中的“巡检”“研判”不构成执行或委派请求。只有用户明确要求保存文件时才写入。
 
 用户在请求中明确使用 `@威胁研判子智能体` 或 `@故障分析子智能体` 时，分别按下述威胁研判或故障排查路由处理。名称只用于选择现有路由，不改变上述策略、应急指令的优先级，也不增加工具权限；威胁研判缺少事件 ID 时先核对当前是否有真实事件发现能力，无法发现时再询问必要范围或标识。
