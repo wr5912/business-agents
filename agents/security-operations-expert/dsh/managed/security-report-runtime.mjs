@@ -1,7 +1,5 @@
-// ../../harness-engineering-platform-data/evolution/experiments/EXP-security-operations-expert-027-m-reab20c48f610/candidate/dsh/managed/security-report-runtime.ts
 import { createHash as createHash2 } from "node:crypto";
 
-// ../../harness-engineering-platform-data/evolution/experiments/EXP-security-operations-expert-027-m-reab20c48f610/candidate/dsh/managed/security-report-source.mjs
 import { createHash } from "node:crypto";
 var object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var identifier = (value) => typeof value === "string" && value.length > 0 && value.length <= 512 && !/[\s\u0000-\u001f\u007f]/u.test(value);
@@ -656,7 +654,6 @@ function selectSavedSecurityReport(parentId, input, kind, attachmentId, canonica
   };
 }
 
-// ../../harness-engineering-platform-data/evolution/experiments/EXP-security-operations-expert-027-m-reab20c48f610/candidate/dsh/managed/security-report-runtime.ts
 var name = "security-report-runtime";
 var inject = ["tools", "attachments", "sessionQuery", "mcpSessionManager"];
 var record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);

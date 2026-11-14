@@ -1,13 +1,10 @@
-// ../../harness-engineering-platform-data/evolution/experiments/EXP-security-operations-expert-027-m-reab20c48f610/candidate/dsh/managed/asset-onboarding-runtime.ts
 import { createHash as createHash2 } from "node:crypto";
 import { isIP } from "node:net";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-// ../../harness-engineering-platform-data/evolution/experiments/EXP-security-operations-expert-027-m-reab20c48f610/candidate/dsh/managed/asset-workbook.mjs
 import { createHash } from "node:crypto";
 
-// ../../harness-engineering-platform-data/evolution/experiments/EXP-security-operations-expert-027-m-reab20c48f610/candidate/dsh/managed/attachment-reader/zip-reader.mjs
 import { inflateRawSync } from "node:zlib";
 var LIMITS = Object.freeze({
   maxBytes: 5 * 1024 * 1024,
@@ -133,7 +130,6 @@ function stripMarkup(text2) {
   return stripTags(text2);
 }
 
-// ../../harness-engineering-platform-data/evolution/experiments/EXP-security-operations-expert-027-m-reab20c48f610/candidate/dsh/managed/attachment-reader/xlsx-xml.mjs
 function columnToIndex(letters) {
   let value = 0;
   for (const char of letters) {
@@ -186,7 +182,6 @@ function parseSharedStrings(buffer, byName, limits) {
   return strings;
 }
 
-// ../../harness-engineering-platform-data/evolution/experiments/EXP-security-operations-expert-027-m-reab20c48f610/candidate/dsh/managed/attachment-reader/xlsx-extract.mjs
 function parseSheet(buffer, entry, sharedStrings, limits, issues, sheetName) {
   const xml = readEntry(buffer, entry, limits).toString("utf8");
   const rows = [];
@@ -284,7 +279,6 @@ function extractWorkbook(buffer, options = {}) {
   return { sheets, issues, features };
 }
 
-// ../../harness-engineering-platform-data/evolution/experiments/EXP-security-operations-expert-027-m-reab20c48f610/candidate/dsh/managed/asset-workbook.mjs
 var ASSET_WORKBOOK_LIMITS = Object.freeze({
   ...LIMITS,
   maxOutputRows: 200,
@@ -681,7 +675,6 @@ async function readAssetWorkbook(ctx, exec, attachmentId) {
   }
 }
 
-// ../../harness-engineering-platform-data/evolution/experiments/EXP-security-operations-expert-027-m-reab20c48f610/candidate/dsh/managed/asset-onboarding-runtime.ts
 var name = "asset-onboarding-runtime";
 var inject = ["tools", "mcpSessionManager"];
 var TOOL_NAME = "asset_onboarding";

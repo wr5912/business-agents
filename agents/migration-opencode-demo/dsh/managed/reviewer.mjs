@@ -55,7 +55,6 @@ var value20 = native["ToolOutputError"];
 var value21 = native["ToolRuntime"];
 var dsh_tools_default = native.default;
 
-// evolution/experiments/EXP-migration-opencode-demo-001-r2085b6b7a566/candidate/dsh/managed/reviewer.ts
 var name = "tool-reviewer";
 var inject = ["tools", "subagents"];
 function textOf(value, depth = 0) {
