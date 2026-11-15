@@ -3,7 +3,7 @@ agent:
   id: test01
   name: test01
   language: zh-CN
-  lifecycle_status: experiment
+  asset_status: active
   runtime_family: dsh
   load_mode: container-only
 loadable_assets:

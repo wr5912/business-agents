@@ -89,6 +89,11 @@ def validate(root):
             harness = yaml.safe_load((candidate / "harness.yaml").read_text())
             if harness.get("agent", {}).get("id") != aid:
                 raise ValueError("Harness 与目录的 Agent 身份不一致")
+            if "lifecycle_status" in harness.get("agent", {}):
+                raise ValueError("Harness 的 lifecycle_status 已废弃，请使用 manifest.status 作为资产生命周期")
+            asset_status = harness.get("agent", {}).get("asset_status")
+            if asset_status is not None and asset_status != status:
+                raise ValueError("Harness asset_status 必须与 manifest.status 一致")
             loading = harness["loadable_assets"]
             for key in ["workspace", "preset_root", "managed_root"]:
                 if not local_path(candidate, loading[key]).is_dir():

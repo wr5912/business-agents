@@ -3,7 +3,7 @@ agent:
   id: audit-e2e-notice-code
   name: 原生通知code验收
   language: zh-CN
-  lifecycle_status: experiment
+  asset_status: archived
   runtime_family: dsh
   load_mode: container-only
 loadable_assets:
