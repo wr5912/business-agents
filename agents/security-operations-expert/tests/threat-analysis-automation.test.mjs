@@ -278,6 +278,7 @@ test('空列表、并发心跳、重复到期和认领冲突遵守串行合同',
   const directory = await mkdtemp(join(tmpdir(), 'threat-automation-'))
   const executable = join(directory, 'python3')
   const previousPath = process.env.PATH
+  const previousPython = process.env.HEP_PYTHON
   const previousMode = process.env.THREAT_AUTOMATION_TEST_MODE
   await writeFile(executable, `#!/bin/sh
 if [ "$2" = "--pending" ]; then
@@ -299,6 +300,7 @@ fi
 `)
   await chmod(executable, 0o755)
   process.env.PATH = `${directory}:${previousPath}`
+  process.env.HEP_PYTHON = executable
   try {
     process.env.THREAT_AUTOMATION_TEST_MODE = 'empty'
     let events = [scheduleEvent(prompt), { type: 'request/header', data: {
@@ -396,6 +398,8 @@ fi
       /trusted Schedule trigger required/)
   } finally {
     process.env.PATH = previousPath
+    if (previousPython === undefined) delete process.env.HEP_PYTHON
+    else process.env.HEP_PYTHON = previousPython
     if (previousMode === undefined) delete process.env.THREAT_AUTOMATION_TEST_MODE
     else process.env.THREAT_AUTOMATION_TEST_MODE = previousMode
     await rm(directory, { recursive: true, force: true })

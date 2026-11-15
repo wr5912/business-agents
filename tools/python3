@@ -1,6 +1,4 @@
-#!/bin/sh
-set -eu
-if [ -x /usr/bin/python3.10 ]; then
-  exec /usr/bin/python3.10 "$@"
-fi
-exec python3 "$@"
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)/hep-env.sh"
+exec "$HEP_PYTHON" "$@"

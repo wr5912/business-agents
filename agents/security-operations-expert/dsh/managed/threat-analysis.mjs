@@ -2,6 +2,7 @@ import { createServer } from 'node:http'
 import { randomUUID } from 'node:crypto'
 import { once } from 'node:events'
 import { execFile } from 'node:child_process'
+import { existsSync } from 'node:fs'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -15,6 +16,12 @@ export const inject = ['tools', 'llm', 'mcpSessionManager', 'sessionQuery']
 export const TOOL_ROUTES = { tools: ['analyze_threat_incident', 'analyze_pending_threat_incidents'] }
 const executeFile = promisify(execFile)
 const runner = fileURLToPath(new URL('./threat-analysis/dsh_runner.py', import.meta.url))
+const pythonExecutable = () => {
+  const configured = process.env.HEP_PYTHON || process.env.HARNESS_PYTHON
+  if (configured) return configured
+  if (existsSync('/usr/bin/python3.10')) return '/usr/bin/python3.10'
+  throw new Error('未找到已生效的 Python 3.10+；请先加载 tools/hep-env.sh')
+}
 const automationProvider = 'threat-analysis-automation'
 const automationTool = 'analyze_pending_threat_incidents'
 const continuousBatchSize = 1
@@ -334,7 +341,7 @@ async function runIncident(ctx, config, exec, incidentId, deliveryProvider, open
   let bridge
   try {
     bridge = await modelBridge(ctx, route, exec.signal)
-    const execution = executeFile('python3', [runner, incidentId, '--run-id', runId], {
+    const execution = executeFile(pythonExecutable(), [runner, incidentId, '--run-id', runId], {
       signal: exec.signal, maxBuffer: 2 * 1024 * 1024,
       env: pythonEnvironment({ PYTHONDONTWRITEBYTECODE: '1',
         THREAT_MODEL_BRIDGE_KEY: bridge.key,
@@ -360,7 +367,7 @@ async function runIncident(ctx, config, exec, incidentId, deliveryProvider, open
       try {
         cleanupBridge = await openMcpGroupBridge({ ...runtimeGroupConnection(ctx, config, sessionId), mode: 'manual', signal: cleanupSignal,
           expectedTargetDigest: mcpBridge.targetDigest ?? connection.expectedTargetDigest })
-        const { stdout } = await executeFile('python3', [runner, '--cleanup', runId], {
+        const { stdout } = await executeFile(pythonExecutable(), [runner, '--cleanup', runId], {
           signal: cleanupSignal, maxBuffer: 2 * 1024 * 1024,
           env: pythonEnvironment({ PYTHONDONTWRITEBYTECODE: '1',
             THREAT_ANALYSIS_CONFIG: JSON.stringify(pythonRuntimeConfig(config, cleanupBridge)) }),
@@ -387,7 +394,7 @@ async function fetchPending(ctx, config, exec, openMcpGroupBridge) {
   const mcpBridge = await openMcpGroupBridge({ ...runtimeGroupConnection(ctx, config, sessionId),
     mode: 'pending', signal: deadline })
   try {
-    const { stdout } = await executeFile('python3', [runner, '--pending'], {
+    const { stdout } = await executeFile(pythonExecutable(), [runner, '--pending'], {
       signal: deadline, maxBuffer: 2 * 1024 * 1024,
       env: pythonEnvironment({ PYTHONDONTWRITEBYTECODE: '1',
         THREAT_ANALYSIS_CONFIG: JSON.stringify(pythonRuntimeConfig(config, mcpBridge)) }),
