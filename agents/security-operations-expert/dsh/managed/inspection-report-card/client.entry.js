@@ -176,6 +176,30 @@ window.__ModuleLoader__.load({
 
     const inject = ['slots']
     function apply(ctx) {
+      ctx.effect(() => {
+        const hidden = new Map()
+        const refresh = () => {
+          const runs = new Set(Array.from(document.querySelectorAll('[data-presentation-ref]')).map(node => node.getAttribute('data-presentation-ref')))
+          for (const [node, display] of hidden) if (!runs.has(node.getAttribute('data-run-id'))) {
+            node.style.setProperty('display', display.value, display.priority)
+            hidden.delete(node)
+          }
+          for (const node of document.querySelectorAll('.dsh-inspection-card[data-run-id]')) {
+            const run = node.getAttribute('data-run-id')
+            if (run && runs.has(run) && !hidden.has(node)) {
+              hidden.set(node, { value: node.style.getPropertyValue('display'), priority: node.style.getPropertyPriority('display') })
+              node.style.setProperty('display', 'none', 'important')
+            }
+          }
+        }
+        const observer = new MutationObserver(refresh)
+        observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['data-presentation-ref'] })
+        refresh()
+        return () => {
+          observer.disconnect()
+          for (const [node, display] of hidden) node.style.setProperty('display', display.value, display.priority)
+        }
+      }, 'inspection-report-card: prefer native same-Run report')
       for (const toolName of TOOLS) {
         ctx.effect(() => ctx.slots.inject('tool.call.toolview', () => ctx.slots.register(
           { name: 'tool.call.toolview', key: toolName }, InspectionTool,

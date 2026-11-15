@@ -444,6 +444,28 @@ export function echoViolations(conclusion, text) {
   return violations
 }
 
+function hasNativeFaultReport(events, sessionId, runId) {
+  if (!sessionId || !runId) return false
+  const boundary = events.findLast(event => event.type === 'user/message' && event.data?.source?.kind === 'user')?.seq ?? 0
+  const calls = new Map(events.filter(event => event.type === 'tool/call' && event.seq > boundary
+    && event.data?.name === 'export_security_report').map(event => [event.data.callId, event]))
+  return events.some(event => {
+    const message = event.data?.message, call = calls.get(message?.source?.callId), meta = event.data?.meta
+    if (event.type !== 'tool/result' || !call || event.seq <= call.seq || message?.role !== 'tool'
+      || message.source.kind !== 'tool' || message.toolCallId !== call.data.callId
+      || message.isError === true || event.data.isError === true || event.data.error) return false
+    const report = meta?.resources?.report
+    return meta?.schema_version === 'security-report/v1' && meta.kind === 'fault' && meta.session_id === sessionId
+      && meta.source?.run_id === runId && meta.status === 'static' && typeof meta.html === 'string' && meta.html.length > 0
+      && meta.presentation?.schema === 'fault-chat/v1' && meta.presentation.renderer === 'dsh-ui-html'
+      && meta.presentation.readonly === true && meta.presentation.run_id === runId
+      && typeof meta.file_path === 'string' && meta.file_path.startsWith('/')
+      && Number.isSafeInteger(meta.bytes) && meta.bytes > 0 && /^[a-f0-9]{64}$/i.test(meta.sha256 ?? '')
+      && report?.session_id === sessionId && report.file_path === meta.file_path
+      && report.bytes === meta.bytes && report.sha256 === meta.sha256
+  })
+}
+
 export function createSecurityOperationsGuard(options = {}) {
   const environment = options.environment ?? process.env
   const canonicalName = options.canonicalName ?? (name => name)
@@ -470,6 +492,11 @@ export function createSecurityOperationsGuard(options = {}) {
         if (mode !== 'authoring') return '验证或 Release 模式中的 Harness 为只读'
         if (paths.length === 0) return '写操作缺少可验证的 workspace 路径'
       }
+      return undefined
+    }
+
+    if (tool === 'show_ui' || tool === 'inspect_device_status') {
+      if (depth !== 0) return '业务HTML与设备状态面板仅由主 Agent 发起'
       return undefined
     }
 
@@ -660,6 +687,7 @@ export function apply(ctx) {
     try { events = agent.session?.snapshotEvents?.() ?? [] } catch { return }
     const { conclusion, assistant } = faultEchoContext(events)
     if (!conclusion || !assistant) return
+    if (hasNativeFaultReport(events, agent.id, conclusion.runId)) return
     const violations = echoViolations(conclusion, assistant)
     if (!violations.length) return
     checked.add(turn)

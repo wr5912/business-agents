@@ -17,6 +17,7 @@
  */
 
 import z from '@deepseek-ai/schemastery'
+import { networkInterfaces } from 'node:os'
 import {
   DEFAULT_INTERACTION_TIMEOUT_MS,
   DEFAULT_MAX_EVENT_BYTES,
@@ -36,6 +37,12 @@ export const Config = z.object({
   interactionTimeoutMs: z.natural().default(DEFAULT_INTERACTION_TIMEOUT_MS).volatile(),
   /** Absolute `http(s)://host[:port]` origins the widget may load resources from. */
   allowedResourceOrigins: z.array(z.string()).default([]).volatile(),
+  /** Exact proxy peer CIDRs admitted to forward browser requests (empty = loopback only). */
+  trustedProxyCidrs: z.array(z.string()).default([]).volatile(),
+  /** Standalone native HTTP forwarding uses this process's own interface. */
+  trustLocalInterface: z.boolean().default(false).volatile(),
+  /** Explicit standalone GUI origins allowed to connect directly from a browser. */
+  allowedBrowserOrigins: z.array(z.string()).default([]).volatile(),
   /** When false, no interaction is returned and an interactive call degrades loudly. */
   eventBridgeEnabled: z.boolean().default(true).volatile(),
 })
@@ -78,6 +85,20 @@ export function createSettings(cfg) {
       return Array.isArray(value) ? value.map((entry) => String(entry)) : []
     },
     eventBridgeEnabled: () => read('eventBridgeEnabled', true) === true,
+    allowedBrowserOrigins: () => {
+      const value = read('allowedBrowserOrigins', [])
+      return Array.isArray(value) ? value.map(String) : []
+    },
+    trustedProxyCidrs: () => {
+      const value = read('trustedProxyCidrs', [])
+      const cidrs = Array.isArray(value) ? value.map((entry) => String(entry)) : []
+      if (read('trustLocalInterface', false) === true) {
+        for (const entry of Object.values(networkInterfaces()).flat()) {
+          if (entry?.family === 'IPv4' && !entry.internal) cidrs.push(`${entry.address}/32`)
+        }
+      }
+      return [...new Set(cidrs)]
+    },
     snapshot: () => ({
       enabled: settings.enabled(),
       announceToAgent: settings.announceToAgent(),
@@ -86,6 +107,7 @@ export function createSettings(cfg) {
       interactionTimeoutMs: settings.interactionTimeoutMs(),
       allowedResourceOrigins: settings.allowedResourceOrigins(),
       eventBridgeEnabled: settings.eventBridgeEnabled(),
+      trustedProxyCidrs: settings.trustedProxyCidrs(),
     }),
   }
   return settings

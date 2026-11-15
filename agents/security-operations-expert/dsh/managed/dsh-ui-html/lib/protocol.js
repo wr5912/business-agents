@@ -255,3 +255,70 @@ export function textBlock(text) {
 function fail(code, message) {
   return { ok: false, code, message }
 }
+
+/** Normalize a socket peer address (IPv4-mapped IPv6 → IPv4). */
+export function peerAddress(raw) {
+  const text = String(raw ?? '')
+  return text.startsWith('::ffff:') ? text.slice(7) : text
+}
+
+/** True when the peer address is loopback. */
+export function isLoopbackAddress(raw) {
+  const address = peerAddress(raw)
+  return address === '127.0.0.1' || address === '::1' || address === '127.0.0.1'
+}
+
+/** True only when the address exactly matches an explicit CIDR entry (closed parse). */
+export function inCidr(rawAddress, entry) {
+  const address = peerAddress(rawAddress)
+  const [base, bitsText] = String(entry ?? '').trim().split('/')
+  const bits = bitsText === undefined ? 32 : Number(bitsText)
+  const toInt = (value) => {
+    const parts = String(value).split('.')
+    if (parts.length !== 4) return null
+    let out = 0
+    for (const part of parts) {
+      if (!/^\d{1,3}$/.test(part)) return null
+      const n = Number(part)
+      if (n > 255) return null
+      out = (out << 8) | n
+    }
+    return out >>> 0
+  }
+  const ip = toInt(address)
+  const net = toInt(base)
+  if (ip === null || net === null || !Number.isInteger(bits) || bits < 0 || bits > 32) return false
+  if (bits === 0) return true
+  const mask = (0xffffffff << (32 - bits)) >>> 0
+  return (ip & mask) === (net & mask)
+}
+
+/** True when the peer is loopback or exactly matches the explicit trusted proxy list. */
+export function isTrustedPeer(rawAddress, list) {
+  if (isLoopbackAddress(rawAddress)) return true
+  return Array.isArray(list) && list.some((entry) => inCidr(rawAddress, entry))
+}
+
+/**
+ * Same-origin check. `x-forwarded-host` is only honored for a trusted proxy peer;
+ * callers must pass `trustedProxyLookup` only after the peer check succeeded.
+ */
+export function isSameOriginHeaders(headers, trustedProxy = false, protocol = 'http') {
+  const forwarded = trustedProxy ? headers['x-forwarded-host'] : undefined
+  const host = typeof forwarded === 'string' && forwarded !== '' ? forwarded : headers.host
+  const origin = headers.origin
+  if (typeof origin === 'string' && origin !== '') {
+    if (typeof host !== 'string' || host === '') return false
+    try {
+      const expectedProtocol = trustedProxy && headers['x-forwarded-proto'] ? headers['x-forwarded-proto'] : protocol
+      if (!['http', 'https'].includes(expectedProtocol)) return false
+      const parsed = new URL(origin)
+      if (parsed.host !== host || parsed.protocol !== `${expectedProtocol}:`) return false
+    } catch {
+      return false
+    }
+  }
+  const site = headers['sec-fetch-site']
+  if (typeof site === 'string' && site !== '' && site !== 'same-origin' && site !== 'none') return false
+  return true
+}
