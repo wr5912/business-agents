@@ -1,5 +1,21 @@
+// agents/security-operations-expert/dsh/managed/security-report-runtime.ts
 import { createHash as createHash2 } from "node:crypto";
 
+// agents/security-operations-expert/dsh/managed/mcp-manager/runtime.mjs
+import { createRequire } from "node:module";
+function runtimeRequire() {
+  if (process.env.DSH_MCP_CLIENT_ANCHOR) return createRequire(process.env.DSH_MCP_CLIENT_ANCHOR);
+  const local = createRequire(import.meta.url);
+  try {
+    local.resolve("@deepseek-ai/dsh-mcp-client");
+    return local;
+  } catch (error) {
+    if (error.code !== "MODULE_NOT_FOUND") throw error;
+    return createRequire("/opt/dsh/packages/mcp/mcp-client/package.json");
+  }
+}
+
+// agents/security-operations-expert/dsh/managed/security-report-source.mjs
 import { createHash } from "node:crypto";
 var object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var identifier = (value) => typeof value === "string" && value.length > 0 && value.length <= 512 && !/[\s\u0000-\u001f\u007f]/u.test(value);
@@ -654,9 +670,11 @@ function selectSavedSecurityReport(parentId, input, kind, attachmentId, canonica
   };
 }
 
+// agents/security-operations-expert/dsh/managed/security-report-runtime.ts
 var name = "security-report-runtime";
 var inject = ["tools", "attachments", "sessionQuery", "mcpSessionManager"];
 var record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
+var { ToolExecutionPipeline } = runtimeRequire()("@deepseek-ai/dsh-tools/pipeline");
 function reportValue(value) {
   if (value?.isError === true) throw new Error("\u62A5\u544A\u8BFB\u53D6\u5931\u8D25\uFF0C\u672A\u751F\u6210\u4E0B\u8F7D\u6587\u4EF6");
   if (record(value?.structuredContent)) value = value.structuredContent;
@@ -700,6 +718,23 @@ function requireReportRequest(exec) {
   return { agent, events, reuseOnly };
 }
 function apply(ctx) {
+  const pipeline = new ToolExecutionPipeline(ctx);
+  const readTool = async (name2, args, callId, exec) => {
+    const prepared = await pipeline.prepare({
+      name: name2,
+      arguments: args,
+      callId,
+      rootCallId: exec.rootCallId,
+      parent: exec.token,
+      agent: exec.agent,
+      toolSet: exec.toolSet,
+      signal: exec.signal
+    });
+    const outcome = prepared.kind === "dispatch" ? await pipeline.dispatch(prepared.exec) : prepared;
+    const result = await pipeline.complete(prepared.exec, outcome);
+    for (const context of result.additionalContexts ?? []) exec.deferContext(context);
+    return result;
+  };
   ctx.tools.register({
     name: "export_security_report",
     description: "\u4FDD\u5B58\u5F53\u524D\u4F1A\u8BDD\u771F\u5B9E\u5DE1\u68C0\u6216\u6545\u969C\u7EC4\u5408\u7684\u539FHTML\uFF0C\u53EF\u539F\u751F\u9884\u89C8\u3001\u4E0B\u8F7D\u3002fault\u9ED8\u8BA4\u6838\u9A8C\u672C\u4F1A\u8BDD\u6700\u65B0\u771F\u5B9E\u542F\u52A8\u7684troubleshooting-business-access/diagnose_business_access\u6216troubleshooting-device-offline/diagnose_device_offline\uFF1B\u663E\u5F0Frun_id\u53EF\u9009\u62E9\u672C\u4F1A\u8BDD\u771F\u5B9E\u7ED1\u5B9A\u7684\u539F\u6545\u969CRun\uFF0C\u4E0D\u5192\u79F0\u6700\u65B0\u3002\u53EA\u8BFB\u539FRun\u53CA\u552F\u4E00\u5B8C\u6574HTML\uFF0C\u4FDD\u7559\u539Ffilename/UTF-8\u5B57\u8282\uFF0C\u4E0D\u8BA9\u6A21\u578B\u91CD\u7ED8\u3002\u65B0\u6D41\u7A0B\u5931\u8D25\u3001\u8FD0\u884C\u4E2D\u3001\u672A\u77E5\u6216\u8BFB\u53D6\u6821\u9A8C\u5931\u8D25\u5747\u62D2\u7EDD\uFF0C\u4E0D\u56DE\u9000\u65E7\u62A5\u544A\u3002\u4EC5\u65E0\u65B0\u6D41\u7A0B\u6D3B\u52A8\u65F6\u517C\u5BB9analysis\u4E3B\u52A9\u624B\u53EA\u8BFB\u53D6\u8BC1\u6B63\u6587\u6216\u5DF2\u5B8C\u6210\u6545\u969C\u5B50\u7ED3\u679C\u3002\u518D\u6B21\u4E0B\u8F7D\u590D\u7528\u771F\u5B9Eattachment_id/\u539Ffile\uFF1B\u51FA\u73B0\u66F4\u665A\u65B0\u6545\u969C\u7EC4\u5408\u6765\u6E90\u65F6\u4E0D\u80FD\u7528\u65E7\u9644\u4EF6\u7ED5\u8FC7\uFF1B\u65E0\u65B0\u7F16\u6392\u65F6\u4ECD\u53EF\u663E\u5F0F\u590D\u7528\u771F\u5B9E\u5386\u53F2\u9644\u4EF6\u3002\u4E0D\u80FD\u4F20HTML\u3001\u8DEF\u5F84\u3001URL\u6216\u5176\u4ED6\u4F1A\u8BDD\uFF1B\u751F\u6210\u4E0D\u7B49\u4E8E\u4FEE\u590D\u6216\u5DF2\u4E0B\u8F7D\u3002",
@@ -763,16 +798,7 @@ function apply(ctx) {
         let selected;
         let report;
         for (const [index, candidate] of candidates.entries()) {
-          const state = await ctx.tools.execute({
-            name: query,
-            callId: `${exec.callId}:status${index ? `:${index}` : ""}`,
-            rootCallId: exec.rootCallId,
-            parent: exec.token,
-            arguments: { run_id: candidate.run_id },
-            agent,
-            signal: exec.signal
-          });
-          for (const context of state.additionalContexts ?? []) exec.deferContext(context);
+          const state = await readTool(query, { run_id: candidate.run_id }, `${exec.callId}:status${index ? `:${index}` : ""}`, exec);
           exec.signal?.throwIfAborted();
           if (state.isError) throw new Error("\u539F\u5DE1\u68C0\u7EC8\u6001\u8BFB\u53D6\u5931\u8D25\uFF0C\u672A\u5BFC\u51FA\u62A5\u544A");
           const run = reportValue(state.value);
@@ -795,16 +821,7 @@ function apply(ctx) {
         expectedInspectionBytes = report.bytes;
         const actual = ctx.mcpSessionManager.resolveTool("inspection-compositions", "get_composition_artifact");
         if (!actual || !ctx.tools.get(actual, agent)) throw new Error("\u5F53\u524D\u6CA1\u6709\u540C\u6B21\u5DE1\u68C0\u62A5\u544A\u8BFB\u53D6\u5165\u53E3");
-        const result = await ctx.tools.execute({
-          name: actual,
-          callId: `${exec.callId}:report`,
-          rootCallId: exec.rootCallId,
-          parent: exec.token,
-          arguments: { run_id: selected.run_id, artifactId: report.id },
-          agent,
-          signal: exec.signal
-        });
-        for (const context of result.additionalContexts ?? []) exec.deferContext(context);
+        const result = await readTool(actual, { run_id: selected.run_id, artifactId: report.id }, `${exec.callId}:report`, exec);
         exec.signal?.throwIfAborted();
         if (result.isError) throw new Error("\u539F\u5DE1\u68C0\u62A5\u544A\u8BFB\u53D6\u5931\u8D25\uFF0C\u672A\u91CD\u65B0\u542F\u52A8\u5DE1\u68C0");
         const artifact = reportValue(result.value);
@@ -827,16 +844,7 @@ function apply(ctx) {
         const readOriginal = async (raw, suffix, arguments_) => {
           const actual = ctx.mcpSessionManager?.resolveTool?.("troubleshooting-compositions", raw);
           if (!actual || !ctx.tools.get(actual, agent)) throw new Error("\u5F53\u524D\u6CA1\u6709\u771F\u5B9E\u53EF\u89C1\u7684\u6545\u969C\u7EC4\u5408\u53EA\u8BFB\u5165\u53E3\uFF0C\u4E0D\u80FD\u56DE\u9000\u65E7\u62A5\u544A\u3002");
-          const result = await ctx.tools.execute({
-            name: actual,
-            callId: `${exec.callId}:${suffix}`,
-            rootCallId: exec.rootCallId,
-            parent: exec.token,
-            arguments: arguments_,
-            agent,
-            signal: exec.signal
-          });
-          for (const context of result.additionalContexts ?? []) exec.deferContext(context);
+          const result = await readTool(actual, arguments_, `${exec.callId}:${suffix}`, exec);
           exec.signal?.throwIfAborted();
           if (result.isError) throw new Error("\u539F\u6545\u969C\u7EC4\u5408\u8BFB\u53D6\u5931\u8D25\uFF0C\u672A\u4FDD\u5B58\uFF0C\u4E5F\u4E0D\u4F1A\u56DE\u9000\u65E7\u62A5\u544A\u3002");
           return reportValue(result.value);
