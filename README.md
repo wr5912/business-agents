@@ -17,4 +17,6 @@
 
 通过平台的资产导入、评测和部署入口使用本仓库的 Harness。独立部署保持智能体生命周期独立，使用平台组合服务仍需网络连接平台。依赖与凭据在目标环境准备；会话、报告、日志和缓存留在实例运行目录。
 
-业务构建、资产检查与测试统一使用 Node.js 24.9+、Python 3.10+。所有命令通过 `tools/hep-env.sh` 生效 `HEP_NODE`、`HEP_PYTHON`、`HEP_PNPM` 及对应 `HARNESS_*` 变量；直接执行命令时使用 `tools/with-env.sh <命令> ...`，不要依赖当前 Shell 的裸解释器。运行 `tools/with-env.sh python3 tools/check_agents.py` 检查资产结构，`tools/with-env.sh python3 -m unittest discover -s tools` 测试检查工具，`tools/with-env.sh pnpm install --frozen-lockfile && tools/with-env.sh pnpm build && tools/with-env.sh pnpm test` 构建并测试业务插件；平台集成测试需设置 `HARNESS_PROGRAM_ROOT`。
+业务构建、资产检查与测试统一使用 Node.js 24.9+、Python 3.10+。所有命令通过 `tools/hep-env.sh` 生效 `HEP_NODE`、`HEP_PYTHON`、`HEP_PNPM` 及对应 `HARNESS_*` 变量；直接执行命令时使用 `tools/with-env.sh <命令> ...`，不要依赖当前 Shell 的裸解释器。运行 `tools/with-env.sh python3 tools/check_agents.py` 检查资产结构，`tools/with-env.sh python3 -m pytest -q tools` 测试检查工具，`tools/with-env.sh pnpm install --frozen-lockfile && tools/with-env.sh pnpm build && tools/with-env.sh pnpm test` 构建并测试业务插件。位于五仓工作区时，环境入口自动使用程序仓的统一环境。
+
+分页巡检、固定资料研究与训练任务的共用源码位于 `shared/task-runtime.mjs`；`pnpm build` 将其物化到四个 Harness 的 `dsh/managed/task-runtime.mjs`，`pnpm check:build` 核对产物。

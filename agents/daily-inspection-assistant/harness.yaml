@@ -14,3 +14,4 @@ loadable_assets:
   profile_patch: dsh/managed/daily-inspection-assistant.patch.yml
 credential_environment_keys:
 - DEEPSEEK_API_KEY
+- INSPECTION_ASSET_URL

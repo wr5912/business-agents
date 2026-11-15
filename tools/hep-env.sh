@@ -7,7 +7,31 @@ if [[ "${BASH_SOURCE[0]}" == "${0}" ]]; then
   exit 2
 fi
 
+hep_env_absolute() {
+  case "$1" in
+    ''|/*) printf '%s\n' "$1" ;;
+    '~') printf '%s\n' "$HOME" ;;
+    '~/'*) printf '%s/%s\n' "$HOME" "${1#??}" ;;
+    *) printf '%s/%s\n' "$PWD" "$1" ;;
+  esac
+}
 hep_env_root="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." && pwd -P)"
+HARNESS_PROGRAM_ROOT=$(hep_env_absolute "${HARNESS_PROGRAM_ROOT:-}")
+HARNESS_ASSET_ROOT=$(hep_env_absolute "${HARNESS_ASSET_ROOT:-}")
+HARNESS_MANAGER_DSH_HOME=$(hep_env_absolute "${HARNESS_MANAGER_DSH_HOME:-}")
+export HARNESS_PROGRAM_ROOT HARNESS_ASSET_ROOT HARNESS_MANAGER_DSH_HOME
+hep_env_program=${HARNESS_PROGRAM_ROOT:-}
+if [[ -z "$hep_env_program" ]]; then
+  hep_env_workspace="$(CDPATH= cd -- "$hep_env_root/../.." && pwd -P)"
+  if [[ -f "$hep_env_workspace/.hep-lab/sources.json" ]]; then
+    hep_env_program="$hep_env_workspace/harness-engineering-platform"
+  fi
+fi
+if [[ -n "$hep_env_program" && -f "$hep_env_program/platform/tool-env.sh" ]]; then
+  source "$hep_env_program/platform/tool-env.sh" || return 2
+  export HEP_ENV_ROOT="$hep_env_root"
+  return 0
+fi
 
 hep_env_pick() {
   local requested="$1"
@@ -34,6 +58,7 @@ HEP_NODE="$(hep_env_pick "${HEP_NODE:-${HARNESS_NODE:-}}" \
   echo "找不到 Node.js。请设置 HEP_NODE，或准备 runtime/node/bin/node。" >&2
   return 2
 }
+HEP_NODE=$(hep_env_absolute "$HEP_NODE")
 
 HEP_PYTHON="$(hep_env_pick "${HEP_PYTHON:-${HARNESS_PYTHON:-}}" \
   "${HARNESS_PROGRAM_ROOT:-}/runtime/python/bin/python3" \
@@ -43,6 +68,7 @@ HEP_PYTHON="$(hep_env_pick "${HEP_PYTHON:-${HARNESS_PYTHON:-}}" \
   echo "找不到 Python 3.10+。请设置 HEP_PYTHON，或准备 runtime/python/bin/python3。" >&2
   return 2
 }
+HEP_PYTHON=$(hep_env_absolute "$HEP_PYTHON")
 
 if [[ -n "${HEP_PNPM:-}" ]]; then
   HEP_PNPM="$(hep_env_pick "$HEP_PNPM")" || return 2
@@ -51,6 +77,10 @@ else
     "${HARNESS_PROGRAM_ROOT:-}/runtime/pnpm/bin/pnpm" \
     "$(command -v pnpm 2>/dev/null || true)")" || HEP_PNPM=""
 fi
+HEP_PNPM=$(hep_env_absolute "${HEP_PNPM:-}")
+HEP_LFX_PYTHON=$(hep_env_absolute "${HEP_LFX_PYTHON:-}")
+HEP_DSH=$(hep_env_absolute "${HEP_DSH:-}")
+HARNESS_DSH_ENTRY=$(hep_env_absolute "${HEP_DSH:-${HARNESS_DSH_ENTRY:-}}")
 
 HEP_NODE="$HEP_NODE" HEP_PYTHON="$HEP_PYTHON" "$HEP_NODE" -e '
 const [major, minor] = process.versions.node.split(".").map(Number)
@@ -65,6 +95,6 @@ if (major < 24 || (major === 24 && minor < 9)) {
 }
 
 export HEP_ENV_ROOT="$hep_env_root"
-export HEP_NODE HEP_PYTHON HEP_PNPM HARNESS_NODE="$HEP_NODE" HARNESS_PYTHON="$HEP_PYTHON" HEP_ENV_ACTIVE=1 HEP_ENV_VERSION=1
-export PATH="$(dirname -- "$HEP_NODE"):$(dirname -- "$HEP_PYTHON")${HEP_PNPM:+:$(dirname -- "$HEP_PNPM")}:$hep_env_root/tools:${PATH:-}"
+export HEP_NODE HEP_PYTHON HEP_PNPM HEP_LFX_PYTHON HEP_DSH HARNESS_DSH_ENTRY HARNESS_NODE="$HEP_NODE" HARNESS_PYTHON="$HEP_PYTHON" HEP_ENV_ACTIVE=1 HEP_ENV_VERSION=1
+export PATH="$hep_env_root/tools:$(dirname -- "$HEP_NODE"):$(dirname -- "$HEP_PYTHON")${HEP_PNPM:+:$(dirname -- "$HEP_PNPM")}:${PATH:-}"
 export PYTHONDONTWRITEBYTECODE="${PYTHONDONTWRITEBYTECODE:-1}"
