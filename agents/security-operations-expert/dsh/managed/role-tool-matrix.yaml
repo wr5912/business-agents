@@ -44,6 +44,7 @@ parent_direct_tools:
     - read_attachment_table
   reports:
     - export_security_report
+    - inspect_device_status
   asset-onboarding:
     - asset_onboarding
   # 供受信高层流程解析；模型直接调用这些底层工具始终被拒绝。
@@ -119,6 +120,7 @@ runtime_capabilities:
     - skill
     - read_attachment_table
     - asset_onboarding
+    - inspect_device_status
     - export_security_report
     - analyze_threat_incident
     - analyze_pending_threat_incidents

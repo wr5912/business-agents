@@ -1,10 +1,13 @@
+// assets/managed/asset-onboarding-runtime.ts
 import { createHash as createHash2 } from "node:crypto";
 import { isIP } from "node:net";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
+// assets/managed/asset-workbook.mjs
 import { createHash } from "node:crypto";
 
+// assets/managed/attachment-reader/zip-reader.mjs
 import { inflateRawSync } from "node:zlib";
 var LIMITS = Object.freeze({
   maxBytes: 5 * 1024 * 1024,
@@ -130,6 +133,7 @@ function stripMarkup(text2) {
   return stripTags(text2);
 }
 
+// assets/managed/attachment-reader/xlsx-xml.mjs
 function columnToIndex(letters) {
   let value = 0;
   for (const char of letters) {
@@ -182,6 +186,7 @@ function parseSharedStrings(buffer, byName, limits) {
   return strings;
 }
 
+// assets/managed/attachment-reader/xlsx-extract.mjs
 function parseSheet(buffer, entry, sharedStrings, limits, issues, sheetName) {
   const xml = readEntry(buffer, entry, limits).toString("utf8");
   const rows = [];
@@ -279,6 +284,7 @@ function extractWorkbook(buffer, options = {}) {
   return { sheets, issues, features };
 }
 
+// assets/managed/asset-workbook.mjs
 var ASSET_WORKBOOK_LIMITS = Object.freeze({
   ...LIMITS,
   maxOutputRows: 200,
@@ -675,9 +681,11 @@ async function readAssetWorkbook(ctx, exec, attachmentId) {
   }
 }
 
+// assets/managed/asset-onboarding-runtime.ts
 var name = "asset-onboarding-runtime";
 var inject = ["tools", "mcpSessionManager"];
 var TOOL_NAME = "asset_onboarding";
+var uiConfirmations = /* @__PURE__ */ new Map();
 var GROUP_ID = "asset-management";
 var STATE_ROOT = "/var/lib/dsh/asset-onboarding";
 var MAX_ASSETS = 200;
@@ -923,6 +931,7 @@ function normalizeAssets(rows) {
     const value = { ip: row.ip };
     for (const field of ["hostname", "assetType", "os"]) if (row[field] !== void 0 && row[field] !== null && String(row[field]).trim() !== "") {
       const text2 = String(row[field]).trim();
+      if (field === "assetType" && (text2 === "\u672A\u77E5" || text2 === "\u672A\u8BC6\u522B")) continue;
       if (text2.length > 255 || /[\u0000-\u001f]/u.test(text2)) throw new Error(`\u7B2C${index + 1}\u6761${field}\u65E0\u6548`);
       value[field] = text2;
     }
@@ -1136,6 +1145,102 @@ async function cancelPreviewBatch(identity, preview) {
   );
   return preview.preview_digest;
 }
+function uiReceiptFor(identity, expected, eventName = "asset-table:confirm") {
+  const registry = globalThis[Symbol.for("dsh.ui-html.receipts")];
+  if (!(registry instanceof Map)) return null;
+  const event = identity.events.find((item) => item.type === "user/message" && item.data?.id === identity.messageId);
+  const token = event?.data?.source?.dshUiReceipt;
+  if (typeof token !== "string") return null;
+  const record2 = registry.get(token);
+  if (!record2 || record2.consumed === true || record2.sessionId !== identity.sessionId || record2.digest !== expected || record2.eventName !== eventName) return null;
+  return { token, record: record2 };
+}
+function latestShowUi(identity) {
+  const events = identity.events;
+  let callId = null;
+  for (const event of events) {
+    if (event.type === "tool/call" && event.data?.name === "show_ui" && typeof event.data?.callId === "string") callId = event.data.callId;
+  }
+  if (!callId) return null;
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index];
+    const message = event.data?.message;
+    if (event.type !== "tool/result" || message?.source?.callId !== callId) continue;
+    const meta = message?.meta ?? event.data?.meta;
+    if (typeof meta?.html === "string" && meta.html) return { callId, html: meta.html };
+  }
+  return null;
+}
+function htmlPreviewData(html) {
+  const matched = /<script[^>]*id="asset-preview-data"[^>]*>([\s\S]*?)<\/script>/i.exec(html);
+  if (matched) {
+    const text2 = matched[1].trim();
+    if (text2 && text2 !== "__ASSET_PREVIEW_DATA__") {
+      try {
+        return JSON.parse(text2);
+      } catch {
+      }
+    }
+  }
+  const marker = html.indexOf("__ASSET_PREVIEW__");
+  if (marker < 0) return null;
+  const start = html.indexOf("{", marker);
+  if (start < 0) return null;
+  let depth = 0, inString = false, escaped = false;
+  for (let index = start; index < html.length; index++) {
+    const ch = html[index];
+    if (inString) {
+      if (escaped) escaped = false;
+      else if (ch === "\\") escaped = true;
+      else if (ch === '"') inString = false;
+      continue;
+    }
+    if (ch === '"') inString = true;
+    else if (ch === "{") depth++;
+    else if (ch === "}") {
+      depth--;
+      if (depth === 0) {
+        try {
+          return JSON.parse(html.slice(start, index + 1));
+        } catch {
+          return null;
+        }
+      }
+    }
+  }
+  return null;
+}
+var DEPLOY_EQUIV = { "\u7269\u7406\u8BBE\u5907": "physical", "\u865A\u62DF\u673A": "vm", "\u5BB9\u5668": "container" };
+var TYPE_EQUIV = { "\u4E3B\u673A": "host", "\u670D\u52A1\u5668": "server", "\u4EA4\u6362\u673A": "switch", "\u8DEF\u7531\u5668": "router", "\u9632\u706B\u5899": "firewall" };
+function displayCell(column, value) {
+  const text2 = String(value ?? "").trim();
+  if (column === "\u90E8\u7F72\u5F62\u6001") return DEPLOY_EQUIV[text2] ?? text2;
+  if (column === "\u8BBE\u5907\u7C7B\u578B") {
+    const code = /^([A-Za-z][\w-]*)（[^）]+）$/u.exec(text2);
+    return code ? code[1] : TYPE_EQUIV[text2] ?? text2;
+  }
+  return text2;
+}
+function sameDisplayCell(column, left, right) {
+  return left === right || displayCell(column, left) === displayCell(column, right);
+}
+function displayRows(columns, rows) {
+  return (rows ?? []).map((row) => (row ?? []).map((cell2, index) => displayCell(columns[index], cell2)));
+}
+function htmlMatchesPreview(data, preview) {
+  if (!data || !preview?.table) return false;
+  if (data.preview_digest !== preview.preview_digest) return false;
+  const columns = preview.table.columns;
+  if (JSON.stringify(data.table?.columns) !== JSON.stringify(columns)) return false;
+  const expected = preview.table.rows;
+  const shown = data.table?.rows;
+  if (!Array.isArray(shown) || shown.length !== expected.length) return false;
+  return expected.every((row, rowIndex) => {
+    const actual = shown[rowIndex];
+    if (!Array.isArray(actual) || actual.length !== row.length) return false;
+    return row.every((cell2, cellIndex) => sameDisplayCell(columns[cellIndex], cell2, actual[cellIndex]));
+  });
+}
 function priorPreview(identity, expected) {
   const records = history(identity.events);
   const record2 = records.filter((item) => item.value.kind === "preview").at(-1);
@@ -1144,7 +1249,10 @@ function priorPreview(identity, expected) {
   if (records.some((item) => item.index > record2.index && item.value.kind === "cancelled")) throw new Error("\u672C\u6279\u6B21\u5DF2\u53D6\u6D88\uFF0C\u65E7\u786E\u8BA4\u5931\u6548");
   const after = identity.events.slice(record2.index + 1).filter((event) => event.type === "user/message" && event.data?.source?.kind === "user");
   const confirmation = /^确认(?:导入|纳管)$/u;
-  if (!after.length || after.at(-1)?.data.id !== identity.messageId || !confirmation.test(identity.request) || after.some((event) => !confirmation.test(text(event.data).trim()))) throw new Error("\u67E5\u770B\u5B8C\u6574\u6E05\u5355\u540E\u8BF7\u5355\u72EC\u56DE\u590D\u201C\u786E\u8BA4\u5BFC\u5165\u201D\u6216\u201C\u786E\u8BA4\u7EB3\u7BA1\u201D\uFF1B\u5176\u4ED6\u65B0\u6D88\u606F\u4F7F\u65E7\u786E\u8BA4\u5931\u6548");
+  const uiReceipt = uiReceiptFor(identity, expected);
+  const uiRecord = uiReceipt ? uiConfirmations.get(`${identity.sessionId}:${expected}`) : void 0;
+  const uiConfirmed = Boolean(uiReceipt && uiRecord && uiRecord.rows_hash === hash(displayRows(record2.value.table?.columns ?? [], record2.value.table?.rows ?? [])) && uiRecord.columns_hash === hash(record2.value.table?.columns ?? []) && uiRecord.rows_count === (record2.value.table?.rows?.length ?? -1));
+  if (!after.length || after.at(-1)?.data.id !== identity.messageId || !confirmation.test(identity.request) && !uiConfirmed || !uiConfirmed && after.some((event) => !confirmation.test(text(event.data).trim()))) throw new Error("\u67E5\u770B\u5B8C\u6574\u6E05\u5355\u540E\u8BF7\u5355\u72EC\u56DE\u590D\u201C\u786E\u8BA4\u5BFC\u5165/\u786E\u8BA4\u7EB3\u7BA1\u201D\uFF0C\u6216\u5728\u754C\u9762\u4E2D\u70B9\u51FB\u786E\u8BA4\uFF1B\u5176\u4ED6\u65B0\u6D88\u606F\u4F7F\u65E7\u786E\u8BA4\u5931\u6548");
   const confirmedIndex = identity.events.indexOf(after.at(-1));
   const nonEmptyLines = (value) => value.replace(/\r\n?/gu, "\n").split("\n").filter((line) => line.trim().length > 0);
   const expectedLines = typeof record2.value.markdown === "string" ? nonEmptyLines(record2.value.markdown) : [];
@@ -1172,8 +1280,29 @@ function priorPreview(identity, expected) {
       return matches.length === 1 && fields.every((field, offset) => matches[0][offset] === field);
     }) && rows.filter((row) => row.some((value) => isIP(value) === 4)).length === record2.value.assets.length;
   });
-  if (!visible) throw new Error("\u672C\u6E05\u5355\u5C1A\u672A\u5728\u786E\u8BA4\u524D\u5B8C\u6574\u5448\u73B0\u5728\u804A\u5929\u6B63\u6587\uFF0C\u8BF7\u5148\u539F\u6837\u5C55\u793A\u6E05\u5355");
+  const shownUi = latestShowUi({ ...identity, events: identity.events.slice(record2.index + 1, confirmedIndex) });
+  const htmlVisible = Boolean(shownUi && htmlMatchesPreview(htmlPreviewData(shownUi.html), record2.value));
+  if (!visible && !htmlVisible && !uiConfirmed) throw new Error("\u672C\u6E05\u5355\u5C1A\u672A\u5728\u786E\u8BA4\u524D\u5B8C\u6574\u5448\u73B0\uFF08\u6B63\u6587\u6216\u754C\u9762\u8868\u5355\uFF09\uFF0C\u8BF7\u5148\u5C55\u793A\u6E05\u5355");
   return record2.value;
+}
+function confirmedDraft(identity, preview) {
+  const shown = latestShowUi(identity);
+  const receipt = uiReceiptFor(identity, preview.preview_digest);
+  const drafts = globalThis[Symbol.for("dsh.ui-html.drafts")];
+  const record2 = receipt?.record?.payload?.draft_rows ? receipt.record : drafts instanceof Map && shown ? drafts.get(shown.callId) : null;
+  if (!record2) {
+    if (shown?.html.includes('data-asset-draft="local"')) throw new Error("\u5F53\u524D\u8868\u683C\u8349\u7A3F\u5C1A\u672A\u540C\u6B65\uFF0C\u8BF7\u5728\u5F53\u524D\u9875\u9762\u786E\u8BA4\uFF1B\u672A\u53D1\u9001SOC\u5199\u8BF7\u6C42");
+    return { preview, record: null };
+  }
+  const payload = record2.payload;
+  if (record2.consumed || record2.sessionId !== identity.sessionId || record2.uiId !== shown?.callId || payload?.preview_digest !== preview.preview_digest || payload.session && payload.session !== identity.sessionId) throw new Error("\u8868\u683C\u8349\u7A3F\u5DF2\u5931\u6548\u6216\u4E0D\u5C5E\u4E8E\u5F53\u524D\u4F1A\u8BDD\u3001\u5F53\u524D\u6E05\u5355");
+  const rows = payload.draft_rows;
+  if (!Array.isArray(rows) || rows.length !== preview.assets.length) throw new Error("\u8868\u683C\u8349\u7A3F\u5FC5\u987B\u5305\u542B\u672C\u6279\u6B21\u5168\u90E8\u884C");
+  const assets = normalizeAssets(rows.map((row, index) => {
+    if (!Array.isArray(row) || row.length !== 5 || row.some((value) => typeof value !== "string") || row[0] !== preview.assets[index].ip) throw new Error("\u8868\u683C\u8349\u7A3F\u884C\u987A\u5E8F\u6216IP\u4E0E\u51BB\u7ED3\u6E05\u5355\u4E0D\u7B26");
+    return { ...preview.assets[index], hostname: row[1], assetType: row[2], os: row[3], deployForm: row[4], lookup: void 0 };
+  }).map(({ lookup, ...asset }) => asset));
+  return { preview: { ...preview, assets, confirmed_draft_digest: hash(rows) }, record: record2 };
 }
 function sourceEvidence(identity, source) {
   const records = history(identity.events).filter((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID);
@@ -1243,7 +1372,7 @@ function previewAssets(identity, args, managed) {
   }
   const summary = {
     source: args.source,
-    ranges: source.ranges ?? null,
+    ranges: frozenScanOverview(source).ranges,
     taskId: source.taskId ?? null,
     candidates: candidates.length,
     already_managed: skipped.length,
@@ -1252,13 +1381,13 @@ function previewAssets(identity, args, managed) {
     missing_deploy_form: pending.filter((asset) => !asset.deployForm).length,
     type_unknown: pending.filter((asset) => !asset.assetType).length,
     conflicts: conflicts.length,
-    unreachable: findings.filter((row) => row.alive !== 1).length,
+    unreachable: frozenScanOverview(source).unreachable,
     baseline_unknown: baselineUnknown
   };
   const blocked = conflicts.length > 0;
   const preview_digest = hash([GROUP_ID, identity.sessionId, identity.messageId, pending, args.source, route, source.taskId ?? null]);
   const rows = pending.map((asset, index) => {
-    const key = !asset.deployForm || !asset.assetType ? "incomplete" : "submittable";
+    const key = !asset.hostname || !asset.deployForm || !asset.assetType ? "incomplete" : "submittable";
     const finding = findings.find((row) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId));
     return {
       index: index + 1,
@@ -1277,7 +1406,7 @@ function previewAssets(identity, args, managed) {
     `\u3010\u7EB3\u7BA1\u9884\u89C8\u603B\u7ED3\u3011\u6765\u6E90\uFF1A${sourceKindLabel(args.source?.kind)}${source.taskId ? `\uFF1B\u4EFB\u52A1\u7F16\u53F7\uFF08taskId\uFF09${source.taskId}` : ""}${source.ranges ? `\uFF1B\u8303\u56F4 ${source.ranges}` : ""}`,
     `\u5019\u9009\u603B\u6570 ${summary.candidates}\uFF1B\u5DF2\u7EB3\u7BA1 ${summary.already_managed}\uFF1B\u5F85\u7EB3\u7BA1 ${summary.pending}`,
     `\u8BBE\u5907\u7C7B\u578B\u5206\u5E03\uFF1A${Object.keys(types).length ? Object.entries(types).map(([key, value]) => `${assetTypeLabel(key === "\u672A\u77E5" ? "" : key)} ${value}`).join("\uFF1B") : "\u65E0"}\uFF1B\u7F3A\u90E8\u7F72\u5F62\u6001 ${summary.missing_deploy_form}\uFF1B\u7C7B\u578B\u672A\u77E5 ${summary.type_unknown}`,
-    `\u51B2\u7A81 ${summary.conflicts}\uFF1B\u672A\u54CD\u5E94 ${summary.unreachable}\uFF08\u672A\u54CD\u5E94\u4E0D\u4EE3\u8868\u65E0\u8BBE\u5907\uFF09\uFF1BSOC\u57FA\u7EBF\u8BFB\u5931\u8D25 ${baselineUnknown}\uFF08\u672A\u77E5\u4E0D\u63090\u5904\u7406\uFF09`,
+    `\u51B2\u7A81 ${summary.conflicts}\uFF1B\u672A\u54CD\u5E94 ${summary.unreachable ?? "\u672A\u77E5"}\uFF08\u672A\u54CD\u5E94\u4E0D\u4EE3\u8868\u65E0\u8BBE\u5907\uFF09\uFF1BSOC\u57FA\u7EBF\u8BFB\u5931\u8D25 ${baselineUnknown}\uFF08\u672A\u77E5\u4E0D\u63090\u5904\u7406\uFF09`,
     "",
     `\u5F85\u7EB3\u7BA1\u6E05\u5355 ${pending.length} \u6761 \xB7 \u6279\u6B21 ${preview_digest.slice(0, 12)}`,
     `|${TABLE_COLUMNS.join("|")}|`,
@@ -1296,6 +1425,7 @@ function previewAssets(identity, args, managed) {
     source: args.source,
     route,
     taskId: source.taskId ?? null,
+    scan_overview: frozenScanOverview(source),
     summary,
     rows,
     table,
@@ -1437,6 +1567,82 @@ function createAssetGroupBackend(ctx) {
     }
   };
 }
+function frozenScanOverview(value, origin = {}) {
+  const task = value.facts?.task ?? value.facts?.started?.task ?? {};
+  let coverage = task.coverageJson;
+  if (typeof coverage === "string") {
+    try {
+      coverage = JSON.parse(coverage);
+    } catch {
+      coverage = null;
+    }
+  }
+  const scope = value.execution_scope ?? value.recovered_scope ?? value.facts?.scope ?? {};
+  const prior = value.scan_overview ?? origin.scan_overview ?? {};
+  const number = (...values) => values.find((n) => Number.isSafeInteger(n) && n >= 0) ?? null;
+  const ranges = value.authorized_ranges ?? value.ranges ?? value.summary?.ranges ?? coverage?.includedRanges ?? scope.includedRanges ?? prior.ranges ?? origin.authorized_ranges ?? origin.ranges ?? null;
+  const counts = value.counts ?? {};
+  return {
+    ranges,
+    state: ["preview", "receipt", "cancelled", "ui_event"].includes(value.kind) ? prior.state ?? origin.state ?? "unknown" : value.state ?? prior.state ?? "unknown",
+    managed_skipped: number(value.discovery_summary?.managedSkipped, coverage?.managedSkipped, scope.managedSkipped, prior.managed_skipped),
+    scan_targets: number(counts.total, task.total, coverage?.scanTargetCount, scope.scanTargetCount, prior.scan_targets),
+    done: number(counts.doneCount, task.doneCount, prior.done),
+    unreachable: number(counts.unreachableCount, task.unreachableCount, prior.unreachable),
+    candidates: number(value.candidate_summary?.length, prior.candidates, origin.candidate_summary?.length),
+    adopted: number(counts.adoptedCount, task.adoptedCount, prior.adopted),
+    source_kind: value.source?.kind ?? prior.source_kind ?? origin.source?.kind ?? null
+  };
+}
+function scanOverviewMarkdown(value) {
+  const scan = frozenScanOverview(value), summary = value.summary ?? {};
+  const finite = (n) => Number.isSafeInteger(n) && n >= 0;
+  const ranges = scan.ranges;
+  const scopeCount = ranges ? (() => {
+    try {
+      return normalizeRange(ranges).count;
+    } catch {
+      return null;
+    }
+  })() : null;
+  const excel = scan.source_kind === "excel";
+  const address = excel ? "\u9644\u4EF6\u5BFC\u5165\u672A\u6267\u884C\u7F51\u7EDC\u626B\u63CF\u3002" : [finite(scopeCount) ? `\u8303\u56F4\u5185 ${scopeCount} \u4E2A\u5730\u5740` : "\u8303\u56F4\u5730\u5740\u603B\u6570\u672A\u77E5", finite(scan.managed_skipped) ? `\u5DF2\u8DF3\u8FC7 ${scan.managed_skipped} \u4E2A\u5DF2\u7EB3\u7BA1\u5730\u5740` : "\u8DF3\u8FC7\u6570\u91CF\u672A\u77E5", finite(scan.scan_targets) ? `\u672C\u6B21\u5B9E\u9645\u626B\u63CF ${scan.scan_targets} \u4E2A\u5730\u5740` : "\u5B9E\u9645\u626B\u63CF\u6570\u91CF\u672A\u77E5"].join("\uFF0C") + "\u3002";
+  const state = value.scan_state ?? scan.state;
+  const status = excel ? "\u672A\u6267\u884C\u7F51\u7EDC\u626B\u63CF" : { completed: "\u5DF2\u5B8C\u6210", pending: "\u626B\u63CF\u4E2D", accepted: "\u626B\u63CF\u4E2D", failed: "\u626B\u63CF\u5931\u8D25", unknown: "\u72B6\u6001\u5F85\u6838\u5B9E", not_submitted: "\u672A\u542F\u52A8" }[state] ?? "\u72B6\u6001\u5F85\u6838\u5B9E";
+  const candidate = scan.candidates ?? summary.candidates;
+  const found = [finite(candidate) ? `\u672C\u6B21\u53D1\u73B0 ${candidate} \u53F0\u8BBE\u5907` : "\u53D1\u73B0\u8BBE\u5907\u6570\u91CF\u672A\u77E5", !excel && (finite(scan.unreachable) ? `${scan.unreachable} \u4E2A\u5730\u5740\u672A\u54CD\u5E94` : "\u672A\u54CD\u5E94\u6570\u91CF\u672A\u77E5")].filter(Boolean).join("\uFF0C") + (state === "completed" || excel ? "\u3002" : "\uFF1B\u7ED3\u679C\u5C1A\u672A\u5B8C\u6574\u3002");
+  const result = value.kind === "receipt" ? receiptSummary(value) : value.kind === "cancelled" || value.cancelled ? "\u5DF2\u53D6\u6D88\u672C\u6B21\u7EB3\u7BA1\uFF0C\u672A\u63D0\u4EA4\u672C\u6279\u6B21\u3002" : "\u5C1A\u672A\u65B0\u589E\u8D44\u4EA7\uFF0C\u6838\u5BF9\u6E05\u5355\u5E76\u786E\u8BA4\u540E\u624D\u63D0\u4EA4\u3002";
+  const candidateScope = finite(summary.already_managed) ? `\u5019\u9009\u4E2D\u5DF2\u7EB3\u7BA1 ${summary.already_managed} \u53F0\uFF0C\u5F85\u7EB3\u7BA1 ${summary.pending} \u53F0\uFF08\u89C1\u5F85\u7EB3\u7BA1\u6E05\u5355\uFF09\uFF0C\u51B2\u7A81 ${summary.conflicts} \u53F0\uFF1B\u5019\u9009\u53BB\u91CD\u4E0D\u542B\u8303\u56F4\u8DF3\u8FC7\u3002` : "";
+  return ["## \u4E00\u3001\u8D44\u4EA7\u626B\u63CF\u6982\u51B5", "", `- \u626B\u63CF\u8303\u56F4\uFF1A${ranges ? cell(ranges) : excel ? "\u672C\u4F1A\u8BDD\u4E0A\u4F20\u7684\u8D44\u4EA7\u8868" : "\u5C1A\u672A\u53D6\u5F97\u8303\u56F4\u4FE1\u606F"}`, `- \u626B\u63CF\u72B6\u6001\uFF1A${status}${finite(scan.done) ? `\uFF0C\u5DF2\u5B8C\u6210 ${scan.done} \u4E2A\u5730\u5740` : ""}`, `- \u5730\u5740\u6982\u51B5\uFF1A${address}`, `- \u53D1\u73B0\u7ED3\u679C\uFF1A${found}`, `- \u7EB3\u7BA1\u6982\u8981\uFF1A${candidateScope}${result}`].join("\n");
+}
+function receiptSummary(value) {
+  if (!Array.isArray(value.results)) return "\u539F\u56DE\u6267\u72B6\u6001\u5F85\u6838\u5B9E\uFF0C\u4E0D\u91CD\u65B0\u63D0\u4EA4\u3002";
+  const rows = value.results;
+  const success = rows.filter((row) => row.status === "registered").length;
+  const failed = rows.filter((row) => row.status === "failed").length;
+  const unknown = rows.filter((row) => ["unknown", "pending", "blocked_unknown"].includes(row.status)).length;
+  const newly = rows.filter((row) => row.status === "registered" && row.registration_effect === "newly_observed").length;
+  return `\u767B\u8BB0\u6210\u529F ${success} \u53F0\uFF0C\u5931\u8D25 ${failed} \u53F0\uFF0C\u5F85\u6838\u5B9E ${unknown} \u53F0\u3002${success ? `\u5176\u4E2D ${newly} \u53F0\u6709\u672C\u6B21\u65B0\u589E\u8BC1\u636E\uFF1B${rows.filter((row) => row.status === "registered" && row.readback?.verified === true).length} \u53F0\u8BFB\u56DE\u4E00\u81F4\u3002` : "\u672A\u53D6\u5F97\u6210\u529F\u767B\u8BB0\u56DE\u6267\u3002"}`;
+}
+function displayMarkdown(value) {
+  const terminal = value.kind === "receipt" || value.kind === "cancelled" || value.cancelled || value.state === "failed";
+  const result = value.kind === "receipt" ? receiptSummary(value) : value.kind === "cancelled" || value.cancelled ? "\u5DF2\u53D6\u6D88\u672C\u6B21\u7EB3\u7BA1\uFF0C\u672A\u63D0\u4EA4\u672C\u6279\u6B21\u3002" : value.state === "failed" ? "\u672C\u6B21\u626B\u63CF\u5931\u8D25\uFF0C\u672A\u8FDB\u884C\u8D44\u4EA7\u767B\u8BB0\uFF1B\u4FDD\u7559\u539F\u4EFB\u52A1\u4F9B\u6838\u5BF9\u3002" : "";
+  return `${scanOverviewMarkdown(value)}
+
+## \u4E8C\u3001${terminal ? "\u7EB3\u7BA1\u7ED3\u679C" : "\u5F85\u7EB3\u7BA1\u6E05\u5355"}${result ? `
+
+${result}` : ""}`;
+}
+async function assertPreviewActive(sessionId, digest) {
+  if (await cancelledBatch(sessionId, digest)) throw new Error("\u672C\u6279\u6B21\u5DF2\u53D6\u6D88\uFF0C\u65E7\u786E\u8BA4\u5931\u6548\uFF1B\u8BF7\u91CD\u65B0\u9884\u89C8");
+  try {
+    await readFile(join(STATE_ROOT, hash([GROUP_ID, sessionId]), `invalidated-${digest}.json`), "utf8");
+  } catch (error) {
+    if (error.code === "ENOENT") return;
+    throw error;
+  }
+  throw new Error("\u6E05\u5355\u5DF2\u7F16\u8F91\u66F4\u65B0\uFF0C\u65E7\u6458\u8981\u5DF2\u5931\u6548\uFF1B\u8BF7\u6838\u5BF9\u6700\u65B0\u9884\u89C8\u540E\u91CD\u65B0\u786E\u8BA4");
+}
 function apply(ctx) {
   const locks = /* @__PURE__ */ new Map();
   ctx.tools.guard((exec) => exec.name.startsWith(`mcp__${GROUP_ID}__`) || exec.name === "read_mcp_resource" && exec.arguments?.server === GROUP_ID ? "\u8BF7\u4F7F\u7528\u8D44\u4EA7\u7EB3\u7BA1\u9AD8\u5C42\u5165\u53E3\uFF1B\u5E95\u5C42\u63A5\u53E3\u4E0D\u80FD\u7ED5\u8FC7\u6E05\u5355\u4E0E\u771F\u5B9E\u7528\u6237\u786E\u8BA4" : void 0);
@@ -1446,6 +1652,17 @@ function apply(ctx) {
     const respond = (value) => {
       const { raw_adopt_result: _raw, ...projection } = value;
       const result = { ...projection, schema_version: "asset-onboarding/v1", session_id: identity.sessionId, group_id: GROUP_ID };
+      if (["discovery", "discovery-result", "preview", "receipt", "cancelled"].includes(value.kind) || value.cancelled) {
+        const records = history(identity.events).filter((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID);
+        const preview2 = value.preview_digest ? records.filter((item) => item.value.kind === "preview" && item.value.preview_digest === value.preview_digest).at(-1)?.value : null;
+        const source = preview2?.source ?? value.source;
+        const discovery = records.filter((item) => ["discovery", "discovery-result"].includes(item.value.kind) && (source?.evidence_id ? item.value.evidence_id === source.evidence_id : sameSocId(item.value.taskId, value.taskId))).at(-1)?.value;
+        const origin = preview2?.scan_overview ? preview2 : discovery ? { ...discovery, scan_overview: frozenScanOverview(discovery) } : preview2 ?? {};
+        result.scan_overview = frozenScanOverview(result, origin);
+        if (result.summary === void 0 && preview2?.summary !== void 0) result.summary = preview2.summary;
+        result.display_markdown = displayMarkdown(result);
+        result.display_details = { taskId: value.taskId ?? preview2?.taskId ?? null, task_status: value.task_status ?? value.facts?.task?.status ?? null, results: value.results ?? null };
+      }
       if (JSON.stringify(result).length <= MAX_OUTPUT) return result;
       if (value.kind === "receipt") return { schema_version: "asset-onboarding/v1", session_id: identity.sessionId, group_id: GROUP_ID, kind: "receipt", preview_digest: value.preview_digest, state: value.state, saved: value.saved, output_limited: true, message: "\u539F\u6279\u6B21\u5DF2\u4FDD\u5B58\u5B8C\u6574\u56DE\u6267\uFF0C\u8F93\u51FA\u8D85\u8FC7\u9884\u7B97\uFF1B\u4E0D\u80FD\u636E\u6B64\u5224\u65AD\u672A\u63D0\u4EA4\u6216\u91CD\u53D1\uFF0C\u8BF7\u6838\u5BF9\u539F\u8BB0\u5F55\u3002" };
       if (["discovery", "discovery-result"].includes(value.kind)) return { schema_version: "asset-onboarding/v1", session_id: identity.sessionId, group_id: GROUP_ID, kind: value.kind, taskId: validSocId(value.taskId) ? value.taskId : null, evidence_id: value.evidence_id, evidence_complete: false, state: value.state ?? "received", saved: false, autoAdopt: false, message: "\u5DF2\u6536\u5230\u53D1\u73B0\u56DE\u6267\uFF0C\u4F46\u5B8C\u6574\u8BC1\u636E\u8D85\u8FC7\u5C55\u793A\u9884\u7B97\uFF1B\u672A\u65B0\u589E\u8D44\u4EA7\uFF0C\u4E0D\u751F\u6210\u90E8\u5206\u6E05\u5355\u6216\u91CD\u65B0\u626B\u63CF\uFF0C\u8BF7\u7F29\u5C0F\u540E\u7EED\u5904\u7406\u8303\u56F4\u3002" };
@@ -1468,7 +1685,7 @@ function apply(ctx) {
     if (args.action === "receipt") {
       if (!history(identity.events).some((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && item.value.preview_digest === args.preview_digest)) throw new Error("\u53EA\u80FD\u8BFB\u53D6\u672C\u4F1A\u8BDD\u771F\u5B9E\u6279\u6B21\u7684\u539F\u56DE\u6267");
       const path2 = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]), `${args.preview_digest}.json`);
-      return respond({ kind: "receipt", ...JSON.parse(await readFile(path2, "utf8")), replayed: true });
+      return respond({ kind: "receipt", ...derivedReceipt(JSON.parse(await readFile(path2, "utf8"))), replayed: true });
     }
     if (args.action === "resume") {
       validateDiscoveryIntent(identity.request);
@@ -1614,6 +1831,14 @@ function apply(ctx) {
         raw_evidence: { digest: hash(facts), storage: "session_managed_cache", evidence_id: evidenceId },
         ...statusProjection,
         ...link ? { previewTaskId: link.previewTaskId, execution_scope: executionScope, authorized_ranges: linkedRecord.value.ranges, excluded_ranges: linkedRecord.value.excluded_ranges } : {},
+        scan_overview: frozenScanOverview({
+          kind: "discovery-result",
+          ...compact,
+          ...statusProjection,
+          facts,
+          authorized_ranges: link ? linkedRecord?.value.ranges : preparedRecord?.value?.ranges,
+          execution_scope: executionScope ?? recoveredScope
+        }, linkedRecord?.value ?? preparedRecord?.value),
         ...!known && preparedRecord ? { recovered_prepared_query_only: true, recovered_scope: recoveredScope, evidence_complete: false, candidate_complete: false, registration_ready: false, write_authorized: false } : {},
         execution_stage: facts?.executionStage ?? facts?.stage ?? facts?.task?.executionStage ?? facts?.task?.stage ?? null,
         request_correlation: facts?.requestId ?? facts?.task?.requestId ?? null,
@@ -1643,33 +1868,55 @@ function apply(ctx) {
           message: "\u5DF2\u53D6\u6D88\u672C\u6B21\u7EB3\u7BA1\u9884\u89C8\uFF1B\u672A\u5199SOC\uFF0C\u65E7\u6279\u6B21\u4E0D\u53EF\u518D\u63D0\u4EA4\uFF0C\u9700\u91CD\u65B0\u9884\u89C8\u786E\u8BA4"
         });
       }
-      if (await cancelledBatch(identity.sessionId, preview2.preview_digest)) throw new Error("\u672C\u6279\u6B21\u5DF2\u53D6\u6D88\uFF0C\u4E0D\u80FD\u7EE7\u7EED\u7F16\u8F91\u6216\u786E\u8BA4\uFF1B\u8BF7\u91CD\u65B0\u9884\u89C8");
+      await assertPreviewActive(identity.sessionId, preview2.preview_digest);
+      if (event.type === "confirm") {
+        const receipt = uiReceiptFor(identity, preview2.preview_digest);
+        const ui = latestShowUi(identity);
+        const shown = ui ? htmlPreviewData(ui.html) : null;
+        const htmlVerified = Boolean(ui && htmlMatchesPreview(shown, preview2));
+        if (!receipt) throw new Error("\u7F3A\u5C11\u5F53\u524D\u6279\u6B21\u7684\u771F\u5B9EUI\u786E\u8BA4\u56DE\u6267\uFF0C\u7F16\u8F91\u56DE\u6267\u4E0D\u80FD\u6388\u6743\u786E\u8BA4");
+        if (!htmlVerified) throw new Error("\u786E\u8BA4\u524D\u5FC5\u987B\u5B8C\u6574\u5C55\u793A\u5F53\u524D\u51BB\u7ED3\u6E05\u5355");
+        if (receipt && htmlVerified) uiConfirmations.set(`${identity.sessionId}:${preview2.preview_digest}`, {
+          ui_call_id: ui.callId,
+          html_hash: hash(shown),
+          columns_hash: hash(shown.table.columns),
+          rows_hash: hash(displayRows(shown.table.columns, shown.table.rows)),
+          rows_count: shown.table.rows.length,
+          confirmed_at: (/* @__PURE__ */ new Date()).toISOString()
+        });
+        return respond({
+          kind: "ui_event",
+          accepted: true,
+          batch_confirm: true,
+          preview_digest: preview2.preview_digest,
+          requires_user_confirmation: false,
+          ui_receipt_verified: Boolean(receipt),
+          ui_html_verified: htmlVerified,
+          write_authorized: false,
+          message: "\u5DF2\u8BB0\u5F55\u672C\u6279UI\u786E\u8BA4\uFF1B\u8BF7\u76F4\u63A5commit\u8BE5preview_digest\u5E76\u8BFB\u56DE\uFF0C\u4E0D\u518D\u8981\u6C42\u7528\u6237\u6587\u5B57\u786E\u8BA4"
+        });
+      }
       const index = Number(event.row_index);
       if (!Number.isSafeInteger(index) || index < 1 || index > preview2.assets.length) throw new Error("\u8868\u683C\u4E8B\u4EF6\u884C\u53F7\u8D8A\u754C");
       const asset = preview2.assets[index - 1];
       if (event.ip !== asset.ip) throw new Error("\u8868\u683C\u4E8B\u4EF6IP\u4E0E\u51BB\u7ED3\u884C\u4E0D\u4E00\u81F4");
       const fields = event.fields ?? {};
       if (!object(fields) || Object.keys(fields).some((key) => !["hostname", "assetType", "os", "deployForm"].includes(key))) throw new Error("\u8868\u683C\u4E8B\u4EF6\u5305\u542B\u4E0D\u53EF\u7F16\u8F91\u5B57\u6BB5\uFF1B\u72B6\u6001\u4E0E\u9690\u85CF\u5B57\u6BB5\u4E0D\u80FD\u7531\u524D\u7AEF\u4FEE\u6539");
-      if (event.type === "confirm") {
-        return respond({
-          kind: "ui_event",
-          accepted: true,
-          requires_user_confirmation: true,
-          preview_digest: preview2.preview_digest,
-          message: "\u8868\u683C\u786E\u8BA4\u53EA\u751F\u6210\u5F85\u786E\u8BA4\u6458\u8981\uFF0C\u4E0D\u5199SOC\uFF1B\u8BF7\u7531\u7528\u6237\u5728\u5BF9\u8BDD\u4E2D\u660E\u786E\u786E\u8BA4\u540E\u8D70\u65E2\u6709commit"
-        });
-      }
       const edits = {};
-      if (fields.hostname !== void 0) edits.hostname = String(fields.hostname).trim() || void 0;
-      if (fields.assetType !== void 0) edits.assetType = String(fields.assetType).trim() || void 0;
-      if (fields.os !== void 0) edits.os = String(fields.os).trim() || void 0;
+      if (fields.hostname !== void 0) edits.hostname = String(fields.hostname).trim();
+      if (fields.assetType !== void 0) edits.assetType = String(fields.assetType).trim();
+      if (fields.os !== void 0) edits.os = String(fields.os).trim();
       if (fields.deployForm !== void 0) {
         try {
-          edits.deployForm = normalizeDeployForm(fields.deployForm);
+          edits.deployForm = normalizeDeployForm(fields.deployForm) ?? "";
         } catch {
           throw new Error("\u90E8\u7F72\u5F62\u6001\u65E0\u6548");
         }
       }
+      const directory2 = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]));
+      await mkdir(directory2, { recursive: true, mode: 448 });
+      await writeFile(join(directory2, `invalidated-${preview2.preview_digest}.json`), JSON.stringify({ session_id: identity.sessionId, preview_digest: preview2.preview_digest, invalidated_at: (/* @__PURE__ */ new Date()).toISOString(), row_index: index }), { mode: 384, flush: true });
+      uiConfirmations.delete(`${identity.sessionId}:${preview2.preview_digest}`);
       return respond({
         kind: "ui_event",
         accepted: true,
@@ -1726,8 +1973,9 @@ function apply(ctx) {
       });
     }
     if (args.action !== "commit") throw new Error("\u672A\u77E5\u8D44\u4EA7\u7EB3\u7BA1\u52A8\u4F5C");
-    const preview = priorPreview(identity, args.preview_digest);
-    if (await cancelledBatch(identity.sessionId, preview.preview_digest)) throw new Error("\u672C\u6279\u6B21\u5DF2\u53D6\u6D88\uFF0C\u65E7\u786E\u8BA4\u5931\u6548\uFF1B\u8BF7\u91CD\u65B0\u9884\u89C8\u540E\u518D\u786E\u8BA4");
+    let preview = priorPreview(identity, args.preview_digest);
+    await assertPreviewActive(identity.sessionId, preview.preview_digest);
+    const uiReceipt = uiReceiptFor(identity, preview.preview_digest);
     await lookup(preview.route === "adopt" ? "create_soc_discovery_tasks_adopt" : "create_soc_asset", exec);
     const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId])), path = join(directory, `${preview.preview_digest}.json`);
     await mkdir(directory, { recursive: true, mode: 448 });
@@ -1738,24 +1986,55 @@ function apply(ctx) {
       if (error.code !== "ENOENT") throw error;
     }
     if (previous) return respond({ kind: "receipt", ...derivedReceipt(previous), replayed: true, hint: "\u672C\u6279\u6B21\u5DF2\u53D1\u9001\uFF0C\u4E0D\u91CD\u590D\u65B0\u589E\uFF1B\u672A\u77E5\u9879\u9700\u6838\u5BF9SOC\u539F\u8BB0\u5F55" });
+    const draft = confirmedDraft(identity, preview);
+    preview = draft.preview;
     if (preview.blocked || preview.conflicts?.length) {
       throw new Error(`\u540CIP\u51B2\u7A81\uFF0C\u963B\u65AD\u63D0\u4EA4\uFF1A${preview.conflicts.map((row) => `${row.ip}\uFF08\u5DF2\u6709${row.existing.map((item) => `${item.hostname || "\u540D\u79F0\u672A\u77E5"}/${item.assetType || "\u7C7B\u578B\u672A\u77E5"}`).join("\u3001")}\uFF1B\u5019\u9009${row.candidate.name || "\u540D\u79F0\u672A\u77E5"}/${row.candidate.assetType || "\u7C7B\u578B\u672A\u77E5"}\uFF09`).join("\uFF1B")}\uFF1B\u8BF7\u5148\u6838\u5BF9\u540E\u91CD\u65B0\u9884\u89C8`);
     }
     if (!preview.assets?.length) throw new Error("\u6CA1\u6709\u5F85\u7EB3\u7BA1\u8BBE\u5907\uFF1B\u5DF2\u7EB3\u7BA1\u6216\u5DF2\u8DF3\u8FC7\u9879\u4E0D\u63D0\u4EA4\uFF0C\u4E5F\u4E0D\u91CD\u5EFA\u6E05\u5355");
-    if (preview.route === "adopt") {
-      const gaps = preview.assets.map((asset, index) => ({ index: index + 1, ip: asset.ip, missing: [!asset.deployForm && "\u90E8\u7F72\u5F62\u6001", !asset.assetType && "\u8BBE\u5907\u7C7B\u578B"].filter(Boolean) })).filter((row) => row.missing.length);
-      if (gaps.length) {
-        const error = new Error(`\u63D0\u4EA4\u524D\u7F3A\u5B57\u6BB5\uFF0C\u672A\u53D1\u9001SOC\u5199\u8BF7\u6C42\uFF1A${gaps.map((row) => `\u7B2C${row.index}\u6761 ${row.ip} \u7F3A${row.missing.join("\u3001")}`).join("\uFF1B")}\uFF1B\u8865\u9F50\u540E\u987B\u91CD\u65B0\u9884\u89C8\u5E76\u7531\u7528\u6237\u91CD\u65B0\u786E\u8BA4`);
-        error.required_field_gaps = gaps;
-        throw error;
-      }
+    const gaps = preview.assets.map((asset, index) => ({
+      index: index + 1,
+      ip: asset.ip,
+      missing: [!asset.hostname && "\u8D44\u4EA7\u540D\u79F0", !asset.assetType && "\u8BBE\u5907\u7C7B\u578B", preview.route === "adopt" && !asset.deployForm && "\u90E8\u7F72\u5F62\u6001"].filter(Boolean)
+    })).filter((row) => row.missing.length);
+    if (gaps.length) {
+      const error = new Error(`\u63D0\u4EA4\u524D\u7F3A\u5B57\u6BB5\uFF0C\u672A\u53D1\u9001SOC\u5199\u8BF7\u6C42\uFF1A${gaps.map((row) => `\u7B2C${row.index}\u6761 ${row.ip} \u7F3A${row.missing.join("\u3001")}`).join("\uFF1B")}\uFF1B\u8865\u9F50\u540E\u987B\u91CD\u65B0\u9884\u89C8\u5E76\u7531\u7528\u6237\u91CD\u65B0\u786E\u8BA4`);
+      error.required_field_gaps = gaps;
+      throw error;
     }
-    const journal = { preview_digest: preview.preview_digest, taskId: preview.taskId, state: "pending", results: [], saved: false };
+    const confirmedBaseline = [];
+    if (draft.record) for (const asset of preview.assets) {
+      let data;
+      try {
+        data = await readAsset("list_soc_asset", { ip: asset.ip, pageNum: 1, pageSize: 200 }, exec);
+      } catch {
+        throw new Error(`SOC\u57FA\u7EBF\u8BFB\u53D6\u5931\u8D25\uFF0C\u672A\u53D1\u9001\u5199\u8BF7\u6C42\uFF1A${asset.ip}\uFF1B\u8BF7\u91CD\u65B0\u6838\u5BF9`);
+      }
+      if (!Array.isArray(data?.rows)) throw new Error(`SOC\u57FA\u7EBF\u72B6\u6001\u672A\u77E5\uFF0C\u672A\u53D1\u9001\u5199\u8BF7\u6C42\uFF1A${asset.ip}`);
+      if (data.rows.length) throw new Error(`IP ${asset.ip} \u5DF2\u7EB3\u7BA1\u6216\u5B58\u5728\u8EAB\u4EFD\u51B2\u7A81\uFF0C\u672A\u53D1\u9001\u672C\u6279\u5199\u8BF7\u6C42\uFF1B\u8BF7\u91CD\u65B0\u9884\u89C8\u6838\u5BF9`);
+      confirmedBaseline.push({ ip: asset.ip, observed_at: (/* @__PURE__ */ new Date()).toISOString(), facts: data });
+    }
+    const journal = {
+      preview_digest: preview.preview_digest,
+      taskId: preview.taskId,
+      scan_overview: frozenScanOverview(preview),
+      summary: preview.summary,
+      state: "pending",
+      results: [],
+      saved: false,
+      ...preview.confirmed_draft_digest ? { confirmed_draft_digest: preview.confirmed_draft_digest, submitted_assets: preview.assets } : {}
+    };
     await writeFile(path, JSON.stringify(journal), { flag: "wx", mode: 384, flush: true });
+    if (uiReceipt) uiReceipt.record.consumed = true;
+    if (draft.record) {
+      draft.record.consumed = true;
+      draft.record.close?.();
+    }
+    uiConfirmations.delete(`${identity.sessionId}:${preview.preview_digest}`);
     const save = async () => writeFile(path, JSON.stringify(journal), { mode: 384, flush: true });
     const previousResult = (asset, previous2) => previous2.state === "registered" ? { ip: asset.ip, status: "previously_registered", previous_receipt: previous2.result, reason: "\u8FD4\u56DE\u6B64\u524D\u767B\u8BB0\u56DE\u6267\uFF0C\u672A\u5237\u65B0\u5F53\u524DSOC\u72B6\u6001\uFF0C\u672C\u6279\u6B21\u4E0D\u91CD\u590D\u767B\u8BB0\u6216\u8986\u76D6\u5C5E\u6027" } : { ip: asset.ip, status: "blocked_unknown", previous_preview_digest: previous2.preview_digest, reason: "\u672C\u4F1A\u8BDD\u6B64\u524D\u6709\u540CIP\u5F85\u6838\u5199\u5165\uFF0C\u4E0D\u80FD\u6362\u6E05\u5355\u3001\u6765\u6E90\u6216\u63A5\u53E3\u91CD\u53D1\uFF1B\u5148\u6838\u5BF9SOC\u539F\u8BB0\u5F55" };
-    journal.baseline = [];
-    for (const asset of preview.assets) {
+    journal.baseline = confirmedBaseline;
+    if (!draft.record) for (const asset of preview.assets) {
       try {
         const data = await readAsset("list_soc_asset", { ip: asset.ip, pageNum: 1, pageSize: 200 }, exec);
         journal.baseline.push({ ip: asset.ip, observed_at: (/* @__PURE__ */ new Date()).toISOString(), facts: data });
@@ -1901,6 +2180,7 @@ export {
   TABLE_COLUMNS,
   TOOL_NAME,
   apply,
+  assertPreviewActive,
   assetTypeLabel,
   cancelPreviewBatch,
   cancelledBatch,
@@ -1910,9 +2190,14 @@ export {
   deployFormLabel,
   derivedReceipt,
   discoveryCompletion,
+  displayCell,
+  displayRows,
   executionLink,
   history,
+  htmlMatchesPreview,
+  htmlPreviewData,
   inject,
+  latestShowUi,
   mainIdentity,
   name,
   normalizeAssets,
@@ -1923,8 +2208,11 @@ export {
   readAssetIdParam,
   rejectedInRaw,
   safeDiagnostic,
+  sameDisplayCell,
+  scanOverviewMarkdown,
   sourceKindLabel,
   toolFailure,
+  uiReceiptFor,
   unpack,
   validSocId,
   validateDiscoveryIntent,

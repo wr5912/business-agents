@@ -27,6 +27,7 @@ const DESCRIPTION = [
   '- 不要包含 <html>/<head>/<body> 之外的宿主假设；片段会被包进一个隔离文档。',
   '- 界面里调用 window.dsh.emit(name, payload) 即可把一次结构化交互交回给你（payload 必须是 JSON，尽量小，只包含推进对话所需的信息）。',
   '- 界面运行在 sandbox iframe 里：不能访问宿主页面、Cookie、localStorage、剪贴板或本机文件；默认不能访问任何网络地址。',
+  '- 已有独立布局的内嵌表单可加入 <meta name="dsh-ui-presentation" content="embedded">，隐藏外层标题/状态/展开按钮/description；通道错误仍展示。SDK提供 --dsh-ui-max-height 和 dsh:layout 高度预算，表单应限制数据区滚动，保留操作区。',
   '- 主题：宿主会把 --dsw-alias-* 主题变量注入界面，可直接在 CSS 里使用（例如 var(--dsw-alias-label-primary)）。',
   '',
   '用户会同时看到你提供的 description 文本；请用它说明界面用途和需要用户做什么，这也是界面无法渲染时的可读回退。',
@@ -58,6 +59,10 @@ export const PARAMETERS = {
       type: 'string',
       description: '提示用户该如何操作（例如「请选择要保留的字段后点击提交」）。',
     },
+    readonly: {
+      type: 'boolean',
+      description: '明确只读静态展示：不注册交互、不等待提交；默认 false 保留原有交互行为。',
+    },
   },
   required: ['html'],
   additionalProperties: false,
@@ -68,9 +73,9 @@ export const OUTPUT_SCHEMA = {
   properties: {
     status: {
       type: 'string',
-      enum: ['presented', 'interaction', 'timeout', 'cancelled', 'unsupported'],
+      enum: ['static', 'presented', 'interaction', 'timeout', 'cancelled', 'unsupported'],
       description:
-        'presented=已展示并在等待用户在界面中提交（提交会作为新用户消息回到你）；interaction=本轮内已收到用户交互（阻塞模式）；timeout=等待超时；cancelled=交互前本轮被取消；unsupported=交互回传不可用。',
+        'static=只读静态展示，无需提交；presented=已展示并等待用户在界面中提交；interaction=本轮内已收到用户交互（阻塞模式）；timeout=等待超时；cancelled=交互前本轮被取消；unsupported=交互回传不可用。',
     },
     ui_id: { type: 'string', description: '本次界面实例的稳定标识（等于工具调用 id）。' },
     event_name: { type: 'string', description: '用户界面提交的事件名。' },
@@ -140,8 +145,23 @@ export function createTool({ bridge, settings }) {
       const description = typeof args?.description === 'string' ? args.description.trim() : ''
       const hint = typeof args?.interaction_hint === 'string' ? args.interaction_hint.trim() : ''
       const wait = args?.wait_for_interaction === true
+      if (args?.readonly === true) {
+        // 明确只读：不按 HTML 内容猜测，不注册交互，也不进入 presented 的等待状态。
+        return {
+          status: 'static',
+          ui_id: uiId,
+          note: '只读界面已展示；无需用户提交，详情可在界面内展开或读取同 Run 产物。',
+        }
+      }
 
       if (!wait) {
+        if (settings.eventBridgeEnabled() !== true) {
+          return {
+            status: 'unsupported',
+            ui_id: uiId,
+            note: '交互事件回传已被配置关闭；界面只展示，提交不会回传。请勿声称正在等待用户提交。',
+          }
+        }
         // Default delivery: the interface is displayed immediately and its
         // later submission becomes a fresh user message on this session, so the
         // agent continues in the conversation body instead of holding the call.

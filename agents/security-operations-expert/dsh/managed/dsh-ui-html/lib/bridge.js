@@ -23,6 +23,7 @@
  * @module dsh-ui-html/bridge
  */
 
+import { randomUUID } from 'node:crypto'
 import { createUserMessage } from '@deepseek-ai/dsh-llm'
 import {
   BRIDGE_PATH,
@@ -33,6 +34,9 @@ import {
   buildCsp,
   parseInteractionEvent,
   utf8Bytes,
+  isTrustedPeer,
+  isSameOriginHeaders,
+  isLoopbackAddress,
 } from './protocol.js'
 
 /** How long a settled ui id keeps answering `already-settled` instead of `unknown-ui`. */
@@ -72,6 +76,7 @@ export function createBridge({ ctx, settings, logger }) {
    * @type {Map<string, {sessionId: string | undefined, title: string, hint: string, createdAt: number}>}
    */
   const registered = new Map()
+  const drafts = (globalThis[Symbol.for('dsh.ui-html.drafts')] ??= new Map())
   /** @type {Map<string, number>} */
   const settledIds = new Map()
   const counters = { accepted: 0, injected: 0, rejected: 0, stale: 0, unknown: 0 }
@@ -168,11 +173,13 @@ export function createBridge({ ctx, settings, logger }) {
    */
   function registerInteractive({ uiId, sessionId, title = '', hint = '' }) {
     registered.delete(uiId)
+    drafts.delete(uiId)
     registered.set(uiId, { sessionId, title, hint, createdAt: Date.now() })
     while (registered.size > REGISTERED_MAX) {
       const oldest = registered.keys().next()
       if (oldest.done === true) break
       registered.delete(oldest.value)
+      drafts.delete(oldest.value)
     }
   }
 
@@ -197,6 +204,8 @@ export function createBridge({ ctx, settings, logger }) {
    * @returns {string} the message text.
    */
   function formatInteractionText(entry, event) {
+    if (event.name === 'asset-table:confirm') return '确认纳管'
+    if (event.name === 'asset-table:cancel') return '取消纳管'
     const lines = [`[交互式 HTML 界面回传] ${entry.title === '' ? '交互界面' : entry.title}`]
     if (entry.hint !== '') lines.push(`界面提示：${entry.hint}`)
     lines.push(`事件名：${event.name}`)
@@ -220,10 +229,33 @@ export function createBridge({ ctx, settings, logger }) {
     agent.followup(
       createUserMessage({
         content: [{ type: 'text', text: formatInteractionText(entry, event) }],
-        source: { kind: 'user' },
+        source: { kind: 'user', dshUiReceipt: issueReceipt(entry, event) },
       }),
     )
     return true
+  }
+
+  /**
+   * 一次性服务端回执：仅记录已通过桥校验的界面事件，绑定会话/批次/事件名。
+   * runtime 只以该注册表判定 UI 授权，不信任消息文本或模型自带标记。
+   */
+  function issueReceipt(entry, event) {
+    const registry = (globalThis[Symbol.for('dsh.ui-html.receipts')] ??= new Map())
+    const token = randomUUID()
+    registry.set(token, {
+      sessionId: entry.sessionId,
+      digest: event.payload?.preview_digest ?? null,
+      eventName: event.name,
+      uiId: event.uiId,
+      payload: JSON.parse(JSON.stringify(event.payload)),
+      createdAt: Date.now(),
+      consumed: false,
+    })
+    while (registry.size > 200) {
+      const oldest = registry.keys().next().value
+      registry.delete(oldest)
+    }
+    return token
   }
 
   /**
@@ -234,12 +266,24 @@ export function createBridge({ ctx, settings, logger }) {
    * @returns {{ok: true, code: string} | {ok: false, code: string, message: string}} the delivery verdict.
    */
   function settle(event) {
+    if (event.name === 'asset-table:edit') return { ok: false, code: 'legacy-edit', message: '这是旧版清单，请重新生成待纳管清单后编辑。' }
+    if (event.name === 'asset-table:draft') {
+      const entry = registered.get(event.uiId)
+      if (!entry) return { ok: false, code: 'unknown-ui', message: '当前清单已结束，请查看最新清单' }
+      const payload = event.payload
+      if (!payload || !/^[a-f0-9]{64}$/.test(payload.preview_digest) || !Array.isArray(payload.draft_rows)
+        || payload.session && payload.session !== entry.sessionId) return { ok: false, code: 'invalid', message: '草稿与所属会话不符' }
+      drafts.set(event.uiId, { uiId: event.uiId, sessionId: entry.sessionId, payload: JSON.parse(JSON.stringify(payload)), consumed: false,
+        close: () => { registered.delete(event.uiId); drafts.delete(event.uiId); rememberSettled(event.uiId) } })
+      return { ok: true, code: 'draft-saved' }
+    }
     const entry = pending.get(event.uiId)
     if (entry === undefined) {
       const live = registered.get(event.uiId)
       if (live !== undefined) {
         if (injectInteraction(live, event)) {
           registered.delete(event.uiId)
+          drafts.delete(event.uiId)
           rememberSettled(event.uiId)
           counters.injected += 1
           return { ok: true, code: 'injected' }
@@ -309,42 +353,28 @@ export function createBridge({ ctx, settings, logger }) {
    * @returns {string | undefined} a refusal code, or undefined when admitted.
    */
   function refuse(req) {
-    if (!isLoopbackPeer(req)) return 'not-loopback'
-    if (!isSameOrigin(req)) return 'cross-origin'
+    const trusted = isTrustedProxyPeer(req)
+    if (!isLoopbackAddress(req.socket?.remoteAddress) && !trusted) {
+      const protocol = req.socket?.encrypted ? 'https' : 'http'
+      const origin = `${protocol}://${req.headers.host}`
+      const allowed = settings.allowedBrowserOrigins?.() ?? []
+      // A direct browser is not a proxy: forwarded headers remain untrusted.
+      // Plain HTTP pages may omit Fetch Metadata on the read-only status GET.
+      if (!allowed.includes(origin) ||
+          (req.method !== 'GET' && req.headers.origin !== origin && req.headers['sec-fetch-site'] !== 'same-origin')) return 'not-loopback'
+    }
+    if (!isSameOrigin(req, trusted)) return 'cross-origin'
     return undefined
   }
 
-  /**
-   * @param {import('node:http').IncomingMessage} req - the request.
-   * @returns {boolean} whether the peer address is a loopback address.
-   */
-  function isLoopbackPeer(req) {
-    const address = req.socket?.remoteAddress ?? ''
-    return address === '127.0.0.1' || address === '::1' || address === '::ffff:127.0.0.1'
+  /** 仅当 peer 精确匹配显式 trustedProxyCidrs 时才视为受信反代；默认空表示仅 loopback。 */
+  function isTrustedProxyPeer(req) {
+    const list = typeof settings?.trustedProxyCidrs === 'function' ? settings.trustedProxyCidrs() : []
+    return isTrustedPeer(req.socket?.remoteAddress, list)
   }
 
-  /**
-   * Admit only a same-origin browser caller, or a non-browser loopback caller
-   * that omits `Origin` entirely. A cross-origin page always sends `Origin`, so
-   * matching it against `Host` closes the local-CSRF path.
-   *
-   * @param {import('node:http').IncomingMessage} req - the request.
-   * @returns {boolean} whether the request is admitted.
-   */
-  function isSameOrigin(req) {
-    const host = req.headers.host
-    const origin = req.headers.origin
-    if (typeof origin === 'string' && origin !== '') {
-      if (typeof host !== 'string' || host === '') return false
-      try {
-        if (new URL(origin).host !== host) return false
-      } catch {
-        return false
-      }
-    }
-    const site = req.headers['sec-fetch-site']
-    if (typeof site === 'string' && site !== '' && site !== 'same-origin' && site !== 'none') return false
-    return true
+  function isSameOrigin(req, trustedProxy = false) {
+    return isSameOriginHeaders(req.headers, trustedProxy, req.socket?.encrypted ? 'https' : 'http')
   }
 
   /**
@@ -480,7 +510,7 @@ export function createBridge({ ctx, settings, logger }) {
       writeJson(res, 200, { ok: true, code: outcome.code ?? 'accepted' })
       return
     }
-    writeJson(res, outcome.code === 'already-settled' ? 409 : 404, outcome)
+    writeJson(res, ['already-settled', 'legacy-edit'].includes(outcome.code) ? 409 : 404, outcome)
   }
 
   /** @type {(() => void)[]} */
@@ -516,6 +546,7 @@ export function createBridge({ ctx, settings, logger }) {
       if (entry.timer !== undefined) clearTimeout(entry.timer)
       pending.delete(uiId)
     }
+    for (const uiId of registered.keys()) drafts.delete(uiId)
     registered.clear()
     logger?.info?.('[dsh-ui-html] 事件桥已注销')
   }

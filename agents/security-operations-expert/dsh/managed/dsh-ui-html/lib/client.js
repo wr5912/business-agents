@@ -34,6 +34,7 @@ window.__ModuleLoader__.load({
       'row.cancelled': '已取消',
       'row.unsupported': '仅展示',
       'row.presented': '已展示',
+      'row.static': '只读展示',
       'row.expand': '放大',
       'row.collapse': '缩小',
       'row.inspect': '查看',
@@ -44,6 +45,7 @@ window.__ModuleLoader__.load({
       'err.bridgeDown': '交互通道不可用（事件桥未注册或页面已刷新）。',
       'err.forbidden': '交互被宿主拒绝（来源校验未通过）。',
       'err.stale': '该界面已提交过，重复事件被忽略。',
+      'err.legacy': '这是旧版清单，请重新生成待纳管清单后编辑。',
       'err.unknown': '该界面已不在等待交互（可能已结束或插件已重载）。',
       'err.noAgent': '所属会话当前不在运行，交互未送达；请在该会话里发言后重试。',
       'err.tooLarge': '交互内容过大，已阻止发送。',
@@ -73,6 +75,7 @@ window.__ModuleLoader__.load({
       'err.bridgeDown': 'Interaction channel unavailable (bridge not registered, or the page was reloaded).',
       'err.forbidden': 'The host rejected the interaction (origin check failed).',
       'err.stale': 'This interface already submitted; the duplicate was ignored.',
+      'err.legacy': 'This is an older asset list. Generate a new list before editing.',
       'err.unknown': 'This interface is no longer waiting (finished or the plugin reloaded).',
       'err.noAgent': 'The owning session is not running; the interaction was not delivered. Post a message there and retry.',
       'err.tooLarge': 'The interaction is too large and was not sent.',
@@ -123,11 +126,15 @@ window.__ModuleLoader__.load({
      */
     function loadBridgeInfo() {
       if (bridgeStatePromise === undefined) {
+        // 根路径可能由网关返回 403，子路径才是业务实际挂载；成功才缓存。
+        // 两个候选都瞬时失败时不缓存 null，后续点击/提交仍可重试。
         bridgeStatePromise = (async () => {
-          const prefixes = ['/plugins/dsh-ui-html', 'plugins/dsh-ui-html']
+          const localPrefix = new URL('plugins/dsh-ui-html', window.location.href).pathname.replace(/\/$/, '')
+          const prefixes = [...new Set([localPrefix, '/plugins/dsh-ui-html'])]
           for (const prefix of prefixes) {
             try {
-              const response = await fetch(`${prefix}/status`, {
+              const url = `${prefix}/status`
+              const response = await fetch(url, {
                 headers: { accept: 'application/json' },
                 credentials: 'same-origin',
               })
@@ -139,7 +146,10 @@ window.__ModuleLoader__.load({
             }
           }
           return null
-        })()
+        })().then(result => {
+          if (result === null) bridgeStatePromise = undefined
+          return result
+        })
       }
       return bridgeStatePromise
     }
@@ -224,8 +234,12 @@ window.__ModuleLoader__.load({
      * @returns {string} the document with the bridge in place.
      */
     function appendBridge(html, bridge) {
-      if (/<\/body>/i.test(html)) return html.replace(/<\/body>/i, (match) => bridge + match)
-      if (/<\/html>/i.test(html)) return html.replace(/<\/html>/i, (match) => bridge + match)
+      // Business templates may build a print document inside a script string.
+      // Its literal closing tag is not the outer document insertion point.
+      const body = [...html.matchAll(/<\/body\s*>/gi)].at(-1)
+      if (body) return html.slice(0, body.index) + bridge + html.slice(body.index)
+      const root = [...html.matchAll(/<\/html\s*>/gi)].at(-1)
+      if (root) return html.slice(0, root.index) + bridge + html.slice(root.index)
       return html + bridge
     }
 
@@ -274,28 +288,35 @@ window.__ModuleLoader__.load({
     const BRIDGE_SCRIPT = [
       '(function(){',
       '"use strict";',
-      'var settled=false,seq=0,theme={};',
+      'var settled=false,ready=false,sending=false,error=null,seq=0,theme={},layout={},draft=null;',
+      'function state(next){if(next){if(next.settled)settled=true;if(typeof next.ready==="boolean")ready=next.ready;if(typeof next.sending==="boolean")sending=next.sending;if(next.error===null||typeof next.error==="string")error=next.error}if(settled){ready=false;sending=false}try{window.dispatchEvent(new CustomEvent("dsh:state",{detail:{ready:ready&&!settled&&!sending,sending:sending,settled:settled,error:error}}))}catch(e){}}',
       'function safe(value){try{return JSON.parse(JSON.stringify(value===undefined?null:value))}catch(e){return null}}',
+      'function publishDraft(id){if(draft)parent.postMessage({__dshUiDraft:1,v:1,requestId:id||null,payload:safe(draft)},"*")}',
       'function emit(name,payload,options){',
-      'if(settled)return false;',
+      'if(settled||!ready||sending)return false;',
       'var n=typeof name==="string"?name.slice(0,64):"";',
       'var message={__dshUiEvent:1,v:1,name:n,payload:safe(payload),seq:++seq};',
       'var text;try{text=JSON.stringify(message)}catch(e){return false}',
       'if(text.length>((options&&options.maxBytes)||1048576))return false;',
-      'try{parent.postMessage(message,"*")}catch(e){return false}',
+      'state({sending:true,error:null});',
+      'try{parent.postMessage(message,"*")}catch(e){state({sending:false,error:"delivery-failed"});return false}',
       'return true}',
       'function reportSize(){try{var b=document.body;',
-      'var height=Math.max(document.documentElement?document.documentElement.scrollHeight:0,b?b.scrollHeight:0);',
-      'parent.postMessage({__dshUiSize:1,v:1,height:height},"*")}catch(e){}}',
+      'var rect=b&&b.getBoundingClientRect?b.getBoundingClientRect():null;',
+      'var height=Math.ceil(rect?rect.height:(b?b.scrollHeight:0));',
+      'if(!(height>0))height=80;',
+      'parent.postMessage({__dshUiSize:1,v:1,height:height,width:rect?rect.width:0},"*")}catch(e){}}',
       'function applyTheme(next){if(!next)return;theme=next;var vars=next.vars||{};',
       'for(var key in vars){try{document.documentElement.style.setProperty(key,vars[key])}catch(e){}}',
       'try{if(typeof window.dsh.onTheme==="function")window.dsh.onTheme(next)}catch(e){}}',
-      'window.dsh={version:1,emit:emit,submit:emit,resize:reportSize,get theme(){return theme},onTheme:null};',
+      'function applyLayout(next){if(!next||!Number.isFinite(next.maxHeight)||next.maxHeight<140||next.maxHeight>900)return;layout={maxHeight:next.maxHeight,width:next.width};document.documentElement.style.setProperty("--dsh-ui-max-height",next.maxHeight+"px");try{window.dispatchEvent(new CustomEvent("dsh:layout",{detail:layout}))}catch(e){}reportSize()}',
+      'var resourcePending=new Map();function requestResource(action,key){return new Promise(function(resolve,reject){if(["preview","download","print"].indexOf(action)<0||typeof key!=="string")return reject(new Error("文件操作无效"));var id=++seq;var timer=setTimeout(function(){resourcePending.delete(id);reject(new Error("文件读取超时，请使用原生文件入口。"))},30000);resourcePending.set(id,{resolve:resolve,reject:reject,timer:timer});parent.postMessage({__dshUiResource:1,v:1,id:id,action:action,key:key},"*")})}',
+      'window.dsh={version:1,emit:emit,submit:emit,requestResource:requestResource,setDraft:function(value){if(!settled){draft=safe(value);publishDraft()}},resize:reportSize,get ready(){return ready&&!settled&&!sending},get theme(){return theme},get layout(){return layout},onTheme:null};',
       'window.addEventListener("message",function(event){',
       'if(event.source!==parent)return;var data=event.data;',
-      'if(!data||data.__dshUiHost!==1)return;',
-      'if(data.settled)settled=true;',
-      'if(data.theme)applyTheme(data.theme)});',
+      'if(data&&data.__dshUiResourceReply===1){var pending=resourcePending.get(data.id);if(pending){clearTimeout(pending.timer);resourcePending.delete(data.id);data.ok?pending.resolve():pending.reject(new Error(data.message||"文件操作失败"))}return}',
+      'if(!data||data.__dshUiHost!==1||data.v!==1)return;',
+      'if(data.theme)applyTheme(data.theme);if(data.layout)applyLayout(data.layout);state(data);if(data.requestDraft)publishDraft(data.requestDraft)});',
       'window.addEventListener("load",reportSize);',
       'window.addEventListener("resize",reportSize);',
       'if(typeof ResizeObserver!=="undefined"){try{new ResizeObserver(reportSize).observe(document.documentElement)}catch(e){}}',
@@ -324,6 +345,8 @@ window.__ModuleLoader__.load({
           return t('row.unsupported')
         case 'presented':
           return t('row.presented')
+        case 'static':
+          return t('row.static')
         default:
           return t('row.settled')
       }
@@ -335,6 +358,41 @@ window.__ModuleLoader__.load({
      * @param {object} props - keyed toolview payload (`ToolCallOwnerProps`) plus the bound translator.
      * @returns {import('react').ReactElement} the tool card.
      */
+    // Generic opt-in for HTML that already supplies its own inline controls.
+    function embeddedPresentation(html) {
+      return (html.match(/<meta\b[^>]*>/gi) || []).some(tag =>
+        /\sname\s*=\s*["']dsh-ui-presentation["']/i.test(tag) && /\scontent\s*=\s*["']embedded["']/i.test(tag),
+      )
+    }
+
+    function useFrameLayout(frameRef, enabled) {
+      const [layout, setLayout] = React.useState({ maxHeight: MAX_HEIGHT, width: 0 })
+      React.useEffect(() => {
+        const frame = frameRef.current
+        if (!enabled || !frame) return undefined
+        let scroller = frame.parentElement
+        while (scroller && !/auto|scroll/.test(window.getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
+        const measure = () => {
+          // Use the external viewport, never iframe innerHeight (which would feed back into its own height).
+          const viewport = window.visualViewport?.height || window.innerHeight || MAX_HEIGHT
+          const available = scroller?.clientHeight > 0 ? Math.min(viewport, scroller.clientHeight) : viewport
+          const width = Math.round(frame.getBoundingClientRect().width)
+          // On narrow screens wrapped controls need more room; the outer chat can still scroll.
+          const minimum = width > 0 && width < 600 ? 400 : 260
+          const maxHeight = Math.max(minimum, Math.min(MAX_HEIGHT, Math.floor(Math.min(available, viewport * .8))))
+          setLayout(old => old.maxHeight === maxHeight && old.width === width ? old : { maxHeight, width })
+        }
+        measure()
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
+        observer?.observe(frame)
+        if (scroller) observer?.observe(scroller)
+        window.addEventListener('resize', measure)
+        window.visualViewport?.addEventListener('resize', measure)
+        return () => { observer?.disconnect(); window.removeEventListener('resize', measure); window.visualViewport?.removeEventListener('resize', measure) }
+      }, [enabled, frameRef])
+      return enabled ? layout : undefined
+    }
+
     function UiHtmlRow(props) {
       const t = typeof props.t === 'function' ? props.t : (key) => key
       const phase = props.phase
@@ -360,9 +418,12 @@ window.__ModuleLoader__.load({
       const [expanded, setExpanded] = React.useState(false)
       const [sending, setSending] = React.useState(false)
       const [error, setError] = React.useState(null)
+      const [bridgeClosed, setBridgeClosed] = React.useState(false)
       const [submitted, setSubmitted] = React.useState(() => submittedByUi.get(props.callId) ?? null)
 
       const frameRef = React.useRef(null)
+      // React 状态更新前也必须拒绝同一 iframe 的重复投递。
+      const deliveryRef = React.useRef(false)
 
       React.useEffect(() => {
         let alive = true
@@ -377,6 +438,8 @@ window.__ModuleLoader__.load({
       }, [])
 
       const html = typeof args.html === 'string' ? args.html : ''
+      const embedded = embeddedPresentation(html)
+      const layout = useFrameLayout(frameRef, embedded)
       const title = typeof args.title === 'string' && args.title.trim() !== '' ? args.title.trim() : ''
       const description = typeof args.description === 'string' ? args.description.trim() : ''
       const hint = typeof args.interaction_hint === 'string' ? args.interaction_hint.trim() : ''
@@ -396,11 +459,11 @@ window.__ModuleLoader__.load({
         if (frame === null || frame.contentWindow === null) return
         const theme = readTheme()
         try {
-          frame.contentWindow.postMessage({ __dshUiHost: 1, v: 1, theme, settled: settled }, '*')
+          frame.contentWindow.postMessage({ __dshUiHost: 1, v: 1, theme, layout, ready: bridgeEnabled && !settled && submitted === null && !bridgeClosed, sending, error, settled: settled || submitted !== null || bridgeClosed }, '*')
         } catch {
           /* the frame may have been torn down */
         }
-      }, [settled])
+      }, [settled, submitted, bridgeEnabled, bridgeClosed, sending, error, layout])
 
       React.useEffect(() => {
         pushTheme()
@@ -436,9 +499,12 @@ window.__ModuleLoader__.load({
             setError(t('err.tooLarge'))
             return
           }
+          if (deliveryRef.current) return
+          deliveryRef.current = true
           const eventUrl = `${bridge?.prefix ?? '/plugins/dsh-ui-html'}/event`
           setSending(true)
           setError(null)
+          let closed = false
           try {
             const response = await fetch(eventUrl, {
               method: 'POST',
@@ -448,21 +514,24 @@ window.__ModuleLoader__.load({
             })
             const parsed = await response.json().catch(() => null)
             if (response.ok && parsed !== null && parsed.ok === true) {
+              closed = true
               const record = { name: body.name, payload: body.payload }
               submittedByUi.set(uiId, record)
               setSubmitted(record)
               return
             }
             const code = parsed !== null && typeof parsed.code === 'string' ? parsed.code : ''
-            if (code === 'already-settled') setError(t('err.stale'))
+            if (code === 'already-settled') { closed = true; setBridgeClosed(true); setError(t('err.stale')) }
             else if (code === 'no-agent') setError(t('err.noAgent'))
-            else if (code === 'unknown-ui') setError(t('err.unknown'))
+            else if (code === 'legacy-edit') { closed = true; setBridgeClosed(true); setError(t('err.legacy')) }
+            else if (code === 'unknown-ui') { closed = true; setBridgeClosed(true); setError(t('err.unknown')) }
             else if (code === 'forbidden') setError(t('err.forbidden'))
             else if (code === 'too-large' || code === 'invalid') setError(t('err.tooLarge'))
             else setError(t('err.network'))
           } catch {
             setError(t('err.network'))
           } finally {
+            deliveryRef.current = closed
             setSending(false)
           }
         },
@@ -490,7 +559,7 @@ window.__ModuleLoader__.load({
           }
           if (data.__dshUiEvent !== 1) return
           if (data.v !== 1) return
-          if (submitted !== null || settled) return
+          if (submitted !== null || settled || bridgeClosed || !bridgeEnabled || sending) return
           const name = typeof data.name === 'string' ? data.name : ''
           if (!EVENT_NAME_PATTERN.test(name)) return
           const payload = data.payload === undefined ? null : data.payload
@@ -498,7 +567,7 @@ window.__ModuleLoader__.load({
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
-      }, [pushTheme, sendToHost, submitted, settled])
+      }, [pushTheme, sendToHost, submitted, settled, bridgeClosed, bridgeEnabled, sending])
 
       const status = settled
         ? typeof meta?.status === 'string'
@@ -528,13 +597,13 @@ window.__ModuleLoader__.load({
       }
       if (settled && typeof meta?.note === 'string' && meta.note !== '') fallbackLines.push(meta.note)
 
-      const frameHeight = expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
+      const frameHeight = embedded ? `${Math.min(height, layout.maxHeight)}px` : expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
 
       return h(
         'div',
-        { className: 'dsh-ui-html-card', 'data-tool': 'show_ui', 'data-state': status },
+        { className: `dsh-ui-html-card${embedded ? ' dsh-ui-html-embedded' : ''}`, 'data-tool': 'show_ui', 'data-state': status, 'data-ui-id': props.callId },
         h('style', { key: 'style' }, CHROME_CSS),
-        h(
+        !embedded && h(
           'div',
           { className: 'dsh-ui-html-head' },
           h('span', { className: 'dsh-ui-html-title' }, title === '' ? t('row.title') : title),
@@ -559,8 +628,8 @@ window.__ModuleLoader__.load({
               )
             : null,
         ),
-        description !== '' ? h('div', { className: 'dsh-ui-html-desc' }, description) : null,
-        hint !== '' && !settled ? h('div', { className: 'dsh-ui-html-hint' }, hint) : null,
+        !embedded && description !== '' ? h('div', { className: 'dsh-ui-html-desc' }, description) : null,
+        !embedded && hint !== '' && !settled ? h('div', { className: 'dsh-ui-html-hint' }, hint) : null,
         h(
           'div',
           { className: 'dsh-ui-html-frame', style: { height: frameHeight } },
@@ -576,17 +645,17 @@ window.__ModuleLoader__.load({
                 onLoad: pushTheme,
               }),
         ),
-        settledRecord !== null
+        !embedded && settledRecord !== null
           ? h(
               'div',
               { className: 'dsh-ui-html-note' },
               `${t('row.submitted')}：${safeText(settledRecord.name)}\n${safeText(JSON.stringify(settledRecord.payload))}`,
             )
           : null,
-        settled && settledRecord === null
+        !embedded && settled && settledRecord === null
           ? h('div', { className: 'dsh-ui-html-note' }, t('hint.readonly'))
           : null,
-        !settled && submitted !== null
+        !embedded && !settled && submitted !== null
           ? h('div', { className: 'dsh-ui-html-note' }, t('hint.submitted'))
           : null,
         !settled && bridgeChecked && !bridgeEnabled
@@ -621,6 +690,8 @@ window.__ModuleLoader__.load({
       'border:1px solid var(--dsw-alias-border-l1);border-radius:8px;padding:8px;',
       'background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);min-width:0}',
       '.dsh-ui-html-head{display:flex;align-items:center;gap:6px;min-width:0;flex-wrap:wrap}',
+      '.dsh-ui-html-card.dsh-ui-html-embedded{border:0;padding:0;background:transparent;gap:0}',
+      '.dsh-ui-html-embedded>.dsh-ui-html-frame{border-radius:0}',
       '.dsh-ui-html-title{font-weight:600;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}',
       '.dsh-ui-html-summary{color:var(--dsw-alias-label-secondary);font-size:12px;margin-left:auto}',
       '.dsh-ui-html-dot{width:8px;height:8px;border-radius:50%;flex:none;background:var(--dsw-alias-state-idle-primary)}',
@@ -641,8 +712,69 @@ window.__ModuleLoader__.load({
       '.dsh-ui-html-pending{font-size:12px;color:var(--dsw-alias-label-secondary)}',
     ].join('')
 
-    /** Required Client services: the slot registry and the locale registry. */
-    const inject = ['slots', 'locale']
+    function sha256Fallback(data) {
+      const k = [
+        0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+        0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+        0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+        0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+        0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+        0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+        0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+        0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2,
+      ];
+      const state = new Uint32Array([0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19]);
+      const padded = new Uint8Array(Math.ceil((data.length + 9) / 64) * 64);
+      padded.set(data); padded[data.length] = 0x80;
+      const view = new DataView(padded.buffer), words = new Uint32Array(64);
+      view.setUint32(padded.length - 8, Math.floor(data.length / 0x20000000));
+      view.setUint32(padded.length - 4, (data.length * 8) >>> 0);
+      const rotate = (value, bits) => (value >>> bits) | (value << (32 - bits));
+      for (let offset = 0; offset < padded.length; offset += 64) {
+        for (let i = 0; i < 16; i++) words[i] = view.getUint32(offset + i * 4);
+        for (let i = 16; i < 64; i++) {
+          const x = words[i - 15], y = words[i - 2];
+          words[i] = (words[i - 16] + (rotate(x, 7) ^ rotate(x, 18) ^ (x >>> 3))
+            + words[i - 7] + (rotate(y, 17) ^ rotate(y, 19) ^ (y >>> 10))) >>> 0;
+        }
+        let [a,b,c,d,e,f,g,j] = state;
+        for (let i = 0; i < 64; i++) {
+          const first = (j + (rotate(e, 6) ^ rotate(e, 11) ^ rotate(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + words[i]) >>> 0;
+          const second = ((rotate(a, 2) ^ rotate(a, 13) ^ rotate(a, 22)) + ((a & b) ^ (a & c) ^ (b & c))) >>> 0;
+          j = g; g = f; f = e; e = (d + first) >>> 0; d = c; c = b; b = a; a = (first + second) >>> 0;
+        }
+        const values = [a,b,c,d,e,f,g,j];
+        for (let i = 0; i < 8; i++) state[i] = (state[i] + values[i]) >>> 0;
+      }
+      return Array.from(state, value => value.toString(16).padStart(8, '0')).join('');
+    }
+
+    async function digest(data) {
+      if (!globalThis.crypto?.subtle) return sha256Fallback(data);
+      const hash = await globalThis.crypto.subtle.digest('SHA-256', data);
+      return Array.from(new Uint8Array(hash), value => value.toString(16).padStart(2, '0')).join('');
+    }
+
+    // A resource is declared by trusted tool metadata, never by widget paths.
+    async function readVerifiedResource(read, sessionId, resource, signal) {
+      if (!sessionId || resource?.session_id !== sessionId || typeof resource.file_path !== 'string'
+        || !resource.file_path.startsWith('/') || /[\u0000-\u001f\u007f]/.test(resource.file_path)
+        || resource.file_path.split('/').includes('..') || !/^[^/\\\u0000-\u001f]+\.html$/i.test(resource.filename || '')
+        || !Number.isSafeInteger(resource.bytes) || resource.bytes <= 0 || resource.bytes > 32 * 1024 * 1024
+        || !/^[a-f0-9]{64}$/.test(resource.sha256 || '') || typeof read !== 'function') throw Error('文件不属于当前界面或回执无效。')
+      const response = await read(sessionId, resource.file_path, {}, signal)
+      if (response?.ok !== true) throw Error('报告文件读取失败。')
+      const file = response.value
+      if (!(file?.data instanceof Uint8Array) || file.offset !== 0 || file.eof !== true
+        || file.absolutePath !== resource.file_path || file.data.byteLength !== resource.bytes
+        || file.bytes !== undefined && file.bytes !== resource.bytes) throw Error('报告文件不完整或路径不一致。')
+      if (await digest(file.data) !== resource.sha256) throw Error('报告文件SHA-256不一致，已停止交付。')
+      signal?.throwIfAborted()
+      return file.data
+    }
+
+    /** Required Client services: shared rendering and native file resources. */
+    const inject = ['slots', 'locale', 'remote', 'remote.workspaceFiles']
 
     /** Definition kind and Turn data key; namespaced by package to stay unique. */
     const TURN_CARDS_KEY = 'dsh-ui-html'
@@ -662,6 +794,7 @@ window.__ModuleLoader__.load({
         if (event.type === 'turn/start') {
           return { id: String(event.data.turn), role: 'start' }
         }
+        if (event.type === 'turn/end') return { id: String(event.data.turn), role: 'update' }
         if (event.type !== 'tool/result') return null
         const meta = event.data && typeof event.data === 'object' ? event.data.meta : null
         if (
@@ -678,9 +811,10 @@ window.__ModuleLoader__.load({
         if (match.event.type !== 'turn/start') {
           throw new Error('dsh-ui-html: turn cards start requires turn/start')
         }
-        return { turn: match.event.data.turn, cards: [] }
+        return { turn: match.event.data.turn, cards: [], ended: false }
       },
       update: (context, match) => {
+        if (match.event.type === 'turn/end') return { ...context.state, ended: true }
         if (match.event.type !== 'tool/result') return context.state
         const meta = match.event.data && typeof match.event.data === 'object' ? match.event.data.meta : null
         if (typeof meta !== 'object' || meta === null || typeof meta.html !== 'string' || meta.html.trim() === '') {
@@ -704,23 +838,26 @@ window.__ModuleLoader__.load({
       },
       buildLocationData: (context, scope, previous) => {
         if (scope !== 'turn' || context.state === undefined) return null
-        const { turn, cards } = context.state
+        const { turn, cards, ended } = context.state
         if (
           previous?.kind === 'turn' &&
           previous.turn === turn &&
           previous.key === TURN_CARDS_KEY &&
-          previous.value?.cards === cards
+          previous.value?.cards === cards && previous.value?.ended === ended
         ) {
           return previous
         }
-        return { kind: 'turn', turn, key: TURN_CARDS_KEY, value: { cards } }
+        return { kind: 'turn', turn, key: TURN_CARDS_KEY, value: { cards, ended } }
       },
     }
 
     /** Cards settled before the turn's closing reply. */
     function cardsBefore(turn, seq) {
-      const cards = turn?.data?.get?.(TURN_CARDS_KEY)?.cards ?? []
-      return (Array.isArray(cards) ? cards : []).filter((card) => card.seq < seq)
+      const state = turn?.data?.get?.(TURN_CARDS_KEY)
+      const cards = state?.cards ?? []
+      // The status result is complete before the final one-line reply. Mount
+      // its large iframe once in the settled tail, avoiding a move on closure.
+      return (Array.isArray(cards) ? cards : []).filter((card) => card.seq < seq && (!card.meta?.deviceStatus && !card.meta?.deferUntilTurnEnd || state.ended === true))
     }
 
     /** List turn-tail selector: hand the turn's cards to the host, or decline. */
@@ -741,24 +878,31 @@ window.__ModuleLoader__.load({
      * @param {object} props - card descriptor `{ meta, callId, uiId, t }`.
      * @returns {import('react').ReactElement} the card, or null.
      */
-    function SettledCard({ meta, callId, uiId, t: tProp }) {
+    function SettledCard(props) {
+      const { meta, callId, uiId, t: tProp } = props
       const t = typeof tProp === 'function' ? tProp : (key) => key
       const cardUiId = typeof uiId === 'string' && uiId !== '' ? uiId : typeof callId === 'string' ? callId : ''
       const awaiting = meta !== null && meta !== undefined && meta.status === 'presented'
+      const readonly = meta?.status === 'static'
 
       const [bridge, setBridge] = React.useState(null)
       const [bridgeChecked, setBridgeChecked] = React.useState(false)
       const [height, setHeight] = React.useState(MIN_HEIGHT)
+      const [frameVersion, setFrameVersion] = React.useState(0)
       const [expanded, setExpanded] = React.useState(false)
       const [submitted, setSubmitted] = React.useState(() =>
         cardUiId === '' ? null : submittedByUi.get(cardUiId) ?? null,
       )
       const [sending, setSending] = React.useState(false)
       const [error, setError] = React.useState(null)
+      const [bridgeClosed, setBridgeClosed] = React.useState(false)
       const frameRef = React.useRef(null)
+      const recoveredFrame = React.useRef(false)
+      // React 状态更新前也必须拒绝同一 iframe 的重复投递。
+      const deliveryRef = React.useRef(false)
 
       /** The widget may emit only while its submission has not been delivered. */
-      const live = awaiting && submitted === null
+      const live = awaiting && submitted === null && !bridgeClosed
 
       React.useEffect(() => {
         let alive = true
@@ -775,23 +919,25 @@ window.__ModuleLoader__.load({
       const title = typeof meta?.title === 'string' && meta.title.trim() !== '' ? meta.title.trim() : ''
       const description = typeof meta?.description === 'string' ? meta.description.trim() : ''
       const html = typeof meta?.html === 'string' ? meta.html : ''
+      const embedded = embeddedPresentation(html)
+      const layout = useFrameLayout(frameRef, embedded)
       const csp =
         typeof bridge?.info?.csp === 'string'
           ? bridge.info.csp
           : "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
       const doc = React.useMemo(() => buildDocument(html, csp), [html, csp])
-      const frameHeight = expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
+      const frameHeight = embedded ? `${Math.min(height, layout.maxHeight)}px` : expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
 
       const pushTheme = React.useCallback(() => {
         const frame = frameRef.current
         if (frame === null || frame.contentWindow === null) return
         const theme = readTheme()
         try {
-          frame.contentWindow.postMessage({ __dshUiHost: 1, v: 1, theme, settled: !live }, '*')
+          frame.contentWindow.postMessage({ __dshUiHost: 1, v: 1, theme, layout, ready: bridge?.info?.bridgeEnabled === true && live, sending, error, settled: !live }, '*')
         } catch {
           /* the frame may have been torn down */
         }
-      }, [live])
+      }, [live, bridge, sending, error, layout])
 
       /** Forward one validated widget event to the host bridge. */
       const sendToHost = React.useCallback(
@@ -813,9 +959,12 @@ window.__ModuleLoader__.load({
             setError(t('err.tooLarge'))
             return
           }
+          if (deliveryRef.current) return
+          deliveryRef.current = true
           const eventUrl = `${bridge?.prefix ?? '/plugins/dsh-ui-html'}/event`
           setSending(true)
           setError(null)
+          let closed = false
           try {
             const response = await fetch(eventUrl, {
               method: 'POST',
@@ -825,20 +974,23 @@ window.__ModuleLoader__.load({
             })
             const parsed = await response.json().catch(() => null)
             if (response.ok && parsed !== null && parsed.ok === true) {
+              closed = true
               const record = { name: body.name, payload: body.payload }
               submittedByUi.set(cardUiId, record)
               setSubmitted(record)
               return
             }
             const code = parsed !== null && typeof parsed.code === 'string' ? parsed.code : ''
-            if (code === 'already-settled') setError(t('err.stale'))
+            if (code === 'already-settled') { closed = true; setBridgeClosed(true); setError(t('err.stale')) }
             else if (code === 'no-agent') setError(t('err.noAgent'))
-            else if (code === 'unknown-ui') setError(t('err.unknown'))
+            else if (code === 'legacy-edit') { closed = true; setBridgeClosed(true); setError(t('err.legacy')) }
+            else if (code === 'unknown-ui') { closed = true; setBridgeClosed(true); setError(t('err.unknown')) }
             else if (code === 'forbidden') setError(t('err.forbidden'))
             else setError(t('err.network'))
           } catch {
             setError(t('err.network'))
           } finally {
+            deliveryRef.current = closed
             setSending(false)
           }
         },
@@ -852,22 +1004,67 @@ window.__ModuleLoader__.load({
       React.useEffect(() => {
         const frame = frameRef.current
         if (frame === null) return undefined
+        const controller = new AbortController()
+        let disposed = false, resourceBusy = false
+        const resourceAction = async data => {
+          const reply = (ok, message) => { if (!disposed) frame.contentWindow?.postMessage({ __dshUiResourceReply: 1, id: data.id, ok, message }, '*') }
+          if (resourceBusy) { reply(false, '已有文件操作正在执行。'); return }
+          if (!readonly || !['preview', 'download', 'print'].includes(data.action) || !Object.hasOwn(meta?.resources || {}, data.key)) { reply(false, '当前界面没有该文件能力。'); return }
+          resourceBusy = true
+          let popup
+          try {
+            if (data.action === 'print') {
+              popup = window.open('', '_blank')
+              if (!popup) throw Error('打印预览被浏览器阻止，请允许此页面打开窗口。')
+              popup.opener = null; popup.document.title = '全量打印预览'; popup.document.body.textContent = '正在核对报告文件…'
+            }
+            const resource = meta.resources[data.key]
+            const bytes = await readVerifiedResource(props.readResource, props.resourceSessionId, resource, controller.signal)
+            if (disposed) { popup?.close(); return }
+            if (data.action === 'preview') {
+              if (typeof props.openFile !== 'function') throw Error('当前无法打开原生文件预览。')
+              props.openFile(resource.file_path)
+            } else if (data.action === 'download') {
+              const url = URL.createObjectURL(new Blob([bytes], { type: 'text/html; charset=utf-8' }))
+              const link = document.createElement('a'); link.href = url; link.download = resource.filename; link.hidden = true
+              document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000)
+            } else {
+              popup.document.body.replaceChildren(); popup.document.body.style.margin = '0'
+              const preview = popup.document.createElement('iframe')
+              preview.setAttribute('sandbox', 'allow-scripts allow-modals'); preview.title = '全量打印预览'
+              preview.style.cssText = 'display:block;border:0;width:100%;height:100vh'
+              const printable = new TextDecoder().decode(bytes).replace(/<html\b/i, '<html data-dsh-file-action="print"')
+              preview.srcdoc = buildDocument(printable, "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'")
+              popup.document.body.appendChild(preview)
+            }
+            reply(true)
+          } catch (error) { popup?.close(); reply(false, error.message || '文件操作失败。') }
+          finally { resourceBusy = false }
+        }
         const onMessage = (event) => {
           if (frame.contentWindow === null || event.source !== frame.contentWindow) return
           const data = event.data
           if (typeof data !== 'object' || data === null) return
+          if (data.__dshUiResource === 1 && data.v === 1) { void resourceAction(data); return }
           if (data.__dshUiReady === 1) {
             pushTheme()
             return
           }
           if (data.__dshUiSize === 1) {
+            // Chromium can retain a zero-layout document after a host moves
+            // an iframe. Recreate only an initial read-only document once;
+            // never reload an editable form or lose its draft.
+            if (embedded && readonly && data.width === 0 && frame.clientWidth > 0 && !recoveredFrame.current) {
+              recoveredFrame.current = true
+              setTimeout(() => { if (!disposed) setFrameVersion(value => value + 1) }, 250)
+            }
             const next = Number(data.height)
             if (Number.isFinite(next) && next > 0) {
               setHeight(Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.ceil(next))))
             }
             return
           }
-          if (!live) return
+          if (!live || bridge?.info?.bridgeEnabled !== true || sending) return
           if (data.__dshUiEvent !== 1) return
           if (data.v !== 1) return
           if (submitted !== null) return
@@ -877,17 +1074,17 @@ window.__ModuleLoader__.load({
           void sendToHost({ name, payload })
         }
         window.addEventListener('message', onMessage)
-        return () => window.removeEventListener('message', onMessage)
-      }, [pushTheme, sendToHost, live, submitted])
+        return () => { disposed = true; controller.abort(); window.removeEventListener('message', onMessage) }
+      }, [pushTheme, sendToHost, live, submitted, bridge, sending, props.resourceSessionId, props.readResource, props.openFile, meta?.resources, frameVersion])
 
-      const status = live ? 'running' : 'settled'
-      const summary = live ? t('row.running') : submitted !== null ? t('row.submitted') : t('row.settled')
+      const status = readonly ? 'static' : live ? 'running' : 'settled'
+      const summary = readonly ? t('row.static') : live ? t('row.running') : submitted !== null ? t('row.submitted') : t('row.settled')
 
       return h(
         'div',
-        { className: 'dsh-ui-html-card', 'data-tool': 'show_ui', 'data-state': status },
+        { className: `dsh-ui-html-card${embedded ? ' dsh-ui-html-embedded' : ''}`, 'data-tool': 'show_ui', 'data-state': status, 'data-ui-id': cardUiId, 'data-presentation-ref': readonly && typeof meta?.presentation?.run_id === 'string' ? meta.presentation.run_id : undefined },
         h('style', { key: 'style' }, CHROME_CSS),
-        h(
+        !embedded && h(
           'div',
           { className: 'dsh-ui-html-head' },
           h('span', { className: 'dsh-ui-html-title' }, title === '' ? t('row.title') : title),
@@ -904,13 +1101,14 @@ window.__ModuleLoader__.load({
             expanded ? t('row.collapse') : t('row.expand'),
           ),
         ),
-        description !== '' ? h('div', { className: 'dsh-ui-html-desc' }, description) : null,
+        !embedded && description !== '' ? h('div', { className: 'dsh-ui-html-desc' }, description) : null,
         h(
           'div',
           { className: 'dsh-ui-html-frame', style: { height: frameHeight } },
           html.trim() === ''
             ? h('div', { className: 'dsh-ui-html-fallback' }, t('err.empty'))
             : h('iframe', {
+                key: frameVersion,
                 ref: frameRef,
                 className: 'dsh-ui-html-iframe',
                 sandbox: 'allow-scripts',
@@ -921,16 +1119,16 @@ window.__ModuleLoader__.load({
               }),
         ),
         error !== null ? h('div', { className: 'dsh-ui-html-note' }, error) : null,
-        live && sending ? h('div', { className: 'dsh-ui-html-note' }, t('row.sending')) : null,
-        !live && submitted !== null ? h('div', { className: 'dsh-ui-html-note' }, t('hint.submitted')) : null,
-        bridgeChecked && bridge === null
+        !embedded && live && sending ? h('div', { className: 'dsh-ui-html-note' }, t('row.sending')) : null,
+        !embedded && !live && submitted !== null ? h('div', { className: 'dsh-ui-html-note' }, t('hint.submitted')) : null,
+        !readonly && bridgeChecked && bridge?.info?.bridgeEnabled !== true
           ? h(
               'div',
               { className: 'dsh-ui-html-note' },
-              live ? t('err.bridgeDown') : '交互通道不可用；以下为已结束的界面快照。',
+              live ? t(bridge === null ? 'err.bridgeDown' : 'err.bridgeOff') : '交互通道不可用；以下为已结束的界面快照。',
             )
           : null,
-        !live && submitted === null && meta !== null && meta !== undefined && meta.status !== undefined
+        !embedded && !readonly && !live && submitted === null && meta !== null && meta !== undefined && meta.status !== undefined
           ? h('div', { className: 'dsh-ui-html-note' }, t('hint.readonly'))
           : null,
       )
@@ -944,7 +1142,9 @@ window.__ModuleLoader__.load({
      * @param {object} props - turn owner props (`turn`, `seq`, `t`).
      * @returns {import('react').ReactElement | null} the turn's cards, or null.
      */
-    function TurnCards({ turn, seq, t }) {
+    function TurnCards(props) {
+      const { turn, seq, t } = props
+      const resourceSessionId = typeof props.useSession === 'function' ? props.useSession(state => state.removed ? null : state.sessionId) : null
       const cards = cardsBefore(turn, seq)
       if (cards.length === 0) return null
       return h(
@@ -953,7 +1153,7 @@ window.__ModuleLoader__.load({
         cards.map((card) =>
           h(SettledCard, {
             key: card.callId,
-            meta: card.meta,
+            meta: card.meta, resourceSessionId, readResource: props.readResource, openFile: props.openFile,
             uiId: card.callId,
             callId: `turn-tail:${card.callId}`,
             t,
@@ -986,7 +1186,83 @@ window.__ModuleLoader__.load({
      *
      * @param {object} ctx - Client root context.
      */
+    function installAssetChatConfirmation() {
+      const drafts = new Map()
+      const submitted = new WeakSet()
+      let busy = false, bypass = false
+      const session = () => {
+        try { return JSON.parse(localStorage.getItem('dsh.sessions.current') || 'null')?.sessionId } catch { return null }
+      }
+      const visible = frame => {
+        if (!frame.isConnected || submitted.has(frame)) return false
+        for (let n = frame; n; n = n.parentElement) {
+          const style = getComputedStyle(n)
+          if (n.hasAttribute('hidden') || style.display === 'none' || style.visibility === 'hidden') return false
+        }
+        return true
+      }
+      const onDraft = event => {
+        if (event.data?.__dshUiDraft !== 1 || !event.data.payload?.preview_digest) return
+        const frame = [...document.querySelectorAll('iframe.dsh-ui-html-iframe')].find(x => x.contentWindow === event.source)
+        if (frame && visible(frame)) drafts.set(frame, event.data.payload)
+      }
+      const capture = frame => new Promise((resolve, reject) => {
+        const id = String(Date.now()) + ':' + Math.random()
+        const done = () => { clearTimeout(timer); window.removeEventListener('message', receive) }
+        const receive = event => {
+          if (event.source !== frame.contentWindow || event.data?.__dshUiDraft !== 1 || event.data.requestId !== id) return
+          done(); resolve(event.data.payload)
+        }
+        const timer = setTimeout(() => { done(); reject(Error('未取得当前表格草稿，请重试确认。')) }, 4000)
+        window.addEventListener('message', receive)
+        frame.contentWindow.postMessage({ __dshUiHost: 1, v: 1, requestDraft: id, sending: true }, '*')
+      })
+      const confirm = async event => {
+        if (bypass) return
+        if (event.type === 'keydown' && (event.key !== 'Enter' || event.shiftKey || event.isComposing)) return
+        const composer = document.querySelector('[data-composer-input=true][contenteditable=true]')
+        const button = document.querySelector('button[aria-label="发送消息"]')
+        if (!composer || !button || !/^确认(?:纳管|导入)$/.test(composer.innerText.trim())) return
+        if (event.type === 'click' && !button.contains(event.target)) return
+        if (event.type === 'keydown' && !composer.contains(event.target)) return
+        const sid = session()
+        const frame = [...document.querySelectorAll('iframe.dsh-ui-html-iframe')].filter(x => visible(x) && drafts.has(x) && (!drafts.get(x).session || drafts.get(x).session === sid)).at(-1)
+        if (!frame) return
+        event.preventDefault(); event.stopImmediatePropagation()
+        if (busy) return
+        busy = true
+        try {
+          const payload = await capture(frame)
+          if (!payload?.complete) throw Error('请先在表格中补齐资产名称、设备类型和部署形态。')
+          const bridge = await loadBridgeInfo()
+          if (!bridge?.info?.bridgeEnabled || session() !== sid || !visible(frame)) throw Error('当前清单已变化，请重新核对后确认。')
+          const uiId = frame.closest('.dsh-ui-html-card')?.dataset.uiId
+          const response = await fetch(`${bridge.prefix}/event`, { method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json', 'x-dsh-ui-html': '1' },
+            body: JSON.stringify({ v: 1, uiId, name: 'asset-table:draft', payload: { ...payload, session: sid } }) })
+          const value = await response.json().catch(() => null)
+          if (!response.ok || !value?.ok || session() !== sid || !visible(frame)) throw Error(value?.message || '草稿未能保存，请重试确认。')
+          const send = document.querySelector('button[aria-label="发送消息"]')
+          if (!send || send.disabled || composer.innerText.trim() !== '确认纳管' && composer.innerText.trim() !== '确认导入') throw Error('消息尚未发送，请重试确认。')
+          bypass = true; send.click(); bypass = false
+          submitted.add(frame); drafts.delete(frame)
+          frame.contentWindow.postMessage({ __dshUiHost: 1, v: 1, settled: true }, '*')
+        } catch (error) {
+          frame.contentWindow?.postMessage({ __dshUiHost: 1, v: 1, ready: true, sending: false, error: error.message || '确认未发送，请重试。' }, '*')
+        } finally { busy = false; bypass = false }
+      }
+      window.addEventListener('message', onDraft)
+      document.addEventListener('click', confirm, true)
+      document.addEventListener('keydown', confirm, true)
+      return () => {
+        window.removeEventListener('message', onDraft)
+        document.removeEventListener('click', confirm, true)
+        document.removeEventListener('keydown', confirm, true)
+        drafts.clear()
+      }
+    }
+
     function apply(ctx) {
+      ctx.effect(installAssetChatConfirmation, 'dsh-ui-html: asset draft confirmation')
       ctx.effect(
         () =>
           ctx.locale.register(NS, {
@@ -1007,7 +1283,8 @@ window.__ModuleLoader__.load({
       )
       ctx.slots.inject('conversation.chat.turnTail', () => {
         const events = conversationEvents(ctx)
-        const disposeTail = ctx.slots.register(turnTailOptions(), TurnCards)
+        const readResource = ctx.remote?.workspaceFiles?.readBytes?.bind(ctx.remote.workspaceFiles)
+        const disposeTail = ctx.slots.register(turnTailOptions(), props => h(TurnCards, { ...props, readResource }))
         if (events === undefined) return disposeTail
         const disposeDefinition = events.register(turnCardsDefinition)
         return () => {
@@ -1017,6 +1294,6 @@ window.__ModuleLoader__.load({
       })
     }
 
-    return { inject, apply, UiHtmlRow, TurnCards, SettledCard }
+    return { inject, apply, UiHtmlRow, TurnCards, SettledCard, readVerifiedResource }
   },
 })

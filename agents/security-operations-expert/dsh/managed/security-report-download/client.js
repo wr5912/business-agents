@@ -3,6 +3,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
+    const UiHtml = require('@eaglezlee/dsh-ui-html');
     const TOOL = 'export_security_report';
     const NS = 'securityReportDownload';
     const MIME = 'text/html; charset=utf-8';
@@ -20,6 +21,8 @@ window.__ModuleLoader__.load({
         digestMismatch: '报告SHA-256校验失败，已停止交付。',
         previewFailed: '原生文件预览暂不可用。', downloadFailed: '浏览器下载未能发起，请重试。',
         inspect: '查看调用记录', bytes: '{count} 字节',
+        fullReport: '完整报告', previewReport: '预览报告', downloadReport: '下载报告',
+        fileDetails: '文件详情', fileName: '文件名', fileSize: '文件大小',
       },
       en: {
         inspection: 'Inspection report', fault: 'Fault analysis report', preview: 'Preview HTML', download: 'Download HTML',
@@ -33,6 +36,8 @@ window.__ModuleLoader__.load({
         digestMismatch: 'The report SHA-256 does not match. Delivery stopped.',
         previewFailed: 'The native file preview is unavailable.', downloadFailed: 'The browser download could not start. Please retry.',
         inspect: 'Inspect call', bytes: '{count} bytes',
+        fullReport: 'Complete report', previewReport: 'Preview report', downloadReport: 'Download report',
+        fileDetails: 'File details', fileName: 'Filename', fileSize: 'File size',
       },
     };
 
@@ -67,6 +72,8 @@ window.__ModuleLoader__.load({
       return text;
     }
 
+    // Apply the current chat layout to archived same-Run HTML without changing
+    // its saved report, diagnostic facts, or original receipt payloads.
     // HTTP局域网页面没有WebCrypto时仍校验SHA-256；不依赖下载服务或外部脚本。
     function sha256Fallback(data) {
       const k = [
@@ -117,6 +124,57 @@ window.__ModuleLoader__.load({
       padding: '4px 10px', border: '0.5px solid var(--dsw-alias-border-l2)', borderRadius: 8,
       background: 'var(--dsw-alias-bg-base)', color: 'inherit', font: 'inherit', cursor: 'pointer',
     };
+    const FAULT_ACTIONS_CSS = `
+.dsh-fault-report-actions{container-type:inline-size;background:#fff;color:#32465d;font:13px/1.8 "Noto Sans CJK SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",sans-serif}
+/* Match the shared frame's 12px body inset and 10px scrollbar gutter. */
+.dsh-fault-report-footer{box-sizing:border-box;max-width:794px;margin:0 auto;padding:0 50px 20px 40px}
+.dsh-fault-report-actions[data-panel-ready="false"]>.dsh-fault-report-footer{display:none}
+.dsh-fault-report-toolbar{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 16px;border-top:1px solid #dfe7ef;padding:14px 0 4px}
+.dsh-fault-report-toolbar>strong{color:#203e60;font-size:13px;font-weight:600}
+.dsh-fault-report-controls{display:flex;align-items:center;gap:16px}
+.dsh-fault-report-controls button{border:0;background:transparent;color:#315f8a;padding:6px 0;font:inherit;font-size:12px;cursor:pointer}
+.dsh-fault-report-controls button:hover{text-decoration:underline}
+.dsh-fault-report-controls button:disabled{opacity:.55;cursor:wait}
+.dsh-fault-report-actions :is(button,summary):focus-visible{outline:2px solid #315f8a;outline-offset:3px}
+.dsh-fault-report-file-details{font-size:12px;color:#65758b;margin:0}
+.dsh-fault-report-file-details>summary{min-height:32px;cursor:pointer;padding:4px 0}
+.dsh-fault-report-file-details>summary::marker{color:#7892ac;font-size:10px}
+.dsh-fault-report-file-details dl{margin:7px 0 12px}
+.dsh-fault-report-file-details dl>div{margin-top:7px}
+.dsh-fault-report-file-details dt{color:#65758b}
+.dsh-fault-report-file-details dd{margin:2px 0 0;color:#32465d;overflow-wrap:anywhere}
+.dsh-fault-report-file-details code{font:12px/1.8 ui-monospace,SFMono-Regular,Consolas,monospace}
+.dsh-fault-report-status{font-size:12px;color:#65758b;overflow-wrap:anywhere}
+.dsh-fault-report-error{font-size:12px;color:#a03b35;overflow-wrap:anywhere}
+@container (max-width:560px){.dsh-fault-report-footer{padding:0 38px 16px 28px}.dsh-fault-report-controls{gap:14px}}
+`;
+
+    // Only collapse a known file delivery line; retain other answers and files.
+    function redundantDeliveryNodes(node, receipts) {
+      if (!receipts.length) return [];
+      const normalize = value => value.replace(/\s+/g, '').replace(/[：:。.!！]+$/g, '');
+      const intro = value => /^(排查结果如下|排查结果已展示|完整证据见本消息附件\/报告|巡检结果已展示[，,]可查看完整明细和原始报告|面板未成功展示时的报告兜底入口[（(]同Run原HTML[，,][\d,，]+字节[）)])$/.test(normalize(value));
+      const hint = value => /^(?:[（(](?:可预览[\/／、]?下载|可预览|可下载)[）)])?$/.test(normalize(value));
+      const references = [...node.querySelectorAll('button[title],a[href]')].filter(link => receipts.some(receipt =>
+        link.getAttribute('title') === receipt.file_path || link.getAttribute('href') === receipt.file_path));
+      if (!references.length) return intro(node.textContent) ? [node] : [];
+      const paragraphs = new Set();
+      for (const link of references) {
+        const paragraph = link.closest('p');
+        if (!paragraph || !node.contains(paragraph)) continue;
+        const remainder = paragraph.cloneNode(true);
+        remainder.querySelectorAll('button[title],a[href]').forEach(other => {
+          if (receipts.some(receipt => other.getAttribute('title') === receipt.file_path || other.getAttribute('href') === receipt.file_path)) other.remove();
+        });
+        if (hint(remainder.textContent) || intro(remainder.textContent)) paragraphs.add(paragraph);
+      }
+      if (!paragraphs.size) return [];
+      for (const paragraph of node.querySelectorAll('p')) if (intro(paragraph.textContent)) paragraphs.add(paragraph);
+      const remainder = node.cloneNode(true);
+      const originalParagraphs = [...node.querySelectorAll('p')];
+      [...remainder.querySelectorAll('p')].forEach((paragraph, index) => { if (paragraphs.has(originalParagraphs[index])) paragraph.remove(); });
+      return normalize(remainder.textContent) ? [...paragraphs] : [node];
+    }
 
     return {
       inject: ['slots', 'locale', 'remote', 'remote.workspaceFiles'],
@@ -129,6 +187,14 @@ window.__ModuleLoader__.load({
           const sessionId = props.useSession(sessionIdentity);
           const removed = props.useSession(sessionRemoved);
           const receipt = React.useMemo(() => receiptOf(props), [props.toolName, props.phase, props.block, props.callId]);
+          // Historical exports retain their original HTML; delegate them to
+          // the same shared component. New exports are consumed directly by
+          // dsh-ui-html from the top-level presentation metadata.
+          const legacyPresentation = props.inConversationBody === true && receipt?.kind === 'fault'
+            && receipt.presentation?.schema === 'fault-chat/v1' && receipt.presentation.renderer !== 'dsh-ui-html'
+            && receipt.presentation.readonly === true && receipt.presentation.run_id === receipt.source?.run_id
+            && typeof receipt.presentation.html === 'string' && receipt.presentation.html.length <= 256 * 1024
+            ? receipt.presentation : null;
           const bound = receipt && !removed && props.sessionId === sessionId && receipt.session_id === sessionId;
           const key = bound ? JSON.stringify(FIELDS.map(field => receipt[field])) : null;
           const lifetime = React.useRef(null);
@@ -195,10 +261,38 @@ window.__ModuleLoader__.load({
             : props.block?.isError || props.block?.error ? 'failed' : !receipt ? 'invalid' : !bound ? 'foreign' : null;
           if (warning) return h('div', { role: 'status', style: { margin: '6px 0', fontSize: 13 } }, t(warning), ' ', inspection);
           const active = view.key === key ? view : {};
+          if (props.inConversationBody === true) {
+            const resource = receipt.resources?.report;
+            const inline = receipt.presentation?.renderer === 'dsh-ui-html' && receipt.status === 'static'
+              && /data-fault-report-actions="embedded-v1"/.test(receipt.html || '')
+              && resource?.session_id === receipt.session_id && resource.file_path === receipt.file_path
+              && resource.sha256 === receipt.sha256 && resource.bytes === receipt.bytes;
+            if (receipt.kind === 'inspection' || inline) return null;
+          }
+          if (props.inConversationBody === true && receipt.kind === 'fault') return h('section', {
+            'aria-label': t('fullReport'), 'data-security-report': 'fault', className: 'dsh-fault-report-actions',
+            'data-report-run': receipt.source.run_id,
+          },
+          h('style', null, FAULT_ACTIONS_CSS),
+          legacyPresentation ? h(UiHtml.SettledCard, { meta: { status: 'static', html: legacyPresentation.html, title: '逐项排查说明' }, callId: props.callId, uiId: props.callId }) : null,
+          h('div', { className: 'dsh-fault-report-footer' },
+            h('div', { className: 'dsh-fault-report-toolbar' }, h('strong', null, t('fullReport')),
+              h('div', { className: 'dsh-fault-report-controls' },
+                h('button', { type: 'button', disabled: !!active.busy, onClick: () => void perform('preview') }, t('previewReport')),
+                h('button', { type: 'button', disabled: !!active.busy, onClick: () => void perform('download') }, t('downloadReport')))),
+            h('details', { className: 'dsh-fault-report-file-details' }, h('summary', null, t('fileDetails')),
+              h('dl', null,
+                h('div', null, h('dt', null, t('fileName')), h('dd', null, receipt.filename)),
+                h('div', null, h('dt', null, t('fileSize')), h('dd', null, t('bytes', { count: receipt.bytes }))),
+                h('div', null, h('dt', null, 'SHA-256'), h('dd', null, h('code', null, receipt.sha256)))), inspection),
+            active.url && h('a', { ref: anchor, href: active.url, download: receipt.filename, hidden: true, tabIndex: -1, 'aria-hidden': true }),
+            h('div', { role: 'status', 'aria-live': 'polite', className: 'dsh-fault-report-status' }, active.busy ? t('checking') : active.status ? t(active.status) : null),
+            active.error && h('div', { role: 'alert', className: 'dsh-fault-report-error' }, t(active.error))));
           return h('section', {
             'aria-label': t(receipt.kind), 'data-security-report': receipt.kind,
             style: { margin: '6px 0', color: 'var(--dsw-alias-label-primary)', fontSize: 13, lineHeight: 1.6 },
           },
+          legacyPresentation ? h(UiHtml.SettledCard, { meta: { status: 'static', html: legacyPresentation.html, title: '逐项排查说明' }, callId: props.callId, uiId: props.callId }) : null,
           h('div', null, h('strong', null, t(receipt.kind)), ' · ', receipt.filename, ' · ', t('bytes', { count: receipt.bytes })),
           h('div', { style: { display: 'flex', flexWrap: 'wrap', gap: 8, marginTop: 6 } },
             h('button', { type: 'button', style: buttonStyle, disabled: !!active.busy, onClick: () => void perform('preview') }, t('preview')),
@@ -211,6 +305,101 @@ window.__ModuleLoader__.load({
         ctx.effect(() => ctx.slots.inject('tool.call.toolview', () => ctx.slots.register({
           name: 'tool.call.toolview', key: TOOL, locale: NS,
         }, SecurityReportTool)));
+        // Tool traces collapse after a turn. Accumulate the successful native
+        // export result and reconcile its file delivery in the ordinary tail.
+        const cardsKey = 'security-report-fault-cards';
+        const cardsBefore = owner => (owner.turn?.data?.get?.(cardsKey)?.cards ?? []).filter(card => card.seq < owner.seq);
+        const definition = {
+          kind: cardsKey,
+          match(event) {
+            if (event.type === 'turn/start') return { id: String(event.data.turn), role: 'start' };
+            if (event.type === 'tool/call' && event.data.name === TOOL) return { id: String(event.data.turn), role: 'update' };
+            const value = event.type === 'tool/result' && canonical(event.data?.meta);
+            if (value && value.presentation?.schema === (value.kind === 'fault' ? 'fault-chat/v1' : 'inspection-chat/v1')) return { id: String(event.data.turn), role: 'update' };
+            return null;
+          },
+          start(_context, match) { return { turn: match.event.data.turn, calls: [], cards: [] }; },
+          update(context, match) {
+            const event = match.event, state = context.state;
+            if (event.type === 'tool/call') return { ...state, calls: [...state.calls, event.data.callId] };
+            const message = event.data.message, callId = message?.source?.callId;
+            const value = canonical(event.data.meta);
+            if (event.data.isError === true || event.data.error || message?.isError === true || message?.error || value?.isError === true || value?.error
+              || message?.role !== 'tool' || message.source?.kind !== 'tool' || message.toolCallId !== callId
+              || !state.calls.includes(callId) || !value
+              || value.presentation?.schema !== (value.kind === 'fault' ? 'fault-chat/v1' : 'inspection-chat/v1') || value.presentation.readonly !== true
+              || value.presentation.run_id !== value.source.run_id
+              || !(value.presentation.renderer === 'dsh-ui-html' && value.status === 'static' && typeof value.html === 'string' || typeof value.presentation.html === 'string')
+              || state.cards.some(card => card.callId === callId)) return state;
+            return { ...state, cards: [...state.cards, { callId, seq: event.seq,
+              block: { kind: 'tool-result', name: TOOL, callId, isError: false, meta: value, content: message.content } }] };
+          },
+          buildLocationData(context, scope) {
+            return scope === 'turn' ? { kind: 'turn', turn: context.state.turn, key: cardsKey, value: { cards: context.state.cards } } : null;
+          },
+        };
+        function FaultReportCards(props) {
+          const currentSession = props.useSession(sessionIdentity);
+          const removed = props.useSession(sessionRemoved);
+          const cards = cardsBefore(props).filter(card => !removed && props.sessionId === currentSession
+            && card.block.meta.session_id === currentSession);
+          const root = React.useRef(null);
+          const sources = cards.map(card => card.block.meta.source.run_id).join('|');
+          React.useEffect(() => {
+            if (!root.current || !sources) return;
+            const turn = root.current.closest('[data-chat-turn]')?.dataset.chatTurn;
+            const flow = root.current.closest('[data-chat-flow]');
+            if (!turn || !flow) return;
+            const chapters = ['排查概况', '逐项排查与依据', '当前判断', '下一步核查'];
+            const hidden = new Map();
+            const restore = (node, original) => {
+              if (original.display) node.style.setProperty('display', original.display, original.priority);
+              else node.style.removeProperty('display');
+            };
+            const reconcile = () => {
+              const frames = [...flow.querySelectorAll('iframe.dsh-ui-html-iframe')].filter(frame =>
+                frame.closest('[data-chat-turn]')?.dataset.chatTurn === turn
+                && frame.closest('.dsh-ui-html-card')?.dataset.state === 'static'
+                && frame.clientWidth > 0 && frame.clientHeight >= 120);
+              const ready = cards.filter(card => {
+                const meta = card.block.meta;
+                const body = (meta.html ?? meta.presentation.html)?.match(/<body[^>]*>([\s\S]*?)<\/body>/i)?.[1];
+                return body && frames.some(frame => frame.srcdoc.includes(meta.source.run_id) && frame.srcdoc.includes(body));
+              }).map(card => card.block.meta);
+              for (const footer of root.current.querySelectorAll('.dsh-fault-report-actions')) {
+                footer.dataset.panelReady = String(ready.some(receipt => receipt.source.run_id === footer.dataset.reportRun));
+              }
+              const wanted = new Set();
+              for (const node of flow.querySelectorAll('[data-chat-flow-kind="assistant-step"]')) {
+                if (node.dataset.chatTurn !== turn || node.contains(root.current) || node.dataset.chatGroupPart === 'reasoning') continue;
+                const text = node.textContent;
+                if (ready.some(receipt => receipt.kind === 'fault' && text.includes(receipt.source.run_id)) && chapters.every(chapter => text.includes(chapter)) && /证据原文与来源|报告与依据/.test(text)) wanted.add(node);
+                else redundantDeliveryNodes(node, ready).forEach(element => wanted.add(element));
+              }
+              for (const [node, original] of hidden) if (!wanted.has(node)) { restore(node, original); hidden.delete(node); }
+              for (const node of wanted) if (!hidden.has(node)) {
+                hidden.set(node, { display: node.style.getPropertyValue('display'), priority: node.style.getPropertyPriority('display') });
+                node.style.setProperty('display', 'none', 'important');
+              }
+            };
+            let pending;
+            const schedule = () => { cancelAnimationFrame(pending); pending = requestAnimationFrame(reconcile); };
+            const observer = new MutationObserver(schedule);
+            observer.observe(flow, { childList: true, characterData: true, subtree: true, attributes: true, attributeFilter: ['srcdoc', 'data-state', 'style'] });
+            reconcile();
+            return () => { observer.disconnect(); cancelAnimationFrame(pending); hidden.forEach((original, node) => restore(node, original)); };
+          }, [sources, currentSession, props.seq]);
+          return cards.length ? h('div', { ref: root, 'data-fault-report-cards': true }, cards.map(card => h(SecurityReportTool, {
+            ...props, key: card.callId, callId: card.callId, toolName: TOOL, phase: 'result', block: card.block, inConversationBody: true,
+          }))) : null;
+        }
+        ctx.slots.inject('conversation.chat.turnTail', () => {
+          const events = ctx.get?.('uiConversation')?.events;
+          const dispose = ctx.slots.register({ name: 'conversation.chat.turnTail', id: cardsKey, order: 105, priority: 105, locale: NS,
+            select: owner => cardsBefore(owner).length ? cardsBefore(owner) : null }, FaultReportCards);
+          const disposeEvents = events?.register?.(definition);
+          return () => { dispose(); disposeEvents?.(); };
+        });
       },
     };
   },

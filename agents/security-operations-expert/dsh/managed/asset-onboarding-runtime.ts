@@ -8,6 +8,8 @@ type Value = Record<string, any>
 export const name = 'asset-onboarding-runtime'
 export const inject = ['tools', 'mcpSessionManager']
 export const TOOL_NAME = 'asset_onboarding'
+/** 仅记录真实UI批次确认（服务端receipt+ui_event confirm），用于替代重复Markdown展示证据。 */
+const uiConfirmations = new Map<string, any>()
 export const GROUP_ID = 'asset-management'
 const STATE_ROOT = '/var/lib/dsh/asset-onboarding'
 const MAX_ASSETS = 200
@@ -220,6 +222,8 @@ export function normalizeAssets(rows: any[]) {
     // 可编辑字段保持真实空白：空串/null不写入，也不写“未提供”占位。
     for (const field of ['hostname', 'assetType', 'os']) if (row[field] !== undefined && row[field] !== null && String(row[field]).trim() !== '') {
       const text = String(row[field]).trim()
+      // 仅“未知/未识别”是明确的类型缺失占位，不能当作有效SOC assetType；不泛化其它值。
+      if (field === 'assetType' && (text === '未知' || text === '未识别')) continue
       if (text.length > 255 || /[\u0000-\u001f]/u.test(text)) throw new Error(`第${index + 1}条${field}无效`)
       value[field] = text
     }
@@ -412,6 +416,105 @@ export async function cancelPreviewBatch(identity: any, preview: any) {
     JSON.stringify({ session_id: identity.sessionId, preview_digest: preview.preview_digest, cancelled_at: new Date().toISOString() }), { mode: 0o600, flush: true })
   return preview.preview_digest
 }
+/** 读取当前真实用户消息上的插件回执，并在服务端注册表中核验一次性授权。 */
+export function uiReceiptFor(identity: any, expected: string, eventName = 'asset-table:confirm') {
+  const registry = (globalThis as any)[Symbol.for('dsh.ui-html.receipts')]
+  if (!(registry instanceof Map)) return null
+  const event = identity.events.find((item: any) => item.type === 'user/message' && item.data?.id === identity.messageId)
+  const token = event?.data?.source?.dshUiReceipt
+  if (typeof token !== 'string') return null
+  const record = registry.get(token)
+  if (!record || record.consumed === true || record.sessionId !== identity.sessionId || record.digest !== expected || record.eventName !== eventName) return null
+  return { token, record }
+}
+/** 取当前会话最近一次 show_ui 的调用与其回执 HTML（用于真实表单展示证据） */
+export function latestShowUi(identity: any) {
+  const events = identity.events
+  let callId = null
+  for (const event of events) {
+    if (event.type === 'tool/call' && event.data?.name === 'show_ui' && typeof event.data?.callId === 'string') callId = event.data.callId
+  }
+  if (!callId) return null
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index]
+    const message = event.data?.message
+    if (event.type !== 'tool/result' || message?.source?.callId !== callId) continue
+    const meta = message?.meta ?? event.data?.meta
+    if (typeof meta?.html === 'string' && meta.html) return { callId, html: meta.html }
+  }
+  return null
+}
+
+/** 仅安全读取模板内嵌 JSON（不执行 HTML），返回展示过的数据 */
+export function htmlPreviewData(html: string) {
+  const matched = /<script[^>]*id="asset-preview-data"[^>]*>([\s\S]*?)<\/script>/i.exec(html)
+  if (matched) {
+    const text = matched[1].trim()
+    if (text && text !== '__ASSET_PREVIEW_DATA__') {
+      try { return JSON.parse(text) } catch { /* 回退到 window 注入格式 */ }
+    }
+  }
+  // 真实业务注入：window.__ASSET_PREVIEW__ = { ... }；仅做安全 JSON 括号扫描，不执行任何脚本。
+  const marker = html.indexOf('__ASSET_PREVIEW__')
+  if (marker < 0) return null
+  const start = html.indexOf('{', marker)
+  if (start < 0) return null
+  let depth = 0, inString = false, escaped = false
+  for (let index = start; index < html.length; index++) {
+    const ch = html[index]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === '{') depth++
+    else if (ch === '}') {
+      depth--
+      if (depth === 0) {
+        try { return JSON.parse(html.slice(start, index + 1)) } catch { return null }
+      }
+    }
+  }
+  return null
+}
+
+const DEPLOY_EQUIV: Record<string, string> = { '物理设备': 'physical', '虚拟机': 'vm', '容器': 'container' }
+const TYPE_EQUIV: Record<string, string> = { '主机': 'host', '服务器': 'server', '交换机': 'switch', '路由器': 'router', '防火墙': 'firewall' }
+/** 仅部署形态/设备类型允许既有规范化等价；其它单元格必须逐字一致。 */
+export function displayCell(column: any, value: any) {
+  const text = String(value ?? '').trim()
+  if (column === '部署形态') return DEPLOY_EQUIV[text] ?? text
+  if (column === '设备类型') {
+    const code = /^([A-Za-z][\w-]*)（[^）]+）$/u.exec(text)
+    return code ? code[1] : (TYPE_EQUIV[text] ?? text)
+  }
+  return text
+}
+export function sameDisplayCell(column: any, left: any, right: any) {
+  return left === right || displayCell(column, left) === displayCell(column, right)
+}
+/** 归一化后的展示行（仅部署/类型等价），用于跨格式哈希比对。 */
+export function displayRows(columns: any[], rows: any[]) {
+  return (rows ?? []).map((row: any[]) => (row ?? []).map((cell: any, index: number) => displayCell(columns[index], cell)))
+}
+
+/** 展示证据：HTML 数据必须与当前冻结清单的列、全量行、摘要完全一致 */
+export function htmlMatchesPreview(data: any, preview: any) {
+  if (!data || !preview?.table) return false
+  if (data.preview_digest !== preview.preview_digest) return false
+  const columns = preview.table.columns
+  if (JSON.stringify(data.table?.columns) !== JSON.stringify(columns)) return false
+  const expected = preview.table.rows
+  const shown = data.table?.rows
+  if (!Array.isArray(shown) || shown.length !== expected.length) return false
+  return expected.every((row: any[], rowIndex: number) => {
+    const actual = shown[rowIndex]
+    if (!Array.isArray(actual) || actual.length !== row.length) return false
+    return row.every((cell: any, cellIndex: number) => sameDisplayCell(columns[cellIndex], cell, actual[cellIndex]))
+  })
+}
 export function priorPreview(identity: any, expected: string) {
   const records = history(identity.events)
   const record = records.filter(item => item.value.kind === 'preview').at(-1)
@@ -420,8 +523,14 @@ export function priorPreview(identity: any, expected: string) {
   if (records.some(item => item.index > record.index && item.value.kind === 'cancelled')) throw new Error('本批次已取消，旧确认失效')
   const after = identity.events.slice(record.index + 1).filter((event: any) => event.type === 'user/message' && event.data?.source?.kind === 'user')
   const confirmation = /^确认(?:导入|纳管)$/u
-  if (!after.length || after.at(-1)?.data.id !== identity.messageId || !confirmation.test(identity.request)
-    || after.some((event: any) => !confirmation.test(text(event.data).trim()))) throw new Error('查看完整清单后请单独回复“确认导入”或“确认纳管”；其他新消息使旧确认失效')
+  const uiReceipt = uiReceiptFor(identity, expected)
+  const uiRecord = uiReceipt ? uiConfirmations.get(`${identity.sessionId}:${expected}`) : undefined
+  const uiConfirmed = Boolean(uiReceipt && uiRecord
+    && uiRecord.rows_hash === hash(displayRows(record.value.table?.columns ?? [], record.value.table?.rows ?? []))
+    && uiRecord.columns_hash === hash(record.value.table?.columns ?? [])
+    && uiRecord.rows_count === (record.value.table?.rows?.length ?? -1))
+  if (!after.length || after.at(-1)?.data.id !== identity.messageId || (!confirmation.test(identity.request) && !uiConfirmed)
+    || (!uiConfirmed && after.some((event: any) => !confirmation.test(text(event.data).trim())))) throw new Error('查看完整清单后请单独回复“确认导入/确认纳管”，或在界面中点击确认；其他新消息使旧确认失效')
   const confirmedIndex = identity.events.indexOf(after.at(-1))
   // 只忽略无语义空白行；非空行的字符、单元格、批次及顺序均保持精确匹配。
   const nonEmptyLines = (value: string) => value.replace(/\r\n?/gu, '\n').split('\n').filter(line => line.trim().length > 0)
@@ -452,8 +561,33 @@ export function priorPreview(identity: any, expected: string) {
       return matches.length === 1 && fields.every((field, offset) => matches[0][offset] === field)
     }) && rows.filter(row => row.some(value => isIP(value) === 4)).length === record.value.assets.length
   })
-  if (!visible) throw new Error('本清单尚未在确认前完整呈现在聊天正文，请先原样展示清单')
+  // 正文或真实show_ui全量表单是同一份冻结清单的展示证据，两种用户确认共用。
+  const shownUi = latestShowUi({ ...identity, events: identity.events.slice(record.index + 1, confirmedIndex) })
+  const htmlVisible = Boolean(shownUi && htmlMatchesPreview(htmlPreviewData(shownUi.html), record.value))
+  if (!visible && !htmlVisible && !uiConfirmed) throw new Error('本清单尚未在确认前完整呈现（正文或界面表单），请先展示清单')
   return record.value
+}
+
+/** 表格编辑不产生聊天；仅在明确确认时读取桥保存的整表快照。 */
+function confirmedDraft(identity: any, preview: any) {
+  const shown = latestShowUi(identity)
+  const receipt = uiReceiptFor(identity, preview.preview_digest)
+  const drafts = (globalThis as any)[Symbol.for('dsh.ui-html.drafts')]
+  const record = receipt?.record?.payload?.draft_rows ? receipt.record : drafts instanceof Map && shown ? drafts.get(shown.callId) : null
+  if (!record) {
+    if (shown?.html.includes('data-asset-draft="local"')) throw new Error('当前表格草稿尚未同步，请在当前页面确认；未发送SOC写请求')
+    return { preview, record: null }
+  }
+  const payload = record.payload
+  if (record.consumed || record.sessionId !== identity.sessionId || record.uiId !== shown?.callId
+    || payload?.preview_digest !== preview.preview_digest || payload.session && payload.session !== identity.sessionId) throw new Error('表格草稿已失效或不属于当前会话、当前清单')
+  const rows = payload.draft_rows
+  if (!Array.isArray(rows) || rows.length !== preview.assets.length) throw new Error('表格草稿必须包含本批次全部行')
+  const assets = normalizeAssets(rows.map((row: any, index: number) => {
+    if (!Array.isArray(row) || row.length !== 5 || row.some(value => typeof value !== 'string') || row[0] !== preview.assets[index].ip) throw new Error('表格草稿行顺序或IP与冻结清单不符')
+    return { ...preview.assets[index], hostname: row[1], assetType: row[2], os: row[3], deployForm: row[4], lookup: undefined }
+  }).map(({ lookup, ...asset }: any) => asset))
+  return { preview: { ...preview, assets, confirmed_draft_digest: hash(rows) }, record }
 }
 
 function sourceEvidence(identity: any, source: any) {
@@ -513,16 +647,16 @@ export function previewAssets(identity: any, args: any, managed?: Map<string, an
   const types: Record<string, number> = {}
   for (const asset of pending) { const key = asset.assetType ?? '未知'; types[key] = (types[key] ?? 0) + 1 }
   const summary = {
-    source: args.source, ranges: source.ranges ?? null, taskId: source.taskId ?? null,
+    source: args.source, ranges: frozenScanOverview(source).ranges, taskId: source.taskId ?? null,
     candidates: candidates.length, already_managed: skipped.length, pending: pending.length,
     type_distribution: types, missing_deploy_form: pending.filter((asset: any) => !asset.deployForm).length,
     type_unknown: pending.filter((asset: any) => !asset.assetType).length,
-    conflicts: conflicts.length, unreachable: findings.filter((row: any) => row.alive !== 1).length, baseline_unknown: baselineUnknown,
+    conflicts: conflicts.length, unreachable: frozenScanOverview(source).unreachable, baseline_unknown: baselineUnknown,
   }
   const blocked = conflicts.length > 0
   const preview_digest = hash([GROUP_ID, identity.sessionId, identity.messageId, pending, args.source, route, source.taskId ?? null])
   const rows = pending.map((asset: any, index: number) => {
-    const key = !asset.deployForm || !asset.assetType ? 'incomplete' : 'submittable'
+    const key = !asset.hostname || !asset.deployForm || !asset.assetType ? 'incomplete' : 'submittable'
     const finding = findings.find((row: any) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId))
     return { index: index + 1, ip: asset.ip, name: asset.hostname ?? '', assetType: asset.assetType ?? '未知',
       os: asset.os ?? finding?.osName ?? '未识别', deployForm: asset.deployForm ?? '', status_key: key,
@@ -533,7 +667,7 @@ export function previewAssets(identity: any, args: any, managed?: Map<string, an
     `【纳管预览总结】来源：${sourceKindLabel(args.source?.kind)}${source.taskId ? `；任务编号（taskId）${source.taskId}` : ''}${source.ranges ? `；范围 ${source.ranges}` : ''}`,
     `候选总数 ${summary.candidates}；已纳管 ${summary.already_managed}；待纳管 ${summary.pending}`,
     `设备类型分布：${Object.keys(types).length ? Object.entries(types).map(([key, value]) => `${assetTypeLabel(key === '未知' ? '' : key)} ${value}`).join('；') : '无'}；缺部署形态 ${summary.missing_deploy_form}；类型未知 ${summary.type_unknown}`,
-    `冲突 ${summary.conflicts}；未响应 ${summary.unreachable}（未响应不代表无设备）；SOC基线读失败 ${baselineUnknown}（未知不按0处理）`,
+    `冲突 ${summary.conflicts}；未响应 ${summary.unreachable ?? '未知'}（未响应不代表无设备）；SOC基线读失败 ${baselineUnknown}（未知不按0处理）`,
     '',
     `待纳管清单 ${pending.length} 条 · 批次 ${preview_digest.slice(0, 12)}`,
     `|${TABLE_COLUMNS.join('|')}|`,
@@ -545,7 +679,7 @@ export function previewAssets(identity: any, args: any, managed?: Map<string, an
   if (blocked) lines.push('整批已阻断：请先处理同IP冲突，不得带冲突提交。')
   if (!pending.length) lines.push('没有待纳管设备；已纳管或已跳过项不提交。')
   return { kind: 'preview', preview_digest, preview_user_message_id: identity.messageId, assets: pending, source: args.source, route, taskId: source.taskId ?? null,
-    summary, rows, table, skipped, conflicts, blocked, block_reason: blocked ? '同IP冲突' : null,
+    scan_overview: frozenScanOverview(source), summary, rows, table, skipped, conflicts, blocked, block_reason: blocked ? '同IP冲突' : null,
     deploy_form_options: DEPLOY_FORM_OPTIONS, markdown: lines.join('\n'), saved: false }
 }
 
@@ -660,6 +794,65 @@ export function createAssetGroupBackend(ctx: any) {
   }
 }
 
+/** 只投影同次受控发现证据；范围跳过与候选去重为不同口径。 */
+function frozenScanOverview(value: any, origin: any = {}) {
+  const task = value.facts?.task ?? value.facts?.started?.task ?? {}
+  let coverage = task.coverageJson
+  if (typeof coverage === 'string') { try { coverage = JSON.parse(coverage) } catch { coverage = null } }
+  const scope = value.execution_scope ?? value.recovered_scope ?? value.facts?.scope ?? {}
+  const prior = value.scan_overview ?? origin.scan_overview ?? {}
+  const number = (...values: any[]) => values.find(n => Number.isSafeInteger(n) && n >= 0) ?? null
+  const ranges = value.authorized_ranges ?? value.ranges ?? value.summary?.ranges ?? coverage?.includedRanges ?? scope.includedRanges ?? prior.ranges ?? origin.authorized_ranges ?? origin.ranges ?? null
+  const counts = value.counts ?? {}
+  return { ranges, state: ['preview', 'receipt', 'cancelled', 'ui_event'].includes(value.kind) ? prior.state ?? origin.state ?? 'unknown' : value.state ?? prior.state ?? 'unknown',
+    managed_skipped: number(value.discovery_summary?.managedSkipped, coverage?.managedSkipped, scope.managedSkipped, prior.managed_skipped),
+    scan_targets: number(counts.total, task.total, coverage?.scanTargetCount, scope.scanTargetCount, prior.scan_targets),
+    done: number(counts.doneCount, task.doneCount, prior.done),
+    unreachable: number(counts.unreachableCount, task.unreachableCount, prior.unreachable),
+    candidates: number(value.candidate_summary?.length, prior.candidates, origin.candidate_summary?.length),
+    adopted: number(counts.adoptedCount, task.adoptedCount, prior.adopted),
+    source_kind: value.source?.kind ?? prior.source_kind ?? origin.source?.kind ?? null }
+}
+
+/** 面向用户的原生Markdown摘要，统计只读冻结回执，未知不补零。 */
+export function scanOverviewMarkdown(value: any) {
+  const scan = frozenScanOverview(value), summary = value.summary ?? {}
+  const finite = (n: any) => Number.isSafeInteger(n) && n >= 0
+  const ranges = scan.ranges
+  const scopeCount = ranges ? (() => { try { return normalizeRange(ranges).count } catch { return null } })() : null
+  const excel = scan.source_kind === 'excel'
+  const address = excel ? '附件导入未执行网络扫描。' : [finite(scopeCount) ? `范围内 ${scopeCount} 个地址` : '范围地址总数未知', finite(scan.managed_skipped) ? `已跳过 ${scan.managed_skipped} 个已纳管地址` : '跳过数量未知', finite(scan.scan_targets) ? `本次实际扫描 ${scan.scan_targets} 个地址` : '实际扫描数量未知'].join('，') + '。'
+  const state = value.scan_state ?? scan.state
+  const status = excel ? '未执行网络扫描' : ({ completed: '已完成', pending: '扫描中', accepted: '扫描中', failed: '扫描失败', unknown: '状态待核实', not_submitted: '未启动' } as Value)[state] ?? '状态待核实'
+  const candidate = scan.candidates ?? summary.candidates
+  const found = [finite(candidate) ? `本次发现 ${candidate} 台设备` : '发现设备数量未知', !excel && (finite(scan.unreachable) ? `${scan.unreachable} 个地址未响应` : '未响应数量未知')].filter(Boolean).join('，') + (state === 'completed' || excel ? '。' : '；结果尚未完整。')
+  const result = value.kind === 'receipt' ? receiptSummary(value) : value.kind === 'cancelled' || value.cancelled ? '已取消本次纳管，未提交本批次。' : '尚未新增资产，核对清单并确认后才提交。'
+  const candidateScope = finite(summary.already_managed) ? `候选中已纳管 ${summary.already_managed} 台，待纳管 ${summary.pending} 台（见待纳管清单），冲突 ${summary.conflicts} 台；候选去重不含范围跳过。` : ''
+  return ['## 一、资产扫描概况', '', `- 扫描范围：${ranges ? cell(ranges) : excel ? '本会话上传的资产表' : '尚未取得范围信息'}`, `- 扫描状态：${status}${finite(scan.done) ? `，已完成 ${scan.done} 个地址` : ''}`, `- 地址概况：${address}`, `- 发现结果：${found}`, `- 纳管概要：${candidateScope}${result}`].join('\n')
+}
+
+function receiptSummary(value: any) {
+  if (!Array.isArray(value.results)) return '原回执状态待核实，不重新提交。'
+  const rows = value.results
+  const success = rows.filter((row: any) => row.status === 'registered').length
+  const failed = rows.filter((row: any) => row.status === 'failed').length
+  const unknown = rows.filter((row: any) => ['unknown', 'pending', 'blocked_unknown'].includes(row.status)).length
+  const newly = rows.filter((row: any) => row.status === 'registered' && row.registration_effect === 'newly_observed').length
+  return `登记成功 ${success} 台，失败 ${failed} 台，待核实 ${unknown} 台。${success ? `其中 ${newly} 台有本次新增证据；${rows.filter((row: any) => row.status === 'registered' && row.readback?.verified === true).length} 台读回一致。` : '未取得成功登记回执。'}`
+}
+function displayMarkdown(value: any) {
+  const terminal = value.kind === 'receipt' || value.kind === 'cancelled' || value.cancelled || value.state === 'failed'
+  const result = value.kind === 'receipt' ? receiptSummary(value) : value.kind === 'cancelled' || value.cancelled ? '已取消本次纳管，未提交本批次。' : value.state === 'failed' ? '本次扫描失败，未进行资产登记；保留原任务供核对。' : ''
+  return `${scanOverviewMarkdown(value)}\n\n## 二、${terminal ? '纳管结果' : '待纳管清单'}${result ? `\n\n${result}` : ''}`
+}
+
+export async function assertPreviewActive(sessionId: string, digest: string) {
+  if (await cancelledBatch(sessionId, digest)) throw new Error('本批次已取消，旧确认失效；请重新预览')
+  try { await readFile(join(STATE_ROOT, hash([GROUP_ID, sessionId]), `invalidated-${digest}.json`), 'utf8') }
+  catch (error: any) { if (error.code === 'ENOENT') return; throw error }
+  throw new Error('清单已编辑更新，旧摘要已失效；请核对最新预览后重新确认')
+}
+
 export function apply(ctx: any) {
   const locks = new Map<string, Promise<any>>()
   // 原生高层工具拥有固定流程。底层SOC工具不对模型开放，内部仍沿既有MCP连接，不新增HTTP代理。
@@ -669,7 +862,20 @@ export function apply(ctx: any) {
     const identity = mainIdentity(exec)
     const respond = (value: any) => {
       const { raw_adopt_result: _raw, ...projection } = value
-      const result = { ...projection, schema_version: 'asset-onboarding/v1', session_id: identity.sessionId, group_id: GROUP_ID }
+      const result: any = { ...projection, schema_version: 'asset-onboarding/v1', session_id: identity.sessionId, group_id: GROUP_ID }
+      if (['discovery', 'discovery-result', 'preview', 'receipt', 'cancelled'].includes(value.kind) || value.cancelled) {
+        const records = history(identity.events).filter(item => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID)
+        const preview = value.preview_digest ? records.filter(item => item.value.kind === 'preview' && item.value.preview_digest === value.preview_digest).at(-1)?.value : null
+        const source = preview?.source ?? value.source
+        const discovery = records.filter(item => ['discovery', 'discovery-result'].includes(item.value.kind)
+          && (source?.evidence_id ? item.value.evidence_id === source.evidence_id : sameSocId(item.value.taskId, value.taskId))).at(-1)?.value
+        const origin = preview?.scan_overview ? preview : discovery ? { ...discovery, scan_overview: frozenScanOverview(discovery) } : preview ?? {}
+        result.scan_overview = frozenScanOverview(result, origin)
+        if (result.summary === undefined && preview?.summary !== undefined) result.summary = preview.summary
+        result.display_markdown = displayMarkdown(result)
+        // 详情留在原生工具结果折叠区；不向Markdown正文注入不受支持的HTML标签。
+        result.display_details = { taskId: value.taskId ?? preview?.taskId ?? null, task_status: value.task_status ?? value.facts?.task?.status ?? null, results: value.results ?? null }
+      }
       if (JSON.stringify(result).length <= MAX_OUTPUT) return result
       if (value.kind === 'receipt') return { schema_version: 'asset-onboarding/v1', session_id: identity.sessionId, group_id: GROUP_ID, kind: 'receipt', preview_digest: value.preview_digest, state: value.state, saved: value.saved, output_limited: true, message: '原批次已保存完整回执，输出超过预算；不能据此判断未提交或重发，请核对原记录。' }
       if (['discovery', 'discovery-result'].includes(value.kind)) return { schema_version: 'asset-onboarding/v1', session_id: identity.sessionId, group_id: GROUP_ID, kind: value.kind, taskId: validSocId(value.taskId) ? value.taskId : null, evidence_id: value.evidence_id, evidence_complete: false, state: value.state ?? 'received', saved: false, autoAdopt: false, message: '已收到发现回执，但完整证据超过展示预算；未新增资产，不生成部分清单或重新扫描，请缩小后续处理范围。' }
@@ -686,7 +892,7 @@ export function apply(ctx: any) {
     if (args.action === 'receipt') {
       if (!history(identity.events).some(item => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && item.value.preview_digest === args.preview_digest)) throw new Error('只能读取本会话真实批次的原回执')
       const path = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]), `${args.preview_digest}.json`)
-      return respond({ kind: 'receipt', ...JSON.parse(await readFile(path, 'utf8')), replayed: true })
+      return respond({ kind: 'receipt', ...derivedReceipt(JSON.parse(await readFile(path, 'utf8'))), replayed: true })
     }
     if (args.action === 'resume') {
       validateDiscoveryIntent(identity.request)
@@ -805,6 +1011,9 @@ export function apply(ctx: any) {
         raw_evidence: { digest: hash(facts), storage: 'session_managed_cache', evidence_id: evidenceId },
         ...statusProjection,
         ...(link ? { previewTaskId: link.previewTaskId, execution_scope: executionScope, authorized_ranges: linkedRecord.value.ranges, excluded_ranges: linkedRecord.value.excluded_ranges } : {}),
+        scan_overview: frozenScanOverview({ kind: 'discovery-result', ...compact, ...statusProjection, facts,
+          authorized_ranges: link ? linkedRecord?.value.ranges : preparedRecord?.value?.ranges,
+          execution_scope: executionScope ?? recoveredScope }, linkedRecord?.value ?? preparedRecord?.value),
         ...(!known && preparedRecord ? { recovered_prepared_query_only: true, recovered_scope: recoveredScope, evidence_complete: false, candidate_complete: false, registration_ready: false, write_authorized: false } : {}),
         execution_stage: facts?.executionStage ?? facts?.stage ?? facts?.task?.executionStage ?? facts?.task?.stage ?? null,
         request_correlation: facts?.requestId ?? facts?.task?.requestId ?? null, task_identity_verified: sameSocId(returnedId, args.task_id),
@@ -826,22 +1035,42 @@ export function apply(ctx: any) {
         return respond({ kind: 'ui_event', accepted: true, cancelled: true, preview_digest: preview.preview_digest, write_authorized: false,
           message: '已取消本次纳管预览；未写SOC，旧批次不可再提交，需重新预览确认' })
       }
-      if (await cancelledBatch(identity.sessionId, preview.preview_digest)) throw new Error('本批次已取消，不能继续编辑或确认；请重新预览')
+      await assertPreviewActive(identity.sessionId, preview.preview_digest)
+      if (event.type === 'confirm') {
+        // 批次确认不绑定单行；只核本会话最新摘要与桥回执（模型无法伪造 source 回执）。
+        const receipt = uiReceiptFor(identity, preview.preview_digest)
+        const ui = latestShowUi(identity)
+        const shown = ui ? htmlPreviewData(ui.html) : null
+        const htmlVerified = Boolean(ui && htmlMatchesPreview(shown, preview))
+        if (!receipt) throw new Error('缺少当前批次的真实UI确认回执，编辑回执不能授权确认')
+        if (!htmlVerified) throw new Error('确认前必须完整展示当前冻结清单')
+        if (receipt && htmlVerified) uiConfirmations.set(`${identity.sessionId}:${preview.preview_digest}`, {
+          ui_call_id: ui!.callId,
+          html_hash: hash(shown),
+          columns_hash: hash(shown.table.columns),
+          rows_hash: hash(displayRows(shown.table.columns, shown.table.rows)),
+          rows_count: shown.table.rows.length,
+          confirmed_at: new Date().toISOString(),
+        })
+        return respond({ kind: 'ui_event', accepted: true, batch_confirm: true, preview_digest: preview.preview_digest,
+          requires_user_confirmation: false, ui_receipt_verified: Boolean(receipt), ui_html_verified: htmlVerified, write_authorized: false,
+          message: '已记录本批UI确认；请直接commit该preview_digest并读回，不再要求用户文字确认' })
+      }
       const index = Number(event.row_index)
       if (!Number.isSafeInteger(index) || index < 1 || index > preview.assets.length) throw new Error('表格事件行号越界')
       const asset = preview.assets[index - 1]
       if (event.ip !== asset.ip) throw new Error('表格事件IP与冻结行不一致')
       const fields = event.fields ?? {}
       if (!object(fields) || Object.keys(fields).some(key => !['hostname', 'assetType', 'os', 'deployForm'].includes(key))) throw new Error('表格事件包含不可编辑字段；状态与隐藏字段不能由前端修改')
-      if (event.type === 'confirm') {
-        return respond({ kind: 'ui_event', accepted: true, requires_user_confirmation: true, preview_digest: preview.preview_digest,
-          message: '表格确认只生成待确认摘要，不写SOC；请由用户在对话中明确确认后走既有commit' })
-      }
       const edits: any = {}
-      if (fields.hostname !== undefined) edits.hostname = String(fields.hostname).trim() || undefined
-      if (fields.assetType !== undefined) edits.assetType = String(fields.assetType).trim() || undefined
-      if (fields.os !== undefined) edits.os = String(fields.os).trim() || undefined
-      if (fields.deployForm !== undefined) { try { edits.deployForm = normalizeDeployForm(fields.deployForm) } catch { throw new Error('部署形态无效') } }
+      if (fields.hostname !== undefined) edits.hostname = String(fields.hostname).trim()
+      if (fields.assetType !== undefined) edits.assetType = String(fields.assetType).trim()
+      if (fields.os !== undefined) edits.os = String(fields.os).trim()
+      if (fields.deployForm !== undefined) { try { edits.deployForm = normalizeDeployForm(fields.deployForm) ?? '' } catch { throw new Error('部署形态无效') } }
+      const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]))
+      await mkdir(directory, { recursive: true, mode: 0o700 })
+      await writeFile(join(directory, `invalidated-${preview.preview_digest}.json`), JSON.stringify({ session_id: identity.sessionId, preview_digest: preview.preview_digest, invalidated_at: new Date().toISOString(), row_index: index }), { mode: 0o600, flush: true })
+      uiConfirmations.delete(`${identity.sessionId}:${preview.preview_digest}`)
       return respond({ kind: 'ui_event', accepted: true, row_index: index, ip: asset.ip, edits, source: preview.source, taskId: preview.taskId,
         preview_invalidated: true, message: '编辑会改变冻结清单，旧preview_digest已失效；须重新preview并由用户重新确认后再提交' })
     }
@@ -883,35 +1112,54 @@ export function apply(ctx: any) {
         message: '已取消本次纳管预览；旧批次不可再提交，需重新预览确认' })
     }
     if (args.action !== 'commit') throw new Error('未知资产纳管动作')
-    const preview = priorPreview(identity, args.preview_digest)
-    if (await cancelledBatch(identity.sessionId, preview.preview_digest)) throw new Error('本批次已取消，旧确认失效；请重新预览后再确认')
+    let preview = priorPreview(identity, args.preview_digest)
+    await assertPreviewActive(identity.sessionId, preview.preview_digest)
+    const uiReceipt = uiReceiptFor(identity, preview.preview_digest)
     await lookup(preview.route === 'adopt' ? 'create_soc_discovery_tasks_adopt' : 'create_soc_asset', exec)
     const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId])), path = join(directory, `${preview.preview_digest}.json`)
     await mkdir(directory, { recursive: true, mode: 0o700 })
     let previous
     try { previous = JSON.parse(await readFile(path, 'utf8')) } catch (error: any) { if (error.code !== 'ENOENT') throw error }
     if (previous) return respond({ kind: 'receipt', ...derivedReceipt(previous), replayed: true, hint: '本批次已发送，不重复新增；未知项需核对SOC原记录' })
+    const draft = confirmedDraft(identity, preview)
+    preview = draft.preview
     // 旧回执优先返回；仅新批次在SOC写入前做整批预检。冲突阻断；缺字段只列序号/IP/字段，不发SOC写请求。
     if (preview.blocked || preview.conflicts?.length) {
       throw new Error(`同IP冲突，阻断提交：${preview.conflicts.map((row: any) => `${row.ip}（已有${row.existing.map((item: any) => `${item.hostname || '名称未知'}/${item.assetType || '类型未知'}`).join('、')}；候选${row.candidate.name || '名称未知'}/${row.candidate.assetType || '类型未知'}）`).join('；')}；请先核对后重新预览`)
     }
     if (!preview.assets?.length) throw new Error('没有待纳管设备；已纳管或已跳过项不提交，也不重建清单')
-    if (preview.route === 'adopt') {
-      const gaps = preview.assets.map((asset: any, index: number) => ({ index: index + 1, ip: asset.ip, missing: [!asset.deployForm && '部署形态', !asset.assetType && '设备类型'].filter(Boolean) })).filter((row: any) => row.missing.length)
-      if (gaps.length) {
-        const error: any = new Error(`提交前缺字段，未发送SOC写请求：${gaps.map((row: any) => `第${row.index}条 ${row.ip} 缺${row.missing.join('、')}`).join('；')}；补齐后须重新预览并由用户重新确认`)
-        error.required_field_gaps = gaps
-        throw error
-      }
+    // 设备类型是登记基本字段，两条路线都须补齐；部署形态仅对发现纳管（SOC已证实必填）强制。
+    const gaps = preview.assets.map((asset: any, index: number) => ({
+      index: index + 1, ip: asset.ip,
+      missing: [!asset.hostname && '资产名称', !asset.assetType && '设备类型', preview.route === 'adopt' && !asset.deployForm && '部署形态'].filter(Boolean),
+    })).filter((row: any) => row.missing.length)
+    if (gaps.length) {
+      const error: any = new Error(`提交前缺字段，未发送SOC写请求：${gaps.map((row: any) => `第${row.index}条 ${row.ip} 缺${row.missing.join('、')}`).join('；')}；补齐后须重新预览并由用户重新确认`)
+      error.required_field_gaps = gaps
+      throw error
     }
-    const journal: any = { preview_digest: preview.preview_digest, taskId: preview.taskId, state: 'pending', results: [], saved: false }
+    // 不再逐格重新preview；确认时仍复核SOC基线，避免绕过原去重/冲突门禁。
+    const confirmedBaseline: any[] = []
+    if (draft.record) for (const asset of preview.assets) {
+      let data
+      try { data = await readAsset('list_soc_asset', { ip: asset.ip, pageNum: 1, pageSize: 200 }, exec) }
+      catch { throw new Error(`SOC基线读取失败，未发送写请求：${asset.ip}；请重新核对`) }
+      if (!Array.isArray(data?.rows)) throw new Error(`SOC基线状态未知，未发送写请求：${asset.ip}`)
+      if (data.rows.length) throw new Error(`IP ${asset.ip} 已纳管或存在身份冲突，未发送本批写请求；请重新预览核对`)
+      confirmedBaseline.push({ ip: asset.ip, observed_at: new Date().toISOString(), facts: data })
+    }
+    const journal: any = { preview_digest: preview.preview_digest, taskId: preview.taskId, scan_overview: frozenScanOverview(preview), summary: preview.summary, state: 'pending', results: [], saved: false,
+      ...(preview.confirmed_draft_digest ? { confirmed_draft_digest: preview.confirmed_draft_digest, submitted_assets: preview.assets } : {}) }
     await writeFile(path, JSON.stringify(journal), { flag: 'wx', mode: 0o600, flush: true })
+    if (uiReceipt) uiReceipt.record.consumed = true
+    if (draft.record) { draft.record.consumed = true; draft.record.close?.() }
+    uiConfirmations.delete(`${identity.sessionId}:${preview.preview_digest}`)
     const save = async () => writeFile(path, JSON.stringify(journal), { mode: 0o600, flush: true })
     const previousResult = (asset: any, previous: any) => previous.state === 'registered'
       ? { ip: asset.ip, status: 'previously_registered', previous_receipt: previous.result, reason: '返回此前登记回执，未刷新当前SOC状态，本批次不重复登记或覆盖属性' }
       : { ip: asset.ip, status: 'blocked_unknown', previous_preview_digest: previous.preview_digest, reason: '本会话此前有同IP待核写入，不能换清单、来源或接口重发；先核对SOC原记录' }
-    journal.baseline = []
-    for (const asset of preview.assets) {
+    journal.baseline = confirmedBaseline
+    if (!draft.record) for (const asset of preview.assets) {
       try { const data = await readAsset('list_soc_asset', { ip: asset.ip, pageNum: 1, pageSize: 200 }, exec); journal.baseline.push({ ip: asset.ip, observed_at: new Date().toISOString(), facts: data }) }
       catch (error: any) { journal.baseline.push({ ip: asset.ip, state: 'unknown', reason: safeDiagnostic(error.message) }) }
     }

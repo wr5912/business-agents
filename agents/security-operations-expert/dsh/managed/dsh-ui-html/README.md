@@ -51,6 +51,9 @@ dsh plugin --profile <profile> add github:<owner>/dsh-ui-html
 - 界面运行在 `sandbox="allow-scripts"` 的 iframe 中：不透明源，不能访问宿主文档、Cookie、`localStorage`、剪贴板或本机文件。
 - 默认不能访问任何网络地址；可加载的外部资源来源由 `allowedResourceOrigins` 逐条放行。
 - 宿主注入 `--dsw-alias-*` 主题变量，界面可直接在 CSS 中使用。
+- 固定业务 HTML 可使用 `<meta name="dsh-ui-presentation" content="embedded">`，沿用聊天宽度与高度预算，去除容器重复标题外壳。
+- 只读结果可由工具直接提供 `status: 'static'` 和 HTML 元数据，无需模型再转抄 HTML 或调用 `show_ui`；`deferUntilTurnEnd: true` 在本轮结束后挂载稳定结果。
+- 对已绑定的文件，界面调用 `await window.dsh.requestResource('preview' | 'download' | 'print', resourceKey)`。宿主仅接受当前 iframe 的消息，并核对资源所属会话、完整文件路径、字节数及 SHA-256，再打开原生预览、实际下载或独立沙箱打印预览。这些动作不发消息、不启动模型或业务任务；业务 HTML 不能指定任意文件路径。
 
 ## 配置
 
