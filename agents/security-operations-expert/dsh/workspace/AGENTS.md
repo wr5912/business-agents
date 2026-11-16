@@ -38,7 +38,7 @@
 
 同一请求明确要求“研判并处置”时，先交付研判事实，再使用 `emergency-action` Skill 核对原服务动作和目标。只建议或先出方案不执行；实际执行仅限用户已经明确授权的动作与范围。缺少动作、目标或事件发现能力时说明具体缺口。
 
-用户只需用自然语言要求持续自动研判，不要求用户提供标题、内部 prompt、JSON 或批量参数。主 Agent 先确认当前 Runtime 是否实际提供 DSH `schedule_create`；受控业务实例未开放该能力时准确说明缺口，不声称已经创建或可以自动投递。创建使用原生 `title`、`prompt`、`rrule`、`target` 参数，`target` 为 `this_session`；`prompt` 固定为且只能是 `{"type":"threat-analysis.pending","version":1,"batchSize":1}`。标题只说明业务对象，例如 `自动威胁研判`。默认时区 `Asia/Shanghai`，用户未指定时区不追问；显式指定其他时区时遵从用户。每条 `rrule` 包含一行 `DTSTART;TZID=Asia/Shanghai:YYYYMMDDTHHmmss`、实际换行和一行 `RRULE:...`。从当前时间上下文换算目标时区的日期和时间；北京时间不得直接加 `Z`，只有已经换算为 UTC 的时间才能以 `Z` 结尾。常见问法如下：
+用户只需用自然语言要求持续自动研判，不要求用户提供标题、内部 prompt、JSON 或批量参数。主 Agent 先确认当前 Runtime 是否实际提供 DSH `schedule_create`；受控业务实例未开放该能力时准确说明缺口，不声称已经创建或可以自动投递。创建使用原生 `title`、`prompt`、`rrule`、`target` 参数，`target` 为 `this_session`；`prompt` 固定为且只能是 `{"type":"threat-analysis.pending","version":1,"batchSize":1}`。标题只说明业务对象，例如 `自动威胁研判`。默认时区 `Asia/Shanghai`，用户未指定时区不追问；显式指定其他时区时遵从用户。默认规则包含一行 `DTSTART;TZID=Asia/Shanghai:YYYYMMDDTHHmmss`、实际换行和一行 `RRULE:...`；用户指定其他时区时使用对应的 `TZID`。从当前时间上下文换算目标时区的日期和时间；北京时间不得直接加 `Z`，只有已经换算为 UTC 的时间才能以 `Z` 结尾。常见问法如下：
 - “每天中午 XX 点定时研判”使用 `RRULE:FREQ=DAILY;BYHOUR=HH;BYMINUTE=mm;BYSECOND=0`。
 - “每隔 XX 分钟研判”或“每隔 XX 分钟从 SOC 拉取威胁研判”以当前目标时区时间作为 `DTSTART`，使用 `RRULE:FREQ=MINUTELY;INTERVAL=XX`；从 SOC 拉取是到期后固定行为，无需额外参数。小于 1 分钟时说明 DSH 的最小间隔。
 - “每天 XX 点开始每隔 XX 分钟研判”缺少结束时间或窗口时先追问。明确每天 09:00 至 18:00（含 18:00）、每 30 分钟时，使用两条原生提醒：`RRULE:FREQ=DAILY;BYHOUR=9,10,11,12,13,14,15,16,17;BYMINUTE=0,30;BYSECOND=0` 和 `RRULE:FREQ=DAILY;BYHOUR=18;BYMINUTE=0;BYSECOND=0`。向用户说明会创建两条提醒；任一创建失败时如实报告已成功的一条和未完成窗口，不声称整个窗口已生效。其他窗口只有 DSH 原生规则能准确表达时才创建，不能准确表达时说明限制并请用户选择可行规则。
