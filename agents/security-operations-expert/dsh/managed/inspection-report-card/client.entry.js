@@ -67,6 +67,16 @@ window.__ModuleLoader__.load({
         `${kindLabel(check.kind)}：${check.message}${check.observedAt ? `（${check.observedAt}）` : ''}`))
     }
 
+    // Routine/deep results are asynchronous receipts, not completed reports.
+    // Their full same-Run report is delivered by export_security_report.
+    function InspectionProgress({ toolName, phase, block }) {
+      const title = toolName.endsWith('inspection_deep') ? '深度巡检' : '常规巡检'
+      const state = phase !== 'result' ? '正在提交请求'
+        : block?.isError || block?.error ? '请求失败，请查看原始回执'
+        : codeLabel(inspectionPayloadOf(block)?.status) || '状态未提供，请查看原始回执'
+      return h('div', { role: 'status', style: { fontSize: 13, lineHeight: 1.6, color: 'var(--dsw-alias-label-secondary)' } }, `${title}：${state}`)
+    }
+
     function InspectionTool({ toolName, phase, block }) {
       style()
       const payload = React.useMemo(() => inspectionPayloadOf(block), [block])
@@ -201,8 +211,9 @@ window.__ModuleLoader__.load({
         }
       }, 'inspection-report-card: prefer native same-Run report')
       for (const toolName of TOOLS) {
+        const View = /(?:^|__)inspection_(?:routine|deep)$/.test(toolName) ? InspectionProgress : InspectionTool
         ctx.effect(() => ctx.slots.inject('tool.call.toolview', () => ctx.slots.register(
-          { name: 'tool.call.toolview', key: toolName }, InspectionTool,
+          { name: 'tool.call.toolview', key: toolName }, View,
         )), `inspection-report-card: ${toolName} view`)
       }
       ctx.effect(() => ctx.slots.inject('conversation.input.dock', () => ctx.slots.register(

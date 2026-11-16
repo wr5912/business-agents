@@ -154,7 +154,7 @@ export function apply(ctx: any) {
       render: (_args: any, value: any) => [{ type: 'text', text: JSON.stringify(['fault-chat/v1', 'inspection-chat/v1'].includes(value.presentation?.schema)
         ? { ...value, html: undefined, presentation: { schema: value.presentation.schema, run_id: value.presentation.run_id,
           readonly: true, bytes: value.presentation.bytes, sha256: value.presentation.sha256, native_card: true, renderer: 'dsh-ui-html' },
-          message: value.kind === 'inspection' ? '同Run完整巡检报告已由dsh-ui-html展示。正文只保留一句交付说明及真实文件入口，不重复概览、问题或建议，不再调用show_ui或转抄HTML。' : '同Run逐项排查说明已由dsh-ui-html只读展示。正文仅回复“排查结果如下”，保留报告入口，不再重复结论、依据或下一步。' }
+          message: value.kind === 'inspection' ? '同Run完整巡检报告已由dsh-ui-html展示。正文只保留一句交付说明及真实文件入口，不重复概览、问题或建议，不再调用show_ui或转抄HTML。' : '同Run逐项排查说明已由dsh-ui-html只读展示。正文只保留真实报告文件引用，面板成功展示后由前端收起。不添加引导语、摘要或额外报告操作，不再调用show_ui或转抄HTML。' }
         : value) }],
       presentationMeta: (_args: any, value: any) => {
         if (!['fault-chat/v1', 'inspection-chat/v1'].includes(value.presentation?.schema)) return value
