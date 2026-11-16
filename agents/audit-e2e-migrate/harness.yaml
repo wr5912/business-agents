@@ -3,7 +3,7 @@ agent:
   id: audit-e2e-migrate
   name: 迁移收据验收助手
   language: zh-CN
-  lifecycle_status: experiment
+  asset_status: archived
   runtime_family: dsh
   load_mode: container-only
 loadable_assets:

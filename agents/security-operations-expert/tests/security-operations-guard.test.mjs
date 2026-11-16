@@ -12,8 +12,14 @@ test('主会话的 Skill 切换不阻断已注册 MCP、定时任务及用户后
   assert.equal(decide('mcp__inspection__list_executable_inspections'), undefined)
   assert.equal(decide('skill', { name: 'policy-configuration' }), undefined)
   assert.equal(decide('mcp__new-service__query'), undefined)
-  assert.equal(decide('schedule_create'), undefined)
-  assert.equal(decide('schedule_delete'), undefined)
+  for (const name of ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']) {
+    assert.equal(decide(name), undefined, name)
+    assert.ok(visibleToolsForDepth(0).includes(name), name)
+    assert.ok(!visibleToolsForDepth(1).includes(name), name)
+  }
+  for (const action of ['update', 'delete']) assert.equal(decide('schedule_edit', { id: 'schedule-task', action }), undefined)
+  assert.ok(decide('schedule_update'))
+  assert.ok(decide('schedule_delete'))
   assert.equal(decide('analyze_pending_threat_incidents'), undefined)
   assert.ok(decide('mcp__unknown__write'))
 })
@@ -25,7 +31,9 @@ test('注册目录不能越过永久禁用与专用子角色边界', () => {
   assert.match(guard.decide({ agent: root, name: 'mcp__policy-configuration__confirm_policy_configuration' }), /永久禁用/)
   assert.match(guard.decide({ agent: root, name: 'analyze_threat_incident' }), /专用子 Agent/)
   assert.equal(guard.decide({ agent: child, name: 'analyze_threat_incident' }), undefined)
-  assert.match(guard.decide({ agent: child, name: 'schedule_delete' }), /主 Agent/)
+  for (const name of ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']) {
+    assert.match(guard.decide({ agent: child, name }), /主 Agent/)
+  }
   assert.match(guard.decide({ agent: child, name: 'mcp__new-service__write' }), /当前子角色/)
   assert.ok(visibleToolsForDepth(0).includes('schedule_create'))
   assert.ok(!visibleToolsForDepth(1).includes('schedule_create'))

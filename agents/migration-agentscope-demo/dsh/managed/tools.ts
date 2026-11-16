@@ -21,7 +21,7 @@ function runVersionTool(input: { left: string; right: string }, signal?: AbortSi
       reject(new Error('调用已取消（AbortSignal 已中止）'))
       return
     }
-    const child = spawn('python3', [PYTHON_BRIDGE], { stdio: ['pipe', 'pipe', 'pipe'] })
+    const child = spawn(process.env.HEP_PYTHON || process.env.HARNESS_PYTHON || 'python3', [PYTHON_BRIDGE], { stdio: ['pipe', 'pipe', 'pipe'] })
     let stdout = ''
     let stderr = ''
     let settled = false

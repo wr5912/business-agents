@@ -19,7 +19,7 @@ test('威胁研判子 Agent 支持同一批次逐条研判，仍拒绝其他工�
   const exec = sessionId => ({ name: 'analyze_threat_incident', agent: { session: { id: sessionId } } })
   assert.equal(f.guard(exec('threat-session')), undefined)
   assert.equal(f.guard(exec('threat-session')), undefined)
-  assert.match(f.guard({ ...exec('threat-session'), name: 'schedule_delete' }), /未授权/)
+  assert.match(f.guard({ ...exec('threat-session'), name: 'schedule_edit' }), /未授权/)
   assert.match(f.guard({ ...exec('threat-session'), name: 'mcp__unknown__write' }), /未授权/)
   assert.equal(f.guard(exec('other-threat-session')), undefined)
   f.end('threat-session')

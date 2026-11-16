@@ -257,20 +257,27 @@ test('后续普通消息不继承自动或交付专用路由', async () => {
   }
 })
 
-test('自然语言创建与删除任务所需固定合同写在唯一业务指令中', async () => {
+test('自然语言定时任务使用原生 RRULE、显式时区及当前编辑合同', async () => {
   const { readFile } = await import('node:fs/promises')
   const instructions = await readFile(new URL('../dsh/workspace/AGENTS.md', import.meta.url), 'utf8')
   assert.match(instructions, /不要求用户提供标题、内部 prompt、JSON 或批量参数/)
   assert.match(instructions, /受控业务实例未开放该能力时准确说明缺口/)
-  assert.ok(instructions.includes('`daily: {"time":"HH:mm:ss","time_zone":"Asia/Shanghai"}`'))
-  assert.match(instructions, /`every_seconds: XX\*60`/)
-  assert.ok(instructions.includes('`cron: {"expression":"*/30 9-17 * * *","time_zone":"Asia/Shanghai"}`'))
-  assert.ok(instructions.includes('`cron: {"expression":"0 18 * * *","time_zone":"Asia/Shanghai"}`'))
+  assert.ok(instructions.includes('DTSTART;TZID=Asia/Shanghai:YYYYMMDDTHHmmss'))
+  assert.ok(instructions.includes('RRULE:FREQ=MINUTELY;INTERVAL=XX'))
+  assert.ok(instructions.includes('RRULE:FREQ=DAILY;BYHOUR=9,10,11,12,13,14,15,16,17;BYMINUTE=0,30;BYSECOND=0'))
+  assert.ok(instructions.includes('RRULE:FREQ=DAILY;BYHOUR=18;BYMINUTE=0;BYSECOND=0'))
+  assert.match(instructions, /北京时间不得直接加 `Z`/)
+  assert.match(instructions, /`scheduledAt` 是 UTC，`scheduledAtLocal` 是规则时区的当地时间/)
+  assert.doesNotMatch(instructions, /schedule_update|schedule_delete|every_seconds|after_seconds|`cron:|`daily:/)
   assert.match(instructions, /`\{"type":"threat-analysis\.pending","version":1,"batchSize":1\}`/)
   assert.match(instructions, /上一条仍在运行时跳过本次心跳、不排队/)
   assert.match(instructions, /调用 `schedule_list`/)
-  assert.match(instructions, /修改周期用 `schedule_update`/)
-  assert.match(instructions, /删除用 `schedule_delete`/)
+  assert.match(instructions, /调用 `schedule_view`/)
+  assert.match(instructions, /修改周期用 `schedule_edit`/)
+  assert.match(instructions, /`action: "delete"`/)
+  assert.match(instructions, /`active: false`、`active: true`/)
+  assert.match(instructions, /`expectedUpdatedAt`/)
+  assert.match(instructions, /当前 Session 的 `target.sessionId`/)
   assert.match(instructions, /删除只停止后续心跳/)
 })
 
@@ -278,9 +285,12 @@ test('空列表、并发心跳、重复到期和认领冲突遵守串行合同',
   const directory = await mkdtemp(join(tmpdir(), 'threat-automation-'))
   const executable = join(directory, 'python3')
   const previousPath = process.env.PATH
+  const previousPython = process.env.HEP_PYTHON
   const previousMode = process.env.THREAT_AUTOMATION_TEST_MODE
   await writeFile(executable, `#!/bin/sh
-if [ "$2" = "--pending" ]; then
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' 'Python 3.11.2'
+elif [ "$2" = "--pending" ]; then
   if [ "$THREAT_AUTOMATION_TEST_MODE" = "busy" ]; then sleep 0.2; fi
   if [ "$THREAT_AUTOMATION_TEST_MODE" = "pending-error" ]; then
     printf '%s\\n' '{"schema_version":"1.0","error":{"type":"SOCTransport","status_code":503}}'
@@ -299,6 +309,7 @@ fi
 `)
   await chmod(executable, 0o755)
   process.env.PATH = `${directory}:${previousPath}`
+  process.env.HEP_PYTHON = executable
   try {
     process.env.THREAT_AUTOMATION_TEST_MODE = 'empty'
     let events = [scheduleEvent(prompt), { type: 'request/header', data: {
@@ -396,6 +407,8 @@ fi
       /trusted Schedule trigger required/)
   } finally {
     process.env.PATH = previousPath
+    if (previousPython === undefined) delete process.env.HEP_PYTHON
+    else process.env.HEP_PYTHON = previousPython
     if (previousMode === undefined) delete process.env.THREAT_AUTOMATION_TEST_MODE
     else process.env.THREAT_AUTOMATION_TEST_MODE = previousMode
     await rm(directory, { recursive: true, force: true })

@@ -89,6 +89,11 @@ def validate(root):
             harness = yaml.safe_load((candidate / "harness.yaml").read_text())
             if harness.get("agent", {}).get("id") != aid:
                 raise ValueError("Harness 与目录的 Agent 身份不一致")
+            if "lifecycle_status" in harness.get("agent", {}):
+                raise ValueError("Harness 的 lifecycle_status 已废弃，请使用 manifest.status 作为资产生命周期")
+            asset_status = harness.get("agent", {}).get("asset_status")
+            if asset_status is not None and asset_status != status:
+                raise ValueError("Harness asset_status 必须与 manifest.status 一致")
             loading = harness["loadable_assets"]
             for key in ["workspace", "preset_root", "managed_root"]:
                 if not local_path(candidate, loading[key]).is_dir():
@@ -106,9 +111,12 @@ def validate(root):
             for path in candidate.rglob("*"):
                 if path.is_symlink():
                     raise ValueError("运行资产中不允许符号链接")
-                if path.name in {"node_modules", ".git", ".env", "__pycache__"} or path.name.startswith((".env.", ".credentials")) or path.name.endswith((".llm-api-key", ".sqlite", ".sqlite3", ".pem", ".key")):
-                    raise ValueError("运行资产含本地依赖、状态或敏感文件")
-            files += sum(path.is_file() for path in candidate.rglob("*"))
+                # 与打包器相同，解释器生成缓存不属于 Harness 文件。
+                if "__pycache__" in path.relative_to(candidate).parts:
+                    continue
+                if path.name in {"node_modules", ".git", ".env"} or path.name.startswith((".env.", ".credentials")) or path.name.endswith((".llm-api-key", ".sqlite", ".sqlite3", ".pem", ".key")):
+                    raise ValueError(f"运行资产含本地依赖、状态或敏感文件: {path.relative_to(candidate).as_posix()}")
+                files += path.is_file()
         except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
             errors.append(f"{aid} ({source.get('path')}): {exc}")
     discovered = {p.name for p in (root / "agents").iterdir() if p.is_dir()}

@@ -9,7 +9,7 @@ function runVersionTool(input, signal) {
       reject(new Error("\u8C03\u7528\u5DF2\u53D6\u6D88\uFF08AbortSignal \u5DF2\u4E2D\u6B62\uFF09"));
       return;
     }
-    const child = spawn("python3", [PYTHON_BRIDGE], { stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(process.env.HEP_PYTHON || process.env.HARNESS_PYTHON || "python3", [PYTHON_BRIDGE], { stdio: ["pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     let settled = false;

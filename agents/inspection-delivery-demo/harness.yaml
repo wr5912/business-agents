@@ -3,7 +3,7 @@ agent:
   id: inspection-delivery-demo
   name: 基础台账巡检助手
   language: zh-CN
-  lifecycle_status: experiment
+  asset_status: active
   runtime_family: dsh
   load_mode: container-only
 loadable_assets:
@@ -14,3 +14,4 @@ loadable_assets:
   profile_patch: dsh/managed/inspection-delivery-demo.patch.yml
 credential_environment_keys:
 - DEEPSEEK_API_KEY
+- INSPECTION_ASSET_URL

@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { startMcpGroupBridge } from './threat-analysis/mcp-group-bridge.mjs'
 import { delegationReceipt } from './security-operations-ui/delegation.js'
 import { isThreatNotice, manualThreatDelivery, settledThreatMarkdown, startedThreatMarkdown, threatTaskGroups } from './threat-task-delivery.mjs'
+import { pythonExecutable } from './threat-analysis/python-runtime.mjs'
 
 export const name = 'threat-analysis'
 export const inject = ['tools', 'llm', 'mcpSessionManager', 'sessionQuery']
@@ -334,7 +335,7 @@ async function runIncident(ctx, config, exec, incidentId, deliveryProvider, open
   let bridge
   try {
     bridge = await modelBridge(ctx, route, exec.signal)
-    const execution = executeFile('python3', [runner, incidentId, '--run-id', runId], {
+    const execution = executeFile(await pythonExecutable(), [runner, incidentId, '--run-id', runId], {
       signal: exec.signal, maxBuffer: 2 * 1024 * 1024,
       env: pythonEnvironment({ PYTHONDONTWRITEBYTECODE: '1',
         THREAT_MODEL_BRIDGE_KEY: bridge.key,
@@ -360,7 +361,7 @@ async function runIncident(ctx, config, exec, incidentId, deliveryProvider, open
       try {
         cleanupBridge = await openMcpGroupBridge({ ...runtimeGroupConnection(ctx, config, sessionId), mode: 'manual', signal: cleanupSignal,
           expectedTargetDigest: mcpBridge.targetDigest ?? connection.expectedTargetDigest })
-        const { stdout } = await executeFile('python3', [runner, '--cleanup', runId], {
+        const { stdout } = await executeFile(await pythonExecutable(), [runner, '--cleanup', runId], {
           signal: cleanupSignal, maxBuffer: 2 * 1024 * 1024,
           env: pythonEnvironment({ PYTHONDONTWRITEBYTECODE: '1',
             THREAT_ANALYSIS_CONFIG: JSON.stringify(pythonRuntimeConfig(config, cleanupBridge)) }),
@@ -387,7 +388,7 @@ async function fetchPending(ctx, config, exec, openMcpGroupBridge) {
   const mcpBridge = await openMcpGroupBridge({ ...runtimeGroupConnection(ctx, config, sessionId),
     mode: 'pending', signal: deadline })
   try {
-    const { stdout } = await executeFile('python3', [runner, '--pending'], {
+    const { stdout } = await executeFile(await pythonExecutable(), [runner, '--pending'], {
       signal: deadline, maxBuffer: 2 * 1024 * 1024,
       env: pythonEnvironment({ PYTHONDONTWRITEBYTECODE: '1',
         THREAT_ANALYSIS_CONFIG: JSON.stringify(pythonRuntimeConfig(config, mcpBridge)) }),
