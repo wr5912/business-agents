@@ -24,9 +24,9 @@ description: 通过明确IP或IP范围发现设备，或从本会话上传的Exc
 
 调用 `action: preview` 时传完整资产数组和真实来源：Excel为 `source: {kind: excel, attachment_id}`，发现为 `source: {kind: discovery, evidence_id}`。预览会先查SOC清单：身份一致的已纳管设备不进入待纳管表（进 `skipped`），finding 已有 `adoptedAssetId` 同样跳过；同IP名称或设备类型冲突进入 `conflicts` 并整批阻断，不静默排除，也不得带冲突提交。读取失败按未知处理并计入 `summary.baseline_unknown`，不当作0。
 
-收到 preview 后每次渲染前从当前工作区**重新读取** `assets/asset-table.html` 并原样使用，不得从旧对话复制历史 HTML（旧模板缺少本批次摘要绑定）。读取后按真实注入格式写 `window.__ASSET_PREVIEW__ = {preview_digest, session_id, source_file, table, summary}`（或等价写入模板数据岛），其中 `table.columns`/`table.rows` 必须逐格原样使用本次 preview 结果，不重写、不自行转换码值；服务端只允许部署形态/设备类型既有规范化等价（物理设备↔physical、主机↔host 等），其它任何单元格变化都会拒绝。保留其余结构与本地草稿标记；服务端会从该 `show_ui` 回执的 HTML 核验表格全量行与当前冻结清单一致，未注入或与清单不一致将拒绝提交。调用 `show_ui` 展示固定模板 `assets/asset-table.html`：`title` 固定“资产纳管”，省略 `description` 与 `interaction_hint`，不把说明重复塞进工具卡片。
+`action: preview` 由程序重新读取固定 `assets/asset-table.html`，将本次冻结的 `preview_digest`、会话、`table` 和 `summary` 安全注入 JSON 数据岛，并通过既有 `dsh-ui-html` 交互通道直接展示。回执 `presentation.native_card: true` 表示当前清单已展示；助手不读取、复制、改写 HTML，不额外调用 `show_ui`。表格全量行、编辑草稿和确认回执仍由服务端核对，同 IP、旧事件及重复确认规则不变。缺少原生展示或交互通道不可用时才按下文回退完整 Markdown，不用模型临时拼装 HTML。
 
-发现、同任务查询和 preview 的回复按本次真实工具返回的 `display_markdown` 输出：第一段原生 Markdown H2 `## 一、资产扫描概况` 默认展开，保留范围、扫描状态、地址概况、发现结果、纳管概要；第二段原生 H2 `## 二、待纳管清单` 后只展示一个 `show_ui` 全量表格。需要表格时先调用 `show_ui`，成功（status=presented）后在**最终助手正文**完整输出本次 `display_markdown`；平台会把表格接在这段正文之后。工具调用前的过程文字会被平台折叠，不能把概况只放在那里，也不能在最终正文退回“请在下方核对”或“清单已展示”一句话。不将概况放入折叠或HTML中，不复制 Markdown 设备表、重复概况或重复卡片 notice。最终正文在第二标题结束，不再追加“请在下表补全字段后确认或取消”等静态引导，也不输出会随编辑变化的补全进度；这些由固定模板顶部本地实时更新，避免与聊天正文重复。HTML只注入本次冻结工具的真实 `table`/`summary`，不得硬编码演示数据、把缺失字段补0或编百分比。
+发现、同任务查询和 preview 的回复按本次真实工具返回的 `display_markdown` 输出：第一段原生 Markdown H2 `## 一、资产扫描概况` 默认展开，保留范围、扫描状态、地址概况、发现结果、纳管概要；第二段原生 H2 `## 二、待纳管清单` 后只展示程序生成的唯一全量表格。preview 回执确认原生卡片已展示后，在**最终助手正文**完整输出本次 `display_markdown`；平台会把表格接在这段正文之后。工具调用前的过程文字会被平台折叠，不能把概况只放在那里，也不能在最终正文退回“请在下方核对”或“清单已展示”一句话。不将概况放入折叠或HTML中，不复制 Markdown 设备表、重复概况或重复卡片 notice。最终正文在第二标题结束，不再追加静态引导或会随编辑变化的补全进度；这些由固定模板顶部本地实时更新。不得补造演示数据、把缺失字段补0或编百分比。
 
 范围跳过的已纳管地址取同次冻结发现证据及绑定任务的 `scan_overview.managed_skipped`，候选中的已有项取 `summary.already_managed`，两者不相加、不互相替代；`summary.ranges` 缺失时不猜范围，不将候选去重0误写成范围跳过0。运行时已返回真实范围或统计时按实际 `display_markdown` 展示，不退回未知；缺项仍未知。技术任务ID、底层英文状态和逐台原始回执留在原生工具结果的折叠详情，不放首屏。
 

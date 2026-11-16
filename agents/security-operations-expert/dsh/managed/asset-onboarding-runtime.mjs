@@ -681,6 +681,51 @@ async function readAssetWorkbook(ctx, exec, attachmentId) {
   }
 }
 
+// assets/managed/business-html.mjs
+import { readFileSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+function readBusinessTemplate(relative) {
+  const root = process.env.STANDALONE_ROOT;
+  const local = import.meta.url.startsWith("file:") ? dirname(fileURLToPath(import.meta.url)) : null;
+  const workspaces = [
+    ...root ? [resolve(root, "assets/workspace"), resolve(root, "dsh/workspace")] : [],
+    "/work/harness/workspace",
+    ...local ? [resolve(local, "../workspace")] : []
+  ];
+  for (const workspace of new Set(workspaces)) {
+    try {
+      return readFileSync(resolve(workspace, relative), "utf8");
+    } catch (error) {
+      if (!["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
+    }
+  }
+  throw new Error("\u4E1A\u52A1\u56FA\u5B9A\u6A21\u677F\u672A\u88C5\u8F7D\uFF0C\u8BF7\u6838\u5BF9\u5DE5\u4F5C\u533A\u6302\u8F7D\u8DEF\u5F84");
+}
+function injectJsonData(template, placeholder, data) {
+  const marker = placeholder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const island = new RegExp(`(<script\\b(?=[^>]*\\btype=["']application/json["'])[^>]*>\\s*)${marker}(\\s*</script>)`, "gi");
+  if ([...template.matchAll(island)].length !== 1) throw new Error("\u56FA\u5B9A\u6A21\u677F\u6570\u636E\u5165\u53E3\u65E0\u6548");
+  const json = JSON.stringify(data).replace(/[<>&\u2028\u2029]/g, (c) => ({
+    "<": "\\u003c",
+    ">": "\\u003e",
+    "&": "\\u0026",
+    "\u2028": "\\u2028",
+    "\u2029": "\\u2029"
+  })[c]);
+  return template.replace(island, (_match, opening, closing) => opening + json + closing);
+}
+
+// assets/managed/asset-onboarding-presentation.mjs
+function renderAssetPreview(preview) {
+  if (!/^[a-f0-9]{64}$/.test(preview?.preview_digest) || !preview.session_id || !Array.isArray(preview.table?.columns) || !Array.isArray(preview.table?.rows)) {
+    throw new Error("\u7F3A\u5C11\u5F53\u524D\u4F1A\u8BDD\u5B8C\u6574\u7684\u51BB\u7ED3\u8D44\u4EA7\u6E05\u5355");
+  }
+  const template = readBusinessTemplate(".agents/skills/asset-onboarding/assets/asset-table.html");
+  const { preview_digest, session_id, source_file, table, summary } = preview;
+  return injectJsonData(template, "__ASSET_PREVIEW_DATA__", { preview_digest, session_id, source_file, table, summary });
+}
+
 // assets/managed/asset-onboarding-runtime.ts
 var name = "asset-onboarding-runtime";
 var inject = ["tools", "mcpSessionManager"];
@@ -1157,16 +1202,17 @@ function uiReceiptFor(identity, expected, eventName = "asset-table:confirm") {
 }
 function latestShowUi(identity) {
   const events = identity.events;
-  let callId = null;
+  const calls = /* @__PURE__ */ new Map();
   for (const event of events) {
-    if (event.type === "tool/call" && event.data?.name === "show_ui" && typeof event.data?.callId === "string") callId = event.data.callId;
+    if (event.type === "tool/call" && ["show_ui", TOOL_NAME].includes(event.data?.name) && typeof event.data?.callId === "string") calls.set(event.data.callId, event.data.name);
   }
-  if (!callId) return null;
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index];
     const message = event.data?.message;
-    if (event.type !== "tool/result" || message?.source?.callId !== callId) continue;
+    const callId = message?.source?.callId;
+    if (event.type !== "tool/result" || !calls.has(callId)) continue;
     const meta = message?.meta ?? event.data?.meta;
+    if (calls.get(callId) === TOOL_NAME && meta?.presentation?.schema !== "asset-preview/v1") continue;
     if (typeof meta?.html === "string" && meta.html) return { callId, html: meta.html };
   }
   return null;
@@ -1280,7 +1326,15 @@ function priorPreview(identity, expected) {
       return matches.length === 1 && fields.every((field, offset) => matches[0][offset] === field);
     }) && rows.filter((row) => row.some((value) => isIP(value) === 4)).length === record2.value.assets.length;
   });
-  const shownUi = latestShowUi({ ...identity, events: identity.events.slice(record2.index + 1, confirmedIndex) });
+  const presentationEvents = identity.events.slice(record2.index + 1, confirmedIndex);
+  const inlineResult = identity.events[record2.index];
+  const inlineMeta = inlineResult?.data?.message?.meta ?? inlineResult?.data?.meta;
+  if (inlineMeta?.presentation?.schema === "asset-preview/v1") {
+    const inlineCallId = inlineResult?.data?.message?.source?.callId;
+    const inlineCall = identity.events.slice(0, record2.index).findLast((event) => event.type === "tool/call" && event.data?.name === TOOL_NAME && event.data?.callId === inlineCallId);
+    if (inlineCall) presentationEvents.unshift(inlineCall, inlineResult);
+  }
+  const shownUi = latestShowUi({ ...identity, events: presentationEvents });
   const htmlVisible = Boolean(shownUi && htmlMatchesPreview(htmlPreviewData(shownUi.html), record2.value));
   if (!visible && !htmlVisible && !uiConfirmed) throw new Error("\u672C\u6E05\u5355\u5C1A\u672A\u5728\u786E\u8BA4\u524D\u5B8C\u6574\u5448\u73B0\uFF08\u6B63\u6587\u6216\u754C\u9762\u8868\u5355\uFF09\uFF0C\u8BF7\u5148\u5C55\u793A\u6E05\u5355");
   return record2.value;
@@ -2156,7 +2210,20 @@ function apply(ctx) {
       preview_digest: { type: "string", pattern: "^[a-f0-9]{64}$" },
       event: { type: "object", additionalProperties: false, required: ["type", "session"], properties: { type: { type: "string", enum: ["edit", "confirm", "cancel"] }, session: { type: "string" }, row_index: { type: "integer", minimum: 1 }, ip: { type: "string" }, fields: { type: "object", additionalProperties: false, properties: { hostname: { type: "string" }, assetType: { type: "string" }, os: { type: "string" }, deployForm: { type: "string" } } } } }
     } },
-    output: { schema: { type: "object", additionalProperties: true }, render: (_args, value) => [{ type: "text", text: JSON.stringify(value) }] },
+    output: {
+      schema: { type: "object", additionalProperties: true },
+      render: (_args, value) => [{ type: "text", text: JSON.stringify(value.presentation?.schema === "asset-preview/v1" ? { ...value, presentation: { ...value.presentation, html: void 0, native_card: value.presentation.status === "presented" }, message: value.presentation.status === "presented" ? "\u672C\u6279\u51BB\u7ED3\u6E05\u5355\u5DF2\u901A\u8FC7dsh-ui-html\u5C55\u793A\u3002\u6309display_markdown\u8F93\u51FA\u626B\u63CF\u6982\u51B5\u53CA\u6E05\u5355\u6807\u9898\uFF0C\u4E0D\u518D\u8BFB\u53D6\u3001\u8F6C\u6284HTML\u6216\u8C03\u7528show_ui\u3002" : "\u5F53\u524D\u8868\u683C\u4EA4\u4E92\u901A\u9053\u4E0D\u53EF\u7528\u3002\u8BF7\u56DE\u9000\u5B8C\u6574Markdown\u6E05\u5355\u5E76\u8BF4\u660E\u7F3A\u53E3\uFF0C\u4E0D\u62FC\u88C5HTML\u3001\u4E0D\u63D0\u4EA4\u7EB3\u7BA1\u3002" } : value) }],
+      presentationMeta: (_args, value) => value.presentation?.schema === "asset-preview/v1" ? {
+        v: 1,
+        status: value.presentation.status,
+        ui_id: value.presentation.ui_id,
+        title: "\u8D44\u4EA7\u7EB3\u7BA1",
+        description: "",
+        waitForInteraction: false,
+        html: value.presentation.html,
+        presentation: { schema: "asset-preview/v1", renderer: "dsh-ui-html" }
+      } : null
+    },
     timeoutMs: 12e4,
     isConcurrencySafe: () => false,
     async execute(args, exec) {
@@ -2166,7 +2233,29 @@ function apply(ctx) {
       }).then(() => perform(args, exec));
       locks.set(key, current);
       try {
-        return await current;
+        const value = await current;
+        if (args.action === "preview" && value.kind === "preview" && ctx.tools.get?.("show_ui", exec.agent)) {
+          const html = renderAssetPreview(value);
+          const shown = await ctx.tools.execute({
+            name: "show_ui",
+            callId: exec.callId,
+            rootCallId: exec.rootCallId,
+            parent: exec.token,
+            arguments: { html, title: "\u8D44\u4EA7\u7EB3\u7BA1" },
+            agent: exec.agent,
+            signal: exec.signal
+          });
+          for (const context of shown.additionalContexts ?? []) exec.deferContext(context);
+          if (shown.isError) throw new Error("\u8D44\u4EA7\u6E05\u5355\u5C55\u793A\u5931\u8D25\uFF0C\u672A\u6267\u884C\u7EB3\u7BA1");
+          value.presentation = {
+            schema: "asset-preview/v1",
+            renderer: "dsh-ui-html",
+            html,
+            status: shown.value.status,
+            ui_id: shown.value.ui_id
+          };
+        }
+        return value;
       } finally {
         if (locks.get(key) === current) locks.delete(key);
       }

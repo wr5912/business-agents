@@ -3,6 +3,7 @@ import { isIP } from 'node:net'
 import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readAssetWorkbook, requireAssetRootAgent } from './asset-workbook.mjs'
+import { renderAssetPreview } from './asset-onboarding-presentation.mjs'
 
 type Value = Record<string, any>
 export const name = 'asset-onboarding-runtime'
@@ -430,16 +431,17 @@ export function uiReceiptFor(identity: any, expected: string, eventName = 'asset
 /** 取当前会话最近一次 show_ui 的调用与其回执 HTML（用于真实表单展示证据） */
 export function latestShowUi(identity: any) {
   const events = identity.events
-  let callId = null
+  const calls = new Map<string, string>()
   for (const event of events) {
-    if (event.type === 'tool/call' && event.data?.name === 'show_ui' && typeof event.data?.callId === 'string') callId = event.data.callId
+    if (event.type === 'tool/call' && ['show_ui', TOOL_NAME].includes(event.data?.name) && typeof event.data?.callId === 'string') calls.set(event.data.callId, event.data.name)
   }
-  if (!callId) return null
   for (let index = events.length - 1; index >= 0; index--) {
     const event = events[index]
     const message = event.data?.message
-    if (event.type !== 'tool/result' || message?.source?.callId !== callId) continue
+    const callId = message?.source?.callId
+    if (event.type !== 'tool/result' || !calls.has(callId)) continue
     const meta = message?.meta ?? event.data?.meta
+    if (calls.get(callId) === TOOL_NAME && meta?.presentation?.schema !== 'asset-preview/v1') continue
     if (typeof meta?.html === 'string' && meta.html) return { callId, html: meta.html }
   }
   return null
@@ -562,7 +564,18 @@ export function priorPreview(identity: any, expected: string) {
     }) && rows.filter(row => row.some(value => isIP(value) === 4)).length === record.value.assets.length
   })
   // 正文或真实show_ui全量表单是同一份冻结清单的展示证据，两种用户确认共用。
-  const shownUi = latestShowUi({ ...identity, events: identity.events.slice(record.index + 1, confirmedIndex) })
+  const presentationEvents = identity.events.slice(record.index + 1, confirmedIndex)
+  // The program-owned card is persisted on this preview result itself.
+  // Include only its matching call/result, not an earlier batch's display.
+  const inlineResult = identity.events[record.index]
+  const inlineMeta = inlineResult?.data?.message?.meta ?? inlineResult?.data?.meta
+  if (inlineMeta?.presentation?.schema === 'asset-preview/v1') {
+    const inlineCallId = inlineResult?.data?.message?.source?.callId
+    const inlineCall = identity.events.slice(0, record.index).findLast((event: any) => event.type === 'tool/call'
+      && event.data?.name === TOOL_NAME && event.data?.callId === inlineCallId)
+    if (inlineCall) presentationEvents.unshift(inlineCall, inlineResult)
+  }
+  const shownUi = latestShowUi({ ...identity, events: presentationEvents })
   const htmlVisible = Boolean(shownUi && htmlMatchesPreview(htmlPreviewData(shownUi.html), record.value))
   if (!visible && !htmlVisible && !uiConfirmed) throw new Error('本清单尚未在确认前完整呈现（正文或界面表单），请先展示清单')
   return record.value
@@ -1266,14 +1279,38 @@ export function apply(ctx: any) {
       preview_digest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
       event: { type: 'object', additionalProperties: false, required: ['type', 'session'], properties: { type: { type: 'string', enum: ['edit', 'confirm', 'cancel'] }, session: { type: 'string' }, row_index: { type: 'integer', minimum: 1 }, ip: { type: 'string' }, fields: { type: 'object', additionalProperties: false, properties: { hostname: { type: 'string' }, assetType: { type: 'string' }, os: { type: 'string' }, deployForm: { type: 'string' } } } } },
     } },
-    output: { schema: { type: 'object', additionalProperties: true }, render: (_args: any, value: any) => [{ type: 'text', text: JSON.stringify(value) }] },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args: any, value: any) => [{ type: 'text', text: JSON.stringify(value.presentation?.schema === 'asset-preview/v1'
+        ? { ...value, presentation: { ...value.presentation, html: undefined, native_card: value.presentation.status === 'presented' }, message: value.presentation.status === 'presented'
+          ? '本批冻结清单已通过dsh-ui-html展示。按display_markdown输出扫描概况及清单标题，不再读取、转抄HTML或调用show_ui。'
+          : '当前表格交互通道不可用。请回退完整Markdown清单并说明缺口，不拼装HTML、不提交纳管。' }
+        : value) }],
+      presentationMeta: (_args: any, value: any) => value.presentation?.schema === 'asset-preview/v1' ? {
+        v: 1, status: value.presentation.status, ui_id: value.presentation.ui_id,
+        title: '资产纳管', description: '', waitForInteraction: false,
+        html: value.presentation.html, presentation: { schema: 'asset-preview/v1', renderer: 'dsh-ui-html' },
+      } : null,
+    },
     timeoutMs: 120000, isConcurrencySafe: () => false,
     async execute(args: any, exec: any) {
       const key = hash(mainIdentity(exec).sessionId)
       const previous = locks.get(key) ?? Promise.resolve()
       const current = previous.catch(() => {}).then(() => perform(args, exec))
       locks.set(key, current)
-      try { return await current } finally { if (locks.get(key) === current) locks.delete(key) }
+      try {
+        const value = await current
+        if (args.action === 'preview' && value.kind === 'preview' && ctx.tools.get?.('show_ui', exec.agent)) {
+          const html = renderAssetPreview(value)
+          const shown = await ctx.tools.execute({ name: 'show_ui', callId: exec.callId, rootCallId: exec.rootCallId,
+            parent: exec.token, arguments: { html, title: '资产纳管' }, agent: exec.agent, signal: exec.signal })
+          for (const context of shown.additionalContexts ?? []) exec.deferContext(context)
+          if (shown.isError) throw new Error('资产清单展示失败，未执行纳管')
+          value.presentation = { schema: 'asset-preview/v1', renderer: 'dsh-ui-html', html,
+            status: shown.value.status, ui_id: shown.value.ui_id }
+        }
+        return value
+      } finally { if (locks.get(key) === current) locks.delete(key) }
     },
   })
 }

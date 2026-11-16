@@ -1150,27 +1150,45 @@ function buildInspectionCard(result) {
   };
 }
 
-// ../business-agents/agents/security-operations-expert/dsh/managed/inspection-report-card/template.mjs
+// ../business-agents/agents/security-operations-expert/dsh/managed/business-html.mjs
 import { readFileSync } from "node:fs";
-import { resolve, dirname } from "node:path";
+import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-var templateRelative = ".agents/skills/security-inspection/assets/security-inspection.html";
-function readTemplate() {
+function readBusinessTemplate(relative) {
   const root = process.env.STANDALONE_ROOT;
   const local = import.meta.url.startsWith("file:") ? dirname(fileURLToPath(import.meta.url)) : null;
   const workspaces = [
     ...root ? [resolve(root, "assets/workspace"), resolve(root, "dsh/workspace")] : [],
     "/work/harness/workspace",
-    ...local ? [resolve(local, "../../workspace"), resolve(local, "../workspace")] : []
+    ...local ? [resolve(local, "../workspace")] : []
   ];
   for (const workspace of new Set(workspaces)) {
     try {
-      return readFileSync(resolve(workspace, templateRelative), "utf8");
+      return readFileSync(resolve(workspace, relative), "utf8");
     } catch (error) {
       if (!["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
     }
   }
-  throw new Error("\u5DE1\u68C0\u56FA\u5B9A\u6A21\u677F\u672A\u88C5\u8F7D\uFF0C\u8BF7\u6838\u5BF9\u5DE5\u4F5C\u533A\u6302\u8F7D\u8DEF\u5F84");
+  throw new Error("\u4E1A\u52A1\u56FA\u5B9A\u6A21\u677F\u672A\u88C5\u8F7D\uFF0C\u8BF7\u6838\u5BF9\u5DE5\u4F5C\u533A\u6302\u8F7D\u8DEF\u5F84");
+}
+function injectJsonData(template, placeholder, data) {
+  const marker = placeholder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const island = new RegExp(`(<script\\b(?=[^>]*\\btype=["']application/json["'])[^>]*>\\s*)${marker}(\\s*</script>)`, "gi");
+  if ([...template.matchAll(island)].length !== 1) throw new Error("\u56FA\u5B9A\u6A21\u677F\u6570\u636E\u5165\u53E3\u65E0\u6548");
+  const json2 = JSON.stringify(data).replace(/[<>&\u2028\u2029]/g, (c) => ({
+    "<": "\\u003c",
+    ">": "\\u003e",
+    "&": "\\u0026",
+    "\u2028": "\\u2028",
+    "\u2029": "\\u2029"
+  })[c]);
+  return template.replace(island, (_match, opening, closing) => opening + json2 + closing);
+}
+
+// ../business-agents/agents/security-operations-expert/dsh/managed/inspection-report-card/template.mjs
+var templateRelative = ".agents/skills/security-inspection/assets/security-inspection.html";
+function readTemplate() {
+  return readBusinessTemplate(templateRelative);
 }
 function renderInspectionDocument(data, { mode = "chat" } = {}) {
   if (!data || !["routine", "deep"].includes(data.kind) || typeof data.run_id !== "string" || !data.run_id || !data.checks || typeof data.checks !== "object" || Array.isArray(data.checks)) throw new Error("\u7F3A\u5C11\u672CRun\u5B8C\u6574\u5DE1\u68C0\u6570\u636E");
@@ -1179,7 +1197,7 @@ function renderInspectionDocument(data, { mode = "chat" } = {}) {
   if (template.split(placeholder).length !== 2) throw new Error("\u5DE1\u68C0\u56FA\u5B9A\u6A21\u677F\u6570\u636E\u5165\u53E3\u65E0\u6548");
   const json2 = JSON.stringify({ data, mode }).replace(/[<>&\u2028\u2029]/g, (c) => ({ "<": "\\u003c", ">": "\\u003e", "&": "\\u0026", "\u2028": "\\u2028", "\u2029": "\\u2029" })[c]);
   if (Buffer.byteLength(json2) > 24 * 1024 * 1024) throw new Error("\u5DE1\u68C0\u5B8C\u6574\u5C55\u793A\u6570\u636E\u8D85\u8FC724MiB\uFF0C\u672A\u622A\u65AD\u4EA4\u4ED8");
-  return template.replace(placeholder, () => json2);
+  return injectJsonData(template, placeholder, { data, mode });
 }
 
 // ../business-agents/agents/security-operations-expert/dsh/managed/inspection-report-card/presentation.mjs
@@ -1448,7 +1466,7 @@ function apply(ctx) {
           native_card: true,
           renderer: "dsh-ui-html"
         },
-        message: value.kind === "inspection" ? "\u540CRun\u5B8C\u6574\u5DE1\u68C0\u62A5\u544A\u5DF2\u7531dsh-ui-html\u5C55\u793A\u3002\u6B63\u6587\u53EA\u4FDD\u7559\u4E00\u53E5\u4EA4\u4ED8\u8BF4\u660E\u53CA\u771F\u5B9E\u6587\u4EF6\u5165\u53E3\uFF0C\u4E0D\u91CD\u590D\u6982\u89C8\u3001\u95EE\u9898\u6216\u5EFA\u8BAE\uFF0C\u4E0D\u518D\u8C03\u7528show_ui\u6216\u8F6C\u6284HTML\u3002" : "\u540CRun\u9010\u9879\u6392\u67E5\u8BF4\u660E\u5DF2\u7531dsh-ui-html\u53EA\u8BFB\u5C55\u793A\u3002\u6B63\u6587\u4EC5\u56DE\u590D\u201C\u6392\u67E5\u7ED3\u679C\u5982\u4E0B\u201D\uFF0C\u4FDD\u7559\u62A5\u544A\u5165\u53E3\uFF0C\u4E0D\u518D\u91CD\u590D\u7ED3\u8BBA\u3001\u4F9D\u636E\u6216\u4E0B\u4E00\u6B65\u3002"
+        message: value.kind === "inspection" ? "\u540CRun\u5B8C\u6574\u5DE1\u68C0\u62A5\u544A\u5DF2\u7531dsh-ui-html\u5C55\u793A\u3002\u6B63\u6587\u53EA\u4FDD\u7559\u4E00\u53E5\u4EA4\u4ED8\u8BF4\u660E\u53CA\u771F\u5B9E\u6587\u4EF6\u5165\u53E3\uFF0C\u4E0D\u91CD\u590D\u6982\u89C8\u3001\u95EE\u9898\u6216\u5EFA\u8BAE\uFF0C\u4E0D\u518D\u8C03\u7528show_ui\u6216\u8F6C\u6284HTML\u3002" : "\u540CRun\u9010\u9879\u6392\u67E5\u8BF4\u660E\u5DF2\u7531dsh-ui-html\u53EA\u8BFB\u5C55\u793A\u3002\u6B63\u6587\u53EA\u4FDD\u7559\u771F\u5B9E\u62A5\u544A\u6587\u4EF6\u5F15\u7528\uFF0C\u9762\u677F\u6210\u529F\u5C55\u793A\u540E\u7531\u524D\u7AEF\u6536\u8D77\u3002\u4E0D\u6DFB\u52A0\u5F15\u5BFC\u8BED\u3001\u6458\u8981\u6216\u989D\u5916\u62A5\u544A\u64CD\u4F5C\uFF0C\u4E0D\u518D\u8C03\u7528show_ui\u6216\u8F6C\u6284HTML\u3002"
       } : value) }],
       presentationMeta: (_args, value) => {
         if (!["fault-chat/v1", "inspection-chat/v1"].includes(value.presentation?.schema)) return value;

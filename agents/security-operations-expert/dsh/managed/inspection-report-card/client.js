@@ -593,6 +593,11 @@ ${model.execution.complete ? "" : '<p class="warning">\u6267\u884C\u5C1A\u672A\u
           `${kindLabel(check.kind)}\uFF1A${check.message}${check.observedAt ? `\uFF08${check.observedAt}\uFF09` : ""}`
         ));
       }
+      function InspectionProgress({ toolName, phase, block }) {
+        const title = toolName.endsWith("inspection_deep") ? "\u6DF1\u5EA6\u5DE1\u68C0" : "\u5E38\u89C4\u5DE1\u68C0";
+        const state = phase !== "result" ? "\u6B63\u5728\u63D0\u4EA4\u8BF7\u6C42" : block?.isError || block?.error ? "\u8BF7\u6C42\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B\u539F\u59CB\u56DE\u6267" : codeLabel(inspectionPayloadOf(block)?.status) || "\u72B6\u6001\u672A\u63D0\u4F9B\uFF0C\u8BF7\u67E5\u770B\u539F\u59CB\u56DE\u6267";
+        return h("div", { role: "status", style: { fontSize: 13, lineHeight: 1.6, color: "var(--dsw-alias-label-secondary)" } }, `${title}\uFF1A${state}`);
+      }
       function InspectionTool({ toolName, phase, block }) {
         style();
         const payload = React.useMemo(() => inspectionPayloadOf(block), [block]);
@@ -783,9 +788,10 @@ ${model.execution.complete ? "" : '<p class="warning">\u6267\u884C\u5C1A\u672A\u
           };
         }, "inspection-report-card: prefer native same-Run report");
         for (const toolName of TOOLS) {
+          const View = /(?:^|__)inspection_(?:routine|deep)$/.test(toolName) ? InspectionProgress : InspectionTool;
           ctx.effect(() => ctx.slots.inject("tool.call.toolview", () => ctx.slots.register(
             { name: "tool.call.toolview", key: toolName },
-            InspectionTool
+            View
           )), `inspection-report-card: ${toolName} view`);
         }
         ctx.effect(() => ctx.slots.inject("conversation.input.dock", () => ctx.slots.register(
