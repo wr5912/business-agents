@@ -6,27 +6,33 @@ import { registerDeviceStatus } from './device-status-runtime.mjs'
 
 type RecordValue = Record<string, any>
 export const name = 'security-report-runtime'
-export const inject = ['tools', 'attachments', 'sessionQuery', 'mcpSessionManager']
+export const inject = ['tools']
 const record = (value: any): value is RecordValue => value !== null && typeof value === 'object' && !Array.isArray(value)
-const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline')
+
+function service(ctx: any, name: string, method: string) {
+  const value = ctx.get(name)
+  if (typeof value?.[method] !== 'function') throw new Error(`报告功能不可用：DSH 服务 ${name}.${method} 未就绪；普通对话不受影响`)
+  return value
+}
 
 // 独立包的原生 MCP 挂载不经过旧 resolver 的注册计数；用当前受信组目录核对来源与真实可见工具。
 async function inspectionBindings(ctx: any, agent: any) {
+  service(ctx, 'mcpSessionManager', 'resolveTool')
   const group = 'inspection-compositions'
   const names = ['inspection_status', 'inspection_baseline', 'inspection_vulnerabilities', 'inspection_reachability', 'inspection_routine', 'inspection_deep', 'get_composition_run', 'get_composition_artifact']
   const bound = new Map<string, string>()
   for (const raw of names) {
-    const actual = ctx.mcpSessionManager.resolveTool(group, raw)
+    const actual = ctx.get('mcpSessionManager').resolveTool(group, raw)
     if (actual && ctx.tools.get(actual, agent)) bound.set(raw, actual)
   }
   let assertCurrent = () => {}
-  if (bound.size !== names.length && ctx.mcpSessionManager.listGroupTools && ctx.mcpSessionManager.currentGroup) {
-    const current = ctx.mcpSessionManager.currentGroup(group, 2)
+  if (bound.size !== names.length && ctx.get('mcpSessionManager').listGroupTools && ctx.get('mcpSessionManager').currentGroup) {
+    const current = ctx.get('mcpSessionManager').currentGroup(group, 2)
     if (current?.targetDigest) {
-      const catalog = await ctx.mcpSessionManager.listGroupTools(group, 2)
+      const catalog = await ctx.get('mcpSessionManager').listGroupTools(group, 2)
       const target = catalog?._meta?.['io.deepseek.dsh/mcp-group-target']
       assertCurrent = () => {
-        if (ctx.mcpSessionManager.currentGroup(group, 2)?.targetDigest !== current.targetDigest) throw new Error('巡检分组来源已变化，未导出报告')
+        if (ctx.get('mcpSessionManager').currentGroup(group, 2)?.targetDigest !== current.targetDigest) throw new Error('巡检分组来源已变化，未导出报告')
       }
       assertCurrent()
       if (target?.version !== 2 || target.digest !== current.targetDigest) throw new Error('巡检目录与当前分组来源不一致')
@@ -51,17 +57,17 @@ async function faultBindings(ctx: any, agent: any) {
   const names = ['get_composition_run', 'get_composition_artifact']
   const bound = new Map<string, string>()
   for (const raw of names) {
-    const actual = ctx.mcpSessionManager?.resolveTool?.(group, raw)
+    const actual = ctx.get('mcpSessionManager')?.resolveTool?.(group, raw)
     if (actual && ctx.tools.get(actual, agent)) bound.set(raw, actual)
   }
   let assertCurrent = () => {}
-  if (bound.size !== names.length && ctx.mcpSessionManager?.listGroupTools && ctx.mcpSessionManager?.currentGroup) {
-    const current = ctx.mcpSessionManager.currentGroup(group, 2)
+  if (bound.size !== names.length && ctx.get('mcpSessionManager')?.listGroupTools && ctx.get('mcpSessionManager')?.currentGroup) {
+    const current = ctx.get('mcpSessionManager').currentGroup(group, 2)
     if (current?.targetDigest) {
-      const catalog = await ctx.mcpSessionManager.listGroupTools(group, 2)
+      const catalog = await ctx.get('mcpSessionManager').listGroupTools(group, 2)
       const target = catalog?._meta?.['io.deepseek.dsh/mcp-group-target']
       assertCurrent = () => {
-        if (ctx.mcpSessionManager.currentGroup(group, 2)?.targetDigest !== current.targetDigest) throw new Error('故障分组来源已变化，未导出报告')
+        if (ctx.get('mcpSessionManager').currentGroup(group, 2)?.targetDigest !== current.targetDigest) throw new Error('故障分组来源已变化，未导出报告')
       }
       assertCurrent()
       if (target?.version !== 2 || target.digest !== current.targetDigest) throw new Error('故障目录与当前分组来源不一致')
@@ -127,8 +133,16 @@ export function requireReportRequest(exec: any) {
 
 /** 只取原报告或已完成的故障分析；不启动巡检、诊断、探测或处置。 */
 export function apply(ctx: any) {
-  const pipeline = new ToolExecutionPipeline(ctx)
+  let pipeline: any
   const readTool = async (name: string, args: RecordValue, callId: string, exec: any) => {
+    if (!pipeline) {
+      try {
+        const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline')
+        pipeline = new ToolExecutionPipeline(ctx)
+      } catch (cause) {
+        throw new Error('业务工具读取不可用：当前 DSH Runtime 无法加载原生 ToolExecutionPipeline；请检查标准 Runtime 版本和依赖', { cause })
+      }
+    }
     const prepared = await pipeline.prepare({ name, arguments: args, callId,
       rootCallId: exec.rootCallId, parent: exec.token, agent: exec.agent, toolSet: exec.toolSet, signal: exec.signal })
     const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
@@ -193,7 +207,7 @@ export function apply(ctx: any) {
           ['troubleshooting-compositions', ['diagnose_business_access', 'diagnose_device_offline', 'get_composition_run', 'get_composition_details', 'get_composition_artifact']],
         ] as const) {
           for (const raw of names) {
-            const actual = ctx.mcpSessionManager?.resolveTool?.(group, raw)
+            const actual = ctx.get('mcpSessionManager')?.resolveTool?.(group, raw)
             if (actual && actual === tool) return `mcp__${group}__${raw}`
           }
         }
@@ -321,7 +335,7 @@ export function apply(ctx: any) {
         filename = `fault-report-${report.source.content_sha256.slice(0, 16)}.html`
       } else {
         const selected = selectFaultChild(agent.id, events, args.child_id)
-        const snapshot = await ctx.sessionQuery.readSession(selected.childId)
+        const snapshot = await service(ctx, 'sessionQuery', 'readSession').readSession(selected.childId)
         exec.signal?.throwIfAborted()
         // 读取期间重新核对本会话的真实委派，不能以过时的来源选择继续生成。
         const fresh = selectFaultChild(agent.id, agent.session.snapshotEvents(), args.child_id)
@@ -342,8 +356,10 @@ export function apply(ctx: any) {
         && selectTroubleshootingRun(agent.id, agent.session.snapshotEvents(), undefined, canonical)) {
         throw new Error('读取旧故障结果期间已出现新组合来源，未保存legacy报告。')
       }
-      const attachment = await ctx.attachments.saveFile({ name: filename, data })
-      const path = ctx.attachments.fileHostPath(attachment)
+      const attachments = service(ctx, 'attachments', 'saveFile')
+      service(ctx, 'attachments', 'fileHostPath')
+      const attachment = await attachments.saveFile({ name: filename, data })
+      const path = attachments.fileHostPath(attachment)
       if (!path || attachment.bytes !== data.byteLength) throw new Error('HTML已保存但当前文件后端不能提供可核对的下载文件')
       if (troubleshooting && (attachment.name !== filename || attachment.attachmentId !== `sha256:${source.original_sha256}`)) {
         throw new Error('HTML已保存但原生附件filename或SHA与原故障产物不一致，未声明成功交付。')

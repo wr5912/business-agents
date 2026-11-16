@@ -1,8 +1,10 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { runtimeRequire } from '../dsh/managed/mcp-manager/runtime.mjs'
-import { apply } from '../dsh/managed/security-report-runtime.mjs'
+import { apply, inject } from '../dsh/managed/security-report-runtime.mjs'
 
 const require = runtimeRequire()
 const { Context } = require('@deepseek-ai/cordis')
@@ -31,14 +33,17 @@ async function fixture(t, kind = 'inspection', options = {}) {
   const services = await ctx.plugin({ name: 'report-native-fixture-services', apply(inner) {
     new SystemPrompt(inner, {})
     new ToolRuntime(inner); applyNative(inner)
-    inner.provide('attachments', {
+    if (!options.noReportServices) inner.provide('attachments', {
       async saveFile(value) {
         saved.push(value)
         return { name: value.name, bytes: value.data.byteLength, attachmentId: `sha256:${createHash('sha256').update(value.data).digest('hex')}` }
       },
       fileHostPath(value) { return `/fixture/${value.name}` },
     })
-    inner.provide('sessionQuery', { readSession: () => assert.fail('原Run报告不能读取其他会话') })
+    if (!options.noReportServices) inner.provide('sessionQuery', { readSession: () => assert.fail('原Run报告不能读取其他会话') })
+    inner.tools.register({ name: 'plain_conversation_tool', description: '普通会话工具', parameters: { type: 'object' },
+      output: { schema: { type: 'object' }, render: (_args, value) => [{ type: 'text', text: value.text }] },
+      execute: async () => ({ text: '普通对话正常' }) })
     inner.provide('mcpSessionManager', { resolveTool(selected, raw) { return selected === group ? name(raw) : undefined } })
     inner.tools.register(createMcpToolDefinition(inner, { name: name(start), rawName: start, inputSchema: { type: 'object' },
       async call() { assert.fail('报告读取不得重新启动业务组合') },
@@ -71,15 +76,15 @@ async function fixture(t, kind = 'inspection', options = {}) {
   } })
   const scope = createScope(ctx, agent)
   agent.ctx = scope.ctx
-  const report = await ctx.plugin({ name: 'report-native-fixture', inject: ['tools', 'attachments', 'sessionQuery', 'mcpSessionManager'], apply })
+  const report = await ctx.plugin({ name: 'report-native-fixture', inject, apply })
   t.after(async () => { await report.dispose(); await scope.dispose(); await services.dispose(); await ctx.fiber.dispose() })
   return { agent, saved, readCalls, nested, roots, controller, events,
-    async execute(args = { kind, run_id: runId }) {
+    async execute(args = { kind, run_id: runId }, tool = 'export_security_report') {
       const signal = controller.signal
       const toolSet = await ctx.tools.resolve({ agent, signal, modelSelection: { provider: 'offline-fixture', model: 'fixture' } })
       try {
         return await ctx.tools.execute({ agent, signal, toolSet,
-          calls: [{ id: 'export-call', name: 'export_security_report', arguments: JSON.stringify(args) }] })
+          calls: [{ id: 'export-call', name: tool, arguments: JSON.stringify(args) }] })
       } finally {
         toolSet.dispose()
         assert.equal(toolSet.view(agent).size, 0)
@@ -87,6 +92,34 @@ async function fixture(t, kind = 'inspection', options = {}) {
     },
   }
 }
+
+test('报告附件服务缺失时插件仍启动，普通工具正常，报告调用给出服务名称', async t => {
+  const f = await fixture(t, 'inspection', { noReportServices: true })
+  const plain = await f.execute({}, 'plain_conversation_tool')
+  assert.equal(plain.results[0].result.isError, false)
+  const report = await f.execute()
+  assert.equal(report.results[0].result.isError, true)
+  assert.match(JSON.stringify(report.results[0].result), /attachments.saveFile.*未就绪/)
+  assert.deepEqual(f.saved, [])
+})
+
+test('原生执行管线无法加载时不阻止插件注册和普通会话工具，也不绕过原生执行', async t => {
+  const previous = process.env.DSH_MCP_CLIENT_ANCHOR
+  process.env.DSH_MCP_CLIENT_ANCHOR = join(tmpdir(), 'missing-dsh-pipeline-fixture', 'package.json')
+  t.after(() => {
+    if (previous === undefined) delete process.env.DSH_MCP_CLIENT_ANCHOR
+    else process.env.DSH_MCP_CLIENT_ANCHOR = previous
+  })
+  const f = await fixture(t)
+  assert.deepEqual(inject, ['tools'])
+  const plain = await f.execute({}, 'plain_conversation_tool')
+  assert.equal(plain.results[0].result.isError, false)
+  const report = await f.execute()
+  assert.equal(report.results[0].result.isError, true)
+  assert.match(JSON.stringify(report.results[0].result), /无法加载原生 ToolExecutionPipeline/)
+  assert.deepEqual(f.readCalls, [])
+  assert.deepEqual(f.saved, [])
+})
 
 for (const kind of ['inspection', 'fault']) test(`${kind} 原报告通过公开原生管线读取，保留父调用、准入和原HTML字节`, async t => {
   const f = await fixture(t, kind), batch = await f.execute(), result = batch.results[0].result

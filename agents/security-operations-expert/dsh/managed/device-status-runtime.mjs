@@ -22,14 +22,16 @@ function assetPage(result){
  return value
 }
 async function binding(ctx,agent){
- const group='soc-readonly',current=ctx.mcpSessionManager.currentGroup(group,2)
- const catalog=await ctx.mcpSessionManager.listGroupTools(group,2)
+ const manager=ctx.get('mcpSessionManager')
+ if(typeof manager?.currentGroup!=='function'||typeof manager?.listGroupTools!=='function')throw Error('设备状态查询不可用：DSH MCP分组服务未就绪')
+ const group='soc-readonly',current=manager.currentGroup(group,2)
+ const catalog=await manager.listGroupTools(group,2)
  const target=catalog?._meta?.['io.deepseek.dsh/mcp-group-target']
  if(!current?.targetDigest||target?.version!==2||target.digest!==current.targetDigest)throw Error('设备状态查询目录来源不一致')
  const tool=catalog.tools?.find(t=>{const o=t?._meta?.['io.deepseek.dsh/mcp-group-tool'];return o?.kind==='tool'&&o.serverId==='ai-soc-master'&&o.sourceName==='list_soc_asset'})
  const name=tool&&`mcp__${group}__${tool.name}`
  if(!name||!ctx.tools.get(name,agent))throw Error('当前没有受信SOC设备状态只读入口')
- const assertCurrent=()=>{if(ctx.mcpSessionManager.currentGroup(group,2)?.targetDigest!==current.targetDigest)throw Error('设备状态查询来源已变化')}
+ const assertCurrent=()=>{if(manager.currentGroup(group,2)?.targetDigest!==current.targetDigest)throw Error('设备状态查询来源已变化')}
  assertCurrent();return{name,assertCurrent}
 }
 export function renderDeviceStatus(result){
