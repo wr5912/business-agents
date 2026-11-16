@@ -58,8 +58,8 @@ parent_direct_tools:
   schedule:
     - schedule_create
     - schedule_list
-    - schedule_delete
-    - schedule_update
+    - schedule_view
+    - schedule_edit
   native_questions:
     - ask_user_question
   mcp:

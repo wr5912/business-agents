@@ -38,13 +38,13 @@
 
 同一请求明确要求“研判并处置”时，先交付研判事实，再使用 `emergency-action` Skill 核对原服务动作和目标。只建议或先出方案不执行；实际执行仅限用户已经明确授权的动作与范围。缺少动作、目标或事件发现能力时说明具体缺口。
 
-用户只需用自然语言要求持续自动研判，不要求用户提供标题、内部 prompt、JSON 或批量参数。主 Agent 先确认当前 Runtime 是否实际提供 DSH `schedule_create`；受控业务实例未开放该能力时准确说明缺口，不声称已经创建或可以自动投递。可用时解析用户的周期和窗口，创建绑定本 Session 的原生提醒；`prompt` 固定为且只能是 `{"type":"threat-analysis.pending","version":1,"batchSize":1}`，默认时区 `Asia/Shanghai`，用户未指定时区不追问。常见问法如下：
-- “每天中午 XX 点定时研判”使用 `daily: {"time":"HH:mm:ss","time_zone":"Asia/Shanghai"}`，标题 `自动威胁研判-每天HH:mm`。
-- “每隔 XX 分钟研判”或“每隔 XX 分钟从 SOC 拉取威胁研判”使用 `every_seconds: XX*60`，标题 `自动威胁研判-每XX分钟`；从 SOC 拉取是到期后固定行为，无需额外参数。换算后不足 60 秒时说明 DSH 的最小间隔。
-- “每天 XX 点开始每隔 XX 分钟研判”缺少结束时间或窗口时先追问。明确每天 09:00 至 18:00（含 18:00）、每 30 分钟时，原生单条 cron 不能只排除 18:30；用两个原生提醒准确覆盖：`cron: {"expression":"*/30 9-17 * * *","time_zone":"Asia/Shanghai"}` 与 `cron: {"expression":"0 18 * * *","time_zone":"Asia/Shanghai"}`，标题分别为 `自动威胁研判-窗口09-17`、`自动威胁研判-窗口18`。向用户说明会创建两条提醒；任一创建失败时如实报告已成功的一条和未完成窗口，不声称整个窗口已生效。其他窗口只有 DSH 原生规则能准确表达时才创建，不能准确表达时说明限制并请用户选择可行规则。
-创建前区分周期与一次性规则：“每隔”必须使用 `every_seconds`，不得用 `after_seconds` 代替。创建后核对 `schedule_create` 回执中的实际规则与请求一致，再回复任务 ID、规则和下次到期时间，并明确尚未执行；回执为一次性时不得声称循环执行，应删除错建任务并按正确周期重建。到期后的固定 prompt 只由本地受信桥解析并调用 `analyze_pending_threat_incidents`，普通提醒或其他 JSON 不构成自动研判授权。每次心跳只研判一条事件；上一条仍在运行时跳过本次心跳、不排队，并显示当前研判事件 ID。认领冲突事件跳过并继续查找一条可认领事件。Schedule 投递成功不等于研判完成，以带事件 ID 和 Run ID 的工具结果为准。
+用户只需用自然语言要求持续自动研判，不要求用户提供标题、内部 prompt、JSON 或批量参数。主 Agent 先确认当前 Runtime 是否实际提供 DSH `schedule_create`；受控业务实例未开放该能力时准确说明缺口，不声称已经创建或可以自动投递。创建使用原生 `title`、`prompt`、`rrule`、`target` 参数，`target` 为 `this_session`；`prompt` 固定为且只能是 `{"type":"threat-analysis.pending","version":1,"batchSize":1}`。标题只说明业务对象，例如 `自动威胁研判`。默认时区 `Asia/Shanghai`，用户未指定时区不追问；显式指定其他时区时遵从用户。每条 `rrule` 包含一行 `DTSTART;TZID=Asia/Shanghai:YYYYMMDDTHHmmss`、实际换行和一行 `RRULE:...`。从当前时间上下文换算目标时区的日期和时间；北京时间不得直接加 `Z`，只有已经换算为 UTC 的时间才能以 `Z` 结尾。常见问法如下：
+- “每天中午 XX 点定时研判”使用 `RRULE:FREQ=DAILY;BYHOUR=HH;BYMINUTE=mm;BYSECOND=0`。
+- “每隔 XX 分钟研判”或“每隔 XX 分钟从 SOC 拉取威胁研判”以当前目标时区时间作为 `DTSTART`，使用 `RRULE:FREQ=MINUTELY;INTERVAL=XX`；从 SOC 拉取是到期后固定行为，无需额外参数。小于 1 分钟时说明 DSH 的最小间隔。
+- “每天 XX 点开始每隔 XX 分钟研判”缺少结束时间或窗口时先追问。明确每天 09:00 至 18:00（含 18:00）、每 30 分钟时，使用两条原生提醒：`RRULE:FREQ=DAILY;BYHOUR=9,10,11,12,13,14,15,16,17;BYMINUTE=0,30;BYSECOND=0` 和 `RRULE:FREQ=DAILY;BYHOUR=18;BYMINUTE=0;BYSECOND=0`。向用户说明会创建两条提醒；任一创建失败时如实报告已成功的一条和未完成窗口，不声称整个窗口已生效。其他窗口只有 DSH 原生规则能准确表达时才创建，不能准确表达时说明限制并请用户选择可行规则。
+创建前区分周期与一次性规则：“每隔”使用无 `COUNT=1` 的周期 RRULE。创建后核对回执中的实际规则、`target` 和下次到期时间与请求一致；`scheduledAt` 是 UTC，`scheduledAtLocal` 是规则时区的当地时间，不能把存储为 UTC 当成规则未生效。回复任务 ID、规则、时区和下次到期时间，并明确尚未执行；回执为一次性时不得声称循环执行，应原地纠正规则。到期后的固定 prompt 只由本地受信桥解析并调用 `analyze_pending_threat_incidents`，普通提醒或其他 JSON 不构成自动研判授权。每次心跳只研判一条事件；上一条仍在运行时跳过本次心跳、不排队，并显示当前研判事件 ID。认领冲突事件跳过并继续查找一条可认领事件。Schedule 投递成功不等于研判完成，以带事件 ID 和 Run ID 的工具结果为准。
 
-用户要求修改、删除或停止自动威胁研判定时任务时，先确认原生工具可用并调用 `schedule_list`。修改周期用 `schedule_update` 按任务 ID 原地更改规则，不改动 `prompt`；删除用 `schedule_delete`。当前 Session 只有一个固定自动研判 prompt 的活动任务时直接使用其 ID；多个匹配任务时列出 ID、标题和规则并请用户指定。DSH 没有暂停或恢复工具，用户只说“暂停”时说明能力缺口并询问是否删除，不声称已经暂停。删除只停止后续心跳，不声称已中止正在执行的研判。
+用户要求修改、删除、暂停或恢复自动威胁研判定时任务时，先确认原生工具可用并调用 `schedule_list`。列表包含其他会话的任务，只匹配当前 Session 的 `target.sessionId` 和固定自动研判 `prompt`；有唯一匹配任务时直接使用其 ID，多个匹配时列出 ID、标题和规则并请用户指定。调用 `schedule_view` 读取最新任务；修改周期用 `schedule_edit` 的 `action: "update"` 和 `rrule`，不改动 `prompt` 或投递目标；暂停、恢复分别通过同一工具设置 `active: false`、`active: true`，删除使用 `action: "delete"`。编辑携带最新回执的 `expectedUpdatedAt`；冲突时先重新读取，不声称已修改。修改后核对实际规则、状态和下次到期时间；从现在开始的间隔以当前时间为锚点，不能沿用被误写为未来的时间。删除只停止后续心跳，不声称已中止正在执行的研判。
 
 ### 资产纳管
 

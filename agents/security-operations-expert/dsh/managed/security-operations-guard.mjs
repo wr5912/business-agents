@@ -89,8 +89,8 @@ export const TOOL_ROUTES = Object.freeze({
   schedule: Object.freeze([
     'schedule_create',
     'schedule_list',
-    'schedule_update',
-    'schedule_delete',
+    'schedule_view',
+    'schedule_edit',
   ]),
   inspection: Object.freeze([
     'mcp__inspection-compositions__inspection_baseline',
