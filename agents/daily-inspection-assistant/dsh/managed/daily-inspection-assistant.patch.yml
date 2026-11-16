@@ -13,7 +13,7 @@
               path: /opt/dsh-presets/daily-inspection-assistant/agent.cordis.yml
 - insert:
     - id: task-example-tools
-      name: /opt/dsh-managed/task-example-tools.mjs
+      name: /opt/dsh-managed/task-runtime.mjs
       config:
         kind: inspection
-        assetUrl: http://127.0.0.1:53001/api/v1/assets
+        assetUrl: !!js process.env.INSPECTION_ASSET_URL

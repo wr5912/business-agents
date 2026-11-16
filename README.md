@@ -13,8 +13,10 @@
 
 [XX设备真实MCP接入与内网调试交接说明](agents/security-operations-expert/dsh/workspace/docs/XX设备真实MCP接入与内网调试交接说明.md) 随安全运营智能体的工作区资产维护和交付。
 
-业务智能体通过 DSH 原生 MCP 客户端连接平台服务；连接地址及工具选择随所属 Harness 保存。MCP 服务框架、LFX 和组合执行器由 `harness-engineering-platform` 维护并在平台端运行；用户创建的组合、服务配置、执行记录、Run、Decision、发布来源与历史证据由 `harness-engineering-platform-data` 管理，通过 registry 锁定本仓库提交；配置和开发方法由 `platform-manager-dsh-home` 维护。Harness 保持文件形式，不存入数据库。
+托管与独立智能体使用同一套 DSH 原生 MCP 发现、调用、资源与重连机制。Harness 保存服务 ID、分组与工具选择；托管实例从平台当前登记动态取得连接参数及凭据，宿主回环服务通过平台 MCP 出口访问，不把现场 IP 固定在 Harness。独立实例使用目标环境的本地配置。分组 Token 由平台生成，保存分组即可取得连接。MCP 服务框架、LFX 和组合执行器由 `harness-engineering-platform` 维护并在平台端运行；用户组合、服务配置、Run 与实例状态由 `harness-engineering-platform-data` 管理，配置和开发方法由 `platform-manager-dsh-home` 维护。Harness 保持文件形式，不存入数据库。
 
-通过平台的资产导入、评测和部署入口使用本仓库的 Harness。独立部署保持智能体生命周期独立，使用平台组合服务仍需网络连接平台。依赖与凭据在目标环境准备；会话、报告、日志和缓存留在实例运行目录。
+当前来源使用 `business:<agent-id>`，固定版本使用 `business:<agent-id>@<URL编码后的Git tag或commit>`。通过平台资产、评测和部署入口使用同一 Harness；未提交修改允许运行，dirty 仅提醒。独立部署保持智能体生命周期独立，使用平台组合服务仍需网络连接平台；包内提供运行依赖，模型及 MCP 现场连接由目标环境配置，会话、报告、日志和缓存留在实例运行目录。
 
-业务构建、资产检查与测试统一使用 Node.js 24.9+、Python 3.10+。运行 `python3 tools/check_agents.py` 检查资产结构，`python3 -m unittest discover -s tools` 测试检查工具，`pnpm install --frozen-lockfile && pnpm build && pnpm test` 构建并测试业务插件；平台集成测试需设置 `HARNESS_PROGRAM_ROOT`。
+业务构建、资产检查与测试统一使用 Node.js 24.9+、Python 3.10+。所有命令通过 `tools/hep-env.sh` 生效 `HEP_NODE`、`HEP_PYTHON`、`HEP_PNPM` 及对应 `HARNESS_*` 变量；直接执行命令时使用 `tools/with-env.sh <命令> ...`，不要依赖当前 Shell 的裸解释器。运行 `tools/with-env.sh python3 tools/check_agents.py` 检查资产结构，`tools/with-env.sh python3 -m pytest -q tools` 测试检查工具，`tools/with-env.sh pnpm install --frozen-lockfile && tools/with-env.sh pnpm build && tools/with-env.sh pnpm test` 构建并测试业务插件。位于五仓工作区时，环境入口自动使用程序仓的统一环境。
+
+分页巡检、固定资料研究与训练任务的共用源码位于 `shared/task-runtime.mjs`；`pnpm build` 将其物化到四个 Harness 的 `dsh/managed/task-runtime.mjs`，`pnpm check:build` 核对产物。

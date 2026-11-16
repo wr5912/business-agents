@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { runtimeRequire } from './mcp-manager/runtime.mjs'
 import { selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs'
 import { renderInspectionChat } from './inspection-report-card/presentation.mjs'
 import { registerDeviceStatus } from './device-status-runtime.mjs'
@@ -7,6 +8,7 @@ type RecordValue = Record<string, any>
 export const name = 'security-report-runtime'
 export const inject = ['tools', 'attachments', 'sessionQuery', 'mcpSessionManager']
 const record = (value: any): value is RecordValue => value !== null && typeof value === 'object' && !Array.isArray(value)
+const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline')
 
 // 独立包的原生 MCP 挂载不经过旧 resolver 的注册计数；用当前受信组目录核对来源与真实可见工具。
 async function inspectionBindings(ctx: any, agent: any) {
@@ -125,7 +127,16 @@ export function requireReportRequest(exec: any) {
 
 /** 只取原报告或已完成的故障分析；不启动巡检、诊断、探测或处置。 */
 export function apply(ctx: any) {
-  registerDeviceStatus(ctx)
+  const pipeline = new ToolExecutionPipeline(ctx)
+  const readTool = async (name: string, args: RecordValue, callId: string, exec: any) => {
+    const prepared = await pipeline.prepare({ name, arguments: args, callId,
+      rootCallId: exec.rootCallId, parent: exec.token, agent: exec.agent, toolSet: exec.toolSet, signal: exec.signal })
+    const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
+    const result = await pipeline.complete(prepared.exec, outcome)
+    for (const context of result.additionalContexts ?? []) exec.deferContext(context)
+    return result
+  }
+  registerDeviceStatus(ctx, readTool)
   ctx.tools.register({
     name: 'export_security_report',
     description: '保存当前会话真实巡检或故障组合的原HTML，可原生预览、下载。fault默认核验本会话最新真实启动的troubleshooting-business-access/diagnose_business_access或troubleshooting-device-offline/diagnose_device_offline；显式run_id可选择本会话真实绑定的原故障Run，不冒称最新。只读原Run及唯一完整HTML，保留原filename/UTF-8字节，不让模型重绘。新流程失败、运行中、未知或读取校验失败均拒绝，不回退旧报告。仅无新流程活动时兼容analysis主助手只读取证正文或已完成故障子结果。再次下载复用真实attachment_id/原file；出现更晚新故障组合来源时不能用旧附件绕过；无新编排时仍可显式复用真实历史附件。不能传HTML、路径、URL或其他会话；生成不等于修复或已下载。',
@@ -226,10 +237,7 @@ export function apply(ctx: any) {
         let detailArtifact: RecordValue | undefined
         // 有限遍历本会话来源，不轮询业务；显式run_id的候选始终只有它自己。
         for (const [index, candidate] of candidates.entries()) {
-          const state = await ctx.tools.execute({ name: query,
-            callId: `${exec.callId}:status${index ? `:${index}` : ''}`, rootCallId: exec.rootCallId, parent: exec.token,
-            arguments: { run_id: candidate.run_id }, agent, signal: exec.signal })
-          for (const context of state.additionalContexts ?? []) exec.deferContext(context)
+          const state = await readTool(query, { run_id: candidate.run_id }, `${exec.callId}:status${index ? `:${index}` : ''}`, exec)
           exec.signal?.throwIfAborted()
           if (state.isError) throw new Error('原巡检终态读取失败，未导出报告')
           const run = reportValue(state.value)
@@ -256,10 +264,7 @@ export function apply(ctx: any) {
         expectedInspectionBytes = report.bytes
         const actual = binding.bound.get('get_composition_artifact')
         if (!actual || !ctx.tools.get(actual, agent)) throw new Error('当前没有同次巡检报告读取入口')
-        const result = await ctx.tools.execute({ name: actual,
-          callId: `${exec.callId}:report`, rootCallId: exec.rootCallId, parent: exec.token,
-          arguments: { run_id: selected.run_id, artifactId: report.id }, agent, signal: exec.signal })
-        for (const context of result.additionalContexts ?? []) exec.deferContext(context)
+        const result = await readTool(actual, { run_id: selected.run_id, artifactId: report.id }, `${exec.callId}:report`, exec)
         exec.signal?.throwIfAborted()
         if (result.isError) throw new Error('原巡检报告读取失败，未重新启动巡检')
         const artifact = reportValue(result.value)
@@ -268,10 +273,7 @@ export function apply(ctx: any) {
         if (artifact.filename !== report.filename || artifact.contentType !== report.contentType) throw new Error('原报告与同次产物元数据不一致')
         html = artifact.body
         if (detailArtifact) {
-          const detailResult = await ctx.tools.execute({ name: actual,
-            callId: `${exec.callId}:details`, rootCallId: exec.rootCallId, parent: exec.token,
-            arguments: { run_id: selected.run_id, artifactId: 'details' }, agent, signal: exec.signal })
-          for (const context of detailResult.additionalContexts ?? []) exec.deferContext(context)
+          const detailResult = await readTool(actual, { run_id: selected.run_id, artifactId: 'details' }, `${exec.callId}:details`, exec)
           if (detailResult.isError) throw new Error('同次巡检展示明细读取失败，未交付混合来源')
           const detail = reportValue(detailResult.value)
           if (detail.filename !== detailArtifact.filename || typeof detail.body !== 'string') throw new Error('巡检展示明细与原产物不一致')
@@ -292,10 +294,7 @@ export function apply(ctx: any) {
           binding.assertCurrent()
           const actual = binding.bound.get(raw)
           if (!actual || !ctx.tools.get(actual, agent)) throw new Error('当前没有真实可见的故障组合只读入口，不能回退旧报告。')
-          const result = await ctx.tools.execute({ name: actual,
-            callId: `${exec.callId}:${suffix}`, rootCallId: exec.rootCallId, parent: exec.token,
-            arguments: arguments_, agent, signal: exec.signal })
-          for (const context of result.additionalContexts ?? []) exec.deferContext(context)
+          const result = await readTool(actual, arguments_, `${exec.callId}:${suffix}`, exec)
           exec.signal?.throwIfAborted()
           if (result.isError) throw new Error('原故障组合读取失败，未保存，也不会回退旧报告。')
           return reportValue(result.value)

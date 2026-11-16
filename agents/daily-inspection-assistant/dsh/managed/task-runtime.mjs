@@ -1,13 +1,19 @@
-// extensions/task-examples/src/runtime.ts
+// 此文件由 tools/build-task-runtime.mjs 从 shared/task-runtime.mjs 生成。
+// 四个 Harness 共用的原生 DSH 运行实现；各 Harness 产物由 tools/build-task-runtime.mjs 生成。
 import { createHash, randomUUID } from "node:crypto";
 import { lstat, mkdir, open, readFile, readdir, realpath, rename, stat, unlink, writeFile } from "node:fs/promises";
-import { createReadStream } from "node:fs";
-import { join, resolve } from "node:path";
+import { constants, createReadStream } from "node:fs";
+import { isAbsolute, join, relative, resolve } from "node:path";
 import { spawn } from "node:child_process";
-var name = "task-example-tools";
-var inject = ["tools", "connection", "webServer"];
+var name = "task-runtime";
+var inject = ["tools", "connection"];
 var digest = (value) => createHash("sha256").update(value).digest("hex");
 var runPattern = /^task-[0-9a-f-]{36}$/;
+function taskArtifactUrl(webServer, runId, file) {
+  const route = "/api/task-examples/artifact";
+  const path = typeof webServer?.publicPath === "function" ? webServer.publicPath(route) : route;
+  return `${path}?${new URLSearchParams({ run_id: runId, file })}`;
+}
 var safeCell = (value) => String(value).replace(/[\r\n|]/g, " ").slice(0, 500);
 var columns = { run_id: { type: "string" }, action: { type: "string" }, cursor: { type: "number" }, source: { type: "string" }, summaries: { type: "object", additionalProperties: { type: "string" } }, train_py: { type: "string", description: "\u4EC5candidate\u52A8\u4F5C\uFF1A\u4FEE\u6539\u540E\u7684\u5B8C\u6574train.py\uFF0C\u5176\u4F59\u4E0A\u6E38\u6587\u4EF6\u4E0D\u53EF\u66F4\u6539\u3002" } };
 var trainingCommit = "228791fb499afffb54b46200aca536f79142f117";
@@ -83,8 +89,107 @@ async function fileDigest(path) {
   for await (const chunk of createReadStream(path)) hash.update(chunk);
   return hash.digest("hex");
 }
+// 标准 Runtime 为 Linux；目录FD固定对象身份，逐级拒绝链接，路径被替换也不会改读/写目标。
+function createArtifactStore(root) {
+  root = resolve(root);
+  const directoryFlags = constants.O_RDONLY | constants.O_DIRECTORY | constants.O_NOFOLLOW;
+  const readFlags = constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+  const fdPath = (directory, name) => `/proc/self/fd/${directory.fd}/${name}`;
+  function parts(path) {
+    const value = relative(root, resolve(path));
+    const names = value ? value.split("/") : [];
+    if (isAbsolute(value) || names.some((name) => !name || name === "." || name === ".." || name.includes("\\") || name.includes("\0"))) throw new Error("任务产物路径越界");
+    return names;
+  }
+  async function descend(start, names, create, operation) {
+    const directories = [];
+    let current = start;
+    try {
+      for (const name of names) {
+        const path = fdPath(current, name);
+        if (create) try { await mkdir(path, { mode: 0o700 }); } catch (error) { if (error.code !== "EEXIST") throw error; }
+        current = await open(path, directoryFlags);
+        directories.push(current);
+      }
+      return await operation(current);
+    } finally {
+      for (const directory of directories.reverse()) await directory.close();
+    }
+  }
+  async function directory(path, create, operation) {
+    const names = parts(path);
+    if (create) await mkdir(root, { recursive: true, mode: 0o700 });
+    const handle = await open(root, directoryFlags);
+    try { return await descend(handle, names, create, operation); }
+    finally { await handle.close(); }
+  }
+  async function parent(path, create, operation) {
+    const names = parts(path), name = names.pop();
+    if (!name) throw new Error("任务产物必须是文件");
+    return await directory(join(root, ...names), create, (handle) => operation(handle, name));
+  }
+  async function regular(handle) {
+    const metadata = await handle.stat();
+    if (!metadata.isFile() || metadata.nlink !== 1) throw new Error("任务产物必须是独立普通文件");
+  }
+  async function readAt(directory, name, encoding) {
+    const handle = await open(fdPath(directory, name), readFlags);
+    try { await regular(handle); return await handle.readFile(encoding); }
+    finally { await handle.close(); }
+  }
+  return {
+    async read(path, encoding) { return await parent(path, false, (handle, name) => readAt(handle, name, encoding)); },
+    async readMany(path, files) {
+      return await directory(path, false, async (handle) => {
+        const values = [];
+        for (const file of files) {
+          const names = parts(join(path, file)), baseNames = parts(path);
+          if (baseNames.some((name, index) => names[index] !== name)) throw new Error("任务产物路径越界");
+          names.splice(0, baseNames.length);
+          const name = names.pop();
+          if (!name) throw new Error("任务产物必须是文件");
+          values.push(await descend(handle, names, false, (parent) => readAt(parent, name)));
+        }
+        return values;
+      });
+    },
+    async mkdir(path) { return await directory(path, true, () => {}); },
+    async exclusive(path) {
+      return await parent(path, true, async (handle, name) => {
+        const file = await open(fdPath(handle, name), constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+        try { await regular(file); return file; }
+        catch (error) { await file.close(); throw error; }
+      });
+    },
+    async write(path, bytes, options = {}) {
+      if (options.flag === "wx") {
+        const handle = await this.exclusive(path);
+        try { await regular(handle); await handle.writeFile(bytes); } finally { await handle.close(); }
+        return;
+      }
+      return await parent(path, true, async (handle, name) => {
+        const temporary = fdPath(handle, `.write-${randomUUID()}.tmp`), target = fdPath(handle, name);
+        try {
+          try { const current = await open(target, readFlags); try { await regular(current); } finally { await current.close(); } }
+          catch (error) { if (error.code !== "ENOENT") throw error; }
+          const file = await open(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+          try { await regular(file); await file.writeFile(bytes); } finally { await file.close(); }
+          await rename(temporary, target);
+        } finally { try { await unlink(temporary); } catch (error) { if (error.code !== "ENOENT") throw error; } }
+      });
+    },
+    async unlink(path) {
+      return await parent(path, false, async (handle, name) => {
+        const file = await open(fdPath(handle, name), readFlags);
+        try { await regular(file); } finally { await file.close(); }
+        await unlink(fdPath(handle, name));
+      });
+    },
+  };
+}
 function apply(ctx, config) {
   const base = join(process.env.DSH_HOME || "/var/lib/dsh", "task-example-artifacts");
+  const artifacts = createArtifactStore(base);
   const workspaceRoot = process.cwd();
   const subjectPreset = config.presetId ?? { inspection: "daily-inspection-assistant", research: "multi-step-research-analyst", training: "autonomous-training-researcher" }[config.kind];
   const isSubject = (agent) => agent?.session?.header?.agentPreset === subjectPreset;
@@ -95,14 +200,11 @@ function apply(ctx, config) {
   ctx.tools.guard((execution) => isSubject(execution.agent) && execution.name !== "task_" + config.kind ? "\u4EFB\u52A1\u53EA\u5141\u8BB8\u5DF2\u7ED1\u5B9A\u4E1A\u52A1\u5DE5\u5177" : void 0);
   async function save(id, value) {
     value.run_id ||= id;
-    await mkdir(join(base, id), { recursive: true });
-    const temporary = join(base, id, `state-${randomUUID()}.tmp`);
-    await writeFile(temporary, JSON.stringify(value, null, 2));
-    await rename(temporary, join(base, id, "state.json"));
+    await artifacts.write(join(base, id, "state.json"), JSON.stringify(value, null, 2));
   }
   async function state(id, session) {
     if (!runPattern.test(id)) throw new Error("\u8FD0\u884C ID \u65E0\u6548");
-    const value = JSON.parse(await readFile(join(base, id, "state.json"), "utf8"));
+    const value = JSON.parse(await artifacts.read(join(base, id, "state.json"), "utf8"));
     if (value.session_id !== session) throw new Error("\u8BE5\u4EFB\u52A1\u5C5E\u4E8E\u53E6\u4E00 Session");
     return value;
   }
@@ -138,8 +240,8 @@ function apply(ctx, config) {
   }
   async function report(id, value, content, csv) {
     const bytes = Buffer.from(content);
-    await writeFile(join(base, id, "report.md"), bytes);
-    if (csv) await writeFile(join(base, id, "devices.csv"), csv);
+    await artifacts.write(join(base, id, "report.md"), bytes);
+    if (csv) await artifacts.write(join(base, id, "devices.csv"), csv);
     value.report_sha256 = digest(content);
     value.completed_at = (/* @__PURE__ */ new Date()).toISOString();
     await save(id, value);
@@ -150,8 +252,8 @@ function apply(ctx, config) {
       report_sha256: value.report_sha256,
       markdown: content,
       ...csv ? { csv } : {},
-      download_url: `/assistant/api/task-examples/artifact?run_id=${id}&file=report.md`,
-      ...csv ? { csv_url: `/assistant/api/task-examples/artifact?run_id=${id}&file=devices.csv` } : {}
+      download_url: taskArtifactUrl(ctx.get("webServer"), id, "report.md"),
+      ...csv ? { csv_url: taskArtifactUrl(ctx.get("webServer"), id, "devices.csv") } : {}
     };
   }
   const fixedTrainingFiles = ["prepare.py", "pyproject.toml", "uv.lock"];
@@ -215,7 +317,7 @@ function apply(ctx, config) {
   };
   async function restoreTrainingScript(id, value, workspace) {
     const file = value.best ? "best-train.py" : "attempt-0/train.py";
-    const script = await readFile(join(base, id, file), "utf8");
+    const script = await artifacts.read(join(base, id, file), "utf8");
     const expected = value.best?.script_sha256 ?? value.attempts[0]?.script_sha256;
     if (digest(script) !== expected) throw new Error("\u56DE\u9000\u6E90\u7801\u6458\u8981\u4E0D\u5339\u914D\uFF0C\u9700\u8981\u4EBA\u5DE5\u6838\u5BF9");
     await writeFile(join(workspace, "train.py"), script);
@@ -235,13 +337,13 @@ function apply(ctx, config) {
       }
       await save(id, value);
       const directory = join(base, id, `attempt-${active.index}`);
-      await mkdir(directory, { recursive: true });
-      await writeFile(join(directory, "failure.txt"), "\u8BAD\u7EC3\u8FDB\u7A0B\u7ED3\u675F\u4F46\u6CA1\u6709\u5B8C\u6574\u56DE\u6267\uFF1B\u4FDD\u7559\u539F\u5C1D\u8BD5\u5E76\u6309\u65E2\u6709\u4EE3\u7801\u6458\u8981\u56DE\u9000\u3002");
+      await artifacts.mkdir(directory);
+      await artifacts.write(join(directory, "failure.txt"), "\u8BAD\u7EC3\u8FDB\u7A0B\u7ED3\u675F\u4F46\u6CA1\u6709\u5B8C\u6574\u56DE\u6267\uFF1B\u4FDD\u7559\u539F\u5C1D\u8BD5\u5E76\u6309\u65E2\u6709\u4EE3\u7801\u6458\u8981\u56DE\u9000\u3002");
       const rows = value.attempts.map((attempt) => [attempt.script_sha256, attempt.val_bpb ?? "", attempt.status, attempt.kind].join("	"));
-      await writeFile(join(base, id, "results.tsv"), "source_sha256	val_bpb	status	kind\n" + rows.join("\n") + "\n");
+      await artifacts.write(join(base, id, "results.tsv"), "source_sha256	val_bpb	status	kind\n" + rows.join("\n") + "\n");
       try {
-        const lock = JSON.parse(await readFile(join(base, "training.lock"), "utf8"));
-        if (lock.run_id === id && !processAlive(lock.owner_pid)) await unlink(join(base, "training.lock"));
+        const lock = JSON.parse(await artifacts.read(join(base, "training.lock"), "utf8"));
+        if (lock.run_id === id && !processAlive(lock.owner_pid)) await artifacts.unlink(join(base, "training.lock"));
       } catch {
       }
     }
@@ -257,7 +359,7 @@ function apply(ctx, config) {
     const indexPath = join(base, "training-session-" + digest(session) + ".json");
     let existing;
     try {
-      existing = JSON.parse(await readFile(indexPath, "utf8"));
+      existing = JSON.parse(await artifacts.read(indexPath, "utf8"));
     } catch (error) {
       if (error.code !== "ENOENT") throw error;
     }
@@ -278,11 +380,11 @@ function apply(ctx, config) {
     };
     if (args.action === "candidate" && (typeof args.train_py !== "string" || !args.train_py.trim() || Buffer.byteLength(args.train_py) > 128 * 1024)) throw new Error("\u5019\u9009\u5FC5\u987B\u63D0\u4F9B\u4E0D\u8D85\u8FC7128KiB\u7684train.py");
     if (args.action === "candidate" && /\b(?:sk-[A-Za-z0-9_-]{12,}|github_pat_[A-Za-z0-9_]+)\b/.test(args.train_py)) throw new Error("\u8BAD\u7EC3\u6E90\u7801\u4E0D\u80FD\u5305\u542BAPI\u5BC6\u94A5\u6216\u8BBF\u95EE\u51ED\u636E");
-    await mkdir(base, { recursive: true });
+    await artifacts.mkdir(base);
     const lockPath = join(base, "training.lock");
     let lock;
     try {
-      lock = await open(lockPath, "wx");
+      lock = await artifacts.exclusive(lockPath);
     } catch (error) {
       if (error.code === "EEXIST") throw new Error("\u8BAD\u7EC3\u5DE5\u4F5C\u533A\u5DF2\u5360\u7528\u6216\u5B58\u5728\u672A\u786E\u8BA4\u7684\u4E2D\u65AD\uFF0C\u8BF7\u5148\u67E5\u8BE2\u539F\u4EFB\u52A1\u72B6\u6001");
       throw error;
@@ -309,7 +411,7 @@ function apply(ctx, config) {
           candidates_used: 0
         };
         await save(id, value);
-        await writeFile(indexPath, JSON.stringify({ run_id: id }), { flag: "wx" });
+        await artifacts.write(indexPath, JSON.stringify({ run_id: id }), { flag: "wx" });
       } else {
         if (JSON.stringify(frozen) !== JSON.stringify(value.fixed_inputs)) throw new Error("\u56FA\u5B9A\u8BC4\u4F30\u3001\u6570\u636E\u6216\u4F9D\u8D56\u4E0E\u57FA\u7EBF\u4E0D\u4E00\u81F4\uFF0C\u4E0D\u80FD\u6BD4\u8F83\u6307\u6807");
         if (digest(previous) !== value.best.script_sha256) throw new Error("\u5F53\u524D\u8BAD\u7EC3\u4EE3\u7801\u4E0E\u5DF2\u4FDD\u7559\u7248\u672C\u4E0D\u4E00\u81F4\uFF0C\u9700\u8981\u5148\u6838\u5BF9");
@@ -329,8 +431,8 @@ function apply(ctx, config) {
       value.attempts.push(attempt);
       await save(id, value);
       const attemptPath = join(base, id, `attempt-${attempt.index}`);
-      await mkdir(attemptPath, { recursive: true });
-      await writeFile(join(attemptPath, "train.py"), args.action === "candidate" ? args.train_py : previous);
+      await artifacts.mkdir(attemptPath);
+      await artifacts.write(join(attemptPath, "train.py"), args.action === "candidate" ? args.train_py : previous);
       let accepted = false;
       try {
         if (args.action === "candidate") await writeFile(script, args.train_py);
@@ -344,8 +446,8 @@ function apply(ctx, config) {
             await save(id, value);
           }
         });
-        await writeFile(join(attemptPath, "stdout.log"), safeTrainingLog(result.stdout));
-        await writeFile(join(attemptPath, "stderr.log"), safeTrainingLog(result.stderr));
+        await artifacts.write(join(attemptPath, "stdout.log"), safeTrainingLog(result.stdout));
+        await artifacts.write(join(attemptPath, "stderr.log"), safeTrainingLog(result.stderr));
         const after = await trainingInputs(preflight.workspace, preflight.env.HOME);
         if (JSON.stringify(after) !== JSON.stringify(value.fixed_inputs)) {
           value.fixed_inputs_changed = true;
@@ -358,7 +460,7 @@ function apply(ctx, config) {
         attempt.metric_source = "executed_train_stdout";
         const improved = !value.best || attempt.val_bpb < value.best.val_bpb;
         if (improved) {
-          await writeFile(join(base, id, "best-train.py"), await readFile(script));
+          await artifacts.write(join(base, id, "best-train.py"), await readFile(script));
           value.best = { index: attempt.index, val_bpb: attempt.val_bpb, script_sha256: attempt.script_sha256 };
         }
         accepted = improved;
@@ -371,9 +473,9 @@ function apply(ctx, config) {
         } catch {
           value.fixed_inputs_changed = true;
         }
-        if (error.stdout !== void 0) await writeFile(join(attemptPath, "stdout.log"), safeTrainingLog(error.stdout));
-        if (error.stderr !== void 0) await writeFile(join(attemptPath, "stderr.log"), safeTrainingLog(error.stderr));
-        else await writeFile(join(attemptPath, "failure.txt"), safeTrainingLog(error.message));
+        if (error.stdout !== void 0) await artifacts.write(join(attemptPath, "stdout.log"), safeTrainingLog(error.stdout));
+        if (error.stderr !== void 0) await artifacts.write(join(attemptPath, "stderr.log"), safeTrainingLog(error.stderr));
+        else await artifacts.write(join(attemptPath, "failure.txt"), safeTrainingLog(error.message));
       } finally {
         if (!accepted) {
           await writeFile(script, previous);
@@ -382,7 +484,7 @@ function apply(ctx, config) {
         attempt.finished_at = (/* @__PURE__ */ new Date()).toISOString();
         await save(id, value);
         const rows = value.attempts.map((a) => [a.script_sha256, a.val_bpb ?? "", a.status, a.kind].join("	"));
-        await writeFile(join(base, id, "results.tsv"), "source_sha256	val_bpb	status	kind\n" + rows.join("\n") + "\n");
+        await artifacts.write(join(base, id, "results.tsv"), "source_sha256	val_bpb	status	kind\n" + rows.join("\n") + "\n");
       }
       return {
         run_id: id,
@@ -394,13 +496,13 @@ function apply(ctx, config) {
         fixed_inputs_changed: Boolean(value.fixed_inputs_changed),
         metric_source: "executed_train_stdout",
         independently_evaluated: false,
-        results_url: `/assistant/api/task-examples/artifact?run_id=${id}&file=results.tsv`,
-        ...value.best ? { best_code_url: `/assistant/api/task-examples/artifact?run_id=${id}&file=best-train.py` } : {},
+        results_url: taskArtifactUrl(ctx.get("webServer"), id, "results.tsv"),
+        ...value.best ? { best_code_url: taskArtifactUrl(ctx.get("webServer"), id, "best-train.py") } : {},
         artifacts: ["results.tsv", ...value.best ? ["best-train.py"] : [], `attempt-${attempt.index}/stdout.log`]
       };
     } finally {
       await lock.close();
-      await unlink(lockPath);
+      await artifacts.unlink(lockPath);
     }
   }
   ctx.connection.fetch.register({ path: "/api/task-examples/artifact", methods: ["GET"], requestBody: "buffered", fetch: async (request) => {
@@ -408,9 +510,9 @@ function apply(ctx, config) {
       const url = new URL(request.url), id = url.searchParams.get("run_id") || "", file = url.searchParams.get("file") || "";
       const allowedFile = ["report.md", "devices.csv", "results.tsv", "best-train.py"].includes(file) || /^attempt-(?:0|[1-9]\d*)\/(?:stdout\.log|stderr\.log|failure\.txt|train\.py)$/.test(file);
       if (!runPattern.test(id) || !allowedFile) return new Response("\u53C2\u6570\u65E0\u6548", { status: 400 });
-      const metadata = JSON.parse(await readFile(join(base, id, "state.json"), "utf8"));
+      const [stateBytes, bytes] = await artifacts.readMany(join(base, id), ["state.json", file]);
+      const metadata = JSON.parse(stateBytes.toString("utf8"));
       if (!metadata.session_id || metadata.run_id !== id) return new Response("\u4EFB\u52A1\u8BB0\u5F55\u65E0\u6548", { status: 404 });
-      const bytes = await readFile(join(base, id, file));
       return new Response(bytes, { headers: {
         "content-type": file.endsWith(".csv") ? "text/csv; charset=utf-8" : file.endsWith(".tsv") ? "text/tab-separated-values; charset=utf-8" : file.endsWith(".md") ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8",
         "content-disposition": `attachment; filename="${id}-${file}"`,
@@ -434,8 +536,8 @@ function apply(ctx, config) {
   }
   ctx.tools.register({
     name: `task_${config.kind}`,
-    description: config.kind === "inspection" ? "\u57FA\u7840\u8D44\u4EA7\u53F0\u8D26\u53EA\u8BFB\u5DE1\u68C0\uFF1Astart\u56FA\u5B9A\u8D44\u4EA7\u5FEB\u7167\uFF0Cpage\u6309cursor\u8BFB\u5B8C\u5206\u9875\uFF0Creport\u6821\u9A8C\u5DF2\u8BFB\u53D6\u5B8C\u6574\u96C6\u5408\u5E76\u751F\u6210\u5B9E\u9645Markdown/CSV\u62A5\u544A\u3002\u6570\u636E\u6765\u81EA\u57FA\u7840Mock\uFF0C\u4E0D\u80FD\u79F0\u4E3A\u771F\u5B9E\u8BBE\u5907\u5065\u5EB7\u68C0\u6D4B\u3002" : config.kind === "research" ? "\u591A\u6B65\u9AA4\u8D44\u6599\u7814\u7A76\uFF1Astart\u521B\u5EFA\u4EFB\u52A1\uFF0Ccollect\u6309\u660E\u786E\u914D\u7F6E\u8BFB\u53D6\u5728\u7EBF\u6B63\u6587\u6216\u6821\u9A8C\u672C\u5730\u56FA\u5B9A\u5B98\u65B9\u8D44\u6599\u5FEB\u7167\uFF0Creport\u7528\u6BCF\u4E2AURL\u5BF9\u5E94\u7684summaries\u751F\u6210\u5E26\u6765\u6E90\u7684\u62A5\u544A\uFF1B\u8D44\u6599\u987B\u5168\u90E8\u8BFB\u53D6\uFF0C\u4E0D\u81EA\u52A8\u5207\u6362\u6570\u636E\u6765\u6E90\u3002" : "\u81EA\u4E3B\u8BAD\u7EC3\u7814\u7A76\uFF1Apreflight\u6838\u67E5\u771F\u5B9EGPU\u3001\u56FA\u5B9A\u6765\u6E90\u3001uv/PyTorch\u4E0E\u6570\u636E\uFF1Bbaseline\u5EFA\u7ACB\u4E00\u6B21\u771F\u5B9E\u57FA\u7EBF\uFF0Ccandidate\u53EA\u4FEE\u6539train.py\u5E76\u5B9E\u9645\u8BAD\u7EC3\u8BC4\u4F30\uFF0C\u6700\u591A\u4E09\u4E2A\u5019\u9009\u3001\u5355\u6B21\u5341\u5206\u949F\u3001\u603B\u65F6\u9650\u4E00\u5C0F\u65F6\u3002\u66F4\u4F18\u4FDD\u7559\u3001\u5931\u8D25\u56DE\u9000\uFF0Cstatus\u8BFB\u53D6\u539F\u8FD0\u884C\u3002\u6CA1\u6709\u771F\u5B9E\u7B97\u529B\u65F6\u53EA\u62A5\u544A\u7F3A\u53E3\uFF0C\u4E0D\u4EA7\u751F\u6A21\u62DF\u6307\u6807\u3002",
-    parameters: { type: "object", properties: columns, required: ["action"], additionalProperties: false },
+    description: config.kind === "inspection" ? "\u57FA\u7840\u8D44\u4EA7\u53F0\u8D26\u53EA\u8BFB\u5DE1\u68C0\uFF1Astart\u56FA\u5B9A\u8D44\u4EA7\u5FEB\u7167\uFF0Cpage\u6309cursor\u8BFB\u5B8C\u5206\u9875\uFF0Creport\u6821\u9A8C\u5DF2\u8BFB\u53D6\u5B8C\u6574\u96C6\u5408\u5E76\u751F\u6210\u5B9E\u9645Markdown/CSV\u62A5\u544A\u3002\u6570\u636E\u6765\u81EA\u57FA\u7840Mock\uFF0C\u4E0D\u80FD\u79F0\u4E3A\u771F\u5B9E\u8BBE\u5907\u5065\u5EB7\u68C0\u6D4B\u3002" : config.kind === "research" ? "\u591A\u6B65\u9AA4\u8D44\u6599\u7814\u7A76\uFF1Astart\u521B\u5EFA\u4EFB\u52A1\uFF0Ccollect\u6309\u660E\u786E\u914D\u7F6E\u8BFB\u53D6\u5728\u7EBF\u6B63\u6587\u6216\u6821\u9A8C\u672C\u5730\u56FA\u5B9A\u5B98\u65B9\u8D44\u6599\u5FEB\u7167\uFF0Creport\u7528comparison\u7ED9\u51FA\u8DE8\u6765\u6E90\u6BD4\u8F83\u7ED3\u8BBA\u3001summaries\u4FDD\u7559\u5404URL\u7684\u76F8\u5173\u4F9D\u636E\uFF0C\u751F\u6210\u5E26\u6765\u6E90\u7684\u62A5\u544A\uFF1B\u8D44\u6599\u987B\u5168\u90E8\u8BFB\u53D6\uFF0C\u4E0D\u81EA\u52A8\u5207\u6362\u6570\u636E\u6765\u6E90\u3002" : "\u81EA\u4E3B\u8BAD\u7EC3\u7814\u7A76\uFF1Apreflight\u6838\u67E5\u771F\u5B9EGPU\u3001\u56FA\u5B9A\u6765\u6E90\u3001uv/PyTorch\u4E0E\u6570\u636E\uFF1Bbaseline\u5EFA\u7ACB\u4E00\u6B21\u771F\u5B9E\u57FA\u7EBF\uFF0Ccandidate\u53EA\u4FEE\u6539train.py\u5E76\u5B9E\u9645\u8BAD\u7EC3\u8BC4\u4F30\uFF0C\u6700\u591A\u4E09\u4E2A\u5019\u9009\u3001\u5355\u6B21\u5341\u5206\u949F\u3001\u603B\u65F6\u9650\u4E00\u5C0F\u65F6\u3002\u66F4\u4F18\u4FDD\u7559\u3001\u5931\u8D25\u56DE\u9000\uFF0Cstatus\u8BFB\u53D6\u539F\u8FD0\u884C\u3002\u6CA1\u6709\u771F\u5B9E\u7B97\u529B\u65F6\u53EA\u62A5\u544A\u7F3A\u53E3\uFF0C\u4E0D\u4EA7\u751F\u6A21\u62DF\u6307\u6807\u3002",
+    parameters: { type: "object", properties: config.kind === "research" ? { ...columns, comparison: { type: "string", description: "report\u5FC5\u586B\uFF1A\u7EFC\u5408\u5168\u90E8\u5DF2\u8BFB\u6765\u6E90\uFF0C\u6A2A\u5411\u6BD4\u8F83\u7528\u9014\u3001\u4EFB\u52A1\u673A\u5236\u3001\u8FD0\u884C\u4E0E\u8BB8\u53EF\u524D\u63D0\uFF0C\u7ED9\u51FA\u5F53\u524D\u5E73\u53F0\u53EF\u501F\u9274\u53CA\u4E0D\u53EF\u76F4\u63A5\u91C7\u7528\u7684\u7ED3\u8BBA\uFF1B\u4E0D\u662F\u4E24\u4EFD\u6458\u8981\u7684\u91CD\u590D\u62FC\u63A5\u3002" } } : columns, required: ["action"], additionalProperties: false },
     output: { schema: { type: "object", additionalProperties: true }, render: (_args, value) => [{ type: "text", text: JSON.stringify(value) }] },
     async execute(args, execution) {
       return serializeTask(args.run_id || execution.agent.session.header.id, async () => {
@@ -447,7 +549,8 @@ function apply(ctx, config) {
           const id2 = `task-${randomUUID()}`;
           const value2 = { session_id: session, created_at: (/* @__PURE__ */ new Date()).toISOString(), source_kind: config.kind === "inspection" ? "basic_mock" : "live_public_documents", read: [] };
           if (config.kind === "inspection") {
-            const all = JSON.parse(await get(config.assetUrl || "http://127.0.0.1:53001/api/v1/assets", signal));
+            if (typeof config.assetUrl !== "string" || !config.assetUrl.trim()) throw new Error("请配置 INSPECTION_ASSET_URL：容器可访问的基础资产台账完整URL");
+            const all = JSON.parse(await get(config.assetUrl, signal));
             if (!Array.isArray(all)) throw new Error("\u8D44\u4EA7\u63A5\u53E3\u672A\u8FD4\u56DE\u5217\u8868");
             value2.rows = all.filter((r) => /^asset-000[1-5]$/.test(r.asset_id)).map((r) => ({ asset_id: r.asset_id, hostname: r.hostname, asset_type: r.asset_type, risk_score: r.risk_score }));
             if (value2.rows.length !== 5 || new Set(value2.rows.map((r) => r.asset_id)).size !== 5) throw new Error("\u56FA\u5B9A\u57FA\u7840\u8D44\u4EA7\u8303\u56F4\u4E0D\u5B8C\u6574\uFF0C\u4E0D\u80FD\u751F\u6210\u5168\u91CF\u62A5\u544A");
@@ -507,10 +610,13 @@ ${rows.map((r) => `| ${r.asset_id} | \u53F0\u8D26\u5DF2\u8BB0\u5F55 | ${safeCell
         if (config.kind === "research" && args.action === "report") {
           if (!value.sources.length || value.sources.some((url) => !value.read.includes(url))) throw new Error("\u8FD8\u6709\u8D44\u6599\u672A\u8BFB\u53D6\uFF0C\u4E0D\u80FD\u4EA4\u4ED8\u5B8C\u6574\u62A5\u544A");
           if (value.sources.some((url) => typeof args.summaries?.[url] !== "string" || !args.summaries[url].trim())) throw new Error("\u62A5\u544A\u987B\u9010\u9879\u5305\u542B\u5DF2\u8BFB\u6765\u6E90\u7684\u7ED3\u8BBA");
+          if (typeof args.comparison !== "string" || !args.comparison.trim()) throw new Error("\u62A5\u544A\u987B\u5305\u542B\u8DE8\u6765\u6E90\u6BD4\u8F83\u7ED3\u8BBA\uFF0C\u4E0D\u80FD\u4EC5\u62FC\u63A5\u9010\u9879\u6458\u8981");
+          value.comparison = args.comparison.trim();
+          value.summaries = Object.fromEntries(value.sources.map((url) => [url, args.summaries[url].trim()]));
           const basis = value.source_kind === "fixed_public_document_snapshot" ? "\u672C\u62A5\u544A\u4F9D\u636E\u5DF2\u6821\u9A8C\u6458\u8981\u7684\u5B98\u65B9\u56FA\u5B9A\u63D0\u4EA4\u8D44\u6599\u5FEB\u7167\uFF1B\u8D44\u6599\u65F6\u70B9\u4EE5\u5404\u539F\u59CB\u94FE\u63A5\u4E2D\u7684\u63D0\u4EA4\u4E3A\u51C6\uFF0C\u672C\u6B21\u6CA1\u6709\u5B9E\u65F6\u8BBF\u95EE\u7F51\u7AD9\u3002" : "\u672C\u62A5\u544A\u4F9D\u636E\u672C\u6B21\u5B9E\u9645\u8BFB\u53D6\u7684\u5728\u7EBF\u8D44\u6599\uFF1B\u8BFB\u53D6\u65F6\u70B9\u89C1\u5404\u6765\u6E90\u3002";
-          const text = "# \u591A\u6B65\u9AA4\u4E1A\u52A1\u8D44\u6599\u8C03\u7814\u62A5\u544A\n\n" + basis + "\n\n" + value.sources.map((url, i) => `## \u8D44\u6599 ${i + 1}
+          const text = "# \u591A\u6B65\u9AA4\u4E1A\u52A1\u8D44\u6599\u8C03\u7814\u62A5\u544A\n\n## \u6BD4\u8F83\u7ED3\u8BBA\n\n" + value.comparison + "\n\n" + basis + "\n\n## \u6765\u6E90\u8981\u70B9\u4E0E\u4F9D\u636E\n\n" + value.sources.map((url, i) => `### \u6765\u6E90 ${i + 1}
 
-${args.summaries[url].slice(0, 8e3)}
+${value.summaries[url]}
 
 \u6765\u6E90\uFF1A[\u539F\u59CB\u8D44\u6599](${url})\uFF1B\u8BFB\u53D6\u65F6\u95F4\uFF1A${value.documents[url].read_at}\uFF1B\u6458\u8981\uFF1A${value.documents[url].sha256}
 `).join("\n");
@@ -522,6 +628,8 @@ ${args.summaries[url].slice(0, 8e3)}
   });
 }
 export {
+  createArtifactStore,
+  taskArtifactUrl,
   apply,
   inject,
   name,
