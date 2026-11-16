@@ -17,6 +17,8 @@
 
 当前来源使用 `business:<agent-id>`，固定版本使用 `business:<agent-id>@<URL编码后的Git tag或commit>`。通过平台资产、评测和部署入口使用同一 Harness；未提交修改允许运行，dirty 仅提醒。独立部署保持智能体生命周期独立，使用平台组合服务仍需网络连接平台；包内提供运行依赖，模型及 MCP 现场连接由目标环境配置，会话、报告、日志和缓存留在实例运行目录。
 
+业务环境变量随 Harness 声明：公开参数的名称、默认值和填写说明统一放在 `dsh/workspace/deployment.env.example`，凭据只在 `harness.yaml` 的 `credential_environment_keys` 中声明名称。平台和独立包从同一份来源合同读取，新增、删除公开参数无需改平台变量清单。平台通过数据仓 `config/deployment.yaml` 的 `runtimeEnvironment` 覆盖，独立包通过 `config/deployment.env` 覆盖；显式空值保留。修改声明后重载平台实例，独立包重新导出；现场配置修改后执行 `./standalone_agent_launcher restart`。这些变更均复用标准 Runtime 镜像。
+
 业务构建、资产检查与测试统一使用 Node.js 24.9+、Python 3.10+。所有命令通过 `tools/hep-env.sh` 生效 `HEP_NODE`、`HEP_PYTHON`、`HEP_PNPM` 及对应 `HARNESS_*` 变量；直接执行命令时使用 `tools/with-env.sh <命令> ...`，不要依赖当前 Shell 的裸解释器。运行 `tools/with-env.sh python3 tools/check_agents.py` 检查资产结构，`tools/with-env.sh python3 -m pytest -q tools` 测试检查工具，`tools/with-env.sh pnpm install --frozen-lockfile && tools/with-env.sh pnpm build && tools/with-env.sh pnpm test` 构建并测试业务插件。位于五仓工作区时，环境入口自动使用程序仓的统一环境。
 
 分页巡检、固定资料研究与训练任务的共用源码位于 `shared/task-runtime.mjs`；`pnpm build` 将其物化到四个 Harness 的 `dsh/managed/task-runtime.mjs`，`pnpm check:build` 核对产物。
