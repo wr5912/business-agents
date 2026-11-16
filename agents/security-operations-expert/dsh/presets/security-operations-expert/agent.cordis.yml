@@ -35,6 +35,9 @@
   config:
     maxBytes: 65536
 
+- id: model-output-budget
+  name: /opt/dsh-managed/model-output-budget.mjs
+
 - id: tool-schedule
   name: /opt/dsh/packages/schedule/tool-schedule/lib/index.js
 

@@ -72,6 +72,7 @@
           - id: Qwen3.8-27B
             name: Qwen3.8-27B
             contextWindow: 262144
+            maxTokens: 32768
             reasoningEfforts:
               off: null
               xhigh: xhigh
