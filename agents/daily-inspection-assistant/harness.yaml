@@ -3,7 +3,7 @@ agent:
   id: daily-inspection-assistant
   name: 日常巡检整理助手
   language: zh-CN
-  lifecycle_status: experiment
+  asset_status: active
   runtime_family: dsh
   load_mode: container-only
 loadable_assets:
@@ -14,3 +14,4 @@ loadable_assets:
   profile_patch: dsh/managed/daily-inspection-assistant.patch.yml
 credential_environment_keys:
 - DEEPSEEK_API_KEY
+- INSPECTION_ASSET_URL

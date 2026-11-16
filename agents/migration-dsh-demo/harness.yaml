@@ -3,7 +3,7 @@ agent:
   id: migration-dsh-demo
   name: DSH 报价迁移样例
   language: zh-CN
-  lifecycle_status: experiment
+  asset_status: archived
   runtime_family: dsh
   load_mode: container-only
 loadable_assets:

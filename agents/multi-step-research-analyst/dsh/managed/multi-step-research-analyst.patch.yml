@@ -13,7 +13,7 @@
               path: /opt/dsh-presets/multi-step-research-analyst/agent.cordis.yml
 - insert:
     - id: task-example-tools
-      name: /opt/dsh-managed/task-example-tools.mjs
+      name: /opt/dsh-managed/task-runtime.mjs
       config:
         kind: research
         sourceDocuments:
