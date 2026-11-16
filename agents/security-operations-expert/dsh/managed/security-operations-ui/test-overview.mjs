@@ -196,7 +196,7 @@ await dispose()
 assert.equal(handlers.size, 0)
 
 let identity = { id: 'analyst-a' }
-const runtime = { currentIdentity: () => identity }
+const runtime = { currentIdentity: () => identity, requiresAuthentication: () => true }
 ctx.get = name => name === 'businessRuntime' ? runtime : undefined
 await apply(ctx, { anonymousUserName: 'admin', nats: { url: 'not-a-nats-url' } })
 notificationEvents.set('private-a', { eventKey: 'private-a', topic: 'notify.ws.incident', type: 'INCIDENT',
@@ -210,7 +210,44 @@ assert.deepEqual((await readNotifications()).items, [])
 for (const unknown of [undefined, { id: 'admin', shared: true }, { id: 'admin', identitySource: 'gateway-shared' }]) {
   identity = unknown
   assert.deepEqual((await readNotifications()).items, [])
+  assert.equal((await invoke('/api/security-operations/notifications/read', 'POST', '{"eventKey":"incident:INC-OWNER"}')).status, 404)
   assert.equal((await invoke('/api/security-operations/incidents/state', 'POST', '{"incidentIds":["INC-OWNER"]}')).status, 404)
 }
+
+runtime.requiresAuthentication = () => false
+for (const shared of [undefined, { id: 'shared-instance', shared: true, identitySource: 'gateway-shared' }]) {
+  identity = shared
+  assert.deepEqual((await readNotifications()).items.map(row => row.eventKey), ['incident:INC-OWNER'],
+    '明确免登录的托管实例使用配置接收人，不读取其他用户的消息')
+}
+let ownerFeed = await readNotifications()
+assert.equal(ownerFeed.unreadCount, 1)
+const acknowledged = await invoke('/api/security-operations/notifications/read', 'POST', JSON.stringify({
+  eventKey: 'incident:INC-OWNER', updatedAt: ownerFeed.items[0].updatedAt,
+}))
+assert.equal(acknowledged.status, 200)
+assert.equal(acknowledged.body.unreadCount, 0)
+assert.equal(notificationReads.get('admin:incident:INC-OWNER').userKey, 'admin')
+assert.equal((await invoke('/api/security-operations/notifications/read', 'POST', '{"eventKey":"incident:INC-PRIVATE-A"}')).status, 404)
+assert.equal((await invoke('/api/security-operations/incidents/state', 'POST', '{"incidentIds":["INC-PRIVATE-A"]}')).status, 404)
+assert.equal((await invoke('/api/security-operations/incidents/state', 'POST', '{"incidentIds":["INC-OWNER"]}')).status, 503,
+  '免登录接收人的可见事件通过归属校验，缺少真实 MCP 传输单独报告不可用')
+
+for (const check of [undefined, () => undefined, () => 'false', () => { throw new Error('runtime unavailable') }, () => true]) {
+  runtime.requiresAuthentication = check
+  assert.deepEqual((await readNotifications()).items, [], '未明确免登录或运行时异常不能继承通知接收人')
+  assert.equal((await invoke('/api/security-operations/notifications/read', 'POST', '{"eventKey":"incident:INC-OWNER"}')).status, 404)
+  assert.equal((await invoke('/api/security-operations/incidents/state', 'POST', '{"incidentIds":["INC-OWNER"]}')).status, 404)
+}
+identity = { id: 'analyst-a' }
+assert.deepEqual((await readNotifications()).items.map(row => row.eventKey), ['incident:INC-PRIVATE-A'])
+assert.equal((await readNotifications()).unreadCount, 1, '共享接收人的已读状态不影响登录用户')
+await dispose()
+
+runtime.requiresAuthentication = () => false
+await apply(ctx, { anonymousUserName: 'analyst-a', nats: { url: 'not-a-nats-url' } })
+identity = { id: 'shared-instance', shared: true, identitySource: 'gateway-shared' }
+assert.deepEqual((await readNotifications()).items.map(row => row.eventKey), ['incident:INC-PRIVATE-A'],
+  '免登录接收人来自配置，不硬编码 admin')
 await dispose()
 console.log('运行概览采集、持久记录、事件顺序、失败状态通过')

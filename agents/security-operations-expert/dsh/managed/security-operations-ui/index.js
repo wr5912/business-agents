@@ -328,9 +328,11 @@ export async function apply(ctx, config = {}) {
     const identityFor = () => {
       if (!businessRuntime) return anonymousUserName
       try {
+        // Managed anonymous instances share the configured notification owner.
+        if (businessRuntime.requiresAuthentication?.() === false) return anonymousUserName
         const identity = businessRuntime.currentIdentity?.() ?? businessRuntime.currentContext?.()?.subject
         if (identity?.id && !identity.shared && identity.identitySource !== 'gateway-shared') return String(identity.id)
-      } catch { /* an unavailable request identity must not inherit the standalone owner */ }
+      } catch { /* unknown access mode or identity must not inherit the notification owner */ }
       return ''
     }
     const visibleRows = userKey => {

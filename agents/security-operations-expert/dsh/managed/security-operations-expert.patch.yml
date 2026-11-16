@@ -125,7 +125,7 @@
     - id: security-operations-ui
       name: /opt/dsh-managed/security-operations-ui/index.js
       config:
-        anonymousUserName: admin
+        anonymousUserName: !!js (process.env.SECURITY_NOTIFICATIONS_USER_NAME || '').trim() || 'admin'
         # 独立图标；留空沿用内置图标。支持 HTTP(S) 图片或相对实例页面的路径。
         icons:
           hero: ""

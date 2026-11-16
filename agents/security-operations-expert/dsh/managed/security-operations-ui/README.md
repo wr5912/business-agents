@@ -25,7 +25,7 @@ icons:
 
 ## 威胁事件卡片
 
-通知由 `security-operations-expert.patch.yml` 的 `nats` 配置订阅。独立包在 `config/deployment.env` 设置 `SECURITY_NOTIFICATIONS_NATS_URL` 和 `SECURITY_NOTIFICATIONS_SUBJECTS`（逗号分隔多个主题），随后执行 `./standalone_agent_launcher restart`。通知订阅和研判状态读取使用不同协议：前者连接 NATS，后者使用原生 MCP 连接 `threat-analysis-runtime`。导出时该 MCP 分组绑定当前平台地址；现场更换平台可通过 `./standalone_agent_launcher configure` 修改连接，无需内置组合执行器。
+通知由 `security-operations-expert.patch.yml` 的 `nats` 配置订阅。`dsh/workspace/deployment.env.example` 提供通知配置模板；独立包在 `config/deployment.env` 设置 `SECURITY_NOTIFICATIONS_NATS_URL`、`SECURITY_NOTIFICATIONS_SUBJECTS`（逗号分隔多个主题）和 `SECURITY_NOTIFICATIONS_USER_NAME`，随后执行 `./standalone_agent_launcher restart`。接收用户默认 `admin`，留空也使用默认值，须与消息中的 `userNames` 一致；该设置用于免登录实例，需要登录时仍按当前登录用户筛选。通知订阅和研判状态读取使用不同协议：前者连接 NATS，后者使用原生 MCP 连接 `threat-analysis-runtime`。导出时该 MCP 分组绑定当前平台地址；现场更换平台可通过 `./standalone_agent_launcher configure` 修改连接，无需内置组合执行器。
 
 同一威胁事件只显示一张卡片，以事件 ID 作为稳定标识；活动、状态、研判完成通知合并到原卡片，批量通知拆分到各事件。最新通知优先，缺失的事件名称、描述和链接从历史单事件通知补充。消息总数和未读数按合并后的卡片计算。原始通知记录保留，不因显示合并而删除。
 
@@ -48,7 +48,7 @@ icons:
 
 只读接口 `POST api/security-operations/incidents/state` 接受 `incidentIds`（1–50 项）和可选布尔值 `refresh`。服务端核对当前可信用户的可见通知，再经既有 MCP 分组的资源接口读取；没有可见权限的批次整体拒绝，不发现或调用业务工具。缓存按用户、实例绑定、分组和分组 URL 隔离，最多四个并发查询；相同请求合并。每次资源读取有独立的 15 秒超时，连接发现和排队不会消耗后续读取的等待时间；查询失败保留上次结果并禁止填写草稿。
 
-可见页面每五秒对账，重新显示页面、展开卡片及通知失效信号均更新状态；轮询和通知不会填写输入框。展开卡片时显示查询进度，临时查询失败会在本次展开中自动重试一次；查询期间跳过同一事件的后台轮询，避免有效的点击结果被刷新请求覆盖。重试期间收起、切换卡片或卸载面板后均不再填写。相同 NATS 负载再次到达仍使状态失效，较低状态版本不会覆盖较新结果。匿名独立实例仅使用明确配置的 owner；存在业务 Runtime 时必须有可信的当前身份，不降级到 owner。
+可见页面每五秒对账，重新显示页面、展开卡片及通知失效信号均更新状态；轮询和通知不会填写输入框。展开卡片时显示查询进度，临时查询失败会在本次展开中自动重试一次；查询期间跳过同一事件的后台轮询，避免有效的点击结果被刷新请求覆盖。重试期间收起、切换卡片或卸载面板后均不再填写。相同 NATS 负载再次到达仍使状态失效，较低状态版本不会覆盖较新结果。独立实例或业务 Runtime 明确免登录时使用配置的通知接收用户；需要登录或访问模式未知时必须有可信的当前身份，不降级到该用户。
 
 ## 首页布局
 
