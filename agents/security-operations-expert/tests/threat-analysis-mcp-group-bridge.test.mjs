@@ -489,7 +489,7 @@ for (const changedTarget of [false, true]) test(`真实Python认领后取消：$
       assert.equal(fails[0].arguments.body.runId, result.run_id)
       const cleanupBridge = await openBridge({ groupUrl: 'http://127.0.0.1:3094/mcp/groups/threat-analysis-runtime/v2', token: 'basic-fixture-token', mode: 'manual' })
       try {
-        const { stdout } = await promisify(execFile)(process.env.HEP_PYTHON || '/usr/bin/python3.10', [new URL('../dsh/managed/threat-analysis/dsh_runner.py', import.meta.url).pathname, '--cleanup', result.run_id], {
+        const { stdout } = await promisify(execFile)(process.env.HEP_PYTHON || process.env.HARNESS_PYTHON || 'python3', [new URL('../dsh/managed/threat-analysis/dsh_runner.py', import.meta.url).pathname, '--cleanup', result.run_id], {
           env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', THREAT_ANALYSIS_CONFIG: JSON.stringify(pythonRuntimeConfig(config, cleanupBridge)) },
         })
         assert.equal(JSON.parse(stdout).run_id, result.run_id)

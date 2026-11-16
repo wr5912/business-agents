@@ -281,7 +281,9 @@ test('空列表、并发心跳、重复到期和认领冲突遵守串行合同',
   const previousPython = process.env.HEP_PYTHON
   const previousMode = process.env.THREAT_AUTOMATION_TEST_MODE
   await writeFile(executable, `#!/bin/sh
-if [ "$2" = "--pending" ]; then
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' 'Python 3.11.2'
+elif [ "$2" = "--pending" ]; then
   if [ "$THREAT_AUTOMATION_TEST_MODE" = "busy" ]; then sleep 0.2; fi
   if [ "$THREAT_AUTOMATION_TEST_MODE" = "pending-error" ]; then
     printf '%s\\n' '{"schema_version":"1.0","error":{"type":"SOCTransport","status_code":503}}'
