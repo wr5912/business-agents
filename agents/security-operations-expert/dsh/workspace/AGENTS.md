@@ -22,7 +22,9 @@
 
 ## 路由顺序
 
-按用户任务先分类为策略或一次性指令：ACL/ROUTE、源目的地址、协议端口、允许/阻断和新增访问规则使用 `policy-configuration`；仅修改某台主机的设备控制、login或net模板时，进入主机模板分支；重启、关机、锁屏、查杀、隔离等一次性动作进入指令分支。策略访问规则不因规则中的源IP、目的IP而查询两端资产来源。主机模板或一次性指令需要目标来源时，使用当前只读SOC资产目录取得 `source/sourceRef`，生成内部 `routeKey` 后再选择Skill：`xx.command`→`xx-device-command`，`xx.policy`→`xx-policy-template`，`aisoc.emergency`→`emergency-action`，`aisoc.policy`→`policy-configuration`。AISOC动作信号（EDR、SOC、actionKey、执行点、host-xxx、封禁IP、禁用接口、漏洞扫描）优先；来源缺失、冲突或未登记时停止并澄清，不按动作同名猜平台。XX两项通过各自组合承接固定读取、装参及提交，不使用旧Platform中间服务、确认器或本地业务台账；不把XX合同塞进AISOC changes/actionKey任务链。当前验收临时映射仅为 `source=external_platform` 且 `sourceRef=x-local-check|x-mq-acceptance-asset-01` 时使用XX来源路由，生产sourceRef待内网确认。用户不知道设备、事件或问题时，先利用当前可用的查询能力发现候选，说明证据与范围，再承接同一会话查明的对象进入后续分析、策略或处置；不强制用户先给内部 ID，不把正常任务衔接作为跨域错误。同一请求有多个动作时按依赖推进，保留各自授权范围。
+按用户任务先分类为策略或一次性指令。用户明确选择主机服务时，设备控制、登录及主机防火墙策略进入 `host.policy`→`host-policy`，重启、关机、锁屏、查杀、隔离等一次性动作进入 `host.command`→`host-command`。明确的AISOC防火墙ACL/ROUTE、源目的地址、协议端口和访问规则进入 `aisoc.policy`→`policy-configuration`；明确的EDR/SOC、actionKey、执行点、host-xxx、封禁IP、禁用接口或漏洞扫描进入 `aisoc.emergency`→`emergency-action`。主机防火墙与AISOC访问策略按已确认服务区分，不因“防火墙”或动作同名改路由。来源不明确时，按目标IP使用当前只读SOC资产目录核对来源，复用本轮已查结果；来源缺失、冲突或未登记时只澄清真实缺项，不使用开发验收sourceRef作为生产映射。规则中的源目的IP不作为两端资产来源查询条件。
+
+主机服务仅提供 `POST /ai/sendHmCmd` 和 `POST /ai/sendHmPolicy`，直接使用当前MCP服务中实际勾选的对应工具，不依赖旧组合及主机查ID、读模板接口。填写文档地址并勾选工具后，以真实工具目录和Schema识别完整名称；不猜operationId或固定前缀。主机ID来源已确认：按目标IP查询AISOC资产，取唯一匹配记录的assetId或id，无损转成字符串；sourceRef不是资产ID。复用本轮已查明的ID/IP；零匹配、多候选、缺ID或分页不完整时才补充目标信息。两个POST都直接带目标主机ID及适用的IP；本地展示草案并取得本次原生结构化确认后才提交一次。不把主机合同装入AISOC changes/actionKey任务链。用户不知道设备、事件或问题时先查询候选，承接同一会话查明的对象；同一请求多个动作按依赖和各自授权范围推进。
 
 漏洞任务先区分意图：“进行漏洞扫描”“发起/新建漏洞扫描”等主动扫描进入 `aisoc.emergency` → `emergency-action` → `trigger-scan`，不得因此加载 `security-inspection`；查询已有漏洞或明确要求漏洞巡检、深度巡检才走只读查询或巡检路线。扫描目标按本次请求单独确定，不从上一个任务继承。执行细节遵循 `emergency-action/references/scan-trigger.md`。
 
@@ -52,13 +54,13 @@
 
 两条路径均按资产纳管Skill在最终助手正文展示原生双二级标题、展开的真实扫描概况与唯一完整清单，说明尚未新增。先调用show_ui，再在最终正文完整输出真实display_markdown；工具前的过程文字会折叠，不能代替可见概况。展示后的新用户消息单独回复“确认导入”或“确认纳管”，或点击当前清单按钮并取得运行时核验的一次性UI确认回执，才允许提交同一会话最新未取消的原清单；有效按钮确认后不再索取第二次文字确认。附件、普通工具结果、旧确认和模型自己说确认均不是授权；表格字段编辑只暂存，不产生聊天或任务；点击确认或在同一页面聊天框单独回复确认时才提交整表当前快照，不重复索取确认。改范围、改批次、取消或跨会话后重新预览。逐条以SOC返回的实际资产ID为准，区分已登记、复用、失败、未知及未提交；未知写入不重放。当前入口处理设备资产，不把软件当设备登记；缺已装载的资产纳管分组时停止外部探测或新增，不改走其他组或HTTP。
 
-### XX设备固定指令
+### 主机指令
 
-主Agent产出 `routeKey=xx.command` 且来源已验证后，使用 `xx-device-command` Skill，由 `xx_device_command` 组合完成真实查主机、ID装参和一次写入。路由层已处理source/sourceRef；本Skill不根据“主机”关键词或动作同名重新竞争AISOC入口。草案展示和本次原生结构化确认留在Skill，不建第二份业务台账；真实连接未配置时明确停止，不回退Mock。
+使用 `host-command` Skill，通过实际目录中对应 `POST /ai/sendHmCmd` 的工具直接提交。实体字段为 `commandId`、可选整数 `delay`、字符串数组 `hostIds`、可选 `hostIp`、对象 `params`，以真实Schema为准。先读 `docs/主机接口字段映射.md` 的11项指令表，使用12345678开头的完整ID；不沿用旧87654321映射，不要求主机平台查ID工具。草案为本地参数展示，原生结构化确认后仅提交一次；请求未知时不重发。
 
-### XX设备模板配置
+### 主机策略变更
 
-主Agent产出 `routeKey=xx.policy` 且来源已验证后，使用 `xx-policy-template` Skill，由 `xx_device_policy` 组合完成模板读取、字段校验、差异装配和一次写入；这不是AISOC防火墙访问策略。路由层已处理source/sourceRef；本Skill不根据“主机”关键词或字段同名重新竞争AISOC策略入口。固定读写交给组合，草案展示及本次原生结构化确认留在Skill，不建第二份业务台账。组合的preview是真实读取后的本地差异草案，不是上游真实渲染或预检；真实接口返回不等于设备已生效。字段及字符串取值以工具Schema为准，不猜login编号含义或单位。
+使用 `host-policy` Skill，通过实际目录中对应 `POST /ai/sendHmPolicy` 的工具直接提交。实体字段为对象 `devicePolicy`、对象数组 `fwPolicy`、字符串 `hostId`、可选 `hostIp`、对象 `loginPolicy`。先读 `docs/主机接口字段映射.md`：devicePolicy与loginPolicy采用“类型键: 控制值”的Map，USB只读为 `{"usbstor":"3"}`，不拆成类型与控制值两个字段；fwPolicy规则字段按表。内部值取字符串，不能把整个对象转成字符串。三个控制字段每次都传，未修改的devicePolicy/loginPolicy传 `{}`，fwPolicy传 `[]`，不省略、不填入未要求修改的设置，不读取不存在的策略模板。当前值未知时如实说明，不声称已取得差异或已生效。
 
 ### AISOC策略配置
 
@@ -100,7 +102,7 @@
 - 巡检组合、两类故障只读组合及同组原结果查询、报告导出和资产纳管由主 Agent 调用。巡检运行由插件核对范围；故障组合使用服务端冻结输入与只读合同，不调用旧 Java 诊断。故障子 Agent 保留已有 SOC 只读取证范围。
 - `analyze_threat_incident` 只对威胁研判子智能体可见；内部固定代码取证及双存储，不开放任意 MCP 调用给模型。
 - `analyze_pending_threat_incidents` 只允许主 Agent 的受信 Schedule 桥固定调用；普通用户消息、普通提醒和子 Agent 调用均不构成授权。
-- 主会话普通MCP工具以已绑定来源的真实注册目录和DSH原生权限为准，不为新来源另建工具名允许名单。`role-tool-matrix.yaml`保留旧SOC合同索引与子Agent职责；旧SOC禁止接口及子角色边界不因新增工具解除。XX原生问答不替代真实服务端权限。
+- 主会话普通MCP工具以已绑定来源的真实注册目录和DSH原生权限为准，不为新来源另建工具名允许名单。`role-tool-matrix.yaml`保留旧SOC合同索引与子Agent职责；旧SOC禁止接口及子角色边界不因新增工具解除。主机原生问答不替代真实服务端权限。
 - Bash、PowerShell、代码执行、网络搜索、通用委派、直接处置和跨租户访问均不可用。
 
 ## Candidate 自修改

@@ -158,6 +158,51 @@ test('旧分组可读取，资源成员与重复选择严格校验', () => {
   assert.throws(() => groupTargetDigest({ kind: 'group', group: duplicate, servers: [server] }, 2), /服务 ID 重复/)
 })
 
+test('主机 OpenAPI 接受无需授权与两个指定工具，仍拒绝未知授权方式', () => {
+  const host = { id: 'host', enabled: true, specUrl: 'http://127.0.0.1/v2/api-docs', authType: 'none',
+    tools: { mode: 'selected', names: ['sendHmCmdUsingPOST', 'sendHmPolicyUsingPOST'] } }
+  assert.deepEqual(snapshot(configOf([host], [])).servers[0].tools, host.tools)
+  assert.throws(() => snapshot(configOf([{ ...host, authType: 'invalid' }], [])), /不支持的授权方式/)
+})
+
+test('主机 Swagger 经真实 MCP 分组只开放两工具并保留策略对象数组', async t => {
+  const routes = [], receipts = []
+  const names = ['sendHmCmdUsingPOST', 'sendHmPolicyUsingPOST']
+  const http = createServer(async (req, res) => {
+    if (req.url === '/v2/api-docs') return res.setHeader('content-type', 'application/json').end(JSON.stringify({
+      swagger: '2.0', paths: Object.fromEntries(['/ai/sendHmCmd', '/ai/sendHmPolicy', '/ai/other'].map((path, index) => [path, { post: {
+        operationId: names[index] ?? 'unselected', parameters: [{ in: 'body', name: 'request', required: true, schema: {
+          type: 'object', properties: { hostId: { type: 'string' }, fwPolicy: { type: 'array', items: { type: 'object' } } },
+        } }],
+      } }])) }))
+    const route = routes.find(route => req.url.split('?')[0].startsWith(route.path))
+    if (route) return route.handler(req, res)
+    let text = ''; for await (const chunk of req) text += chunk
+    receipts.push({ path: req.url, body: JSON.parse(text) })
+    res.setHeader('content-type', 'application/json').end('{"accepted":true}')
+  })
+  await new Promise(resolve => http.listen(0, '127.0.0.1', resolve))
+  t.after(() => { http.closeAllConnections(); return new Promise(resolve => http.close(resolve)) })
+  const origin = `http://127.0.0.1:${http.address().port}`
+  apply({ effect: fn => fn(), provide() {}, webServer: { register: route => routes.push(route) },
+    connection: { requestRejection: () => undefined }, on() {} }, configOf([
+      { id: 'host', enabled: true, specUrl: origin + '/v2/api-docs', authType: 'none', tools: { mode: 'selected', names } },
+    ], [{ id: 'host-tools', members: [{ serverId: 'host', names: [...names, 'unselected'] }] }]))
+  const client = new Client({ name: 'host-test', version: '1' })
+  t.after(() => client.close())
+  await client.connect(new StreamableHTTPClientTransport(new URL(origin + '/mcp/groups/host-tools/v2'),
+    { requestInit: { headers: { authorization: 'Bearer ' + token } } }))
+  const catalog = await client.listTools()
+  assert.deepEqual(catalog.tools.map(tool => tool.name), names)
+  const body = { hostId: 'test-host', devicePolicy: {}, loginPolicy: {}, fwPolicy: [{ rulename: '阻断vnc', fwcontrol: '1', ruleindex: '1',
+    action: 'Deny', protocol: 'tcp', sourceip: '192.0.2.10', sourceport: '5900', targetip: 'any', targetport: '1-65535', reserved: '0' }] }
+  const result = await client.callTool({ name: names[1], arguments: { body } })
+  assert.notEqual(result.isError, true)
+  assert.deepEqual(receipts, [{ path: '/ai/sendHmPolicy', body }])
+  await assert.rejects(() => client.callTool({ name: 'unselected', arguments: { body } }), /不属于当前 MCP 范围/)
+  assert.equal(receipts.length, 1)
+})
+
 test('Candidate manager 提供真实注册名解析入口；无活跃注册时不猜测名称', () => {
   let service
   apply({ effect() {}, provide(_name, value) { service = value }, on() {}, tools: { get() { return undefined } } },

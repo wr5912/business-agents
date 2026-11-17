@@ -90,7 +90,7 @@ export function snapshot(config) {
             else if (server.authType === 'credential') {
                 validateAuthHeader(server.authHeader ?? 'Authorization');
             }
-            else if (server.authType)
+            else if (server.authType && server.authType !== 'none')
                 throw new Error(`${server.id}: 不支持的授权方式`);
             continue;
         }

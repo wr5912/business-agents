@@ -90,7 +90,7 @@ export function snapshot(config: any) {
         if (server.loginTokenPath && !server.loginTokenPath.split('.').every((part: string) => /^[A-Za-z_][\w-]*$/.test(part))) throw new Error(`${server.id}: 凭据字段路径无效`)
       } else if (server.authType === 'credential') {
         validateAuthHeader(server.authHeader ?? 'Authorization')
-      } else if (server.authType) throw new Error(`${server.id}: 不支持的授权方式`)
+      } else if (server.authType && server.authType !== 'none') throw new Error(`${server.id}: 不支持的授权方式`)
       continue
     }
     if (server.url) validateUrl(server.url)

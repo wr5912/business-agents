@@ -1,9 +1,9 @@
 ---
 name: emergency-action
-description: 在路由上下文确认 routeKey=aisoc.emergency 后，处理源端 TCP 连通性探测（diagnose-source-tcp）、封禁IP、解除封禁及主动漏洞扫描（trigger-scan）等AISOC应急指令，按真实动作合同发现目标并按授权准备、预览、建任务或执行；只准备时交付事实即结束。明确新增、修改、删除ACL/ROUTE规则或开通访问、新增阻断策略使用 policy-configuration；XX主机固定指令和模板变更分别由 xx-device-command 与 xx-policy-template 办理。
+description: 在路由上下文确认 routeKey=aisoc.emergency 后，处理源端 TCP 连通性探测（diagnose-source-tcp）、封禁IP、解除封禁及主动漏洞扫描（trigger-scan）等AISOC应急指令，按真实动作合同发现目标并按授权准备、预览、建任务或执行；只准备时交付事实即结束。明确新增、修改、删除ACL/ROUTE规则或开通访问、新增阻断策略使用 policy-configuration；主机指令和策略变更分别由 host-command 与 host-policy 办理。
 ---
 
-本Skill只处理已由路由层确认的AISOC应急动作（`routeKey=aisoc.emergency`）。XX固定指令和模板变更在路由层分别交给 `xx-device-command`、`xx-policy-template`；本Skill不根据动作同名重新竞争XX入口，也不代做固定指令或模板写入。
+本Skill只处理已由路由层确认的AISOC应急动作（`routeKey=aisoc.emergency`）。主机指令和策略变更在路由层分别交给 `host-command`、`host-policy`；本Skill不根据动作同名重新竞争主机入口，也不代做主机指令或策略写入。
 
 以下为AISOC分支。**源端 TCP 连通性探测先读取并遵守[源端 TCP 动作库流程](references/source-tcp-probe.md)**，该专项使用动作库智能体接口，不依赖通用应急组合。**主动漏洞扫描先读取并遵守[主动漏洞扫描流程](references/scan-trigger.md)**；“进行漏洞扫描”不是读取已有漏洞的巡检。其他动作的固定多接口调用链使用 `mcp__policy-response-acceptance__emergency_action`；咨询、发现和独立原号查询仍使用 `policy-response` 原始 AISOC 资源与工具。参数以实际动作 schema、inputSchema 和本会话工具目录为准。组合未装载、合同缺失或失败时如实报告停点，不绕过组合逐步重复发现、预览、建任务和执行的固定链；不使用旧 Workbench、本地确认器或自建业务台账。
 
