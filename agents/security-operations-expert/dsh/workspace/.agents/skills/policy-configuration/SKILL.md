@@ -3,7 +3,7 @@ name: policy-configuration
 description: 在路由上下文确认 routeKey=aisoc.policy 后，查询可配置设备，处理新增、修改、删除ACL/ROUTE访问规则，包括开通访问和新增阻断策略；以策略变更组合完成单条或批量真实预览、原SOC草稿、授权下发及原任务查询恢复。仅请求封禁IP、解除封禁等应急动作而未明确要求编辑访问规则时走 aisoc.emergency，不以ACL阻断规则替代应急动作。
 ---
 
-本Skill处理已由路由层确认的AISOC访问策略（`routeKey=aisoc.policy`）。主机模板变更在路由层交给 `xx-policy-template`；本Skill不根据“主机”或字段同名重新竞争XX入口，也不将XX三个Map装入以下AISOC changes/taskId合同。
+本Skill处理已由路由层确认的AISOC访问策略（`routeKey=aisoc.policy`）。主机策略变更在路由层交给 `host-policy`；本Skill不根据“主机”或字段同名重新竞争主机入口，也不将主机策略字段装入以下AISOC changes/taskId合同。
 
 固定多接口调用链使用 `mcp__policy-response-acceptance__policy_change`；咨询、发现和独立原号查询仍使用 `policy-response` 原始工具与资源。工具可用性以本会话实际工具清单及 inputSchema 为准；resources/templates 目录与工具目录独立，资源为空不能据此断言工具缺失。工具已提供时按其合同调用，不为证明工具存在读取资源目录；GET 以资源模板提供时先发现再读取。组合尚未装载、合同缺失或失败时，报告准确停点；不得绕过组合逐步重复发现合同、预览、建任务、提交和下发的固定链，不改走旧策略服务或自建业务台账。
 

@@ -24,15 +24,6 @@
           names:
           - policy_change
           - emergency_action
-      - id: xx-device-acceptance
-        serverName: xx-device-acceptance
-        description: XX指令与三Map模板的专属Mock组合验收
-        enabled: true
-        url: http://172.16.138.228:18120/hep/mcp/groups/xx-device-acceptance/v2
-        headers: []
-        tools:
-          mode: all
-          names: []
       - id: soc-readonly
         serverName: soc-readonly
         description: 只读资产与来源核验；路由层用它取 source/sourceRef
