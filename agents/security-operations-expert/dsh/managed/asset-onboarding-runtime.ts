@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { readAssetWorkbook, requireAssetRootAgent } from './asset-workbook.mjs'
 import { renderAssetPreview } from './asset-onboarding-presentation.mjs'
+import { runtimeRequire } from './mcp-manager/runtime.mjs'
 
 type Value = Record<string, any>
 export const name = 'asset-onboarding-runtime'
@@ -868,6 +869,7 @@ export async function assertPreviewActive(sessionId: string, digest: string) {
 
 export function apply(ctx: any) {
   const locks = new Map<string, Promise<any>>()
+  let pipeline: any
   // 原生高层工具拥有固定流程。底层SOC工具不对模型开放，内部仍沿既有MCP连接，不新增HTTP代理。
   ctx.tools.guard((exec: any) => exec.name.startsWith(`mcp__${GROUP_ID}__`) || exec.name === 'read_mcp_resource' && exec.arguments?.server === GROUP_ID ? '请使用资产纳管高层入口；底层接口不能绕过清单与真实用户确认' : undefined)
   const { lookup, call, resource, status, readAsset } = createAssetGroupBackend(ctx)
@@ -1302,8 +1304,14 @@ export function apply(ctx: any) {
         const value = await current
         if (args.action === 'preview' && value.kind === 'preview' && ctx.tools.get?.('show_ui', exec.agent)) {
           const html = renderAssetPreview(value)
-          const shown = await ctx.tools.execute({ name: 'show_ui', callId: exec.callId, rootCallId: exec.rootCallId,
-            parent: exec.token, arguments: { html, title: '资产纳管' }, agent: exec.agent, signal: exec.signal })
+          if (!pipeline) {
+            const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline')
+            pipeline = new ToolExecutionPipeline(ctx)
+          }
+          const prepared = await pipeline.prepare({ name: 'show_ui', callId: exec.callId, rootCallId: exec.rootCallId,
+            parent: exec.token, arguments: { html, title: '资产纳管' }, agent: exec.agent, toolSet: exec.toolSet, signal: exec.signal })
+          const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
+          const shown = await pipeline.complete(prepared.exec, outcome)
           for (const context of shown.additionalContexts ?? []) exec.deferContext(context)
           if (shown.isError) throw new Error('资产清单展示失败，未执行纳管')
           value.presentation = { schema: 'asset-preview/v1', renderer: 'dsh-ui-html', html,
