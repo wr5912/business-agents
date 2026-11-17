@@ -5,6 +5,38 @@ export const name = 'inspection-preparation-runtime'
 export const inject = ['tools', 'mcpSessionManager']
 const runs = ['inspection_baseline', 'inspection_vulnerabilities', 'inspection_reachability', 'inspection_routine', 'inspection_deep']
 const queries = ['get_composition_run', 'get_composition_details', 'get_composition_artifact']
+async function bindings(ctx: any, agent: any) {
+  const manager = ctx.mcpSessionManager, group = 'inspection-compositions', names = [...runs, ...queries]
+  const bound = new Map<string, string>()
+  for (const raw of names) {
+    const name = manager.resolveTool?.(group, raw)
+    if (name && ctx.tools.get(name, agent)) bound.set(raw, name)
+  }
+  let targetDigest: string | undefined
+  if (bound.size !== names.length && manager.currentGroup && manager.listGroupTools) {
+    try {
+      const current = manager.currentGroup(group, 2)
+      if (current?.targetDigest) {
+        const catalog = await manager.listGroupTools(group, 2)
+        const target = catalog?._meta?.['io.deepseek.dsh/mcp-group-target']
+        if (target?.version === 2 && target.digest === current.targetDigest
+          && manager.currentGroup(group, 2)?.targetDigest === current.targetDigest) {
+          for (const tool of catalog.tools ?? []) {
+            const owner = tool?._meta?.['io.deepseek.dsh/mcp-group-tool']
+            if (owner?.kind !== 'tool' || owner.serverId !== 'platform-compositions' || !names.includes(owner.sourceName) || bound.has(owner.sourceName)) continue
+            const joined = `mcp__${group}__${tool.name}`, normalized = joined.replace(/[^A-Za-z0-9_-]/g, '_')
+            const name = normalized === joined && normalized.length <= 64 ? normalized
+              : `${normalized.slice(0, 51)}_${createHash('sha256').update(`${group}\0${tool.name}`).digest('hex').slice(0, 12)}`
+            if (ctx.tools.get(name, agent)) { bound.set(owner.sourceName, name); targetDigest = current.targetDigest }
+          }
+        }
+      }
+    } catch { /* An unavailable inspection directory must not block unrelated conversation tools. */ }
+  }
+  return { bound, targetDigest, assertCurrent() {
+    if (targetDigest && manager.currentGroup(group, 2)?.targetDigest !== targetDigest) throw new Error('巡检分组来源已变化，请重新核对当前工具目录')
+  } }
+}
 /** 调用身份由真实消息生成；平台负责持久化受理和原请求重放。 */
 export function inspectionExecution(raw: string, exec: Value) {
   const agent = exec.agent, events: Value[] = agent?.session?.snapshotEvents?.()
@@ -16,7 +48,7 @@ export function inspectionExecution(raw: string, exec: Value) {
 }
 
 export function apply(ctx: any) {
-  const mounted = new WeakMap<object, Map<string, { visible: any; dispose: () => void }>>()
+  const mounted = new WeakMap<object, Map<string, { visible: any; dispose: () => void; targetDigest?: string }>>()
   const contexts = new WeakMap<object, Promise<any>>()
   async function mount(agent: any) {
     if ((agent.session.header?.delegationDepth ?? 0) !== 0) return
@@ -31,18 +63,20 @@ export function apply(ctx: any) {
     const tools = (await context).tools
     let entries = mounted.get(agent)
     if (!entries) { entries = new Map(); mounted.set(agent, entries) }
+    const binding = await bindings(ctx, agent)
     for (const raw of [...runs, ...queries]) {
-      const toolName = ctx.mcpSessionManager.resolveTool('inspection-compositions', raw)
-      const original = toolName && ctx.tools.get(toolName, agent), entry = entries.get(raw)
-      if (entry && original === entry.visible) continue
+      const toolName = binding.bound.get(raw), entry = entries.get(raw)
+      if (entry && toolName && ctx.tools.get(toolName, agent) === entry.visible && entry.targetDigest === binding.targetDigest) continue
       if (entry) { entry.dispose(); entries.delete(raw) }
+      const original = toolName && ctx.tools.get(toolName, agent)
       if (!original) continue
       const wrapper = { ...original, execute(args: Value, exec: Value) {
+        binding.assertCurrent()
         return original.execute(args, runs.includes(raw) ? inspectionExecution(raw, exec) : exec)
       } }
       Object.defineProperty(wrapper, Symbol.for('security-operations.inspection.runtime'), { value: true })
       const dispose = tools.register(wrapper)
-      entries.set(raw, { visible: wrapper, dispose })
+      entries.set(raw, { visible: wrapper, dispose, targetDigest: binding.targetDigest })
       ctx.effect(() => dispose)
     }
   }

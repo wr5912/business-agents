@@ -14,12 +14,22 @@ const marker = Symbol.for('security-operations.inspection.runtime')
 const tools = ['inspection_routine', 'inspection_deep', 'get_composition_run']
 const toolName = raw => `mcp__inspection-compositions__${raw}`
 
-async function fixture(t) {
+async function fixture(t, { nativeGroup = false, foreignOwner = false, unavailable = false } = {}) {
   const ctx = new Context(), scopes = []
+  let groupDigest = 'initial-group'
   const services = await ctx.plugin({ name: 'inspection-native-services', apply(inner) {
     new SystemPrompt(inner, {})
     new ToolRuntime(inner); applyNative(inner)
-    inner.provide('mcpSessionManager', { resolveTool: (group, raw) => group === 'inspection-compositions' && tools.includes(raw) ? toolName(raw) : undefined })
+    inner.provide('mcpSessionManager', {
+      resolveTool: (group, raw) => !nativeGroup && group === 'inspection-compositions' && tools.includes(raw) ? toolName(raw) : undefined,
+      currentGroup: () => ({ targetDigest: groupDigest }),
+      listGroupTools: async () => {
+        if (unavailable) throw Error('controlled unavailable directory')
+        return { tools: tools.map(raw => ({ name: raw, _meta: { 'io.deepseek.dsh/mcp-group-tool': {
+          kind: 'tool', serverId: foreignOwner ? 'unrelated-server' : 'platform-compositions', sourceName: raw,
+        } } })), _meta: { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: groupDigest } } }
+      },
+    })
     for (const raw of tools) inner.tools.register({ name: toolName(raw), description: 'Controlled SOC boundary; native scope, preparation and guard are real',
       parameters: { type: 'object' }, output: { schema: { type: 'object' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: (_args, exec) => ({ run_id: 'run-controlled-result', status: 'accepted', requestIdentity: exec.callId, sessionId: exec.agent.id }) })
@@ -47,7 +57,7 @@ async function fixture(t) {
       return batch.results[0].result
     } finally { toolSet.dispose() }
   }
-  return { ctx, plugin, agent, prepare, execute }
+  return { ctx, plugin, agent, prepare, execute, changeGroup: () => { groupDigest = 'changed-group' } }
 }
 
 test('native agent scope prepares routine/deep before guard admission and binds repeated calls to the same request', async t => {
@@ -81,4 +91,22 @@ test('same-Run queries retain call identity and unloading preparation restores t
   assert.equal(query.isError, false); assert.equal(query.value.requestIdentity, 'original-query')
   await f.plugin.dispose()
   assert.equal((await f.execute(agent, 'inspection_deep', 'after-unload')).isError, true)
+})
+
+test('native MCP group tools are prepared from the trusted directory even without a direct-server alias', async t => {
+  const f = await fixture(t, { nativeGroup: true }), agent = f.agent('native-group')
+  await f.prepare(agent)
+  assert.equal((await f.execute(agent, 'inspection_deep', 'native')).isError, false)
+  f.changeGroup()
+  assert.equal((await f.execute(agent, 'inspection_deep', 'stale')).isError, true)
+  await f.prepare(agent)
+  assert.equal((await f.execute(agent, 'inspection_deep', 'new-group')).isError, false)
+})
+
+test('an unavailable or foreign group directory never grants inspection trust or blocks agent preparation', async t => {
+  for (const options of [{ unavailable: true }, { foreignOwner: true }]) {
+    const f = await fixture(t, { nativeGroup: true, ...options }), agent = f.agent('untrusted-group')
+    await assert.doesNotReject(f.prepare(agent))
+    assert.equal((await f.execute(agent, 'inspection_deep', 'blocked')).isError, true)
+  }
 })
