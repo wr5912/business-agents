@@ -857,7 +857,10 @@ window.__ModuleLoader__.load({
       const cards = state?.cards ?? []
       // The status result is complete before the final one-line reply. Mount
       // its large iframe once in the settled tail, avoiding a move on closure.
-      return (Array.isArray(cards) ? cards : []).filter((card) => card.seq < seq && (!card.meta?.deviceStatus && !card.meta?.deferUntilTurnEnd || state.ended === true))
+      return (Array.isArray(cards) ? cards : []).filter((card) =>
+        (card.seq < seq || state.ended === true && card.meta?.kind === 'fault'
+          && card.meta.presentation?.schema === 'fault-chat/v1' && card.meta.status === 'static')
+        && (!card.meta?.deviceStatus && !card.meta?.deferUntilTurnEnd || state.ended === true))
     }
 
     /** List turn-tail selector: hand the turn's cards to the host, or decline. */

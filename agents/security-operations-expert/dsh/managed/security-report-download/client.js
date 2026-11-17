@@ -308,19 +308,26 @@ window.__ModuleLoader__.load({
         // Tool traces collapse after a turn. Accumulate the successful native
         // export result and reconcile its file delivery in the ordinary tail.
         const cardsKey = 'security-report-fault-cards';
-        const cardsBefore = owner => (owner.turn?.data?.get?.(cardsKey)?.cards ?? []).filter(card => card.seq < owner.seq);
+        const cardsBefore = owner => {
+          const state = owner.turn?.data?.get?.(cardsKey);
+          return (state?.cards ?? []).filter(card => card.seq < owner.seq || state.ended === true
+            && card.block.meta.kind === 'fault' && card.block.meta.presentation?.schema === 'fault-chat/v1'
+            && card.block.meta.status === 'static');
+        };
         const definition = {
           kind: cardsKey,
           match(event) {
             if (event.type === 'turn/start') return { id: String(event.data.turn), role: 'start' };
+            if (event.type === 'turn/end') return { id: String(event.data.turn), role: 'update' };
             if (event.type === 'tool/call' && event.data.name === TOOL) return { id: String(event.data.turn), role: 'update' };
             const value = event.type === 'tool/result' && canonical(event.data?.meta);
             if (value && value.presentation?.schema === (value.kind === 'fault' ? 'fault-chat/v1' : 'inspection-chat/v1')) return { id: String(event.data.turn), role: 'update' };
             return null;
           },
-          start(_context, match) { return { turn: match.event.data.turn, calls: [], cards: [] }; },
+          start(_context, match) { return { turn: match.event.data.turn, calls: [], cards: [], ended: false }; },
           update(context, match) {
             const event = match.event, state = context.state;
+            if (event.type === 'turn/end') return { ...state, ended: true };
             if (event.type === 'tool/call') return { ...state, calls: [...state.calls, event.data.callId] };
             const message = event.data.message, callId = message?.source?.callId;
             const value = canonical(event.data.meta);
@@ -335,7 +342,7 @@ window.__ModuleLoader__.load({
               block: { kind: 'tool-result', name: TOOL, callId, isError: false, meta: value, content: message.content } }] };
           },
           buildLocationData(context, scope) {
-            return scope === 'turn' ? { kind: 'turn', turn: context.state.turn, key: cardsKey, value: { cards: context.state.cards } } : null;
+            return scope === 'turn' ? { kind: 'turn', turn: context.state.turn, key: cardsKey, value: { cards: context.state.cards, ended: context.state.ended } } : null;
           },
         };
         function FaultReportCards(props) {
