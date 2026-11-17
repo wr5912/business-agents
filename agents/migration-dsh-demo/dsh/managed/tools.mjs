@@ -1,4 +1,3 @@
-// evolution/experiments/EXP-migration-dsh-demo-001-r20ef75d026f1/candidate/dsh/managed/tools.ts
 var name = "migration-quote-tools";
 var inject = ["tools"];
 function apply(ctx) {

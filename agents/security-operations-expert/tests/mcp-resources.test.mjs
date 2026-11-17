@@ -42,16 +42,14 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   const native = { provider: 'fixture', model: 'fixture' }, signal = new AbortController().signal
   const checkRoute = async turn => {
     const route = await hooks.get('agent/request')({ agent, turn, step: 1, signal }, async () => native)
-    assert.ok(matrix.runtime_capabilities.local_model_routes.some(item => item.provider === route.provider && item.model === route.model),
-      `实际路由未声明：${route.provider}/${route.model}`)
-    assert.ok(adapters.has(route.provider), '声明的路由必须有实际适配器')
+    assert.strictEqual(route, native, '固定输出不得改变原生冻结模型')
     return route
   }
   const message = { id: 'trusted-contract', source: { kind: 'schedule' }, content: [{ type: 'text', text:
     `[SCHEDULE REMINDER]\nschedule_id_json: "schedule-contract"\noccurrence_at: ${new Date().toISOString()}\nreminder_prompt_json: ${JSON.stringify(JSON.stringify({ type: 'threat-analysis.pending', version: 1, batchSize: 1 }))}` }] }
   await hooks.get('agent/pre-step')({ agent, turn: 1, step: 1, messages: [message], signal }, async () => ({ kind: 'enter', messages: [message] }))
   const automation = await checkRoute(1)
-  for await (const chunk of adapters.get(automation.provider).stream({ sessionId: agent.id })) {
+  for await (const chunk of hooks.get('llm/stream')({ sessionId: agent.id }, () => assert.fail('本地调用不访问模型'))) {
     if (chunk.type === 'tool-call-delta') assert.ok(matrix.runtime_capabilities.local_tools.includes(chunk.name), '受信模型调用的工具也必须声明')
   }
   events.push({ type: 'tool/result', data: { turn: 2, meta: { threat_analysis_batch: { status: 'completed', found: 0, results: [] } } } })
@@ -66,9 +64,9 @@ test('实际新实例seed可通过manager snapshot，未配置资源的成员不
   const value = snapshot({ servers: { get: () => config.servers }, groups: { get: () => config.groups }, sharedToken: { get: () => config.sharedToken } })
   assert.equal(value.groups.some(group => group.id === 'threat-analysis-runtime'), false)
   const platformLink = value.servers.find(server => server.id === 'threat-analysis-runtime')
-  assert.equal(platformLink?.enabled, false)
+  assert.equal(platformLink?.enabled, true)
   assert.equal(platformLink?.serverName, 'threat-analysis-runtime')
-  assert.equal(platformLink?.url, '')
+  assert.match(new URL(platformLink.url).pathname, /\/mcp\/groups\/threat-analysis-runtime(?:\/v\d+)?$/)
   const patch = load(readFileSync(new URL('../dsh/managed/security-operations-expert.patch.yml', import.meta.url), 'utf8'),
     { schema: DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: value => value })) })
   const threat = patch.flatMap(item => item.insert ?? []).find(item => item.id === 'threat-analysis')
@@ -158,6 +156,51 @@ test('旧分组可读取，资源成员与重复选择严格校验', () => {
   const duplicate = { id: 'legacy', members: [member({ names: ['lookup'] }), member({ names: ['other'] })] }
   assert.equal(snapshot(configOf([server], [duplicate])).groups.length, 1)
   assert.throws(() => groupTargetDigest({ kind: 'group', group: duplicate, servers: [server] }, 2), /服务 ID 重复/)
+})
+
+test('主机 OpenAPI 接受无需授权与两个指定工具，仍拒绝未知授权方式', () => {
+  const host = { id: 'host', enabled: true, specUrl: 'http://127.0.0.1/v2/api-docs', authType: 'none',
+    tools: { mode: 'selected', names: ['sendHmCmdUsingPOST', 'sendHmPolicyUsingPOST'] } }
+  assert.deepEqual(snapshot(configOf([host], [])).servers[0].tools, host.tools)
+  assert.throws(() => snapshot(configOf([{ ...host, authType: 'invalid' }], [])), /不支持的授权方式/)
+})
+
+test('主机 Swagger 经真实 MCP 分组只开放两工具并保留策略对象数组', async t => {
+  const routes = [], receipts = []
+  const names = ['sendHmCmdUsingPOST', 'sendHmPolicyUsingPOST']
+  const http = createServer(async (req, res) => {
+    if (req.url === '/v2/api-docs') return res.setHeader('content-type', 'application/json').end(JSON.stringify({
+      swagger: '2.0', paths: Object.fromEntries(['/ai/sendHmCmd', '/ai/sendHmPolicy', '/ai/other'].map((path, index) => [path, { post: {
+        operationId: names[index] ?? 'unselected', parameters: [{ in: 'body', name: 'request', required: true, schema: {
+          type: 'object', properties: { hostId: { type: 'string' }, fwPolicy: { type: 'array', items: { type: 'object' } } },
+        } }],
+      } }])) }))
+    const route = routes.find(route => req.url.split('?')[0].startsWith(route.path))
+    if (route) return route.handler(req, res)
+    let text = ''; for await (const chunk of req) text += chunk
+    receipts.push({ path: req.url, body: JSON.parse(text) })
+    res.setHeader('content-type', 'application/json').end('{"accepted":true}')
+  })
+  await new Promise(resolve => http.listen(0, '127.0.0.1', resolve))
+  t.after(() => { http.closeAllConnections(); return new Promise(resolve => http.close(resolve)) })
+  const origin = `http://127.0.0.1:${http.address().port}`
+  apply({ effect: fn => fn(), provide() {}, webServer: { register: route => routes.push(route) },
+    connection: { requestRejection: () => undefined }, on() {} }, configOf([
+      { id: 'host', enabled: true, specUrl: origin + '/v2/api-docs', authType: 'none', tools: { mode: 'selected', names } },
+    ], [{ id: 'host-tools', members: [{ serverId: 'host', names: [...names, 'unselected'] }] }]))
+  const client = new Client({ name: 'host-test', version: '1' })
+  t.after(() => client.close())
+  await client.connect(new StreamableHTTPClientTransport(new URL(origin + '/mcp/groups/host-tools/v2'),
+    { requestInit: { headers: { authorization: 'Bearer ' + token } } }))
+  const catalog = await client.listTools()
+  assert.deepEqual(catalog.tools.map(tool => tool.name), names)
+  const body = { hostId: 'test-host', devicePolicy: {}, loginPolicy: {}, fwPolicy: [{ rulename: '阻断vnc', fwcontrol: '1', ruleindex: '1',
+    action: 'Deny', protocol: 'tcp', sourceip: '192.0.2.10', sourceport: '5900', targetip: 'any', targetport: '1-65535', reserved: '0' }] }
+  const result = await client.callTool({ name: names[1], arguments: { body } })
+  assert.notEqual(result.isError, true)
+  assert.deepEqual(receipts, [{ path: '/ai/sendHmPolicy', body }])
+  await assert.rejects(() => client.callTool({ name: 'unselected', arguments: { body } }), /不属于当前 MCP 范围/)
+  assert.equal(receipts.length, 1)
 })
 
 test('Candidate manager 提供真实注册名解析入口；无活跃注册时不猜测名称', () => {

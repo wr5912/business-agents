@@ -1,5 +1,5 @@
 (() => {
-  // advice.mjs
+  // ../business-agents/agents/security-operations-expert/dsh/managed/inspection-report-card/advice.mjs
   var obj = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};
   var list = (value) => Array.isArray(value) ? value : [];
   var text = (value) => ["string", "number", "boolean"].includes(typeof value) ? String(value) : "";
@@ -232,7 +232,7 @@
     return serialized.replace(EVIDENCE_REDACTION, "[\u5DF2\u8F6C\u4E49]");
   }
 
-  // model.mjs
+  // ../business-agents/agents/security-operations-expert/dsh/managed/inspection-report-card/model.mjs
   var obj2 = (value) => value && typeof value === "object" && !Array.isArray(value) ? value : {};
   var list2 = (value) => Array.isArray(value) ? value : [];
   var text2 = (value) => ["string", "number", "boolean"].includes(typeof value) ? String(value) : "";
@@ -525,7 +525,7 @@ ${model.execution.complete ? "" : '<p class="warning">\u6267\u884C\u5C1A\u672A\u
     return value;
   }
 
-  // client.entry.js
+  // ../business-agents/agents/security-operations-expert/dsh/managed/inspection-report-card/client.entry.js
   window.__ModuleLoader__.load({
     id: "dsh-inspection-report-card",
     factory(require2) {
@@ -592,6 +592,11 @@ ${model.execution.complete ? "" : '<p class="warning">\u6267\u884C\u5C1A\u672A\u
           { key: index, className: check.status === "abnormal" ? "danger" : "" },
           `${kindLabel(check.kind)}\uFF1A${check.message}${check.observedAt ? `\uFF08${check.observedAt}\uFF09` : ""}`
         ));
+      }
+      function InspectionProgress({ toolName, phase, block }) {
+        const title = toolName.endsWith("inspection_deep") ? "\u6DF1\u5EA6\u5DE1\u68C0" : "\u5E38\u89C4\u5DE1\u68C0";
+        const state = phase !== "result" ? "\u6B63\u5728\u63D0\u4EA4\u8BF7\u6C42" : block?.isError || block?.error ? "\u8BF7\u6C42\u5931\u8D25\uFF0C\u8BF7\u67E5\u770B\u539F\u59CB\u56DE\u6267" : codeLabel(inspectionPayloadOf(block)?.status) || "\u72B6\u6001\u672A\u63D0\u4F9B\uFF0C\u8BF7\u67E5\u770B\u539F\u59CB\u56DE\u6267";
+        return h("div", { role: "status", style: { fontSize: 13, lineHeight: 1.6, color: "var(--dsw-alias-label-secondary)" } }, `${title}\uFF1A${state}`);
       }
       function InspectionTool({ toolName, phase, block }) {
         style();
@@ -758,10 +763,35 @@ ${model.execution.complete ? "" : '<p class="warning">\u6267\u884C\u5C1A\u672A\u
       }
       const inject = ["slots"];
       function apply(ctx) {
+        ctx.effect(() => {
+          const hidden = /* @__PURE__ */ new Map();
+          const refresh = () => {
+            const runs = new Set(Array.from(document.querySelectorAll("[data-presentation-ref]")).map((node) => node.getAttribute("data-presentation-ref")));
+            for (const [node, display] of hidden) if (!runs.has(node.getAttribute("data-run-id"))) {
+              node.style.setProperty("display", display.value, display.priority);
+              hidden.delete(node);
+            }
+            for (const node of document.querySelectorAll(".dsh-inspection-card[data-run-id]")) {
+              const run = node.getAttribute("data-run-id");
+              if (run && runs.has(run) && !hidden.has(node)) {
+                hidden.set(node, { value: node.style.getPropertyValue("display"), priority: node.style.getPropertyPriority("display") });
+                node.style.setProperty("display", "none", "important");
+              }
+            }
+          };
+          const observer = new MutationObserver(refresh);
+          observer.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-presentation-ref"] });
+          refresh();
+          return () => {
+            observer.disconnect();
+            for (const [node, display] of hidden) node.style.setProperty("display", display.value, display.priority);
+          };
+        }, "inspection-report-card: prefer native same-Run report");
         for (const toolName of TOOLS) {
+          const View = /(?:^|__)inspection_(?:routine|deep)$/.test(toolName) ? InspectionProgress : InspectionTool;
           ctx.effect(() => ctx.slots.inject("tool.call.toolview", () => ctx.slots.register(
             { name: "tool.call.toolview", key: toolName },
-            InspectionTool
+            View
           )), `inspection-report-card: ${toolName} view`);
         }
         ctx.effect(() => ctx.slots.inject("conversation.input.dock", () => ctx.slots.register(

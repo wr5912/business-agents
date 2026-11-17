@@ -18,20 +18,16 @@ function allowedTools(ctx, role) {
 }
 
 export function apply(ctx, config) {
-  if (ctx.get?.('businessRuntime')?.requiresAuthentication?.() === false) return
   if (!roles.has(config?.role)) throw new Error('invalid security-operations child role')
   const restrictions = new WeakMap()
-  const anonymous = () => ctx.get?.('businessRuntime')?.requiresAuthentication?.() === false
   ctx.on('agent/pre-step', async ({ agent }, next) => {
     restrictions.get(agent)?.()
     restrictions.delete(agent)
-    if (!anonymous()) {
-      const allow = [...allowedTools(ctx, config.role)].filter(name => ctx.tools.get(name, agent) !== undefined)
-      try { restrictions.set(agent, agent.ctx.tools.restrict({ allow })) }
-      catch (error) { ctx.logger?.warn?.(`child tool restriction unavailable role=${config.role}: ${error?.message ?? error}`) }
-    }
+    const allow = [...allowedTools(ctx, config.role)].filter(name => ctx.tools.get(name, agent) !== undefined)
+    try { restrictions.set(agent, agent.ctx.tools.restrict({ allow })) }
+    catch (error) { ctx.logger?.warn?.(`child tool restriction unavailable role=${config.role}: ${error?.message ?? error}`) }
     return next()
   })
-  ctx.tools.guard(exec => anonymous() || allowedTools(ctx, config.role).has(exec.name)
+  ctx.tools.guard(exec => allowedTools(ctx, config.role).has(exec.name)
     ? undefined : `当前 ${config.role} 子 Agent 未授权此工具`)
 }

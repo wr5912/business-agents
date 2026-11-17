@@ -86,7 +86,7 @@ test('新鲜首心跳在用户消息落盘前也固定路由，旧心跳不能�
     const reminder = recurringEvent([prompt])
     await instance.prepare([reminder.data], turn)
     const route = await instance.hooks.get('agent/request')({ agent: instance.agent, turn, step: 1 }, async () => native)
-    assert.equal(route.provider, 'threat-analysis-automation', '当前Schedule尚未落盘，也必须按当前真实投递路由')
+    assert.deepEqual(route, native, '定时固定调用保留已冻结模型')
     events.push(reminder)
     events.push({ type: 'request/header', data: { header: { config: route } } })
     events.push({ type: 'turn/end', data: { turn } })
@@ -95,7 +95,7 @@ test('新鲜首心跳在用户消息落盘前也固定路由，旧心跳不能�
   const command = { source: { kind: 'user' }, content: [{ type: 'text', text: '删除刚才自动任务' }] }
   await instance.prepare([command], 4)
   assert.equal(events.findLast(event => event.type === 'user/message').data.source.kind, 'schedule', '保留真实时序：当前删除请求尚未持久化')
-  const route = await instance.hooks.get('agent/request')({ agent: instance.agent, turn: 4, step: 1 }, async () => ({ provider: 'threat-analysis-automation', model: 'scheduled-batch' }))
+  const route = await instance.hooks.get('agent/request')({ agent: instance.agent, turn: 4, step: 1 }, async () => native)
   assert.deepEqual(route, native)
   await assert.rejects(instance.definitions.get('analyze_pending_threat_incidents').execute({ batch_size: 1 }, instance.execute('ordinary-delete')),
     /trusted Schedule trigger required/)
@@ -145,7 +145,7 @@ test('原生 runtime-context 快照和 model-selection notice 保留但不掩盖
   assert.strictEqual(await instance.hooks.get('agent/pre-step')({ agent: instance.agent, turn: 1, step: 1,
     messages: [reminder], signal: new AbortController().signal }, async () => decision), decision)
   const route = await instance.hooks.get('agent/request')({ agent: instance.agent, turn: 1, step: 1 }, async () => ({ provider: 'basic-native', model: 'basic-model' }))
-  assert.equal(route.provider, 'threat-analysis-automation')
+  assert.deepEqual(route, { provider: 'basic-native', model: 'basic-model' })
   assert.deepEqual(decision.messages, [reminder, ...sidecars], '不删除原生或插件附加的上下文')
 })
 
@@ -179,11 +179,9 @@ test('Schedule 桥固定生成单条批处理调用且批次结果逐字交付',
   const route = await hooks.get('agent/request')({ agent, turn: 1, step: 1 }, async () => ({
     provider: 'deepseek-official', model: 'deepseek-flash',
   }))
-  assert.deepEqual(route, { provider: 'threat-analysis-automation', model: 'scheduled-batch' })
-  const adapter = adapters.get(route.provider)
-  const prepared = await adapter.prepareCall(route.provider, route.model)
+  assert.deepEqual(route, { provider: 'deepseek-official', model: 'deepseek-flash' })
   const chunks = []
-  for await (const chunk of prepared.stream({ sessionId: agent.id })) chunks.push(chunk)
+  for await (const chunk of hooks.get('llm/stream')({ sessionId: agent.id }, () => assert.fail('定时调用不访问模型'))) chunks.push(chunk)
   assert.equal(chunks[1].name, 'analyze_pending_threat_incidents')
   assert.equal(chunks[1].argumentsDelta, '{"batch_size":1}')
 
@@ -204,7 +202,10 @@ test('Schedule 桥固定生成单条批处理调用且批次结果逐字交付',
   const failedRoute = await failed.hooks.get('agent/request')({ agent: failed.agent, turn: 3 }, async () => ({
     provider: 'local-qwen', model: 'Qwen3.8-27B',
   }))
-  assert.deepEqual(failedRoute, { provider: 'threat-analysis-delivery', model: 'fixed-summary' })
+  assert.deepEqual(failedRoute, { provider: 'local-qwen', model: 'Qwen3.8-27B' })
+  const failedChunks = []
+  for await (const chunk of failed.hooks.get('llm/stream')({ sessionId: failed.agent.id }, () => assert.fail('失败回执不访问模型'))) failedChunks.push(chunk)
+  assert.match(failedChunks.find(chunk => chunk.type === 'text-delta').text, /没有重试同一投递/)
 })
 
 test('待研判列表按 Gateway data.rows 提取合法 ID 并去重', () => {
@@ -245,25 +246,38 @@ test('后续普通消息不继承自动或交付专用路由', async () => {
     { provider: 'threat-analysis-delivery', model: 'fixed-summary' },
   ]) {
     const { agent, hooks } = harness(events)
-    const route = await hooks.get('agent/request')({ agent, turn: 4 }, async () => special)
+    let selected = special
+    agent.model = { current: () => selected, select: value => { selected = value } }
+    hooks.get('agent/created')({ agent })
+    assert.deepEqual(selected, original)
+    const route = await hooks.get('agent/request')({ agent, turn: 4 }, async () => selected)
     assert.deepEqual(route, original)
+    const passthrough = []
+    assert.strictEqual(hooks.get('llm/stream')({ sessionId: agent.id }, () => passthrough), passthrough)
   }
 })
 
-test('自然语言创建与删除任务所需固定合同写在唯一业务指令中', async () => {
+test('自然语言定时任务使用原生 RRULE、显式时区及当前编辑合同', async () => {
   const { readFile } = await import('node:fs/promises')
   const instructions = await readFile(new URL('../dsh/workspace/AGENTS.md', import.meta.url), 'utf8')
   assert.match(instructions, /不要求用户提供标题、内部 prompt、JSON 或批量参数/)
   assert.match(instructions, /受控业务实例未开放该能力时准确说明缺口/)
-  assert.ok(instructions.includes('`daily: {"time":"HH:mm:ss","time_zone":"Asia/Shanghai"}`'))
-  assert.match(instructions, /`every_seconds: XX\*60`/)
-  assert.ok(instructions.includes('`cron: {"expression":"*/30 9-17 * * *","time_zone":"Asia/Shanghai"}`'))
-  assert.ok(instructions.includes('`cron: {"expression":"0 18 * * *","time_zone":"Asia/Shanghai"}`'))
+  assert.ok(instructions.includes('DTSTART;TZID=Asia/Shanghai:YYYYMMDDTHHmmss'))
+  assert.ok(instructions.includes('RRULE:FREQ=MINUTELY;INTERVAL=XX'))
+  assert.ok(instructions.includes('RRULE:FREQ=DAILY;BYHOUR=9,10,11,12,13,14,15,16,17;BYMINUTE=0,30;BYSECOND=0'))
+  assert.ok(instructions.includes('RRULE:FREQ=DAILY;BYHOUR=18;BYMINUTE=0;BYSECOND=0'))
+  assert.match(instructions, /北京时间不得直接加 `Z`/)
+  assert.match(instructions, /`scheduledAt` 是 UTC，`scheduledAtLocal` 是规则时区的当地时间/)
+  assert.doesNotMatch(instructions, /schedule_update|schedule_delete|every_seconds|after_seconds|`cron:|`daily:/)
   assert.match(instructions, /`\{"type":"threat-analysis\.pending","version":1,"batchSize":1\}`/)
   assert.match(instructions, /上一条仍在运行时跳过本次心跳、不排队/)
   assert.match(instructions, /调用 `schedule_list`/)
-  assert.match(instructions, /修改周期用 `schedule_update`/)
-  assert.match(instructions, /删除用 `schedule_delete`/)
+  assert.match(instructions, /调用 `schedule_view`/)
+  assert.match(instructions, /修改周期用 `schedule_edit`/)
+  assert.match(instructions, /`action: "delete"`/)
+  assert.match(instructions, /`active: false`、`active: true`/)
+  assert.match(instructions, /`expectedUpdatedAt`/)
+  assert.match(instructions, /当前 Session 的 `target.sessionId`/)
   assert.match(instructions, /删除只停止后续心跳/)
 })
 
@@ -271,9 +285,12 @@ test('空列表、并发心跳、重复到期和认领冲突遵守串行合同',
   const directory = await mkdtemp(join(tmpdir(), 'threat-automation-'))
   const executable = join(directory, 'python3')
   const previousPath = process.env.PATH
+  const previousPython = process.env.HEP_PYTHON
   const previousMode = process.env.THREAT_AUTOMATION_TEST_MODE
   await writeFile(executable, `#!/bin/sh
-if [ "$2" = "--pending" ]; then
+if [ "$1" = "--version" ]; then
+  printf '%s\\n' 'Python 3.11.2'
+elif [ "$2" = "--pending" ]; then
   if [ "$THREAT_AUTOMATION_TEST_MODE" = "busy" ]; then sleep 0.2; fi
   if [ "$THREAT_AUTOMATION_TEST_MODE" = "pending-error" ]; then
     printf '%s\\n' '{"schema_version":"1.0","error":{"type":"SOCTransport","status_code":503}}'
@@ -292,6 +309,7 @@ fi
 `)
   await chmod(executable, 0o755)
   process.env.PATH = `${directory}:${previousPath}`
+  process.env.HEP_PYTHON = executable
   try {
     process.env.THREAT_AUTOMATION_TEST_MODE = 'empty'
     let events = [scheduleEvent(prompt), { type: 'request/header', data: {
@@ -389,6 +407,8 @@ fi
       /trusted Schedule trigger required/)
   } finally {
     process.env.PATH = previousPath
+    if (previousPython === undefined) delete process.env.HEP_PYTHON
+    else process.env.HEP_PYTHON = previousPython
     if (previousMode === undefined) delete process.env.THREAT_AUTOMATION_TEST_MODE
     else process.env.THREAT_AUTOMATION_TEST_MODE = previousMode
     await rm(directory, { recursive: true, force: true })

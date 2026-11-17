@@ -163,7 +163,8 @@ function runtime(f, header = {}) {
   return { hooks, adapters, agent }
 }
 const signal = new AbortController().signal
-const route = async () => ({ provider: 'native', model: 'selected-model' })
+const route = async () => Object.freeze({ provider: 'native', model: 'selected-model', reasoningEffort: 'high' })
+const noModel = () => assert.fail('固定交付不能调用远程模型')
 async function preStep(r, messages, turn = 3, step = 1) {
   return r.hooks.get('agent/pre-step')({ agent: r.agent, turn, step, messages, signal }, async () => ({ kind: 'enter', messages }))
 }
@@ -177,7 +178,7 @@ test('自动研判完成时插入删除、修改或普通问题，均恢复真�
     assert.deepEqual(decision.messages, [message])
     // 原生 Runtime 在 agent/request 之后才持久化本步 user/message。
     const selected = await r.hooks.get('agent/request')({ agent: r.agent, turn: 3, step: 2, signal },
-      async () => ({ provider: 'threat-analysis-delivery', model: 'fixed-summary' }))
+      route)
     assert.deepEqual(selected, await route(), text)
     assert.deepEqual(r.agent.inbox.nextTurn, [])
   }
@@ -189,9 +190,9 @@ test('自动研判没有新用户指令时仍交付固定摘要，原生上下�
   parent.add('tool/result', { turn: 3, step: 1, meta: { threat_analysis: { delivery: { markdown } } } })
   await preStep(r, [user('原生上下文', { kind: 'runtime-context' })], 3, 2)
   const selected = await r.hooks.get('agent/request')({ agent: r.agent, turn: 3, step: 2, signal }, route)
-  assert.equal(selected.provider, 'threat-analysis-delivery')
+  assert.deepEqual(selected, await route())
   const chunks = []
-  for await (const chunk of r.adapters.get(selected.provider).stream({ sessionId: r.agent.id, signal })) chunks.push(chunk)
+  for await (const chunk of r.hooks.get('llm/stream')({ sessionId: r.agent.id, signal }, noModel)) chunks.push(chunk)
   assert.equal(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), markdown)
 })
 
@@ -213,9 +214,9 @@ test('同轮到达的用户问题先正常回答，完成回执通过原生 inbo
   assert.deepEqual(selected, await route())
   await preStep(r, [f.notice])
   const delivery = await r.hooks.get('agent/request')({ agent: r.agent, turn: 3, step: 1, signal }, route)
-  assert.equal(delivery.provider, 'threat-analysis-delivery')
+  assert.deepEqual(delivery, await route())
   const chunks = []
-  for await (const chunk of r.adapters.get(delivery.provider).stream({ sessionId: r.agent.id, signal })) chunks.push(chunk)
+  for await (const chunk of r.hooks.get('llm/stream')({ sessionId: r.agent.id, signal }, noModel)) chunks.push(chunk)
   assert.match(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), /原始请求：请研判 INC-20261020-000183/)
   assert.equal(chunks.at(-1).reason.kind, 'stop')
 })
@@ -229,7 +230,7 @@ test('其他子任务的完成通知与研判同时到达时，保留各自交�
   assert.deepEqual(r.agent.inbox.nextTurn, [f.notice])
   assert.deepEqual(await r.hooks.get('agent/request')({ agent: r.agent, turn: 3, step: 1, signal }, route), await route())
   await preStep(r, [f.notice])
-  assert.equal((await r.hooks.get('agent/request')({ agent: r.agent, turn: 3, step: 1, signal }, route)).provider, 'threat-analysis-delivery')
+  assert.deepEqual(await r.hooks.get('agent/request')({ agent: r.agent, turn: 3, step: 1, signal }, route), await route())
 })
 
 test('本地续跑适配器只发原有单事件工具调用，不访问模型或自动研判入口', async () => {
@@ -239,7 +240,7 @@ test('本地续跑适配器只发原有单事件工具调用，不访问模型�
   r.agent.session.snapshotEvents = () => f.child.events
   const selected = await r.hooks.get('agent/request')({ agent: r.agent, turn: 1, step: 2, signal }, route)
   const chunks = []
-  for await (const chunk of r.adapters.get(selected.provider).stream({ sessionId: r.agent.id, signal })) chunks.push(chunk)
+  for await (const chunk of r.hooks.get('llm/stream')({ sessionId: r.agent.id, signal }, noModel)) chunks.push(chunk)
   const call = chunks.find(chunk => chunk.type === 'block-end').block
   assert.equal(call.name, 'analyze_threat_incident')
   assert.deepEqual(JSON.parse(call.arguments), { incident_id: ids[1] })

@@ -31,6 +31,7 @@ import {
   LOGICAL_MAPPINGS,
   MANUAL_REQUIRED,
   PENDING_REQUIRED,
+  createIncidentResourceReader,
   startMcpGroupBridge,
 } from '../dsh/managed/threat-analysis/mcp-group-bridge.mjs'
 import {
@@ -120,6 +121,78 @@ async function invoke(bridge, body, key = bridge.key) {
     body: JSON.stringify(body) })
   return { status: response.status, body: await response.json() }
 }
+
+test('侧栏状态读取只发现及读取事件资源，不发现或调用写工具', async () => {
+  const client = fakeClient(discovery())
+  const reader = await createIncidentResourceReader({
+    groupUrl: 'http://127.0.0.1:3094/mcp/groups/threat-analysis-runtime/v2',
+    clientFactory: async () => client,
+  })
+  try {
+    const result = await reader.read('INC-20261010-000001')
+    assert.equal(result.data.incidentId, 'INC-20261010-000001')
+    assert.deepEqual(client.discoveryCalls, ['resourceTemplates'])
+    assert.equal(client.calls.length, 1)
+    assert.equal(client.calls[0][0], 'resource')
+    assert.match(client.calls[0][1], /\?incidentId=INC-20261010-000001$/)
+  } finally { await reader.close() }
+  assert.equal(client.closed, 1)
+})
+
+test('侧栏资源发现缺失或目标摘要无效时关闭连接且不执行操作', async () => {
+  for (const client of [fakeClient(discovery([])), fakeClient(discovery(), { digest: 'invalid' })]) {
+    await assert.rejects(createIncidentResourceReader({
+      groupUrl: 'http://127.0.0.1:3094/mcp/groups/threat-analysis-runtime/v2',
+      clientFactory: async () => client,
+    }), /incident resource unavailable|threat_connection_conflict/)
+    assert.equal(client.closed, 1)
+    assert.deepEqual(client.calls, [])
+  }
+})
+
+test('侧栏读取的超时从每次读取开始，排队不会耗尽后续事件的超时', async () => {
+  const client = fakeClient(discovery(), { onResource: async (request, { signal }) => {
+    signal.throwIfAborted()
+    return { contents: [{ uri: request.uri, text: JSON.stringify({ code: 200, data: { incidentId: 'INC-20261010-000001' } }) }] }
+  } })
+  const reader = await createIncidentResourceReader({
+    groupUrl: 'http://127.0.0.1:3094/mcp/groups/threat-analysis-runtime/v2',
+    requestTimeoutMs: 20, clientFactory: async () => client,
+  })
+  try {
+    await reader.read('INC-20261010-000001')
+    await new Promise(resolve => setTimeout(resolve, 40))
+    assert.equal((await reader.read('INC-20261010-000001')).code, 200)
+  } finally { await reader.close() }
+})
+
+test('侧栏单次读取仍会超时，关闭和调用方取消会中止在途读取', async () => {
+  for (const cancel of ['timeout', 'close', 'caller']) {
+    const controller = new AbortController()
+    let started
+    const ready = new Promise(resolve => { started = resolve })
+    const client = fakeClient(discovery(), { onResource: async (_request, { signal }) => {
+      started()
+      await new Promise((resolve, reject) => {
+        const timer = setTimeout(resolve, 200)
+        signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason) }, { once: true })
+        if (signal.aborted) { clearTimeout(timer); reject(signal.reason) }
+      })
+    } })
+    const reader = await createIncidentResourceReader({
+      groupUrl: 'http://127.0.0.1:3094/mcp/groups/threat-analysis-runtime/v2',
+      requestTimeoutMs: cancel === 'timeout' ? 40 : 1000, signal: controller.signal, clientFactory: async () => client,
+    })
+    const reading = reader.read('INC-20261010-000001')
+    const failed = assert.rejects(reading, /incident resource 502/)
+    await ready
+    if (cancel === 'close') await reader.close()
+    if (cancel === 'caller') controller.abort()
+    await failed
+    if (cancel !== 'close') await reader.close()
+    assert.equal(client.closed, 1)
+  }
+})
 
 test('手工预检固定为 18 项 SOC，报告工具缺失不阻断', async () => {
   assert.equal(MANUAL_REQUIRED.length, 18)
@@ -299,7 +372,7 @@ test('真实 SDK 从多级基址分组连通并将取消传到 SOC 上游一次'
   }
 })
 
-test('真实管理分组冻结工具与资源目标；插件凭据轮换不改变身份，改同ID地址后拒绝所有后续调用', platformIntegration, async () => {
+test('真实管理分组按稳定服务及选择冻结目标；地址和凭据刷新可用，成员变化拒绝旧调用', platformIntegration, async () => {
   const require = runtimeRequire()
   const { McpServer, createMcpHandler } = require('@modelcontextprotocol/server')
   const { Client, StreamableHTTPClientTransport } = require('@modelcontextprotocol/client')
@@ -314,15 +387,17 @@ test('真实管理分组冻结工具与资源目标；插件凭据轮换不改�
     server.server.setRequestHandler('resources/read', async () => { resourceCalls++; return { contents: [{ uri, text: '{"code":200,"data":[]}' }] } })
     return server
   })
-  const routes = [], provided = new Map()
+  const routes = [], provided = new Map(), upstreamPaths = []
   const http = createServer((request, response) => {
     const route = routes.find(item => request.url.startsWith(item.path))
+    if (!route) upstreamPaths.push(request.url)
     Promise.resolve(route ? route.handler(request, response) : toNodeHandler(upstream)(request, response)).catch(() => response.destroy())
   })
   await new Promise(resolve => http.listen(0, '127.0.0.1', resolve))
   const port = http.address().port, token = '0'.repeat(64)
   const selected = { id: 'ai-soc-correlate', serverName: 'ai-soc-correlate', enabled: true, url: `http://127.0.0.1:${port}/upstream`, tools: { mode: 'all', names: [] } }
-  const config = { servers: { get: () => [selected] }, groups: { get: () => [{ id: 'threat-analysis-runtime', members: [{ serverId: 'ai-soc-correlate', names: [toolName], resourceUris: [uri], resourceTemplates: [] }] }] }, sharedToken: { get: () => token } }
+  const group = { id: 'threat-analysis-runtime', members: [{ serverId: 'ai-soc-correlate', names: [toolName], resourceUris: [uri], resourceTemplates: [] }] }
+  const config = { servers: { get: () => [selected] }, groups: { get: () => [group] }, sharedToken: { get: () => token } }
   applyMcpManager({ provide: (name, value) => provided.set(name, value), webServer: { register: route => routes.push(route) }, effect: run => run(), on() {}, connection: { requestRejection: () => undefined } }, config)
   const client = new Client({ name: 'basic-reader', version: '1' }, { versionNegotiation: { mode: 'auto' } })
   let bridge
@@ -341,10 +416,20 @@ test('真实管理分组冻结工具与资源目标；插件凭据轮换不改�
     await client.readResource({ uri: `mcp-group:/threat-analysis-runtime/ai-soc-correlate/r/${Buffer.from(uri).toString('base64url')}`, _meta })
     assert.equal(resourceCalls, 1)
     selected.url = `http://127.0.0.1:${port}/different-target`
+    const previousRequests = upstreamPaths.length
+    assert.equal((await invoke(bridge, { resource: 'ai_soc_correlate', tool: `ai_soc_correlate__${toolName}`, args: {} })).body.status, 'success')
+    await client.readResource({ uri: `mcp-group:/threat-analysis-runtime/ai-soc-correlate/r/${Buffer.from(uri).toString('base64url')}`, _meta })
+    assert.equal(toolCalls, 2)
+    assert.equal(resourceCalls, 2)
+    assert.ok(upstreamPaths.slice(previousRequests).length > 0)
+    assert.ok(upstreamPaths.slice(previousRequests).every(path => path.startsWith('/different-target')))
+    const refreshed = await client.listResources()
+    assert.equal(refreshed._meta['io.deepseek.dsh/mcp-group-target'].digest, bridge.targetDigest)
+    group.members[0].resourceUris = []
     assert.equal((await invoke(bridge, { resource: 'ai_soc_correlate', tool: `ai_soc_correlate__${toolName}`, args: {} })).body.error_type, 'ConnectionConflict')
     await assert.rejects(() => client.readResource({ uri: `mcp-group:/threat-analysis-runtime/ai-soc-correlate/r/${Buffer.from(uri).toString('base64url')}`, _meta }), /MCP 分组目标已变化/)
-    assert.equal(toolCalls, 1)
-    assert.equal(resourceCalls, 1)
+    assert.equal(toolCalls, 2)
+    assert.equal(resourceCalls, 2)
     await assert.rejects(() => startMcpGroupBridge({ ...connection, mode: 'pending', expectedTargetDigest: bridge.targetDigest }), /threat_connection_conflict/)
   } finally {
     await bridge?.close(); await client.close(); await upstream.close()
@@ -404,7 +489,7 @@ for (const changedTarget of [false, true]) test(`真实Python认领后取消：$
       assert.equal(fails[0].arguments.body.runId, result.run_id)
       const cleanupBridge = await openBridge({ groupUrl: 'http://127.0.0.1:3094/mcp/groups/threat-analysis-runtime/v2', token: 'basic-fixture-token', mode: 'manual' })
       try {
-        const { stdout } = await promisify(execFile)('/usr/bin/python3', [new URL('../dsh/managed/threat-analysis/dsh_runner.py', import.meta.url).pathname, '--cleanup', result.run_id], {
+        const { stdout } = await promisify(execFile)(process.env.HEP_PYTHON || process.env.HARNESS_PYTHON || 'python3', [new URL('../dsh/managed/threat-analysis/dsh_runner.py', import.meta.url).pathname, '--cleanup', result.run_id], {
           env: { ...process.env, PYTHONDONTWRITEBYTECODE: '1', THREAT_ANALYSIS_CONFIG: JSON.stringify(pythonRuntimeConfig(config, cleanupBridge)) },
         })
         assert.equal(JSON.parse(stdout).run_id, result.run_id)

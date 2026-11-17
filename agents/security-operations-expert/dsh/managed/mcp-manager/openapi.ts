@@ -30,7 +30,7 @@ async function limitedText(response: Response, limit: number): Promise<string> {
 function resolveObject(spec: any, value: any): any {
   if (!value?.$ref) return value
   const path = String(value.$ref).split('/')
-  if (path[0] !== '#' || path[1] !== 'components') throw new Error(`不支持的 OpenAPI 引用：${value.$ref}`)
+  if (path[0] !== '#' || !['components', 'definitions', 'parameters'].includes(path[1])) throw new Error(`不支持的 OpenAPI 引用：${value.$ref}`)
   const target = path.slice(1).reduce((item, part) => item?.[part.replace(/~1/g, '/').replace(/~0/g, '~')], spec)
   if (!target) throw new Error(`OpenAPI 引用不存在：${value.$ref}`)
   return target
@@ -40,16 +40,14 @@ function schemaOf(spec: any, value: any, seen = new Set<string>()): any {
   // shortcut: 仅保留 DSH 支持的约束；需要严格校验完整 OpenAPI Schema 时扩展 Runtime 子集。
   if (!value || typeof value !== 'object') return {}
   if (value.$ref) {
-    const prefix = '#/components/schemas/'
-    if (!String(value.$ref).startsWith(prefix)) throw new Error(`不支持的 Schema 引用：${value.$ref}`)
-    const name = String(value.$ref).slice(prefix.length)
-    const original = spec.components?.schemas?.[name]
-    if (!original) throw new Error(`Schema 不存在：${name}`)
+    const ref = String(value.$ref)
+    if (!['#/components/schemas/', '#/definitions/'].some(prefix => ref.startsWith(prefix))) throw new Error(`不支持的 Schema 引用：${ref}`)
+    const original = resolveObject(spec, value)
     // shortcut: 递归引用退化为任意 JSON；需要保留递归约束时再扩展 DSH Schema 支持。
-    if (seen.has(name)) return {}
-    return schemaOf(spec, original, new Set([...seen, name]))
+    if (seen.has(ref)) return {}
+    return schemaOf(spec, original, new Set([...seen, ref]))
   }
-  const type = value.type ?? (value.properties ? 'object' : value.items ? 'array' : undefined)
+  const type = value.type ?? (value.properties || value.additionalProperties !== undefined ? 'object' : value.items ? 'array' : undefined)
   const result: any = {}
   for (const key of ['description', 'title', 'default', 'examples']) {
     if (value[key] !== undefined) result[key] = value[key]
@@ -59,6 +57,7 @@ function schemaOf(spec: any, value: any, seen = new Set<string>()): any {
     result.properties = Object.fromEntries(Object.entries(value.properties ?? {}).map(([key, item]) => [key, schemaOf(spec, item, seen)]))
     if (Array.isArray(value.required)) result.required = value.required
     if (typeof value.additionalProperties === 'boolean') result.additionalProperties = value.additionalProperties
+    else if (value.additionalProperties && typeof value.additionalProperties === 'object') result.additionalProperties = schemaOf(spec, value.additionalProperties, seen)
   } else if (result.type === 'array' && value.items) result.items = schemaOf(spec, value.items, seen)
   else if (['string', 'number', 'integer', 'boolean', 'null'].includes(result.type)) {
     const matches = (item: any) => result.type === 'null' ? item === null :
@@ -77,7 +76,7 @@ function operationSchema(spec: any, parameters: any[], body: any): any {
   const properties: Record<string, any> = {}
   const required: string[] = []
   for (const parameter of parameters) {
-    properties[parameter.name] = schemaOf(spec, parameter.schema ?? { type: 'string' })
+    properties[parameter.name] = schemaOf(spec, parameter.schema ?? (spec.swagger === '2.0' ? parameter : { type: 'string' }))
     if (parameter.description) properties[parameter.name].description = parameter.description
     if (parameter.required || parameter.in === 'path') required.push(parameter.name)
   }
@@ -94,7 +93,7 @@ function authHeaders(spec: any, operation: any, apiKey?: string): Record<string,
   if (!apiKey) return {}
   const names = Object.keys((operation.security ?? spec.security ?? [])[0] ?? {})
   if (!names.length) return { Authorization: `Bearer ${apiKey}` }
-  const scheme = spec.components?.securitySchemes?.[names[0]]
+  const scheme = (spec.components?.securitySchemes ?? spec.securityDefinitions)?.[names[0]]
   if (scheme?.type === 'apiKey' && scheme.in === 'header') return { [scheme.name]: apiKey }
   if (scheme?.type === 'http' && scheme.scheme?.toLowerCase() === 'bearer') return { Authorization: `Bearer ${apiKey}` }
   throw new Error('当前仅支持 Header API Key 或 Bearer 认证')
@@ -140,7 +139,7 @@ async function loginToken(server: any): Promise<string> {
 async function authorizedFetch(server: any, url: URL, init: RequestInit, spec?: any, operation?: any, controlled?: any) {
   const request = async () => {
     const headers = new Headers(init.headers)
-    let credential = server.apiKey || ''
+    let credential = server.authType === 'none' ? '' : server.apiKey || ''
     if (server.authType === 'login') {
       credential = await loginToken(server)
       for (const [name, value] of Object.entries(spec ? authHeaders(spec, operation, credential) :
@@ -182,8 +181,12 @@ export async function loadOpenApi(server: any): Promise<any> {
   }
   if (!response.ok) throw new Error(`读取 OpenAPI 规范失败：HTTP ${response.status}（${retriedWithAuth ? '凭据重试' : '匿名访问'}）`)
   const spec = JSON.parse(await limitedText(response, MAX_DOCUMENT))
-  if (!spec.openapi || !spec.paths || typeof spec.paths !== 'object') throw new Error('OpenAPI 规范缺少 openapi 或 paths')
-  const base = new URL(spec.servers?.[0]?.url ?? '/', specUrl)
+  const swagger2 = spec.swagger === '2.0'
+  if ((!spec.openapi && !swagger2) || !spec.paths || typeof spec.paths !== 'object') throw new Error('规范须包含 OpenAPI 3 或 Swagger 2.0 版本及 paths')
+  const documentUrl = new URL(specUrl)
+  const base = swagger2
+    ? new URL(`${spec.schemes?.[0] ?? documentUrl.protocol.slice(0, -1)}://${spec.host ?? documentUrl.host}${spec.basePath ?? '/'}`)
+    : new URL(spec.servers?.[0]?.url ?? '/', specUrl)
   if (!['http:', 'https:'].includes(base.protocol) || base.username || base.password || base.search || base.hash) {
     throw new Error('OpenAPI servers[0].url 无效')
   }
@@ -197,10 +200,23 @@ export async function loadOpenApi(server: any): Promise<any> {
       if (!methods.has(method)) continue
       const name = String(raw.operationId || `${method}_${path}`).replace(/[^A-Za-z0-9_.-]/g, '_')
       if (operations.has(name)) throw new Error(`OpenAPI 操作名重复：${name}`)
-      const parameters = [...(pathItem.parameters ?? []), ...(raw.parameters ?? [])].map(item => resolveObject(spec, item))
-      const body = raw.requestBody ? resolveObject(spec, raw.requestBody) : undefined
+      let parameters = [...(pathItem.parameters ?? []), ...(raw.parameters ?? [])].map(item => resolveObject(spec, item))
+      let body = raw.requestBody ? resolveObject(spec, raw.requestBody) : undefined
+      if (swagger2) {
+        // 同份文档可包含上传接口，不能因此阻断无关的 JSON 工具发现。
+        if (parameters.some(item => item.in === 'formData')) continue
+        const bodies = parameters.filter(item => item.in === 'body')
+        if (bodies.length > 1) throw new Error('Swagger 操作只能包含一个请求体')
+        if (bodies.length) {
+          const consumes = raw.consumes ?? spec.consumes ?? ['application/json']
+          if (!consumes.some((type: string) => ['application/json', '*/*'].includes(type))) continue
+          body = { required: bodies[0].required, content: { 'application/json': { schema: bodies[0].schema } } }
+          parameters = parameters.filter(item => item.in !== 'body')
+        }
+      }
+      if (body && !body.content?.['application/json']) continue
       const uri = operationUrl(base, path).href
-      const description = raw.summary || raw.description || `${method.toUpperCase()} ${path}`
+      const description = `${raw.summary || raw.description || name}\nHTTP: ${method.toUpperCase()} ${path}`
       const httpOperation = { method: method.toUpperCase(), path }
       const item = { name, method, path, parameters, body, raw, uri, description }
       operations.set(name, item)
@@ -320,8 +336,7 @@ function bodyArgument(source: any, item: any, args: any): unknown {
   if (args && typeof args === 'object' && args.body !== undefined) return normalizeJsonArgument(args.body)
   const schema = item?.body?.content?.['application/json']?.schema
   if (!schema || !args || typeof args !== 'object') return undefined
-  const ref = typeof schema.$ref === 'string' ? schema.$ref.split('/').pop() : undefined
-  const resolved = ref ? source?.spec?.components?.schemas?.[ref] : schema
+  const resolved = resolveObject(source.spec, schema)
   const properties = resolved?.properties
   if (!properties) return undefined
   const picked: Record<string, unknown> = {}

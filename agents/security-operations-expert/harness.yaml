@@ -3,10 +3,10 @@ agent:
   id: "security-operations-expert"
   name: "网络安全运营专家"
   language: "zh-CN"
-  lifecycle_status: "experiment"
+  asset_status: active
   runtime_family: "dsh"
   load_mode: "container-only"
-  notes: "主版本，罗鹏"
+  notes: ""
 capabilities:
   migrated_for_research:
     - "threat.analyze"

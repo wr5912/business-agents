@@ -694,7 +694,6 @@ var require_base64_js = __commonJS({
   }
 });
 
-// evolution/experiments/EXP-audit-e2e-notice-code-001-r72110ec28229/candidate/dsh/managed/notice-probe/index.ts
 import { setTimeout as setTimeout2 } from "node:timers/promises";
 
 // ../work/harness-engineering-platform/platform/plugin/src/workflows/runtime.ts
@@ -64350,7 +64349,6 @@ ${value.text}`;
   });
 }
 
-// evolution/experiments/EXP-audit-e2e-notice-code-001-r72110ec28229/candidate/dsh/managed/notice-probe/index.ts
 var name = "audit-native-notice-probe";
 var inject = ["tools", "llm", "sessionTitle"];
 function apply(ctx, config2) {

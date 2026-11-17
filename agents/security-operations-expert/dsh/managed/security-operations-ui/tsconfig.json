@@ -10,5 +10,5 @@
     "types": ["react"],
     "noEmit": true
   },
-  "include": ["client.tsx", "assets.d.ts"]
+  "include": ["client.tsx", "notification-feed.ts", "assets.d.ts"]
 }

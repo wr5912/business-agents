@@ -9,6 +9,7 @@ import { join } from 'node:path'
 import { startMcpGroupBridge } from './threat-analysis/mcp-group-bridge.mjs'
 import { delegationReceipt } from './security-operations-ui/delegation.js'
 import { isThreatNotice, manualThreatDelivery, settledThreatMarkdown, startedThreatMarkdown, threatTaskGroups } from './threat-task-delivery.mjs'
+import { pythonExecutable } from './threat-analysis/python-runtime.mjs'
 
 export const name = 'threat-analysis'
 export const inject = ['tools', 'llm', 'mcpSessionManager', 'sessionQuery']
@@ -24,7 +25,7 @@ const pendingTimeoutMs = 2 * 60 * 1000
 const processedOccurrenceLimit = 256
 export function apply(ctx, config = {}, dependencies = {}) {
   const openMcpGroupBridge = dependencies.openMcpGroupBridge ?? startMcpGroupBridge
-  // 让 Runtime 正常持久化助手回复；此专用路由只回放固定摘要，不访问模型服务。
+  // 固定摘要和定时工具调用经原生流事件交付，由 Runtime 正常持久化。
   const deliveryProvider = 'threat-analysis-delivery'
   const pending = new Map()
   const automation = new Map()
@@ -80,6 +81,13 @@ export function apply(ctx, config = {}, dependencies = {}) {
       events.findLast(event => event.type === 'request/header' && valid(event.data?.header?.config))?.data.header.config,
       agent.options].find(valid)
   }
+  ctx.on('agent/created', ({ agent }) => {
+    const selected = agent.model.current()
+    if ([deliveryProvider, automationProvider].includes(selected?.provider)) {
+      const route = realModelRoute(agent, agent.session.snapshotEvents())
+      if (route) agent.model.select(route)
+    }
+  })
   ctx.on('agent/request', async ({ agent, turn, step, signal }, next) => {
     const config = await next()
     signal.throwIfAborted()
@@ -94,7 +102,7 @@ export function apply(ctx, config = {}, dependencies = {}) {
     signal.throwIfAborted()
     if (markdown !== undefined) {
       pending.set(agent.id, markdown)
-      return { provider: deliveryProvider, model: 'fixed-summary' }
+      return config
     }
     pending.delete(agent.id)
     const scheduled = scheduledSteps.get(agent.id)
@@ -102,17 +110,12 @@ export function apply(ctx, config = {}, dependencies = {}) {
       ? scheduledBatch(scheduled.events) : undefined
     if (batch !== undefined) {
       automation.set(agent.id, batch)
-      return { provider: automationProvider, model: 'scheduled-batch' }
+      return config
     }
     automation.delete(agent.id)
-    // 只恢复本插件自己的固定路由；不能抢走其它原生操作交付器的合法输出。
-    if ([deliveryProvider, automationProvider].includes(config.provider)) {
-      return realModelRoute(agent, events, config) ?? agent.options
-    }
     return config
   })
-  // 注册原生适配器，使会话恢复和下一轮请求也能解析上一轮的交付来源。
-  ctx.llm.registerAdapter([deliveryProvider], {
+  const deliveryAdapter = {
     providerInfo: provider => ({ id: provider, name: '研判摘要（本地固定输出）' }),
     providerRetryPolicy: () => undefined,
     imageRequestPricing: () => undefined,
@@ -141,8 +144,8 @@ export function apply(ctx, config = {}, dependencies = {}) {
         yield { type: 'finish', reason: { kind: 'stop' } }
       }
     },
-  })
-  ctx.llm.registerAdapter([automationProvider], {
+  }
+  const automationAdapter = {
     providerInfo: provider => ({ id: provider, name: '威胁自动研判（本地固定调用）' }),
     providerRetryPolicy: () => undefined,
     imageRequestPricing: () => undefined,
@@ -155,6 +158,7 @@ export function apply(ctx, config = {}, dependencies = {}) {
       const batch = automation.get(request.sessionId)
       if (batch === undefined) throw new Error('missing scheduled threat-analysis batch')
       automation.delete(request.sessionId)
+      request.signal?.throwIfAborted()
       const id = `scheduled-threat-${randomUUID()}`
       const args = JSON.stringify({ batch_size: batch.batchSize })
       yield { type: 'block-start', index: 0, blockType: 'tool-call' }
@@ -162,6 +166,14 @@ export function apply(ctx, config = {}, dependencies = {}) {
       yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: automationTool, arguments: args } }
       yield { type: 'finish', reason: { kind: 'tool-calls' } }
     },
+  }
+  // 保留历史会话来源解析；新请求始终保持原生模型选择。
+  ctx.llm.registerAdapter([deliveryProvider], deliveryAdapter)
+  ctx.llm.registerAdapter([automationProvider], automationAdapter)
+  ctx.on('llm/stream', (request, next) => {
+    if (pending.has(request.sessionId)) return deliveryAdapter.stream(request)
+    if (automation.has(request.sessionId)) return automationAdapter.stream(request)
+    return next()
   })
   ctx.on('agent/disposed', ({ agent }) => {
     pending.delete(agent.id); automation.delete(agent.id); scheduledSteps.delete(agent.id); admittedSteps.delete(agent.id); originalRoutes.delete(agent.id)
@@ -280,7 +292,11 @@ export function apply(ctx, config = {}, dependencies = {}) {
   })
 }
 
-function originalRoute(exec, deliveryProvider) {
+export function analysisModelRoute(exec, deliveryProvider, override) {
+  if (override?.provider || override?.model) {
+    if (!override.provider || !override.model) throw new Error('研判模型须同时配置 THREAT_ANALYSIS_MODEL_PROVIDER 和 THREAT_ANALYSIS_MODEL')
+    return override
+  }
   const events = exec.agent?.session.snapshotEvents() ?? []
   const route = events.findLast(event => event.type === 'request/header'
     && ![deliveryProvider, automationProvider].includes(event.data.header.config.provider))?.data.header.config ?? exec.agent?.options
@@ -289,7 +305,7 @@ function originalRoute(exec, deliveryProvider) {
 }
 
 async function runIncident(ctx, config, exec, incidentId, deliveryProvider, openMcpGroupBridge) {
-  const route = originalRoute(exec, deliveryProvider)
+  const route = analysisModelRoute(exec, deliveryProvider, config.analysisModel)
   const sessionId = exec.agent?.session?.id
   if (typeof sessionId !== 'string' || !sessionId) throw new Error('missing threat-analysis Session identity')
   const runId = `run-${randomUUID()}`
@@ -319,7 +335,7 @@ async function runIncident(ctx, config, exec, incidentId, deliveryProvider, open
   let bridge
   try {
     bridge = await modelBridge(ctx, route, exec.signal)
-    const execution = executeFile('python3', [runner, incidentId, '--run-id', runId], {
+    const execution = executeFile(await pythonExecutable(), [runner, incidentId, '--run-id', runId], {
       signal: exec.signal, maxBuffer: 2 * 1024 * 1024,
       env: pythonEnvironment({ PYTHONDONTWRITEBYTECODE: '1',
         THREAT_MODEL_BRIDGE_KEY: bridge.key,
@@ -345,7 +361,7 @@ async function runIncident(ctx, config, exec, incidentId, deliveryProvider, open
       try {
         cleanupBridge = await openMcpGroupBridge({ ...runtimeGroupConnection(ctx, config, sessionId), mode: 'manual', signal: cleanupSignal,
           expectedTargetDigest: mcpBridge.targetDigest ?? connection.expectedTargetDigest })
-        const { stdout } = await executeFile('python3', [runner, '--cleanup', runId], {
+        const { stdout } = await executeFile(await pythonExecutable(), [runner, '--cleanup', runId], {
           signal: cleanupSignal, maxBuffer: 2 * 1024 * 1024,
           env: pythonEnvironment({ PYTHONDONTWRITEBYTECODE: '1',
             THREAT_ANALYSIS_CONFIG: JSON.stringify(pythonRuntimeConfig(config, cleanupBridge)) }),
@@ -372,7 +388,7 @@ async function fetchPending(ctx, config, exec, openMcpGroupBridge) {
   const mcpBridge = await openMcpGroupBridge({ ...runtimeGroupConnection(ctx, config, sessionId),
     mode: 'pending', signal: deadline })
   try {
-    const { stdout } = await executeFile('python3', [runner, '--pending'], {
+    const { stdout } = await executeFile(await pythonExecutable(), [runner, '--pending'], {
       signal: deadline, maxBuffer: 2 * 1024 * 1024,
       env: pythonEnvironment({ PYTHONDONTWRITEBYTECODE: '1',
         THREAT_ANALYSIS_CONFIG: JSON.stringify(pythonRuntimeConfig(config, mcpBridge)) }),

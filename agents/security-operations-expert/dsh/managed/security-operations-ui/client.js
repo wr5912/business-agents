@@ -43,34 +43,94 @@
   }
   function notificationList(items, showWithoutId = false) {
     const visible = showWithoutId ? items : items.filter((item) => notificationIncidentIds(item).length > 0);
-    return { items: visible, unreadCount: visible.filter((item) => !item.isRead).length, hiddenCount: items.length - visible.length };
+    return { items: [...visible].sort((a, b) => (b.updatedAt ?? b.receivedAt ?? 0) - (a.updatedAt ?? a.receivedAt ?? 0)), unreadCount: visible.filter((item) => !item.isRead).length, hiddenCount: items.length - visible.length };
   }
-  function notificationAction(item, visible) {
-    const ids = notificationIncidentIds(item);
-    const ready = new Set(visible.filter((row) => row.type === "AI_INVESTIGATION_READY").flatMap(notificationIncidentIds));
-    const readyIds = ids.filter((id) => ready.has(id));
-    const review = ids.length > 0 && readyIds.length === ids.length;
-    return { ids, readyIds, review, label: review ? "\u5C06\u4E8B\u4EF6\u4E0A\u4E0B\u6587\u586B\u5165\u8F93\u5165\u6846\uFF0C\u590D\u6838\u5DF2\u6709\u7814\u5224" : "\u5C06\u4E8B\u4EF6\u4E0A\u4E0B\u6587\u586B\u5165\u8F93\u5165\u6846\uFF0C\u6838\u5BF9\u5E76\u7814\u5224" };
+  var investigationStateLabels = { pending: "\u5F85\u7814\u5224", running: "\u7814\u5224\u4E2D", completed: "\u5DF2\u7814\u5224", failed: "\u7814\u5224\u5931\u8D25", stale: "\u5F85\u590D\u6838", unknown: "\u72B6\u6001\u5F85\u786E\u8BA4" };
+  function investigationConclusion(verdict) {
+    const value = verdict?.trim().toUpperCase();
+    switch (value) {
+      case "TRUE_POSITIVE":
+      case "\u771F\u5B9E\u544A\u8B66":
+        return { label: "\u771F\u5B9E\u544A\u8B66", tone: "danger" };
+      case "ATTACK":
+      case "\u653B\u51FB":
+        return { label: "\u653B\u51FB", tone: "danger" };
+      case "MALICIOUS":
+      case "\u6076\u610F":
+        return { label: "\u6076\u610F", tone: "danger" };
+      case "SUSPICIOUS":
+      case "\u53EF\u7591":
+        return { label: "\u53EF\u7591", tone: "warning" };
+      case "SUSPECTED":
+      case "\u7591\u4F3C":
+        return { label: "\u7591\u4F3C", tone: "warning" };
+      case "FALSE_POSITIVE":
+      case "\u8BEF\u62A5":
+        return { label: "\u8BEF\u62A5", tone: "safe" };
+      case "BENIGN":
+      case "\u6B63\u5E38\u884C\u4E3A":
+        return { label: "\u6B63\u5E38\u884C\u4E3A", tone: "safe" };
+      case "INCONCLUSIVE":
+      case "UNKNOWN":
+      case "\u65E0\u6CD5\u786E\u5B9A":
+        return { label: "\u65E0\u6CD5\u786E\u5B9A", tone: "neutral" };
+      case void 0:
+      case "":
+        return { label: "\u672A\u63D0\u4F9B\u7ED3\u8BBA", tone: "neutral" };
+      default:
+        return { label: "\u7ED3\u8BBA\u5F85\u786E\u8BA4", tone: "neutral" };
+    }
   }
-  function investigationDraft(item, ids, readyIds = []) {
-    if (!ids.length) return "";
-    const context = {
-      incident_ids: [...ids],
-      ready_notification_incident_ids: [...readyIds],
-      notification_type: item.type,
-      title: item.title,
-      summary: item.summary,
-      notified_status: item.status,
-      severity: item.severity
+  function incidentPresentation(state, detail) {
+    const conclusion = investigationConclusion(detail?.verdict);
+    const hasConclusion = state === "completed" || state !== "pending" && !!detail?.verdict?.trim();
+    return {
+      tone: state === "completed" ? conclusion.tone : state === "unknown" ? "neutral" : state,
+      conclusion: hasConclusion ? { ...conclusion, prefix: state === "stale" ? "\u7ED3\u8BBA" : state === "completed" ? "\u7814\u5224\u7ED3\u8BBA" : "\u4E0A\u6B21\u7ED3\u8BBA" } : void 0
     };
-    const review = readyIds.length === ids.length;
-    return `${review ? "\u8BF7\u67E5\u8BE2\u5E76\u590D\u6838\u5DF2\u6709\u7814\u5224\u7ED3\u679C" : "\u8BF7\u6838\u5BF9\u5E76\u7814\u5224\u4EE5\u4E0B\u5A01\u80C1\u4E8B\u4EF6"}\uFF1A${ids.join("\u3001")}\u3002
-\u5148\u6309\u4E8B\u4EF6 ID \u67E5\u8BE2\u5B8C\u6574\u8BE6\u60C5\u3001\u8BC1\u636E\u548C\u5F53\u524D\u7814\u5224\u72B6\u6001\uFF1B\u82E5\u5DF2\u7ECF\u7814\u5224\u6216\u6B63\u5728\u7814\u5224\uFF0C\u8BF7\u544A\u77E5\u5DF2\u6709\u7ED3\u679C\u6216\u8FDB\u5EA6\uFF0C\u4E0D\u8981\u91CD\u590D\u542F\u52A8\u3002${review ? "\u672C\u6B21\u4EC5\u590D\u6838\u73B0\u6709\u7ED3\u8BBA\u53CA\u8BC1\u636E\u7F3A\u53E3\uFF0C\u4E0D\u91CD\u65B0\u542F\u52A8\u7814\u5224\u3002" : "\u4EC5\u5BF9\u786E\u8BA4\u5F85\u7814\u5224\u7684\u4E8B\u4EF6\u8FDB\u884C\u7814\u5224\uFF0C\u8BF4\u660E\u7ED3\u8BBA\u548C\u8BC1\u636E\u7F3A\u53E3\u3002"}\u4E0D\u6267\u884C\u5904\u7F6E\u52A8\u4F5C\u3002
-\u8BF7\u7814\u5224\u4EE5\u4E0B\u4E8B\u4EF6\uFF1A
-${JSON.stringify(context, null, 2)}`;
+  }
+  function notificationTone(rows) {
+    const priority = ["danger", "failed", "stale", "warning", "running", "pending", "neutral", "safe"];
+    const tones = rows.map((row) => incidentPresentation(row.state, row.detail).tone);
+    return priority.find((tone) => tones.includes(tone)) ?? "neutral";
+  }
+  function notificationAction(item, current) {
+    const ids = notificationIncidentIds(item);
+    const states = ids.map((id) => {
+      const detail = current[id];
+      return { id, state: detail?.state ?? "unknown", detail };
+    });
+    return { ids, states, pendingIds: states.filter((row) => row.state === "pending" && row.detail?.fresh && row.detail.canDraft).map((row) => row.id) };
+  }
+  function investigationDraft(item, ids, current) {
+    if (!ids.length) return "";
+    return ids.map((id) => {
+      const metadata = current ? current[id] : ids.length === 1 ? item : void 0;
+      const name = metadata?.incidentName?.trim();
+      const description = metadata?.incidentDescription?.trim();
+      return `\u8BF7\u7814\u5224\u4EE5\u4E0B\u5A01\u80C1\u4E8B\u4EF6\uFF1A${id}${name ? `\uFF08${name}\uFF09` : ""}${description ? `
+\u4E8B\u4EF6\u63CF\u8FF0\uFF1A${description}` : ""}`;
+    }).join("\n\n");
+  }
+  function draftIncidentIds(ids, draft, lastInserted, now) {
+    return ids.filter((id) => {
+      const escaped = id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const present = new RegExp(`(^|[^A-Za-z0-9_-])${escaped}(?=$|[^A-Za-z0-9_-])`).test(draft);
+      return !present && now - (lastInserted.get(id) ?? -Infinity) >= 3e3;
+    });
   }
 
   // client.tsx
+  function validIcon(value) {
+    if (typeof value !== "string" || value.length > 2e3 || !value.trim()) return "";
+    try {
+      const url = new URL(value.trim(), document.baseURI);
+      return ["http:", "https:"].includes(url.protocol) && !url.username && !url.password ? url.href : "";
+    } catch {
+      return "";
+    }
+  }
+  var iconsRequest;
   function notificationTime(value) {
     if (!Number.isFinite(value)) return "\u65F6\u95F4\u672A\u77E5";
     return new Date(value).toLocaleString();
@@ -151,6 +211,41 @@ ${JSON.stringify(context, null, 2)}`;
     id: PLUGIN_ID,
     factory(require2) {
       const React = require2("react");
+      function useIcons() {
+        const [icons, setIcons] = React.useState({});
+        React.useEffect(() => {
+          let active = true;
+          iconsRequest ??= fetch(new URL("api/security-operations/ui-config", document.baseURI), { credentials: "same-origin" }).then((response) => {
+            if (!response.ok) throw new Error("Icon settings unavailable");
+            return response.json();
+          }).then((data) => data.icons ?? {}).catch(() => {
+            iconsRequest = void 0;
+            return {};
+          });
+          void iconsRequest.then((value) => {
+            if (active) setIcons(value);
+          });
+          return () => {
+            active = false;
+          };
+        }, []);
+        return icons;
+      }
+      function AgentIcon({ src, size }) {
+        return /* @__PURE__ */ React.createElement(
+          "img",
+          {
+            src: validIcon(src) || live_chatbot_default,
+            width: size,
+            height: size,
+            alt: "",
+            onError: (event) => {
+              event.currentTarget.onerror = null;
+              event.currentTarget.src = live_chatbot_default;
+            }
+          }
+        );
+      }
       function BrandMark({ size }) {
         return /* @__PURE__ */ React.createElement("img", { className: "soc-brand-mark", src: logo_v1_default, width: size, height: size, alt: "" });
       }
@@ -158,10 +253,12 @@ ${JSON.stringify(context, null, 2)}`;
         return /* @__PURE__ */ React.createElement("span", { className: "soc-brand-name" }, "AI \u5B89\u5168\u8FD0\u8425");
       }
       function HeroMark() {
-        return /* @__PURE__ */ React.createElement("span", { className: "soc-hero-brand" }, /* @__PURE__ */ React.createElement("img", { src: live_chatbot_default, width: "50", height: "50", alt: "" }), /* @__PURE__ */ React.createElement("strong", null, "AI-SOC"));
+        const icons = useIcons();
+        return /* @__PURE__ */ React.createElement("span", { className: "soc-hero-brand" }, /* @__PURE__ */ React.createElement(AgentIcon, { src: icons.hero, size: 50 }), /* @__PURE__ */ React.createElement("strong", null, "AI-SOC"));
       }
       function RuntimeOverview({ overview, openStatus, openSession }) {
         const [expanded, setExpanded] = React.useState(false);
+        const icons = useIcons();
         const roles = overview?.roles ?? Object.entries(DELEGATE_ROLES).map(([id, title]) => ({ id, title, state: "unknown", active: 0, completed: 0, failed: 0, noChild: 0, unknown: 0, toolCalls: 0, skillLoads: 0, recent: [] }));
         const running = overview ? overview.parent.active + roles.reduce((sum, role) => sum + role.active, 0) : null;
         const failed = overview ? roles.reduce((sum, role) => sum + role.failed + role.noChild, 0) : null;
@@ -178,14 +275,14 @@ ${JSON.stringify(context, null, 2)}`;
           expanded ? "\u6536\u8D77\u8BE6\u60C5" : "\u5C55\u5F00\u8BE6\u60C5",
           " ",
           /* @__PURE__ */ React.createElement("span", { "aria-hidden": "true" }, expanded ? "\u2303" : "\u2304")
-        )), /* @__PURE__ */ React.createElement("div", { className: "soc-runtime__strip" }, /* @__PURE__ */ React.createElement("article", { className: `soc-runtime__card soc-runtime__card--${parentState === "idle" ? "healthy" : parentState}`, "data-runtime-state": parentState }, /* @__PURE__ */ React.createElement("div", { className: "soc-runtime__card-head" }, /* @__PURE__ */ React.createElement("img", { src: live_chatbot_default, width: "40", height: "40", alt: "" }), /* @__PURE__ */ React.createElement("span", { className: "soc-runtime__identity" }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("strong", { title: "\u4E3B\u667A\u80FD\u4F53\uFF1A\u7F51\u7EDC\u5B89\u5168\u8FD0\u8425\u4E13\u5BB6" }, "\u7F51\u7EDC\u5B89\u5168\u8FD0\u8425\u4E13\u5BB6"), /* @__PURE__ */ React.createElement("em", null, stateText(parentState))), /* @__PURE__ */ React.createElement("small", null, "\u8FD0\u884C ", /* @__PURE__ */ React.createElement("b", null, overview?.parent.active ?? "\u2014"), "\u3000\u4F1A\u8BDD ", /* @__PURE__ */ React.createElement("b", null, overview?.parent.sessions ?? "\u2014")), /* @__PURE__ */ React.createElement("small", { className: "soc-runtime__activity" }, /* @__PURE__ */ React.createElement("span", null, "\u5DE5\u5177\u8C03\u7528 ", /* @__PURE__ */ React.createElement("b", null, overview?.parent.toolCalls ?? "\u2014")), /* @__PURE__ */ React.createElement("span", null, "Skill \u52A0\u8F7D ", /* @__PURE__ */ React.createElement("b", null, overview?.parent.skillLoads ?? "\u2014"))))), expanded && /* @__PURE__ */ React.createElement("div", { className: "soc-runtime__detail" }, "\u4E3B\u667A\u80FD\u4F53\u4F1A\u8BDD\u7531 DSH \u4F1A\u8BDD\u670D\u52A1\u7EDF\u8BA1\u3002", /* @__PURE__ */ React.createElement("br", null), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => overview?.parent.recentSessionId ? openSession(overview.parent.recentSessionId) : openStatus() }, "\u67E5\u770B\u6700\u8FD1\u4F1A\u8BDD"))), roles.map((role) => /* @__PURE__ */ React.createElement(
+        )), /* @__PURE__ */ React.createElement("div", { className: "soc-runtime__strip" }, /* @__PURE__ */ React.createElement("article", { className: `soc-runtime__card soc-runtime__card--${parentState === "idle" ? "healthy" : parentState}`, "data-runtime-state": parentState }, /* @__PURE__ */ React.createElement("div", { className: "soc-runtime__card-head" }, /* @__PURE__ */ React.createElement(AgentIcon, { src: icons.mainAgent, size: 40 }), /* @__PURE__ */ React.createElement("span", { className: "soc-runtime__identity" }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("strong", { title: "\u4E3B\u667A\u80FD\u4F53\uFF1A\u7F51\u7EDC\u5B89\u5168\u8FD0\u8425\u4E13\u5BB6" }, "\u7F51\u7EDC\u5B89\u5168\u8FD0\u8425\u4E13\u5BB6"), /* @__PURE__ */ React.createElement("em", null, stateText(parentState))), /* @__PURE__ */ React.createElement("small", null, "\u8FD0\u884C ", /* @__PURE__ */ React.createElement("b", null, overview?.parent.active ?? "\u2014"), "\u3000\u4F1A\u8BDD ", /* @__PURE__ */ React.createElement("b", null, overview?.parent.sessions ?? "\u2014")), /* @__PURE__ */ React.createElement("small", { className: "soc-runtime__activity" }, /* @__PURE__ */ React.createElement("span", null, "\u5DE5\u5177\u8C03\u7528 ", /* @__PURE__ */ React.createElement("b", null, overview?.parent.toolCalls ?? "\u2014")), /* @__PURE__ */ React.createElement("span", null, "Skill \u52A0\u8F7D ", /* @__PURE__ */ React.createElement("b", null, overview?.parent.skillLoads ?? "\u2014"))))), expanded && /* @__PURE__ */ React.createElement("div", { className: "soc-runtime__detail" }, "\u4E3B\u667A\u80FD\u4F53\u4F1A\u8BDD\u7531 DSH \u4F1A\u8BDD\u670D\u52A1\u7EDF\u8BA1\u3002", /* @__PURE__ */ React.createElement("br", null), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => overview?.parent.recentSessionId ? openSession(overview.parent.recentSessionId) : openStatus() }, "\u67E5\u770B\u6700\u8FD1\u4F1A\u8BDD"))), roles.map((role) => /* @__PURE__ */ React.createElement(
           "article",
           {
             key: role.id,
             className: `soc-runtime__card soc-runtime__card--${role.state === "idle" ? "healthy" : role.state}`,
             "data-runtime-state": role.state
           },
-          /* @__PURE__ */ React.createElement("div", { className: "soc-runtime__card-head" }, /* @__PURE__ */ React.createElement("img", { src: live_chatbot_default, width: "40", height: "40", alt: "" }), /* @__PURE__ */ React.createElement("span", { className: "soc-runtime__identity" }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("strong", { title: role.title }, role.title), /* @__PURE__ */ React.createElement("em", null, stateText(role.state))), /* @__PURE__ */ React.createElement("small", null, "\u8FD0\u884C ", /* @__PURE__ */ React.createElement("b", null, overview ? role.active : "\u2014"), "\u3000\u5B8C\u6210 ", /* @__PURE__ */ React.createElement("b", null, overview ? role.completed : "\u2014")), /* @__PURE__ */ React.createElement("small", { className: "soc-runtime__activity" }, /* @__PURE__ */ React.createElement("span", null, "\u5DE5\u5177\u8C03\u7528 ", /* @__PURE__ */ React.createElement("b", null, overview ? role.toolCalls : "\u2014")), /* @__PURE__ */ React.createElement("span", null, "Skill \u52A0\u8F7D ", /* @__PURE__ */ React.createElement("b", null, overview ? role.skillLoads : "\u2014"))))),
+          /* @__PURE__ */ React.createElement("div", { className: "soc-runtime__card-head" }, /* @__PURE__ */ React.createElement(AgentIcon, { src: icons.childAgents?.[role.id], size: 40 }), /* @__PURE__ */ React.createElement("span", { className: "soc-runtime__identity" }, /* @__PURE__ */ React.createElement("span", null, /* @__PURE__ */ React.createElement("strong", { title: role.title }, role.title), /* @__PURE__ */ React.createElement("em", null, stateText(role.state))), /* @__PURE__ */ React.createElement("small", null, "\u8FD0\u884C ", /* @__PURE__ */ React.createElement("b", null, overview ? role.active : "\u2014"), "\u3000\u5B8C\u6210 ", /* @__PURE__ */ React.createElement("b", null, overview ? role.completed : "\u2014")), /* @__PURE__ */ React.createElement("small", { className: "soc-runtime__activity" }, /* @__PURE__ */ React.createElement("span", null, "\u5DE5\u5177\u8C03\u7528 ", /* @__PURE__ */ React.createElement("b", null, overview ? role.toolCalls : "\u2014")), /* @__PURE__ */ React.createElement("span", null, "Skill \u52A0\u8F7D ", /* @__PURE__ */ React.createElement("b", null, overview ? role.skillLoads : "\u2014"))))),
           expanded && /* @__PURE__ */ React.createElement("div", { className: "soc-runtime__detail" }, "\u5931\u8D25 ", overview ? role.failed : "\u2014", " \xB7 \u65E0\u5B50\u4F1A\u8BDD ", overview ? role.noChild : "\u2014", " \xB7 \u72B6\u6001\u672A\u77E5 ", overview ? role.unknown : "\u2014", role.recent.length ? /* @__PURE__ */ React.createElement("ul", null, role.recent.map((call, index) => /* @__PURE__ */ React.createElement("li", { key: `${call.startedAt}-${index}` }, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => openSession(call.childSessionId ?? call.parentSessionId) }, new Date(call.startedAt).toLocaleString(), " \xB7 ", call.status, " \xB7 ", call.childSessionId ? "\u5B50\u4F1A\u8BDD" : "\u4E3B\u4F1A\u8BDD")))) : /* @__PURE__ */ React.createElement("p", null, "\u5F53\u524D\u65F6\u95F4\u7A97\u6682\u65E0\u59D4\u6D3E\u8C03\u7528\u3002"))
         ))));
       }
@@ -195,6 +292,7 @@ ${JSON.stringify(context, null, 2)}`;
         const [notice, setNotice] = React.useState("");
         const [employeeItems, setEmployeeItems] = React.useState(loadEmployees);
         const [employeeEditing, setEmployeeEditing] = React.useState(false);
+        const icons = useIcons();
         const [editingId, setEditingId] = React.useState(null);
         const [draft, setDraft] = React.useState(null);
         const [overview, setOverview] = React.useState(null);
@@ -247,7 +345,7 @@ ${JSON.stringify(context, null, 2)}`;
         }
         function openEmployeeForm(person) {
           setEditingId(person?.id ?? null);
-          setDraft({ title: person?.title ?? "", description: person?.description ?? "", skills: person?.skills.join("\u3001") ?? "" });
+          setDraft({ title: person?.title ?? "", description: person?.description ?? "", skills: person?.skills.join("\u3001") ?? "", icon: person?.icon ?? "" });
           setNotice("");
         }
         function saveEmployee(event) {
@@ -255,6 +353,11 @@ ${JSON.stringify(context, null, 2)}`;
           if (!draft) return;
           const title = draft.title.trim();
           const description = draft.description.trim();
+          const icon = draft.icon.trim();
+          if (icon && !validIcon(icon)) {
+            setNotice("\u8BF7\u586B\u5199\u6709\u6548\u7684\u56FE\u7247\u5730\u5740\uFF08HTTP\u3001HTTPS \u6216\u7AD9\u5185\u8DEF\u5F84\uFF09\u3002");
+            return;
+          }
           const skills = draft.skills.split(/[，,、]/).map((item) => item.trim()).filter(Boolean);
           if (!title || !description) {
             setNotice("\u8BF7\u586B\u5199\u6570\u5B57\u5458\u5DE5\u540D\u79F0\u548C\u7B80\u4ECB\u3002");
@@ -264,7 +367,7 @@ ${JSON.stringify(context, null, 2)}`;
             setNotice("\u6570\u5B57\u5458\u5DE5\u540D\u79F0\u4E0D\u80FD\u91CD\u590D\u3002");
             return;
           }
-          const next = editingId ? employeeItems.map((item) => item.id === editingId ? { ...item, title, description, skills } : item) : [...employeeItems, { id: crypto.randomUUID(), title, description, skills }];
+          const next = editingId ? employeeItems.map((item) => item.id === editingId ? { ...item, title, description, skills, icon } : item) : [...employeeItems, { id: crypto.randomUUID(), title, description, skills, icon }];
           if (persistEmployees(next)) setDraft(null);
         }
         function removeEmployee(person) {
@@ -293,7 +396,7 @@ ${JSON.stringify(context, null, 2)}`;
             "aria-label": tab === "recommend" ? "\u641C\u7D22\u63A8\u8350" : tab === "employees" ? "\u641C\u7D22\u6570\u5B57\u5458\u5DE5" : "\u641C\u7D22\u6536\u85CF",
             placeholder: tab === "recommend" ? "\u641C\u7D22\u63A8\u8350" : tab === "employees" ? "\u641C\u7D22\u6570\u5B57\u5458\u5DE5" : "\u641C\u7D22\u6536\u85CF"
           }
-        ))), notice && /* @__PURE__ */ React.createElement("p", { className: "soc-quick__notice", role: "alert" }, notice), tab === "employees" && employeeEditing && /* @__PURE__ */ React.createElement("p", { className: "soc-employee-scope" }, "\u5361\u7247\u53D8\u66F4\u4EC5\u4FDD\u5B58\u5728\u5F53\u524D\u6D4F\u89C8\u5668\uFF1B\u65B0\u589E\u5361\u7247\u4E0D\u4F1A\u521B\u5EFA\u667A\u80FD\u4F53\u3002"), tab === "employees" && employeeEditing && draft && /* @__PURE__ */ React.createElement("form", { className: "soc-employee-form", "aria-label": editingId ? "\u7F16\u8F91\u6570\u5B57\u5458\u5DE5\u5361\u7247" : "\u65B0\u589E\u6570\u5B57\u5458\u5DE5\u5361\u7247", onSubmit: saveEmployee }, /* @__PURE__ */ React.createElement("label", null, "\u540D\u79F0", /* @__PURE__ */ React.createElement("input", { autoFocus: true, maxLength: 40, value: draft.title, onChange: (event) => setDraft({ ...draft, title: event.target.value }) })), /* @__PURE__ */ React.createElement("label", null, "\u7B80\u4ECB", /* @__PURE__ */ React.createElement("input", { maxLength: 160, value: draft.description, onChange: (event) => setDraft({ ...draft, description: event.target.value }) })), /* @__PURE__ */ React.createElement("label", null, "\u6280\u80FD\uFF08\u7528\u9017\u53F7\u5206\u9694\uFF09", /* @__PURE__ */ React.createElement("input", { maxLength: 160, value: draft.skills, onChange: (event) => setDraft({ ...draft, skills: event.target.value }) })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => {
+        ))), notice && /* @__PURE__ */ React.createElement("p", { className: "soc-quick__notice", role: "alert" }, notice), tab === "employees" && employeeEditing && /* @__PURE__ */ React.createElement("p", { className: "soc-employee-scope" }, "\u5361\u7247\u53D8\u66F4\u4EC5\u4FDD\u5B58\u5728\u5F53\u524D\u6D4F\u89C8\u5668\uFF1B\u65B0\u589E\u5361\u7247\u4E0D\u4F1A\u521B\u5EFA\u667A\u80FD\u4F53\u3002"), tab === "employees" && employeeEditing && draft && /* @__PURE__ */ React.createElement("form", { className: "soc-employee-form", "aria-label": editingId ? "\u7F16\u8F91\u6570\u5B57\u5458\u5DE5\u5361\u7247" : "\u65B0\u589E\u6570\u5B57\u5458\u5DE5\u5361\u7247", onSubmit: saveEmployee }, /* @__PURE__ */ React.createElement("label", null, "\u540D\u79F0", /* @__PURE__ */ React.createElement("input", { autoFocus: true, maxLength: 40, value: draft.title, onChange: (event) => setDraft({ ...draft, title: event.target.value }) })), /* @__PURE__ */ React.createElement("label", null, "\u7B80\u4ECB", /* @__PURE__ */ React.createElement("input", { maxLength: 160, value: draft.description, onChange: (event) => setDraft({ ...draft, description: event.target.value }) })), /* @__PURE__ */ React.createElement("label", null, "\u5934\u50CF\u5730\u5740", /* @__PURE__ */ React.createElement("input", { maxLength: 2e3, value: draft.icon, placeholder: "\u56FE\u7247\u7F51\u5740\u6216\u7AD9\u5185\u8DEF\u5F84\uFF0C\u7559\u7A7A\u4F7F\u7528\u9ED8\u8BA4\u56FE\u6807", onChange: (event) => setDraft({ ...draft, icon: event.target.value }) })), /* @__PURE__ */ React.createElement("label", null, "\u6280\u80FD\uFF08\u7528\u9017\u53F7\u5206\u9694\uFF09", /* @__PURE__ */ React.createElement("input", { maxLength: 160, value: draft.skills, onChange: (event) => setDraft({ ...draft, skills: event.target.value }) })), /* @__PURE__ */ React.createElement("div", null, /* @__PURE__ */ React.createElement("button", { type: "button", onClick: () => {
           setDraft(null);
           setNotice("");
         } }, "\u53D6\u6D88"), /* @__PURE__ */ React.createElement("button", { type: "submit" }, "\u4FDD\u5B58"))), hasResults ? /* @__PURE__ */ React.createElement("div", { className: "soc-quick__grid", role: "tabpanel" }, tab === "recommend" ? recommended.map((action) => /* @__PURE__ */ React.createElement(
@@ -306,7 +409,7 @@ ${JSON.stringify(context, null, 2)}`;
           },
           /* @__PURE__ */ React.createElement("span", { className: "soc-quick__card-title" }, action.title, /* @__PURE__ */ React.createElement("span", { "aria-hidden": "true" }, "\u2197")),
           /* @__PURE__ */ React.createElement("span", { className: "soc-quick__card-description" }, action.description)
-        )) : tab === "employees" ? /* @__PURE__ */ React.createElement(React.Fragment, null, employeeEditing && /* @__PURE__ */ React.createElement("button", { type: "button", className: "soc-quick__card soc-employee-add", onClick: () => openEmployeeForm() }, /* @__PURE__ */ React.createElement("span", { "aria-hidden": "true" }, "\uFF0B"), "\u65B0\u589E\u6570\u5B57\u5458\u5DE5"), people.map((person) => employeeEditing ? /* @__PURE__ */ React.createElement("article", { key: person.id, className: "soc-quick__card soc-quick__card--employee" }, /* @__PURE__ */ React.createElement("img", { src: live_chatbot_default, width: "42", height: "42", alt: "" }), /* @__PURE__ */ React.createElement("span", { className: "soc-quick__person" }, /* @__PURE__ */ React.createElement("span", { className: "soc-quick__card-title" }, person.title), /* @__PURE__ */ React.createElement("span", { className: "soc-quick__person-label" }, "\u7B80\u4ECB"), /* @__PURE__ */ React.createElement("span", { className: "soc-quick__card-description" }, person.description), /* @__PURE__ */ React.createElement("span", { className: "soc-quick__skills" }, person.skills.map((skill) => /* @__PURE__ */ React.createElement("span", { key: skill }, skill))), /* @__PURE__ */ React.createElement("span", { className: "soc-employee-actions" }, /* @__PURE__ */ React.createElement("button", { type: "button", "aria-label": `\u7F16\u8F91${person.title}`, onClick: () => openEmployeeForm(person) }, "\u7F16\u8F91"), /* @__PURE__ */ React.createElement("button", { type: "button", "aria-label": `\u5220\u9664${person.title}`, onClick: () => removeEmployee(person) }, "\u5220\u9664")))) : /* @__PURE__ */ React.createElement(
+        )) : tab === "employees" ? /* @__PURE__ */ React.createElement(React.Fragment, null, employeeEditing && /* @__PURE__ */ React.createElement("button", { type: "button", className: "soc-quick__card soc-employee-add", onClick: () => openEmployeeForm() }, /* @__PURE__ */ React.createElement("span", { "aria-hidden": "true" }, "\uFF0B"), "\u65B0\u589E\u6570\u5B57\u5458\u5DE5"), people.map((person) => employeeEditing ? /* @__PURE__ */ React.createElement("article", { key: person.id, className: "soc-quick__card soc-quick__card--employee" }, /* @__PURE__ */ React.createElement(AgentIcon, { src: person.icon || icons.employees?.[person.id], size: 42 }), /* @__PURE__ */ React.createElement("span", { className: "soc-quick__person" }, /* @__PURE__ */ React.createElement("span", { className: "soc-quick__card-title" }, person.title), /* @__PURE__ */ React.createElement("span", { className: "soc-quick__person-label" }, "\u7B80\u4ECB"), /* @__PURE__ */ React.createElement("span", { className: "soc-quick__card-description" }, person.description), /* @__PURE__ */ React.createElement("span", { className: "soc-quick__skills" }, person.skills.map((skill) => /* @__PURE__ */ React.createElement("span", { key: skill }, skill))), /* @__PURE__ */ React.createElement("span", { className: "soc-employee-actions" }, /* @__PURE__ */ React.createElement("button", { type: "button", "aria-label": `\u7F16\u8F91${person.title}`, onClick: () => openEmployeeForm(person) }, "\u7F16\u8F91"), /* @__PURE__ */ React.createElement("button", { type: "button", "aria-label": `\u5220\u9664${person.title}`, onClick: () => removeEmployee(person) }, "\u5220\u9664")))) : /* @__PURE__ */ React.createElement(
           "button",
           {
             key: person.id,
@@ -314,7 +417,7 @@ ${JSON.stringify(context, null, 2)}`;
             className: "soc-quick__card soc-quick__card--employee",
             onClick: () => insert(`@${person.title} `)
           },
-          /* @__PURE__ */ React.createElement("img", { src: live_chatbot_default, width: "42", height: "42", alt: "" }),
+          /* @__PURE__ */ React.createElement(AgentIcon, { src: person.icon || icons.employees?.[person.id], size: 42 }),
           /* @__PURE__ */ React.createElement("span", { className: "soc-quick__person" }, /* @__PURE__ */ React.createElement("span", { className: "soc-quick__card-title" }, person.title, /* @__PURE__ */ React.createElement("span", { "aria-hidden": "true" }, "\u2197")), /* @__PURE__ */ React.createElement("span", { className: "soc-quick__person-label" }, "\u7B80\u4ECB"), /* @__PURE__ */ React.createElement("span", { className: "soc-quick__card-description" }, person.description), /* @__PURE__ */ React.createElement("span", { className: "soc-quick__skills" }, person.skills.map((skill) => /* @__PURE__ */ React.createElement("span", { key: skill }, skill))))
         ))) : favorites.map((item) => /* @__PURE__ */ React.createElement("button", { key: item.id, type: "button", className: "soc-quick__card", onClick: () => uiWorkspace.openSession(item.id) }, /* @__PURE__ */ React.createElement("span", { className: "soc-quick__card-title" }, item.displayTitle, /* @__PURE__ */ React.createElement("span", { "aria-hidden": "true" }, "\u2197")), /* @__PURE__ */ React.createElement("span", { className: "soc-quick__card-description" }, "\u5DF2\u7F6E\u9876\u4F1A\u8BDD\uFF0C\u70B9\u51FB\u7EE7\u7EED\u5BF9\u8BDD\u3002")))) : tab === "employees" && employeeEditing ? /* @__PURE__ */ React.createElement("div", { className: "soc-quick__grid", role: "tabpanel" }, /* @__PURE__ */ React.createElement("button", { type: "button", className: "soc-quick__card soc-employee-add", onClick: () => openEmployeeForm() }, /* @__PURE__ */ React.createElement("span", { "aria-hidden": "true" }, "\uFF0B"), "\u65B0\u589E\u6570\u5B57\u5458\u5DE5")) : /* @__PURE__ */ React.createElement("p", { className: "soc-quick__empty", role: "tabpanel" }, tab === "favorites" && !keyword ? "\u6682\u65E0\u6536\u85CF\u4F1A\u8BDD\u3002\u53EF\u5728\u5DE6\u4FA7\u4F1A\u8BDD\u83DC\u5355\u4E2D\u9009\u62E9\u201C\u7F6E\u9876\u201D\u3002" : `\u6CA1\u6709\u5339\u914D\u7684${tab === "recommend" ? "\u63A8\u8350\u4EFB\u52A1" : tab === "employees" ? "\u6570\u5B57\u5458\u5DE5" : "\u6536\u85CF\u4F1A\u8BDD"}\u3002`), tab === "favorites" && favorites.length > 0 && /* @__PURE__ */ React.createElement("p", { className: "soc-quick__favorite" }, "\u5728\u5DE6\u4FA7\u4F1A\u8BDD\u83DC\u5355\u4E2D\u4F7F\u7528\u201C\u7F6E\u9876\u201D\u6216\u201C\u53D6\u6D88\u7F6E\u9876\u201D\u7BA1\u7406\u6536\u85CF\u3002"));
       }
@@ -333,6 +436,13 @@ ${JSON.stringify(context, null, 2)}`;
         const [actionNotice, setActionNotice] = React.useState("");
         const [expandedKey, setExpandedKey] = React.useState(null);
         const notificationsRef = React.useRef(null);
+        const expansionVersion = React.useRef(0);
+        const [incidentStates, setIncidentStates] = React.useState({});
+        const statesRef = React.useRef({});
+        const requestVersions = React.useRef({});
+        const clickRequests = React.useRef({});
+        const requestSequence = React.useRef(0);
+        const mounted = React.useRef(true);
         const pending = queued + submitting;
         const completed = attempted && !running && !awaiting && !failed ? 1 : 0;
         const message = failed ? "\u6267\u884C\u5F02\u5E38\uFF0C\u8BF7\u67E5\u770B\u5F53\u524D\u4F1A\u8BDD\u8BE6\u60C5\u3002" : running || awaiting ? "\u5F53\u524D\u4F1A\u8BDD\u6B63\u5728\u6267\u884C\u3002" : pending > 0 ? `\u5F53\u524D\u4F1A\u8BDD\u6709 ${pending} \u9879\u5F85\u5904\u7406\u6D88\u606F\u3002` : completed ? "\u5F53\u524D\u4F1A\u8BDD\u6700\u8FD1\u4E00\u6B21\u6267\u884C\u5DF2\u5B8C\u6210\u3002" : "\u6682\u65E0\u7CFB\u7EDF\u6D88\u606F\u3002";
@@ -342,52 +452,131 @@ ${JSON.stringify(context, null, 2)}`;
           [running || awaiting ? "1" : "0", "\u6267\u884C\u4E2D"],
           [String(completed), "\u5DF2\u5B8C\u6210"]
         ];
+        async function queryStates(ids, refresh) {
+          if (!refresh) ids = ids.filter((id) => clickRequests.current[id] === void 0);
+          if (!ids.length) return {};
+          const sequence = ++requestSequence.current;
+          for (const id of ids) {
+            requestVersions.current[id] = sequence;
+            if (refresh) clickRequests.current[id] = sequence;
+          }
+          const rows = {};
+          try {
+            const response = await fetch(new URL("api/security-operations/incidents/state", document.baseURI), {
+              method: "POST",
+              credentials: "same-origin",
+              headers: { "content-type": "application/json" },
+              body: JSON.stringify({ incidentIds: ids, refresh })
+            });
+            if (!response.ok) throw new Error(`incident state ${response.status}`);
+            const data = await response.json();
+            for (const id of ids) {
+              rows[id] = data.items?.find((value) => value.incidentId === id) ?? {
+                ...statesRef.current[id] ?? { incidentId: id, state: "unknown", judgeStatus: "", checkedAt: 0 },
+                canDraft: false,
+                fresh: false,
+                error: "query_unavailable"
+              };
+            }
+          } catch {
+            for (const id of ids) rows[id] = {
+              ...statesRef.current[id] ?? { incidentId: id, state: "unknown", judgeStatus: "", checkedAt: 0 },
+              canDraft: false,
+              fresh: false,
+              error: "query_unavailable"
+            };
+          }
+          for (const id of ids) if (clickRequests.current[id] === sequence) delete clickRequests.current[id];
+          if (!mounted.current) return {};
+          const updates = {};
+          for (const id of ids) {
+            if (requestVersions.current[id] === sequence) updates[id] = rows[id];
+            else rows[id] = { ...rows[id], fresh: false, canDraft: false };
+          }
+          statesRef.current = { ...statesRef.current, ...updates };
+          setIncidentStates(statesRef.current);
+          setNotifications((items) => items.map((item) => {
+            const updatedAt = Math.max(0, ...notificationIncidentIds(item).map((id) => updates[id]?.updatedAt ?? 0));
+            return updatedAt > (item.updatedAt ?? item.receivedAt) ? { ...item, updatedAt, isRead: false } : item;
+          }));
+          return rows;
+        }
         React.useEffect(() => {
           if (!threatOnly) return void 0;
           let active = true;
+          let refreshing = false;
+          mounted.current = true;
           async function refresh() {
+            if (document.visibilityState === "hidden" || refreshing) return;
+            refreshing = true;
             try {
               const response = await fetch(new URL("api/security-operations/notifications", document.baseURI), { credentials: "same-origin" });
               if (!response.ok) throw new Error(`notifications ${response.status}`);
               const data = await response.json();
               if (!active) return;
-              setNotifications(Array.isArray(data.items) ? data.items : []);
+              const items = Array.isArray(data.items) ? data.items : [];
+              setNotifications((previous) => items.map((item) => {
+                const old = previous.find((row) => row.eventKey === item.eventKey);
+                return old && (old.updatedAt ?? old.receivedAt) > (item.updatedAt ?? item.receivedAt) ? { ...item, updatedAt: old.updatedAt, isRead: old.isRead } : item;
+              }));
               setNotificationError("");
+              const ids = [...new Set(items.flatMap(notificationIncidentIds))];
+              await Promise.all(Array.from({ length: Math.ceil(ids.length / 50) }, (_, index) => queryStates(ids.slice(index * 50, (index + 1) * 50), false)));
             } catch {
               if (active) setNotificationError("\u5B9E\u65F6\u901A\u77E5\u6682\u4E0D\u53EF\u7528\u3002");
+            } finally {
+              refreshing = false;
             }
           }
+          const onVisible = () => {
+            if (document.visibilityState !== "hidden") void refresh();
+          };
           void refresh();
           const timer = setInterval(() => void refresh(), 5e3);
+          document.addEventListener("visibilitychange", onVisible);
           return () => {
             active = false;
+            mounted.current = false;
+            expansionVersion.current++;
             clearInterval(timer);
+            document.removeEventListener("visibilitychange", onVisible);
           };
         }, [threatOnly]);
-        async function markRead(eventKey) {
-          try {
-            const response = await fetch(new URL("api/security-operations/notifications/read", document.baseURI), {
+        async function toggleNotification(item) {
+          const version = ++expansionVersion.current;
+          setActionNotice("");
+          if (expandedKey === item.eventKey) {
+            setExpandedKey(null);
+            return;
+          }
+          setExpandedKey(item.eventKey);
+          setActionNotice("\u6B63\u5728\u67E5\u8BE2\u7814\u5224\u72B6\u6001\u2026");
+          if (!item.isRead) {
+            void fetch(new URL("api/security-operations/notifications/read", document.baseURI), {
               method: "POST",
               credentials: "same-origin",
               headers: { "content-type": "application/json" },
-              body: JSON.stringify({ eventKey })
+              body: JSON.stringify({ eventKey: item.eventKey, updatedAt: item.updatedAt ?? item.receivedAt })
+            }).then((response) => {
+              if (!response.ok) throw new Error("read unavailable");
+              if (mounted.current) setNotifications((rows) => rows.map((row) => row.eventKey === item.eventKey && (row.updatedAt ?? row.receivedAt) <= (item.updatedAt ?? item.receivedAt) ? { ...row, isRead: true } : row));
+            }).catch(() => {
+              if (mounted.current) setNotificationError("\u5DF2\u8BFB\u72B6\u6001\u4FDD\u5B58\u5931\u8D25\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
             });
-            if (!response.ok) return;
-            const data = await response.json();
-            setNotifications(Array.isArray(data.items) ? data.items : []);
-          } catch {
           }
-        }
-        function quickInvestigate(item) {
-          const action = notificationAction(item, notifications);
-          const prompt = investigationDraft(item, action.ids, action.readyIds);
-          if (!prompt) return;
-          try {
-            const result = appendDraft?.(prompt);
-            setActionNotice(result === "applied" ? "\u5DF2\u8FFD\u52A0\u4E8B\u4EF6\u4E0A\u4E0B\u6587\uFF0C\u4FDD\u7559\u539F\u6709\u8349\u7A3F\uFF1B\u8BF7\u6838\u5BF9\u540E\u53D1\u9001\u3002" : "\u804A\u5929\u8F93\u5165\u6846\u6682\u4E0D\u53EF\u7F16\u8F91\uFF0C\u672A\u66F4\u6539\u8349\u7A3F\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
-          } catch {
-            setActionNotice("\u672A\u80FD\u586B\u5165\u804A\u5929\u8F93\u5165\u6846\uFF0C\u539F\u6709\u8349\u7A3F\u5DF2\u4FDD\u7559\uFF0C\u8BF7\u7A0D\u540E\u91CD\u8BD5\u3002");
+          const ids = notificationIncidentIds(item);
+          let latest = await queryStates(ids, true);
+          if (!mounted.current || expansionVersion.current !== version) return;
+          if (Object.values(latest).some((row) => !row.fresh && row.error === "query_unavailable")) {
+            setActionNotice("\u6B63\u5728\u91CD\u65B0\u67E5\u8BE2\u7814\u5224\u72B6\u6001\u2026");
+            latest = await queryStates(ids, true);
           }
+          if (!mounted.current || expansionVersion.current !== version) return;
+          const action = notificationAction(item, latest);
+          setActionNotice(action.states.some((row) => !row.detail?.fresh) ? "\u6682\u65F6\u65E0\u6CD5\u786E\u8BA4\u7814\u5224\u72B6\u6001\uFF0C\u8BF7\u7A0D\u540E\u91CD\u65B0\u5C55\u5F00\u3002" : "");
+          if (!action.pendingIds.length) return;
+          const result = appendDraft?.(item, action.pendingIds, latest);
+          setActionNotice(result === "applied" ? "\u5DF2\u586B\u5165\u8F93\u5165\u6846\uFF0C\u53EF\u7F16\u8F91\u540E\u53D1\u9001\u3002" : result === "duplicate" ? "\u8BE5\u4E8B\u4EF6\u5DF2\u5728\u8F93\u5165\u6846\u4E2D\uFF0C\u6216\u521A\u521A\u586B\u5165\u3002" : "\u8F93\u5165\u6846\u6682\u4E0D\u53EF\u7F16\u8F91\uFF0C\u8BF7\u7A0D\u540E\u91CD\u65B0\u5C55\u5F00\u3002");
         }
         function focusUnread() {
           const target = notificationsRef.current?.querySelector(".soc-notification--unread .soc-notification__toggle");
@@ -396,27 +585,27 @@ ${JSON.stringify(context, null, 2)}`;
           target.scrollIntoView({ behavior: window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth", block: "center", inline: "nearest" });
         }
         function details(item) {
-          const lines = [
-            item.eventId && `\u4E8B\u4EF6\u6D41\u6C34 ID\uFF1A${item.eventId}`,
-            item.alertId && `\u544A\u8B66 ID\uFF1A${item.alertId}`,
-            item.incidentId && `\u4E8B\u4EF6 ID\uFF1A${item.incidentId}`,
-            item.incidentIds.length > 0 && `\u4E8B\u4EF6 ID\uFF1A${item.incidentIds.join("\u3001")}`,
-            item.status && `\u5F53\u524D\u72B6\u6001\uFF1A${item.status}`,
-            item.severity && `\u4E25\u91CD\u6027\uFF1A${item.severity}`,
-            item.confidence && `\u7F6E\u4FE1\u5EA6\uFF1A${item.confidence}`,
-            item.affectedAssetId && `\u5173\u8054\u8D44\u4EA7\uFF1A${item.affectedAssetId}`,
-            item.account && `\u8D26\u53F7\uFF1A${item.account}`,
-            item.edgeCount !== void 0 && `\u8FB9\u6570\uFF1A${item.edgeCount}`,
-            item.hopCount !== void 0 && `\u8DF3\u6570\uFF1A${item.hopCount}`,
-            item.compromisedCount !== void 0 && `\u5931\u9677\u6570\uFF1A${item.compromisedCount}`,
-            item.nodeId && `\u8282\u70B9\uFF1A${item.nodeId}`,
-            item.instanceId && `\u5B9E\u4F8B\uFF1A${item.instanceId}`,
-            item.bindingId && `\u7ED1\u5B9A\uFF1A${item.bindingId}`,
-            item.pluginId && `\u63D2\u4EF6\uFF1A${item.pluginId}`,
-            item.verdict && `\u5224\u5B9A\uFF1A${item.verdict}`,
-            item.recovered !== void 0 && `\u5DF2\u6062\u590D\uFF1A${item.recovered ? "\u662F" : "\u5426"}`
-          ].filter(Boolean);
-          return /* @__PURE__ */ React.createElement(React.Fragment, null, lines.length > 0 && /* @__PURE__ */ React.createElement("ul", { className: "soc-notification__facts" }, lines.map((line) => /* @__PURE__ */ React.createElement("li", { key: line }, line))), item.conclusion && /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("strong", null, "\u7814\u5224\u7ED3\u8BBA\uFF1A"), item.conclusion), item.investigation && /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("strong", null, "\u7814\u5224\u8FC7\u7A0B\uFF1A"), item.investigation), item.alertDetail && /* @__PURE__ */ React.createElement("pre", null, JSON.stringify(item.alertDetail, null, 2)), item.refreshRequired && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__pending" }, "\u8BE5\u6D88\u606F\u662F\u5237\u65B0\u4FE1\u53F7\uFF0C\u5B8C\u6574\u4E8B\u4EF6\u8BE6\u60C5\u4ECD\u5F85\u67E5\u8BE2\u3002"), /* @__PURE__ */ React.createElement("p", { className: "soc-notification__context-hint" }, notificationAction(item, notifications).ids.length === 0 ? "\u8BE5\u901A\u77E5\u672A\u63D0\u4F9B\u5A01\u80C1\u4E8B\u4EF6 ID\uFF0C\u6682\u4E0D\u652F\u6301\u5FEB\u901F\u7814\u5224\u3002" : notificationAction(item, notifications).review ? "\u5DF2\u6709\u7814\u5224\u5B8C\u6210\u901A\u77E5\uFF1B\u9776\u6807\u6309\u94AE\u53EF\u51C6\u5907\u590D\u6838\u8349\u7A3F\uFF0C\u4E0D\u91CD\u590D\u542F\u52A8\u7814\u5224\u3002" : "\u5F53\u524D\u7814\u5224\u72B6\u6001\u5F85\u6838\u5BF9\uFF1B\u9776\u6807\u6309\u94AE\u4EC5\u586B\u5165\u8349\u7A3F\uFF0C\u53D1\u9001\u540E\u5148\u67E5\u8BE2\u771F\u5B9E\u72B6\u6001\u3002"), item.links.length > 0 && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__links" }, item.links.map((link) => /* @__PURE__ */ React.createElement("a", { key: link, href: link, target: "_blank", rel: "noopener noreferrer" }, "\u6253\u5F00\u8BE6\u60C5"))));
+          const action = notificationAction(item, incidentStates);
+          return /* @__PURE__ */ React.createElement(React.Fragment, null, action.states.map(({ id, state, detail }) => {
+            const { conclusion } = incidentPresentation(state, detail);
+            return /* @__PURE__ */ React.createElement("section", { key: id, className: "soc-notification__incident" }, conclusion && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__conclusion-lead" }, conclusion.prefix, "\uFF1A", /* @__PURE__ */ React.createElement("strong", { className: "soc-notification__conclusion", "data-tone": conclusion.tone }, conclusion.label)), /* @__PURE__ */ React.createElement("strong", null, id, " \xB7 ", investigationStateLabels[state]), !detail && /* @__PURE__ */ React.createElement("p", { role: "status" }, "\u6B63\u5728\u67E5\u8BE2\u6700\u65B0\u72B6\u6001\u2026"), detail && /* @__PURE__ */ React.createElement(React.Fragment, null, detail.error && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__pending", role: "status" }, "\u6700\u65B0\u72B6\u6001\u6682\u4E0D\u53EF\u7528", detail.checkedAt ? `\uFF0C\u4EE5\u4E0B\u4E3A ${notificationTime(detail.checkedAt)} \u67E5\u8BE2\u5230\u7684\u4FE1\u606F` : "", "\u3002"), /* @__PURE__ */ React.createElement("ul", { className: "soc-notification__facts" }, [
+              detail.incidentName && `\u4E8B\u4EF6\u540D\u79F0\uFF1A${detail.incidentName}`,
+              detail.incidentDescription && `\u4E8B\u4EF6\u63CF\u8FF0\uFF1A${detail.incidentDescription}`,
+              detail.judgeStatus && `\u7814\u5224\u72B6\u6001\uFF1A${investigationStateLabels[state]}\uFF08${detail.judgeStatus}\uFF09`,
+              detail.lifecycleStatus && `\u4E8B\u4EF6\u72B6\u6001\uFF1A${detail.lifecycleStatus}`,
+              detail.confidence != null && `\u7814\u5224\u7F6E\u4FE1\u5EA6\uFF1A${Math.round(detail.confidence * 100)}%`,
+              detail.judgeTime && `\u7814\u5224\u65F6\u95F4\uFF1A${detail.judgeTime}`,
+              detail.leaseUntil && `\u4EFB\u52A1\u79DF\u7EA6\u5230\u671F\uFF1A${detail.leaseUntil}`,
+              detail.retryAt && `\u4E0B\u6B21\u91CD\u8BD5\uFF1A${detail.retryAt}`,
+              detail.latestJudgementId && `\u7814\u5224\u8BB0\u5F55\uFF1A${detail.latestJudgementId}`,
+              detail.evidenceVersion != null && `\u5F53\u524D\u8BC1\u636E\u7248\u672C\uFF1A${detail.evidenceVersion}`,
+              detail.basedEvidenceVersion != null && `\u7814\u5224\u4F9D\u636E\u7248\u672C\uFF1A${detail.basedEvidenceVersion}`,
+              detail.severity && `\u4E25\u91CD\u6027\uFF1A${detail.severity}`,
+              detail.affectedAssetId && `\u5173\u8054\u8D44\u4EA7\uFF1A${detail.affectedAssetId}`,
+              detail.sourceIp && `\u6E90\u5730\u5740\uFF1A${detail.sourceIp}`,
+              detail.targetIp && `\u76EE\u7684\u5730\u5740\uFF1A${detail.targetIp}`
+            ].filter(Boolean).map((line) => /* @__PURE__ */ React.createElement("li", { key: String(line) }, line))), state === "running" && /* @__PURE__ */ React.createElement("p", null, "\u6B63\u5728\u7814\u5224\uFF0C\u5B8C\u6210\u540E\u4F1A\u81EA\u52A8\u66F4\u65B0\u3002"), state === "stale" && /* @__PURE__ */ React.createElement("p", null, "\u8BC1\u636E\u5DF2\u6709\u53D8\u5316\uFF0C\u4EE5\u4E0B\u4E3A\u4E0A\u6B21\u7814\u5224\u7ED3\u679C\uFF0C\u5F85\u590D\u6838\u3002"), state === "failed" && /* @__PURE__ */ React.createElement("p", null, "\u7814\u5224\u5931\u8D25\uFF1A", detail.failureReason || detail.summary || "\u6682\u65E0\u5931\u8D25\u8BE6\u60C5\u3002"), detail.summary && state !== "failed" && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__judgement" }, detail.summary), detail.reportUrl && /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("a", { href: detail.reportUrl, target: "_blank", rel: "noopener noreferrer" }, "\u67E5\u770B\u7814\u5224\u62A5\u544A"))));
+          }), !action.ids.length && /* @__PURE__ */ React.createElement("p", null, "\u8BE5\u901A\u77E5\u672A\u63D0\u4F9B\u5A01\u80C1\u4E8B\u4EF6 ID\u3002"), item.links.length > 0 && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__links" }, item.links.map((link) => /* @__PURE__ */ React.createElement("a", { key: link, href: link, target: "_blank", rel: "noopener noreferrer" }, "\u6253\u5F00\u8BE6\u60C5"))));
         }
         return /* @__PURE__ */ React.createElement("section", { className: "soc-status", "aria-label": threatOnly ? "\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5" : "\u7CFB\u7EDF\u6D88\u606F" }, /* @__PURE__ */ React.createElement("header", { className: threatOnly ? "soc-notifications__header" : void 0 }, /* @__PURE__ */ React.createElement("strong", null, threatOnly ? "\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5" : "\u7CFB\u7EDF\u6D88\u606F"), threatOnly ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "soc-notifications__counts" }, /* @__PURE__ */ React.createElement("span", null, "\u5171 ", display.items.length, " \u6761"), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: focusUnread, disabled: unreadCount === 0, "aria-label": `\u5B9A\u4F4D\u7B2C\u4E00\u6761\u672A\u8BFB\u6D88\u606F\uFF0C\u5F53\u524D ${unreadCount} \u6761\u672A\u8BFB`, title: "\u5B9A\u4F4D\u7B2C\u4E00\u6761\u672A\u8BFB\u6D88\u606F" }, "\u672A\u8BFB ", unreadCount, " \u6761")), /* @__PURE__ */ React.createElement("div", { className: "soc-notifications__filter" }, /* @__PURE__ */ React.createElement(
           "button",
@@ -433,31 +622,22 @@ ${JSON.stringify(context, null, 2)}`;
           /* @__PURE__ */ React.createElement("span", null, "\u663E\u793A\u65E0\u4E8B\u4EF6 ID \u6D88\u606F")
         ))) : /* @__PURE__ */ React.createElement("span", null, "\u5F53\u524D\u4F1A\u8BDD")), !threatOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "soc-status__metrics" }, metrics.map(([value, label]) => /* @__PURE__ */ React.createElement("div", { key: label }, /* @__PURE__ */ React.createElement("strong", null, value), /* @__PURE__ */ React.createElement("span", null, label)))), /* @__PURE__ */ React.createElement("p", { className: failed ? "soc-status__message soc-status__message--error" : "soc-status__message" }, message)), threatOnly && actionNotice && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__action-notice", role: "status" }, actionNotice), threatOnly && /* @__PURE__ */ React.createElement("section", { className: "soc-notifications", "aria-label": "\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5" }, notificationError && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__error", role: "status" }, notificationError), display.items.length === 0 && !notificationError && /* @__PURE__ */ React.createElement("p", { className: "soc-notifications__empty" }, display.hiddenCount > 0 ? "\u6682\u65E0\u5305\u542B\u5A01\u80C1\u4E8B\u4EF6 ID \u7684\u6D88\u606F\u3002\u53EF\u6253\u5F00\u4E0A\u65B9\u5F00\u5173\u67E5\u770B\u5176\u4ED6\u901A\u77E5\u3002" : "\u6682\u65E0\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5\u3002"), /* @__PURE__ */ React.createElement("div", { className: "soc-notifications__list", ref: notificationsRef }, display.items.map((item) => {
           const expanded = expandedKey === item.eventKey;
-          const action = notificationAction(item, notifications);
-          return /* @__PURE__ */ React.createElement("article", { key: item.eventKey, "data-event-key": item.eventKey, className: `soc-notification${item.isRead ? "" : " soc-notification--unread"}` }, /* @__PURE__ */ React.createElement("div", { className: "soc-notification__row" }, /* @__PURE__ */ React.createElement(
+          const action = notificationAction(item, incidentStates);
+          return /* @__PURE__ */ React.createElement("article", { key: item.eventKey, "data-event-key": item.eventKey, "data-tone": notificationTone(action.states), className: `soc-notification${item.isRead ? "" : " soc-notification--unread"}` }, /* @__PURE__ */ React.createElement("div", { className: "soc-notification__row" }, /* @__PURE__ */ React.createElement(
             "button",
             {
               type: "button",
               className: "soc-notification__toggle",
               "aria-expanded": expanded,
-              onClick: () => {
-                setExpandedKey(expanded ? null : item.eventKey);
-                if (!expanded && !item.isRead) void markRead(item.eventKey);
-              }
+              onClick: () => void toggleNotification(item)
             },
-            /* @__PURE__ */ React.createElement("span", { className: "soc-notification__title" }, /* @__PURE__ */ React.createElement("strong", null, item.title), !item.isRead && /* @__PURE__ */ React.createElement("em", null, "\u672A\u8BFB")),
-            /* @__PURE__ */ React.createElement("span", { className: "soc-notification__summary" }, item.summary),
-            /* @__PURE__ */ React.createElement("time", { dateTime: new Date(item.receivedAt).toISOString() }, notificationTime(item.receivedAt))
-          ), threatOnly && action.ids.length > 0 && /* @__PURE__ */ React.createElement(
-            "button",
-            {
-              type: "button",
-              className: "soc-notification__investigate",
-              "aria-label": action.label,
-              title: action.label,
-              onClick: () => quickInvestigate(item)
-            },
-            /* @__PURE__ */ React.createElement("svg", { width: "16", height: "16", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.6", "aria-hidden": "true", focusable: "false" }, /* @__PURE__ */ React.createElement("circle", { cx: "12", cy: "12", r: "7" }), /* @__PURE__ */ React.createElement("circle", { cx: "12", cy: "12", r: "2" }), /* @__PURE__ */ React.createElement("path", { d: "M12 2v5m0 10v5M2 12h5m10 0h5" }))
+            action.states.map(({ id, state, detail }) => {
+              const { tone, conclusion } = incidentPresentation(state, detail);
+              return /* @__PURE__ */ React.createElement("span", { key: id, className: "soc-notification__event" }, /* @__PURE__ */ React.createElement("span", { className: "soc-notification__outcome" }, state === "completed" && conclusion ? /* @__PURE__ */ React.createElement("span", null, conclusion.prefix, "\uFF1A", /* @__PURE__ */ React.createElement("strong", { className: "soc-notification__conclusion", "data-tone": conclusion.tone }, conclusion.label)) : null, /* @__PURE__ */ React.createElement("span", { className: "soc-notification__state", "data-tone": tone }, investigationStateLabels[state]), state !== "completed" && conclusion && /* @__PURE__ */ React.createElement("span", { className: "soc-notification__previous" }, conclusion.prefix, "\uFF1A", /* @__PURE__ */ React.createElement("strong", { className: "soc-notification__conclusion", "data-tone": conclusion.tone }, conclusion.label))), /* @__PURE__ */ React.createElement("span", { className: "soc-notification__summary" }, id, detail?.error ? "\uFF08\u66F4\u65B0\u6682\u4E0D\u53EF\u7528\uFF09" : ""));
+            }),
+            /* @__PURE__ */ React.createElement("span", { className: "soc-notification__title" }, /* @__PURE__ */ React.createElement("strong", null, action.states[0]?.detail?.incidentName || item.incidentName || item.title), !item.isRead && /* @__PURE__ */ React.createElement("em", null, "\u672A\u8BFB")),
+            !action.ids.length && /* @__PURE__ */ React.createElement("span", { className: "soc-notification__summary" }, item.summary),
+            /* @__PURE__ */ React.createElement("time", { dateTime: new Date(item.updatedAt ?? item.receivedAt).toISOString() }, notificationTime(item.updatedAt ?? item.receivedAt))
           )), expanded && /* @__PURE__ */ React.createElement("div", { className: "soc-notification__details" }, details(item)));
         }))));
       }
@@ -476,6 +656,12 @@ ${JSON.stringify(context, null, 2)}`;
       table:has(th a[href="#source-tcp-probe-result"]) th a{color:inherit;text-decoration:none}
       .soc-brand-mark{display:block;object-fit:contain}
       .soc-brand-name{font-size:14px;font-weight:600;white-space:nowrap}
+      [class*="_heroWorkspaceRow"]{display:none!important}
+      [class*="_scrollBody"]:has([class*="_composerHero"]){justify-content:flex-start!important;padding-block:24px;box-sizing:border-box}
+      [class*="_composerSeat"]:has([class*="_composerHero"]){margin-block:auto;flex-shrink:0}
+      [class*="_composerHero"]{min-height:0;flex-shrink:0}
+      [class*="_composerHero"] [class$="_headline"]{height:auto;min-height:50px;flex-shrink:0;flex-wrap:wrap;overflow:visible}
+      [class*="_composerHero"] [class$="_scroll"]{max-height:min(32dvh,260px);overflow-y:auto;min-height:0}
       .soc-hero-brand{display:inline-flex;align-items:center;gap:12px;white-space:nowrap}
       .soc-hero-brand img{display:block;object-fit:cover;border-radius:12px}
       .soc-hero-brand strong{font-size:20px;font-weight:600}
@@ -582,23 +768,37 @@ ${JSON.stringify(context, null, 2)}`;
       .soc-notifications__empty,.soc-notification__error{padding:16px 8px;color:var(--dsw-alias-label-secondary,#667085);font-size:12px;text-align:center}
       .soc-notification__error{color:var(--dsw-alias-error-primary,#d92d20)}
       .soc-notifications__list{display:grid;gap:8px;max-height:520px;overflow:auto;padding-right:2px}
-      .soc-notification{border:1px solid var(--dsw-alias-border-l2,#e4e7ec);border-radius:9px;background:var(--dsw-alias-bg-base,#fff);overflow:hidden}
-      .soc-notification--unread{border-left:3px solid var(--dsw-alias-brand-primary,#1677ff);background:linear-gradient(90deg,#1677ff0a,transparent 45%),var(--dsw-alias-bg-base,#fff)}
+      .soc-notification{--soc-tone:var(--hep-muted,var(--dsw-alias-label-secondary,#66758b));border:1px solid var(--dsw-alias-border-l2,#e4e7ec);border-left:3px solid color-mix(in srgb,var(--soc-tone) 32%,var(--dsw-alias-border-l2,#e4e7ec));border-radius:9px;background:color-mix(in srgb,var(--soc-tone) 4%,var(--dsw-alias-bg-base,#fff));overflow:hidden}
+      .soc-notification [data-tone],.soc-notification[data-tone]{--soc-tone:var(--hep-muted,var(--dsw-alias-label-secondary,#66758b))}
+      .soc-notification [data-tone="danger"],.soc-notification[data-tone="danger"]{--soc-tone:var(--hep-danger,light-dark(#c43a40,#ff9a91))}
+      .soc-notification [data-tone="warning"],.soc-notification[data-tone="warning"]{--soc-tone:var(--hep-warning,light-dark(#8c610c,#f2c572))}
+      .soc-notification [data-tone="safe"],.soc-notification[data-tone="safe"]{--soc-tone:var(--hep-success,light-dark(#168151,#4ddbb8))}
+      .soc-notification [data-tone="pending"],.soc-notification[data-tone="pending"]{--soc-tone:var(--hep-muted,var(--dsw-alias-label-secondary,#66758b))}
+      .soc-notification [data-tone="running"],.soc-notification[data-tone="running"]{--soc-tone:var(--hep-link,light-dark(#2459cf,#59ccff))}
+      .soc-notification [data-tone="failed"],.soc-notification[data-tone="failed"]{--soc-tone:var(--hep-danger,light-dark(#c43a40,#ff9a91))}
+      .soc-notification [data-tone="stale"],.soc-notification[data-tone="stale"]{--soc-tone:var(--hep-warning,light-dark(#8c610c,#f2c572))}
       .soc-notification__row{display:flex;align-items:stretch;min-width:0}
       .soc-notification__row .soc-notification__toggle{flex:1;min-width:0}
-      .soc-notification__investigate{display:grid;place-items:center;flex:none;align-self:center;margin:0 8px 0 0;padding:0;width:28px;height:28px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-brand-primary);cursor:pointer}
       .soc-notification__context-hint{color:var(--dsw-alias-label-secondary);font-size:11px}
-      .soc-notification__investigate:hover{background:var(--dsw-alias-bg-subtle,#f5f7fa)}
-      .soc-notification__investigate:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#1677ff);outline-offset:2px}
       .soc-notification__toggle{display:grid;width:100%;gap:5px;padding:11px 12px;border:0;background:transparent;color:inherit;cursor:pointer;font:inherit;text-align:left}
-      .soc-notification__toggle:hover{background:var(--dsw-alias-bg-subtle,#f5f7fa)}
+      .soc-notification__toggle:hover{background:color-mix(in srgb,var(--soc-tone) 4%,transparent)}
       .soc-notification__toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#1677ff);outline-offset:-2px}
       .soc-notification__title{display:flex;align-items:center;gap:7px;min-width:0}
-      .soc-notification__title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
-      .soc-notification__title em{flex:none;padding:2px 6px;border-radius:99px;background:var(--dsw-alias-brand-primary,#1677ff);color:#fff;font-size:10px;font-style:normal}
+      .soc-notification__title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary,#667085)}
+      .soc-notification__title em{flex:none;padding:2px 6px;border-radius:99px;background:color-mix(in srgb,var(--dsw-alias-brand-primary,#1677ff) 9%,var(--dsw-alias-bg-base,#fff));color:var(--dsw-alias-brand-primary,#1677ff);font-size:10px;font-style:normal}
+      .soc-notification__event{display:grid;gap:5px;min-width:0}
+      .soc-notification__outcome{display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px;color:var(--dsw-alias-label-primary,#242933);font-size:12px;line-height:1.6}
+      .soc-notification__outcome>span{min-width:0}
+      .soc-notification__state,.soc-notification__conclusion{display:inline-block;padding:1px 7px;border-radius:5px;background:color-mix(in srgb,var(--soc-tone) 5%,var(--dsw-alias-bg-base,#fff));color:var(--soc-tone);white-space:normal;overflow-wrap:anywhere}
+      .soc-notification__state{font-size:11px;font-weight:500}
+      .soc-notification__conclusion{font-size:13px;font-weight:600}
+      .soc-notification__previous{color:var(--dsw-alias-label-secondary,#667085);font-size:12px}
+      .soc-notification__conclusion-lead{color:var(--dsw-alias-label-primary,#242933);font-size:13px}
       .soc-notification__summary{display:block;color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.5}
       .soc-notification__toggle time{color:var(--dsw-alias-label-tertiary,#98a2b3);font-size:11px}
-      .soc-notification__details{max-height:260px;overflow:auto;padding:10px 12px;border-top:1px solid var(--dsw-alias-border-l2,#e4e7ec);color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.6}
+      .soc-notification__incident{padding:8px 0;overflow-wrap:anywhere}
+      .soc-notification__judgement{white-space:pre-wrap}
+      .soc-notification__details{padding:10px 12px;border-top:1px solid var(--dsw-alias-border-l2,#e4e7ec);color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
       .soc-notification__details p{margin:6px 0}
       .soc-notification__details pre{max-height:180px;overflow:auto;margin:7px 0;padding:8px;border-radius:6px;background:var(--dsw-alias-bg-subtle,#f5f7fa);white-space:pre-wrap;overflow-wrap:anywhere}
       .soc-notification__facts{margin:0;padding-left:18px}
@@ -704,14 +904,23 @@ ${JSON.stringify(context, null, 2)}`;
           title: () => "\u7CFB\u7EDF\u6D88\u606F",
           guide: [{ order: 5, title: () => "\u7CFB\u7EDF\u6D88\u606F", description: () => "\u67E5\u770B\u5F53\u524D\u4F1A\u8BDD\u6267\u884C\u72B6\u6001" }]
         }), "security-operations-ui: status type");
+        const draftInsertions = /* @__PURE__ */ new WeakMap();
         ctx.effect(() => ctx.slots.inject("sidebar.right.pane.tab", () => ctx.slots.register(
           { name: "sidebar.right.pane.tab", key: THREAT_PLUGIN_ID, inject: (sessionId) => ({
-            appendDraft(prompt) {
+            appendDraft(item, ids, current) {
               const binding = ctx.sessions.binding(sessionId);
               if (!binding) return "blocked";
+              const input = ctx.conversation.input.for(binding.ctx);
+              const lastInserted = draftInsertions.get(binding) ?? /* @__PURE__ */ new Map();
+              const now = Date.now();
+              const freshIds = draftIncidentIds(ids, input.state.getSnapshot().draft, lastInserted, now);
+              if (!freshIds.length) return "duplicate";
+              const prompt = investigationDraft(item, freshIds, current);
               const result = ctx.conversation.input.requestDraftInitialization(binding, { prompt, whenDraftExists: "append" });
-              if (result === "applied" && ctx.sidebarRight.mounted.getSnapshot() === sessionId) {
-                ctx.conversation.input.for(binding.ctx).focus();
+              if (result === "applied") {
+                for (const id of freshIds) lastInserted.set(id, now);
+                draftInsertions.set(binding, lastInserted);
+                if (ctx.sidebarRight.mounted.getSnapshot() === sessionId) input.focus();
               }
               return result;
             }

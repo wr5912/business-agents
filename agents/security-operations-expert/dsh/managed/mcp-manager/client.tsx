@@ -269,11 +269,11 @@ window.__ModuleLoader__.load({
                       <option value="openapi">OpenAPI 接口规范</option><option value="mcp">现成 MCP 连接</option>
                     </select></label>
                   </div></section>
-                  {'specUrl' in editingServer ? <section className="mcp-section"><h3>OpenAPI 接口</h3><p className="mcp-muted">保存后，接口规范中的操作会自动生成 MCP 工具或资源；服务器内全部开放。规范先匿名读取，遇 401/403 再用已配置的授权重试；业务接口始终按授权方式调用。</p><div className="mcp-fields">
+                  {'specUrl' in editingServer ? <section className="mcp-section"><h3>OpenAPI 接口</h3><p className="mcp-muted">支持 OpenAPI 3 和 Swagger 2.0（如 /v2/api-docs）；可在工具范围中限定开放的操作。规范先匿名读取，遇 401/403 再用已配置的授权重试；业务接口按授权方式调用。</p><div className="mcp-fields">
                     <label className="mcp-field mcp-wide">OpenAPI 接口规范地址{input(editingServer.specUrl, value => editServer(activeServer, 'specUrl', value), { placeholder: defaultSpec })}</label>
                     <label className="mcp-field">授权方式<select value={editingServer.authType || (editingServer.apiKey ? 'legacy' : 'credential')} onChange={event => editServer(activeServer, 'authType', event.target.value)}>
                       {!editingServer.authType && editingServer.apiKey && <option value="legacy">按规范匹配（旧配置）</option>}
-                      <option value="credential">凭据授权</option><option value="login">用户名密码登陆授权</option>
+                      <option value="none">无需授权</option><option value="credential">凭据授权</option><option value="login">用户名密码登陆授权</option>
                     </select></label>
                     {editingServer.authType === 'login' ? <>
                       <label className="mcp-field mcp-wide">登录接口地址{input(editingServer.loginUrl, value => editServer(activeServer, 'loginUrl', value), { placeholder: 'https://…/login' })}</label>
@@ -281,14 +281,14 @@ window.__ModuleLoader__.load({
                       <label className="mcp-field">密码{input(editingServer.loginPassword, value => editServer(activeServer, 'loginPassword', value), { type: 'password', autoComplete: 'new-password' })}</label>
                       <label className="mcp-field">登录响应中的凭据字段{input(editingServer.loginTokenPath, value => editServer(activeServer, 'loginTokenPath', value), { placeholder: 'token 或 data.access_token' })}</label>
                       <p className="mcp-muted mcp-wide">以 JSON 的 username、password 字段登录；凭据按 OpenAPI 安全声明发送，401 时重新登录一次。</p>
-                    </> : <>
+                    </> : editingServer.authType !== 'none' && <>
                       <label className="mcp-field">凭据 Header 字段<select value={commonHeaders.includes(editingServer.authHeader ?? 'Authorization') ? (editingServer.authHeader ?? 'Authorization') : 'custom'} onChange={event => editServer(activeServer, 'authHeader', event.target.value === 'custom' ? '' : event.target.value)}>
                         {commonHeaders.map(name => <option key={name} value={name}>{name}</option>)}<option value="custom">自定义字段</option>
                       </select></label>
                       {!commonHeaders.includes(editingServer.authHeader ?? 'Authorization') && <label className="mcp-field">自定义 Header 字段名{input(editingServer.authHeader, value => editServer(activeServer, 'authHeader', value), { placeholder: 'X-Custom-Token' })}</label>}
                       <label className="mcp-field mcp-wide">凭据（可选）{input(editingServer.apiKey, value => editServer(activeServer, 'apiKey', value), { type: 'password', autoComplete: 'new-password' })}<small>默认将凭据原文写入 Authorization；若接口要求 Bearer，请在凭据中包含 Bearer 前缀。</small></label>
                     </>}
-                  </div></section> : <><section className="mcp-section"><h3>连接设置</h3><p className="mcp-muted">填写 Streamable HTTP MCP URL；需要鉴权时添加请求 Header，例如 Authorization: Bearer …。保存后新建会话生效。</p><div className="mcp-fields">
+                  </div></section> : <section className="mcp-section"><h3>连接设置</h3><p className="mcp-muted">填写 Streamable HTTP MCP URL；需要鉴权时添加请求 Header，例如 Authorization: Bearer …。保存后新建会话生效。</p><div className="mcp-fields">
                     <label className="mcp-field mcp-wide">MCP URL{input(editingServer.url, value => editServer(activeServer, 'url', value), { placeholder: 'https://…/mcp' })}</label>
                     {(editingServer.headers ?? []).map((header, index) => <React.Fragment key={index}>
                       <label className="mcp-field">Header 名称 {index + 1}{input(header.name, value => editServer(activeServer, 'headers', editingServer.headers.map((item, at) => at === index ? { ...item, name: value } : item)), { placeholder: 'Authorization' })}</label>
@@ -296,13 +296,13 @@ window.__ModuleLoader__.load({
                       <div className="mcp-wide">{button(`删除 Header ${index + 1}`, () => editServer(activeServer, 'headers', editingServer.headers.filter((_, at) => at !== index)))}</div>
                     </React.Fragment>)}
                     <div className="mcp-wide">{button('＋ 添加请求 Header', () => editServer(activeServer, 'headers', [...(editingServer.headers ?? []), { name: '', value: '' }]))}</div>
-                  </div></section>
+                  </div></section>}
                   <section className="mcp-section"><h3>工具范围</h3><div className="mcp-fields">
                     <label className="mcp-field">开放方式<select value={editingServer.tools?.mode ?? 'all'} onChange={event => editServer(activeServer, 'tools', { mode: event.target.value, names: editingServer.tools?.names ?? [] })}>
                       <option value="all">全部工具</option><option value="selected">仅指定工具</option>
                     </select></label>
                     {editingServer.tools?.mode === 'selected' && <label className="mcp-field mcp-wide">工具原名（逗号分隔）{input((editingServer.tools.names ?? []).join(', '), value => editServer(activeServer, 'tools', { mode: 'selected', names: value.split(',').map(name => name.trim()).filter(Boolean) }))}</label>}
-                  </div><p className="mcp-muted">工具仍受业务 Guard 限制；子智能体的 toolFilter 可按角色进一步收紧。</p></section></>}
+                  </div><p className="mcp-muted">工具仍受业务 Guard 限制；子智能体的 toolFilter 可按角色进一步收紧。</p></section>
                   <div className="mcp-actions"><button className="mcp-danger" type="button" onClick={() => {
                     if (!window.confirm(`删除服务器「${editingServer.serverName || editingServer.id}」及其分组引用？`)) return
                     const serverId = editingServer.id

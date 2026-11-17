@@ -1,9 +1,14 @@
 schema_version: 1
-repository: git@github.com:wr5912/business-agents.git
+repository: http://172.16.138.233/ai-soc/business-agents.git
 agents:
+- agent_id: ai-proposal-document-generator
+  path: agents/ai-proposal-document-generator
+  status: active
+  evaluation_path: agents/ai-proposal-document-generator/evaluation.md
 - agent_id: asset-discovery-assistant
   path: agents/asset-discovery-assistant
   status: active
+  evaluation_path: agents/asset-discovery-assistant/evaluation.md
 - agent_id: audit-e2e-assistant-sdk
   path: agents/audit-e2e-assistant-sdk
   status: archived
@@ -34,12 +39,15 @@ agents:
 - agent_id: autonomous-training-researcher
   path: agents/autonomous-training-researcher
   status: active
+  evaluation_path: agents/autonomous-training-researcher/evaluation.md
 - agent_id: daily-inspection-assistant
   path: agents/daily-inspection-assistant
   status: active
+  evaluation_path: agents/daily-inspection-assistant/evaluation.md
 - agent_id: inspection-delivery-demo
   path: agents/inspection-delivery-demo
   status: active
+  evaluation_path: agents/inspection-delivery-demo/evaluation.md
 - agent_id: migration-agentscope-demo
   path: agents/migration-agentscope-demo
   status: archived
@@ -58,12 +66,16 @@ agents:
 - agent_id: multi-step-research-analyst
   path: agents/multi-step-research-analyst
   status: active
+  evaluation_path: agents/multi-step-research-analyst/evaluation.md
 - agent_id: rc5-ui-acceptance-20261102
   path: agents/rc5-ui-acceptance-20261102
   status: active
+  evaluation_path: agents/rc5-ui-acceptance-20261102/evaluation.md
 - agent_id: security-operations-expert
   path: agents/security-operations-expert
   status: active
+  evaluation_path: agents/security-operations-expert/evaluation.md
 - agent_id: test01
   path: agents/test01
   status: active
+  evaluation_path: agents/test01/evaluation.md

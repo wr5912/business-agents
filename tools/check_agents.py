@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import re
 import sys
+import os
 
 import yaml
 
@@ -17,7 +18,11 @@ def local_path(root, relative):
     if value.is_absolute() or ".." in value.parts:
         raise ValueError("路径不得越过资产根")
     target = root / value
-    if target.is_symlink() or not target.resolve().is_relative_to(root.resolve()):
+    if target.is_symlink():
+        raise ValueError("路径不得通过链接越过资产根")
+    try:
+        target.resolve().relative_to(root.resolve())
+    except ValueError:
         raise ValueError("路径不得通过链接越过资产根")
     return target
 
@@ -30,6 +35,21 @@ def validate(root):
     ids = set()
     assets = 0
     files = 0
+    release_path = root / "release-manifest.yaml"
+    release = None
+    if release_path.is_file():
+        try:
+            release = yaml.safe_load(release_path.read_text())
+            if release.get("schema_version") != 1 or release.get("kind") != "BusinessAgentReleaseManifest":
+                errors.append("release-manifest.yaml schema_version 或 kind 无效")
+            if release.get("source_contract") != "business:<agent-id>@<commit>":
+                errors.append("release-manifest.yaml source_contract 无效")
+            listed = set(release.get("active_agent_ids") or [])
+            if not isinstance(release.get("active_agent_ids"), list) or not all(isinstance(item, str) for item in release.get("active_agent_ids", [])):
+                errors.append("release-manifest.yaml active_agent_ids 无效")
+        except (OSError, yaml.YAMLError, AttributeError) as exc:
+            errors.append(f"release-manifest.yaml 无法读取: {exc}")
+            release = None
     version_dirs = sorted(
         path for path in (root / "agents").rglob("versions")
         if path.is_dir()
@@ -45,8 +65,21 @@ def validate(root):
             errors.append(f"重复或无效 agent_id: {aid}")
             continue
         ids.add(aid)
-        if agent.get("path") != f"agents/{aid}" or agent.get("status") not in {"active", "archived"}:
+        status = agent.get("status")
+        if agent.get("path") != f"agents/{aid}" or status not in {"active", "archived"}:
             errors.append(f"{aid}: 主资产路径或状态无效")
+        evaluation_path = agent.get("evaluation_path")
+        if status == "active":
+            if evaluation_path != f"agents/{aid}/evaluation.md":
+                errors.append(f"{aid}: active Agent 必须声明 evaluation_path")
+            elif not local_path(root, evaluation_path).is_file():
+                errors.append(f"{aid}: evaluation_path 不存在")
+        elif evaluation_path is not None:
+            try:
+                if not local_path(root, evaluation_path).is_file():
+                    errors.append(f"{aid}: evaluation_path 不存在")
+            except ValueError as exc:
+                errors.append(f"{aid}: evaluation_path 无效: {exc}")
         if "versions" in agent:
             errors.append(f"{aid}: manifest 禁止 versions 字段，主分支资产仅保留 path")
         assets += 1
@@ -56,6 +89,11 @@ def validate(root):
             harness = yaml.safe_load((candidate / "harness.yaml").read_text())
             if harness.get("agent", {}).get("id") != aid:
                 raise ValueError("Harness 与目录的 Agent 身份不一致")
+            if "lifecycle_status" in harness.get("agent", {}):
+                raise ValueError("Harness 的 lifecycle_status 已废弃，请使用 manifest.status 作为资产生命周期")
+            asset_status = harness.get("agent", {}).get("asset_status")
+            if asset_status is not None and asset_status != status:
+                raise ValueError("Harness asset_status 必须与 manifest.status 一致")
             loading = harness["loadable_assets"]
             for key in ["workspace", "preset_root", "managed_root"]:
                 if not local_path(candidate, loading[key]).is_dir():
@@ -73,14 +111,33 @@ def validate(root):
             for path in candidate.rglob("*"):
                 if path.is_symlink():
                     raise ValueError("运行资产中不允许符号链接")
-                if path.name in {"node_modules", ".git", ".env", "__pycache__"} or path.name.startswith((".env.", ".credentials")) or path.name.endswith((".llm-api-key", ".sqlite", ".sqlite3", ".pem", ".key")):
-                    raise ValueError("运行资产含本地依赖、状态或敏感文件")
-            files += sum(path.is_file() for path in candidate.rglob("*"))
+                # 与打包器相同，解释器生成缓存不属于 Harness 文件。
+                if "__pycache__" in path.relative_to(candidate).parts:
+                    continue
+                if path.name in {"node_modules", ".git", ".env"} or path.name.startswith((".env.", ".credentials")) or path.name.endswith((".llm-api-key", ".sqlite", ".sqlite3", ".pem", ".key")):
+                    raise ValueError(f"运行资产含本地依赖、状态或敏感文件: {path.relative_to(candidate).as_posix()}")
+                files += path.is_file()
         except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
             errors.append(f"{aid} ({source.get('path')}): {exc}")
     discovered = {p.name for p in (root / "agents").iterdir() if p.is_dir()}
     if discovered != ids:
         errors.append("manifest.yaml 未完整列出所有 Agent")
+    if release is not None:
+        expected_active = {item.get("agent_id") for item in manifest["agents"] if item.get("status") == "active"}
+        if set(release.get("active_agent_ids") or []) != expected_active:
+            errors.append("release-manifest.yaml active_agent_ids 必须与 manifest.yaml 的 active Agent 完全一致")
+        for relative in release.get("include", []):
+            try:
+                if not isinstance(relative, str) or Path(relative).is_absolute() or ".." in Path(relative).parts:
+                    raise ValueError("include 路径无效")
+            except (TypeError, ValueError) as exc:
+                errors.append(f"release-manifest.yaml include 无效: {exc}")
+        for name in release.get("forbidden_names", []):
+            if not isinstance(name, str) or not name:
+                errors.append("release-manifest.yaml forbidden_names 含无效项")
+        for suffix in release.get("forbidden_suffixes", []):
+            if not isinstance(suffix, str) or not suffix.startswith("."):
+                errors.append("release-manifest.yaml forbidden_suffixes 含无效项")
     return {"valid": not errors, "agent_count": len(ids), "asset_count": assets,
             "file_count": files, "errors": errors}
 

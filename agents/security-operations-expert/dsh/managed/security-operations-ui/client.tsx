@@ -2,7 +2,17 @@ import type * as ReactTypes from 'react'
 import avatarUrl from './assets/live-chatbot.gif'
 import logoUrl from './assets/logo-v1.webp'
 import { DELEGATE_ROLES, delegationReceipt } from './delegation'
-import { investigationDraft, notificationAction, notificationList } from './notification-actions'
+import { draftIncidentIds, investigationDraft, investigationStateLabels, incidentPresentation, notificationTone, notificationAction, notificationList, notificationIncidentIds, type IncidentStates } from './notification-actions'
+
+type UiIcons = { hero?: string; mainAgent?: string; childAgents?: Record<string, string>; employees?: Record<string, string> }
+function validIcon(value: unknown): string {
+  if (typeof value !== 'string' || value.length > 2000 || !value.trim()) return ''
+  try {
+    const url = new URL(value.trim(), document.baseURI)
+    return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : ''
+  } catch { return '' }
+}
+let iconsRequest: Promise<UiIcons> | undefined
 
 type InputActions = {
   captureInsertion(): { start: number; end: number; draftRev: number }
@@ -10,8 +20,8 @@ type InputActions = {
 }
 
 type Action = { title: string; description: string; prompt: string }
-type Employee = { id: string; title: string; description: string; skills: string[] }
-type EmployeeDraft = { title: string; description: string; skills: string }
+type Employee = { id: string; title: string; description: string; skills: string[]; icon?: string }
+type EmployeeDraft = { title: string; description: string; skills: string; icon: string }
 type Tab = 'recommend' | 'employees' | 'favorites'
 type OverviewCall = { parentSessionId: string; childSessionId?: string; startedAt: number; status: string }
 type OverviewCounts = { toolCalls: number; skillLoads: number }
@@ -22,10 +32,13 @@ type Notification = {
   type: string
   label: string
   receivedAt: number
+  updatedAt?: number
   eventId?: string
   alertId?: string
   incidentId?: string
   incidentIds: string[]
+  incidentName?: string
+  incidentDescription?: string
   severity?: string
   title: string
   summary: string
@@ -146,6 +159,24 @@ type ModuleLoader = {
   factory(require) {
     const React = require('react') as typeof ReactTypes
 
+    function useIcons() {
+      const [icons, setIcons] = React.useState<UiIcons>({})
+      React.useEffect(() => {
+        let active = true
+        iconsRequest ??= fetch(new URL('api/security-operations/ui-config', document.baseURI), { credentials: 'same-origin' })
+          .then(response => { if (!response.ok) throw new Error('Icon settings unavailable'); return response.json() })
+          .then(data => data.icons ?? {}).catch(() => { iconsRequest = undefined; return {} })
+        void iconsRequest.then(value => { if (active) setIcons(value) })
+        return () => { active = false }
+      }, [])
+      return icons
+    }
+
+    function AgentIcon({ src, size }: { src?: string; size: number }) {
+      return <img src={validIcon(src) || avatarUrl} width={size} height={size} alt=""
+        onError={event => { event.currentTarget.onerror = null; event.currentTarget.src = avatarUrl }} />
+    }
+
     function BrandMark({ size }: { size: number }) {
       return <img className="soc-brand-mark" src={logoUrl} width={size} height={size} alt="" />
     }
@@ -155,7 +186,8 @@ type ModuleLoader = {
     }
 
     function HeroMark() {
-      return <span className="soc-hero-brand"><img src={avatarUrl} width="50" height="50" alt="" /><strong>AI-SOC</strong></span>
+      const icons = useIcons()
+      return <span className="soc-hero-brand"><AgentIcon src={icons.hero} size={50} /><strong>AI-SOC</strong></span>
     }
 
     function RuntimeOverview({ overview, openStatus, openSession }: {
@@ -164,6 +196,7 @@ type ModuleLoader = {
       openSession: (id: string) => void
     }) {
       const [expanded, setExpanded] = React.useState(false)
+      const icons = useIcons()
       const roles = overview?.roles ?? Object.entries(DELEGATE_ROLES).map(([id, title]) =>
         ({ id, title, state: 'unknown', active: 0, completed: 0, failed: 0, noChild: 0, unknown: 0, toolCalls: 0, skillLoads: 0, recent: [] }))
       const running = overview ? overview.parent.active + roles.reduce((sum, role) => sum + role.active, 0) : null
@@ -184,7 +217,7 @@ type ModuleLoader = {
           </header>
           <div className="soc-runtime__strip">
             <article className={`soc-runtime__card soc-runtime__card--${parentState === 'idle' ? 'healthy' : parentState}`} data-runtime-state={parentState}>
-              <div className="soc-runtime__card-head"><img src={avatarUrl} width="40" height="40" alt="" />
+              <div className="soc-runtime__card-head"><AgentIcon src={icons.mainAgent} size={40} />
                 <span className="soc-runtime__identity"><span><strong title="主智能体：网络安全运营专家">网络安全运营专家</strong><em>{stateText(parentState)}</em></span>
                   <small>运行 <b>{overview?.parent.active ?? '—'}</b>　会话 <b>{overview?.parent.sessions ?? '—'}</b></small>
                   <small className="soc-runtime__activity"><span>工具调用 <b>{overview?.parent.toolCalls ?? '—'}</b></span><span>Skill 加载 <b>{overview?.parent.skillLoads ?? '—'}</b></span></small></span></div>
@@ -194,7 +227,7 @@ type ModuleLoader = {
             {roles.map(role => <article key={role.id}
               className={`soc-runtime__card soc-runtime__card--${role.state === 'idle' ? 'healthy' : role.state}`}
               data-runtime-state={role.state}>
-              <div className="soc-runtime__card-head"><img src={avatarUrl} width="40" height="40" alt="" />
+              <div className="soc-runtime__card-head"><AgentIcon src={icons.childAgents?.[role.id]} size={40} />
                 <span className="soc-runtime__identity"><span><strong title={role.title}>{role.title}</strong><em>{stateText(role.state)}</em></span>
                   <small>运行 <b>{overview ? role.active : '—'}</b>　完成 <b>{overview ? role.completed : '—'}</b></small>
                   <small className="soc-runtime__activity"><span>工具调用 <b>{overview ? role.toolCalls : '—'}</b></span><span>Skill 加载 <b>{overview ? role.skillLoads : '—'}</b></span></small></span></div>
@@ -224,6 +257,7 @@ type ModuleLoader = {
       const [notice, setNotice] = React.useState('')
       const [employeeItems, setEmployeeItems] = React.useState<Employee[]>(loadEmployees)
       const [employeeEditing, setEmployeeEditing] = React.useState(false)
+      const icons = useIcons()
       const [editingId, setEditingId] = React.useState<string | null>(null)
       const [draft, setDraft] = React.useState<EmployeeDraft | null>(null)
       const [overview, setOverview] = React.useState<Overview | null>(null)
@@ -281,7 +315,7 @@ type ModuleLoader = {
 
       function openEmployeeForm(person?: Employee) {
         setEditingId(person?.id ?? null)
-        setDraft({ title: person?.title ?? '', description: person?.description ?? '', skills: person?.skills.join('、') ?? '' })
+        setDraft({ title: person?.title ?? '', description: person?.description ?? '', skills: person?.skills.join('、') ?? '', icon: person?.icon ?? '' })
         setNotice('')
       }
 
@@ -290,6 +324,8 @@ type ModuleLoader = {
         if (!draft) return
         const title = draft.title.trim()
         const description = draft.description.trim()
+        const icon = draft.icon.trim()
+        if (icon && !validIcon(icon)) { setNotice('请填写有效的图片地址（HTTP、HTTPS 或站内路径）。'); return }
         const skills = draft.skills.split(/[，,、]/).map(item => item.trim()).filter(Boolean)
         if (!title || !description) { setNotice('请填写数字员工名称和简介。'); return }
         if (employeeItems.some(item => item.title === title && item.id !== editingId)) {
@@ -297,8 +333,8 @@ type ModuleLoader = {
           return
         }
         const next = editingId
-          ? employeeItems.map(item => item.id === editingId ? { ...item, title, description, skills } : item)
-          : [...employeeItems, { id: crypto.randomUUID(), title, description, skills }]
+          ? employeeItems.map(item => item.id === editingId ? { ...item, title, description, skills, icon } : item)
+          : [...employeeItems, { id: crypto.randomUUID(), title, description, skills, icon }]
         if (persistEmployees(next)) setDraft(null)
       }
 
@@ -338,6 +374,7 @@ type ModuleLoader = {
           {tab === 'employees' && employeeEditing && draft && <form className="soc-employee-form" aria-label={editingId ? '编辑数字员工卡片' : '新增数字员工卡片'} onSubmit={saveEmployee}>
             <label>名称<input autoFocus maxLength={40} value={draft.title} onChange={event => setDraft({ ...draft, title: event.target.value })} /></label>
             <label>简介<input maxLength={160} value={draft.description} onChange={event => setDraft({ ...draft, description: event.target.value })} /></label>
+            <label>头像地址<input maxLength={2000} value={draft.icon} placeholder="图片网址或站内路径，留空使用默认图标" onChange={event => setDraft({ ...draft, icon: event.target.value })} /></label>
             <label>技能（用逗号分隔）<input maxLength={160} value={draft.skills} onChange={event => setDraft({ ...draft, skills: event.target.value })} /></label>
             <div><button type="button" onClick={() => { setDraft(null); setNotice('') }}>取消</button><button type="submit">保存</button></div>
           </form>}
@@ -356,7 +393,7 @@ type ModuleLoader = {
                     <span aria-hidden="true">＋</span>新增数字员工
                   </button>}
                   {people.map(person => employeeEditing ? <article key={person.id} className="soc-quick__card soc-quick__card--employee">
-                    <img src={avatarUrl} width="42" height="42" alt="" />
+                    <AgentIcon src={person.icon || icons.employees?.[person.id]} size={42} />
                     <span className="soc-quick__person">
                       <span className="soc-quick__card-title">{person.title}</span>
                       <span className="soc-quick__person-label">简介</span>
@@ -367,7 +404,7 @@ type ModuleLoader = {
                     </span>
                   </article> : <button key={person.id} type="button" className="soc-quick__card soc-quick__card--employee"
                     onClick={() => insert(`@${person.title} `)}>
-                    <img src={avatarUrl} width="42" height="42" alt="" />
+                    <AgentIcon src={person.icon || icons.employees?.[person.id]} size={42} />
                     <span className="soc-quick__person">
                       <span className="soc-quick__card-title">{person.title}<span aria-hidden="true">↗</span></span>
                       <span className="soc-quick__person-label">简介</span>
@@ -406,6 +443,13 @@ type ModuleLoader = {
       const [actionNotice, setActionNotice] = React.useState('')
       const [expandedKey, setExpandedKey] = React.useState<string | null>(null)
       const notificationsRef = React.useRef<HTMLDivElement | null>(null)
+      const expansionVersion = React.useRef(0)
+      const [incidentStates, setIncidentStates] = React.useState<IncidentStates>({})
+      const statesRef = React.useRef<IncidentStates>({})
+      const requestVersions = React.useRef<Record<string, number>>({})
+      const clickRequests = React.useRef<Record<string, number>>({})
+      const requestSequence = React.useRef(0)
+      const mounted = React.useRef(true)
       const pending = queued + submitting
       const completed = attempted && !running && !awaiting && !failed ? 1 : 0
       const message = failed
@@ -424,49 +468,117 @@ type ModuleLoader = {
         [String(completed), '已完成'],
       ]
 
+      async function queryStates(ids: string[], refresh: boolean): Promise<IncidentStates> {
+        if (!refresh) ids = ids.filter(id => clickRequests.current[id] === undefined)
+        if (!ids.length) return {}
+        const sequence = ++requestSequence.current
+        for (const id of ids) {
+          requestVersions.current[id] = sequence
+          if (refresh) clickRequests.current[id] = sequence
+        }
+        const rows: IncidentStates = {}
+        try {
+          const response = await fetch(new URL('api/security-operations/incidents/state', document.baseURI), {
+            method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ incidentIds: ids, refresh }),
+          })
+          if (!response.ok) throw new Error(`incident state ${response.status}`)
+          const data = await response.json() as { items: IncidentStates[string][] }
+          for (const id of ids) {
+            rows[id] = data.items?.find(value => value.incidentId === id) ?? {
+              ...(statesRef.current[id] ?? { incidentId: id, state: 'unknown', judgeStatus: '', checkedAt: 0 }),
+              canDraft: false, fresh: false, error: 'query_unavailable' }
+          }
+        } catch {
+          for (const id of ids) rows[id] = { ...(statesRef.current[id] ?? { incidentId: id, state: 'unknown', judgeStatus: '', checkedAt: 0 }),
+            canDraft: false, fresh: false, error: 'query_unavailable' }
+        }
+        for (const id of ids) if (clickRequests.current[id] === sequence) delete clickRequests.current[id]
+        if (!mounted.current) return {}
+        const updates: IncidentStates = {}
+        for (const id of ids) {
+          if (requestVersions.current[id] === sequence) updates[id] = rows[id]
+          else rows[id] = { ...rows[id], fresh: false, canDraft: false }
+        }
+        statesRef.current = { ...statesRef.current, ...updates }
+        setIncidentStates(statesRef.current)
+        setNotifications(items => items.map(item => {
+          const updatedAt = Math.max(0, ...notificationIncidentIds(item).map(id => updates[id]?.updatedAt ?? 0))
+          return updatedAt > (item.updatedAt ?? item.receivedAt) ? { ...item, updatedAt, isRead: false } : item
+        }))
+        return rows
+      }
+
       React.useEffect(() => {
         if (!threatOnly) return undefined
         let active = true
+        let refreshing = false
+        mounted.current = true
         async function refresh() {
+          if (document.visibilityState === 'hidden' || refreshing) return
+          refreshing = true
           try {
             const response = await fetch(new URL('api/security-operations/notifications', document.baseURI), { credentials: 'same-origin' })
             if (!response.ok) throw new Error(`notifications ${response.status}`)
             const data = await response.json() as NotificationResponse
             if (!active) return
-            setNotifications(Array.isArray(data.items) ? data.items : [])
+            const items = Array.isArray(data.items) ? data.items : []
+            setNotifications(previous => items.map(item => {
+              const old = previous.find(row => row.eventKey === item.eventKey)
+              return old && (old.updatedAt ?? old.receivedAt) > (item.updatedAt ?? item.receivedAt)
+                ? { ...item, updatedAt: old.updatedAt, isRead: old.isRead } : item
+            }))
             setNotificationError('')
+            const ids = [...new Set(items.flatMap(notificationIncidentIds))]
+            await Promise.all(Array.from({ length: Math.ceil(ids.length / 50) }, (_, index) => queryStates(ids.slice(index * 50, (index + 1) * 50), false)))
           } catch {
             if (active) setNotificationError('实时通知暂不可用。')
-          }
+          } finally { refreshing = false }
         }
+        const onVisible = () => { if (document.visibilityState !== 'hidden') void refresh() }
         void refresh()
         const timer = setInterval(() => void refresh(), 5000)
-        return () => { active = false; clearInterval(timer) }
+        document.addEventListener('visibilitychange', onVisible)
+        return () => {
+          active = false; mounted.current = false; expansionVersion.current++; clearInterval(timer)
+          document.removeEventListener('visibilitychange', onVisible)
+        }
       }, [threatOnly])
 
-      async function markRead(eventKey: string) {
-        try {
-          const response = await fetch(new URL('api/security-operations/notifications/read', document.baseURI), {
-            method: 'POST', credentials: 'same-origin',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ eventKey }),
-          })
-          if (!response.ok) return
-          const data = await response.json() as NotificationResponse
-          setNotifications(Array.isArray(data.items) ? data.items : [])
-        } catch { /* 展开仍然可用，下一次轮询会重试已读状态 */ }
-      }
-
-      function quickInvestigate(item: Notification) {
-        const action = notificationAction(item, notifications)
-        const prompt = investigationDraft(item, action.ids, action.readyIds)
-        if (!prompt) return
-        try {
-          const result = appendDraft?.(prompt)
-          setActionNotice(result === 'applied' ? '已追加事件上下文，保留原有草稿；请核对后发送。' : '聊天输入框暂不可编辑，未更改草稿，请稍后重试。')
-        } catch {
-          setActionNotice('未能填入聊天输入框，原有草稿已保留，请稍后重试。')
+      async function toggleNotification(item: Notification) {
+        const version = ++expansionVersion.current
+        setActionNotice('')
+        if (expandedKey === item.eventKey) {
+          setExpandedKey(null)
+          return
         }
+        setExpandedKey(item.eventKey)
+        setActionNotice('正在查询研判状态…')
+        if (!item.isRead) {
+          void fetch(new URL('api/security-operations/notifications/read', document.baseURI), {
+            method: 'POST', credentials: 'same-origin', headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ eventKey: item.eventKey, updatedAt: item.updatedAt ?? item.receivedAt }),
+          }).then(response => {
+            if (!response.ok) throw new Error('read unavailable')
+            if (mounted.current) setNotifications(rows => rows.map(row => row.eventKey === item.eventKey
+              && (row.updatedAt ?? row.receivedAt) <= (item.updatedAt ?? item.receivedAt) ? { ...row, isRead: true } : row))
+          }).catch(() => { if (mounted.current) setNotificationError('已读状态保存失败，请稍后重试。') })
+        }
+        const ids = notificationIncidentIds(item)
+        let latest = await queryStates(ids, true)
+        if (!mounted.current || expansionVersion.current !== version) return
+        if (Object.values(latest).some(row => !row.fresh && row.error === 'query_unavailable')) {
+          setActionNotice('正在重新查询研判状态…')
+          latest = await queryStates(ids, true)
+        }
+        if (!mounted.current || expansionVersion.current !== version) return
+        const action = notificationAction(item, latest)
+        setActionNotice(action.states.some(row => !row.detail?.fresh) ? '暂时无法确认研判状态，请稍后重新展开。' : '')
+        if (!action.pendingIds.length) return
+        const result = appendDraft?.(item, action.pendingIds, latest)
+        setActionNotice(result === 'applied' ? '已填入输入框，可编辑后发送。'
+          : result === 'duplicate' ? '该事件已在输入框中，或刚刚填入。'
+            : '输入框暂不可编辑，请稍后重新展开。')
       }
 
       function focusUnread() {
@@ -477,33 +589,42 @@ type ModuleLoader = {
       }
 
       function details(item: Notification) {
-        const lines = [
-          item.eventId && `事件流水 ID：${item.eventId}`,
-          item.alertId && `告警 ID：${item.alertId}`,
-          item.incidentId && `事件 ID：${item.incidentId}`,
-          item.incidentIds.length > 0 && `事件 ID：${item.incidentIds.join('、')}`,
-          item.status && `当前状态：${item.status}`,
-          item.severity && `严重性：${item.severity}`,
-          item.confidence && `置信度：${item.confidence}`,
-          item.affectedAssetId && `关联资产：${item.affectedAssetId}`,
-          item.account && `账号：${item.account}`,
-          item.edgeCount !== undefined && `边数：${item.edgeCount}`,
-          item.hopCount !== undefined && `跳数：${item.hopCount}`,
-          item.compromisedCount !== undefined && `失陷数：${item.compromisedCount}`,
-          item.nodeId && `节点：${item.nodeId}`,
-          item.instanceId && `实例：${item.instanceId}`,
-          item.bindingId && `绑定：${item.bindingId}`,
-          item.pluginId && `插件：${item.pluginId}`,
-          item.verdict && `判定：${item.verdict}`,
-          item.recovered !== undefined && `已恢复：${item.recovered ? '是' : '否'}`,
-        ].filter(Boolean) as string[]
+        const action = notificationAction(item, incidentStates)
         return <>
-          {lines.length > 0 && <ul className="soc-notification__facts">{lines.map(line => <li key={line}>{line}</li>)}</ul>}
-          {item.conclusion && <p><strong>研判结论：</strong>{item.conclusion}</p>}
-          {item.investigation && <p><strong>研判过程：</strong>{item.investigation}</p>}
-          {item.alertDetail && <pre>{JSON.stringify(item.alertDetail, null, 2)}</pre>}
-          {item.refreshRequired && <p className="soc-notification__pending">该消息是刷新信号，完整事件详情仍待查询。</p>}
-          <p className="soc-notification__context-hint">{notificationAction(item, notifications).ids.length === 0 ? '该通知未提供威胁事件 ID，暂不支持快速研判。' : notificationAction(item, notifications).review ? '已有研判完成通知；靶标按钮可准备复核草稿，不重复启动研判。' : '当前研判状态待核对；靶标按钮仅填入草稿，发送后先查询真实状态。'}</p>
+          {action.states.map(({ id, state, detail }) => {
+            const { conclusion } = incidentPresentation(state, detail)
+            return <section key={id} className="soc-notification__incident">
+              {conclusion && <p className="soc-notification__conclusion-lead">{conclusion.prefix}：<strong className="soc-notification__conclusion" data-tone={conclusion.tone}>{conclusion.label}</strong></p>}
+              <strong>{id} · {investigationStateLabels[state]}</strong>
+              {!detail && <p role="status">正在查询最新状态…</p>}
+              {detail && <>
+                {detail.error && <p className="soc-notification__pending" role="status">最新状态暂不可用{detail.checkedAt ? `，以下为 ${notificationTime(detail.checkedAt)} 查询到的信息` : ''}。</p>}
+                <ul className="soc-notification__facts">{[
+                  detail.incidentName && `事件名称：${detail.incidentName}`,
+                  detail.incidentDescription && `事件描述：${detail.incidentDescription}`,
+                  detail.judgeStatus && `研判状态：${investigationStateLabels[state]}（${detail.judgeStatus}）`,
+                  detail.lifecycleStatus && `事件状态：${detail.lifecycleStatus}`,
+                  detail.confidence != null && `研判置信度：${Math.round(detail.confidence * 100)}%`,
+                  detail.judgeTime && `研判时间：${detail.judgeTime}`,
+                  detail.leaseUntil && `任务租约到期：${detail.leaseUntil}`,
+                  detail.retryAt && `下次重试：${detail.retryAt}`,
+                  detail.latestJudgementId && `研判记录：${detail.latestJudgementId}`,
+                  detail.evidenceVersion != null && `当前证据版本：${detail.evidenceVersion}`,
+                  detail.basedEvidenceVersion != null && `研判依据版本：${detail.basedEvidenceVersion}`,
+                  detail.severity && `严重性：${detail.severity}`,
+                  detail.affectedAssetId && `关联资产：${detail.affectedAssetId}`,
+                  detail.sourceIp && `源地址：${detail.sourceIp}`,
+                  detail.targetIp && `目的地址：${detail.targetIp}`,
+                ].filter(Boolean).map(line => <li key={String(line)}>{line}</li>)}</ul>
+                {state === 'running' && <p>正在研判，完成后会自动更新。</p>}
+                {state === 'stale' && <p>证据已有变化，以下为上次研判结果，待复核。</p>}
+                {state === 'failed' && <p>研判失败：{detail.failureReason || detail.summary || '暂无失败详情。'}</p>}
+                {detail.summary && state !== 'failed' && <p className="soc-notification__judgement">{detail.summary}</p>}
+                {detail.reportUrl && <p><a href={detail.reportUrl} target="_blank" rel="noopener noreferrer">查看研判报告</a></p>}
+              </>}
+            </section>
+          })}
+          {!action.ids.length && <p>该通知未提供威胁事件 ID。</p>}
           {item.links.length > 0 && <p className="soc-notification__links">{item.links.map(link => <a key={link} href={link} target="_blank" rel="noopener noreferrer">打开详情</a>)}</p>}
         </>
       }
@@ -536,22 +657,26 @@ type ModuleLoader = {
             <div className="soc-notifications__list" ref={notificationsRef}>
               {display.items.map(item => {
                 const expanded = expandedKey === item.eventKey
-                const action = notificationAction(item, notifications)
-                return <article key={item.eventKey} data-event-key={item.eventKey} className={`soc-notification${item.isRead ? '' : ' soc-notification--unread'}`}>
+                const action = notificationAction(item, incidentStates)
+                return <article key={item.eventKey} data-event-key={item.eventKey} data-tone={notificationTone(action.states)} className={`soc-notification${item.isRead ? '' : ' soc-notification--unread'}`}>
                   <div className="soc-notification__row">
                     <button type="button" className="soc-notification__toggle" aria-expanded={expanded}
-                      onClick={() => { setExpandedKey(expanded ? null : item.eventKey); if (!expanded && !item.isRead) void markRead(item.eventKey) }}>
-                      <span className="soc-notification__title"><strong>{item.title}</strong>{!item.isRead && <em>未读</em>}</span>
-                      <span className="soc-notification__summary">{item.summary}</span>
-                      <time dateTime={new Date(item.receivedAt).toISOString()}>{notificationTime(item.receivedAt)}</time>
+                      onClick={() => void toggleNotification(item)}>
+                      {action.states.map(({ id, state, detail }) => {
+                        const { tone, conclusion } = incidentPresentation(state, detail)
+                        return <span key={id} className="soc-notification__event">
+                          <span className="soc-notification__outcome">
+                            {state === 'completed' && conclusion ? <span>{conclusion.prefix}：<strong className="soc-notification__conclusion" data-tone={conclusion.tone}>{conclusion.label}</strong></span> : null}
+                            <span className="soc-notification__state" data-tone={tone}>{investigationStateLabels[state]}</span>
+                            {state !== 'completed' && conclusion && <span className="soc-notification__previous">{conclusion.prefix}：<strong className="soc-notification__conclusion" data-tone={conclusion.tone}>{conclusion.label}</strong></span>}
+                          </span>
+                          <span className="soc-notification__summary">{id}{detail?.error ? '（更新暂不可用）' : ''}</span>
+                        </span>
+                      })}
+                      <span className="soc-notification__title"><strong>{action.states[0]?.detail?.incidentName || item.incidentName || item.title}</strong>{!item.isRead && <em>未读</em>}</span>
+                      {!action.ids.length && <span className="soc-notification__summary">{item.summary}</span>}
+                      <time dateTime={new Date(item.updatedAt ?? item.receivedAt).toISOString()}>{notificationTime(item.updatedAt ?? item.receivedAt)}</time>
                     </button>
-                    {threatOnly && action.ids.length > 0 && <button type="button" className="soc-notification__investigate"
-                      aria-label={action.label} title={action.label}
-                      onClick={() => quickInvestigate(item)}>
-                      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" aria-hidden="true" focusable="false">
-                        <circle cx="12" cy="12" r="7" /><circle cx="12" cy="12" r="2" /><path d="M12 2v5m0 10v5M2 12h5m10 0h5" />
-                      </svg>
-                    </button>}
                   </div>
                   {expanded && <div className="soc-notification__details">{details(item)}</div>}
                 </article>
@@ -579,6 +704,12 @@ type ModuleLoader = {
       table:has(th a[href="#source-tcp-probe-result"]) th a{color:inherit;text-decoration:none}
       .soc-brand-mark{display:block;object-fit:contain}
       .soc-brand-name{font-size:14px;font-weight:600;white-space:nowrap}
+      [class*="_heroWorkspaceRow"]{display:none!important}
+      [class*="_scrollBody"]:has([class*="_composerHero"]){justify-content:flex-start!important;padding-block:24px;box-sizing:border-box}
+      [class*="_composerSeat"]:has([class*="_composerHero"]){margin-block:auto;flex-shrink:0}
+      [class*="_composerHero"]{min-height:0;flex-shrink:0}
+      [class*="_composerHero"] [class$="_headline"]{height:auto;min-height:50px;flex-shrink:0;flex-wrap:wrap;overflow:visible}
+      [class*="_composerHero"] [class$="_scroll"]{max-height:min(32dvh,260px);overflow-y:auto;min-height:0}
       .soc-hero-brand{display:inline-flex;align-items:center;gap:12px;white-space:nowrap}
       .soc-hero-brand img{display:block;object-fit:cover;border-radius:12px}
       .soc-hero-brand strong{font-size:20px;font-weight:600}
@@ -685,23 +816,37 @@ type ModuleLoader = {
       .soc-notifications__empty,.soc-notification__error{padding:16px 8px;color:var(--dsw-alias-label-secondary,#667085);font-size:12px;text-align:center}
       .soc-notification__error{color:var(--dsw-alias-error-primary,#d92d20)}
       .soc-notifications__list{display:grid;gap:8px;max-height:520px;overflow:auto;padding-right:2px}
-      .soc-notification{border:1px solid var(--dsw-alias-border-l2,#e4e7ec);border-radius:9px;background:var(--dsw-alias-bg-base,#fff);overflow:hidden}
-      .soc-notification--unread{border-left:3px solid var(--dsw-alias-brand-primary,#1677ff);background:linear-gradient(90deg,#1677ff0a,transparent 45%),var(--dsw-alias-bg-base,#fff)}
+      .soc-notification{--soc-tone:var(--hep-muted,var(--dsw-alias-label-secondary,#66758b));border:1px solid var(--dsw-alias-border-l2,#e4e7ec);border-left:3px solid color-mix(in srgb,var(--soc-tone) 32%,var(--dsw-alias-border-l2,#e4e7ec));border-radius:9px;background:color-mix(in srgb,var(--soc-tone) 4%,var(--dsw-alias-bg-base,#fff));overflow:hidden}
+      .soc-notification [data-tone],.soc-notification[data-tone]{--soc-tone:var(--hep-muted,var(--dsw-alias-label-secondary,#66758b))}
+      .soc-notification [data-tone="danger"],.soc-notification[data-tone="danger"]{--soc-tone:var(--hep-danger,light-dark(#c43a40,#ff9a91))}
+      .soc-notification [data-tone="warning"],.soc-notification[data-tone="warning"]{--soc-tone:var(--hep-warning,light-dark(#8c610c,#f2c572))}
+      .soc-notification [data-tone="safe"],.soc-notification[data-tone="safe"]{--soc-tone:var(--hep-success,light-dark(#168151,#4ddbb8))}
+      .soc-notification [data-tone="pending"],.soc-notification[data-tone="pending"]{--soc-tone:var(--hep-muted,var(--dsw-alias-label-secondary,#66758b))}
+      .soc-notification [data-tone="running"],.soc-notification[data-tone="running"]{--soc-tone:var(--hep-link,light-dark(#2459cf,#59ccff))}
+      .soc-notification [data-tone="failed"],.soc-notification[data-tone="failed"]{--soc-tone:var(--hep-danger,light-dark(#c43a40,#ff9a91))}
+      .soc-notification [data-tone="stale"],.soc-notification[data-tone="stale"]{--soc-tone:var(--hep-warning,light-dark(#8c610c,#f2c572))}
       .soc-notification__row{display:flex;align-items:stretch;min-width:0}
       .soc-notification__row .soc-notification__toggle{flex:1;min-width:0}
-      .soc-notification__investigate{display:grid;place-items:center;flex:none;align-self:center;margin:0 8px 0 0;padding:0;width:28px;height:28px;border:1px solid var(--dsw-alias-border-l2);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-brand-primary);cursor:pointer}
       .soc-notification__context-hint{color:var(--dsw-alias-label-secondary);font-size:11px}
-      .soc-notification__investigate:hover{background:var(--dsw-alias-bg-subtle,#f5f7fa)}
-      .soc-notification__investigate:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#1677ff);outline-offset:2px}
       .soc-notification__toggle{display:grid;width:100%;gap:5px;padding:11px 12px;border:0;background:transparent;color:inherit;cursor:pointer;font:inherit;text-align:left}
-      .soc-notification__toggle:hover{background:var(--dsw-alias-bg-subtle,#f5f7fa)}
+      .soc-notification__toggle:hover{background:color-mix(in srgb,var(--soc-tone) 4%,transparent)}
       .soc-notification__toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#1677ff);outline-offset:-2px}
       .soc-notification__title{display:flex;align-items:center;gap:7px;min-width:0}
-      .soc-notification__title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
-      .soc-notification__title em{flex:none;padding:2px 6px;border-radius:99px;background:var(--dsw-alias-brand-primary,#1677ff);color:#fff;font-size:10px;font-style:normal}
+      .soc-notification__title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary,#667085)}
+      .soc-notification__title em{flex:none;padding:2px 6px;border-radius:99px;background:color-mix(in srgb,var(--dsw-alias-brand-primary,#1677ff) 9%,var(--dsw-alias-bg-base,#fff));color:var(--dsw-alias-brand-primary,#1677ff);font-size:10px;font-style:normal}
+      .soc-notification__event{display:grid;gap:5px;min-width:0}
+      .soc-notification__outcome{display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px;color:var(--dsw-alias-label-primary,#242933);font-size:12px;line-height:1.6}
+      .soc-notification__outcome>span{min-width:0}
+      .soc-notification__state,.soc-notification__conclusion{display:inline-block;padding:1px 7px;border-radius:5px;background:color-mix(in srgb,var(--soc-tone) 5%,var(--dsw-alias-bg-base,#fff));color:var(--soc-tone);white-space:normal;overflow-wrap:anywhere}
+      .soc-notification__state{font-size:11px;font-weight:500}
+      .soc-notification__conclusion{font-size:13px;font-weight:600}
+      .soc-notification__previous{color:var(--dsw-alias-label-secondary,#667085);font-size:12px}
+      .soc-notification__conclusion-lead{color:var(--dsw-alias-label-primary,#242933);font-size:13px}
       .soc-notification__summary{display:block;color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.5}
       .soc-notification__toggle time{color:var(--dsw-alias-label-tertiary,#98a2b3);font-size:11px}
-      .soc-notification__details{max-height:260px;overflow:auto;padding:10px 12px;border-top:1px solid var(--dsw-alias-border-l2,#e4e7ec);color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.6}
+      .soc-notification__incident{padding:8px 0;overflow-wrap:anywhere}
+      .soc-notification__judgement{white-space:pre-wrap}
+      .soc-notification__details{padding:10px 12px;border-top:1px solid var(--dsw-alias-border-l2,#e4e7ec);color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.6;overflow-wrap:anywhere}
       .soc-notification__details p{margin:6px 0}
       .soc-notification__details pre{max-height:180px;overflow:auto;margin:7px 0;padding:8px;border-radius:6px;background:var(--dsw-alias-bg-subtle,#f5f7fa);white-space:pre-wrap;overflow-wrap:anywhere}
       .soc-notification__facts{margin:0;padding-left:18px}
@@ -820,14 +965,23 @@ type ModuleLoader = {
         guide: [{ order: 5, title: () => '系统消息', description: () => '查看当前会话执行状态' }],
       }), 'security-operations-ui: status type')
 
+      const draftInsertions = new WeakMap<object, Map<string, number>>()
       ctx.effect(() => ctx.slots.inject('sidebar.right.pane.tab', () => ctx.slots.register(
         { name: 'sidebar.right.pane.tab', key: THREAT_PLUGIN_ID, inject: (sessionId: string) => ({
-          appendDraft(prompt: string) {
+          appendDraft(item: Notification, ids: string[], current: IncidentStates) {
             const binding = ctx.sessions.binding(sessionId)
             if (!binding) return 'blocked'
+            const input = ctx.conversation.input.for(binding.ctx)
+            const lastInserted = draftInsertions.get(binding) ?? new Map<string, number>()
+            const now = Date.now()
+            const freshIds = draftIncidentIds(ids, input.state.getSnapshot().draft, lastInserted, now)
+            if (!freshIds.length) return 'duplicate'
+            const prompt = investigationDraft(item, freshIds, current)
             const result = ctx.conversation.input.requestDraftInitialization(binding, { prompt, whenDraftExists: 'append' })
-            if (result === 'applied' && ctx.sidebarRight.mounted.getSnapshot() === sessionId) {
-              ctx.conversation.input.for(binding.ctx).focus()
+            if (result === 'applied') {
+              for (const id of freshIds) lastInserted.set(id, now)
+              draftInsertions.set(binding, lastInserted)
+              if (ctx.sidebarRight.mounted.getSnapshot() === sessionId) input.focus()
             }
             return result
           },

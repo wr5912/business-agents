@@ -83,8 +83,8 @@ test('实际端点工具回执先固定交付，再经原生选择与HTTP接续�
   assert.deepEqual(await runtime.hooks.get('tools/post-execute')(exec, { value: envelope(endpoints()) }, async () => ({ kind: 'accept' })), { kind: 'accept' })
   const originalRoute = { provider: 'fixture-provider', model: 'basic-model' }
   const route = await runtime.hooks.get('agent/request')({ agent: runtime.agent, turn: 1, signal }, async () => originalRoute)
-  assert.equal(route.provider, 'security-operation-delivery')
-  for await (const chunk of runtime.adapters.get(route.provider).stream({ sessionId: runtime.agent.id, signal })) emitted.push(chunk)
+  assert.strictEqual(route, originalRoute)
+  for await (const chunk of runtime.hooks.get('llm/stream')({ sessionId: runtime.agent.id, signal }, () => assert.fail('固定操作回执不能访问模型'))) emitted.push(chunk)
   assert.equal(questions, 1, '单候选目的端无需重复询问')
   assert.equal(calls.length, 1)
   assert.equal(calls[0].path, '/api/v1/policy-configurations/endpoint-resolution/selection')
@@ -203,8 +203,8 @@ test('结果投递按来源能力解析真实注册名；显示名漂移可用�
     source === 'policy-configuration' && name === raw ? registered : undefined)
   active.agent.session.snapshotEvents = () => events
   const routed = await active.hooks.get('agent/request')({ agent: active.agent, turn: 1 }, async () => original)
-  assert.equal(routed.provider, 'security-operation-delivery')
-  const emitted = await takeStream(active.adapters.get(routed.provider).stream({ sessionId: active.agent.id }))
+  assert.strictEqual(routed, original)
+  const emitted = await takeStream(active.hooks.get('llm/stream')({ sessionId: active.agent.id }, () => assert.fail('固定操作回执不能访问模型')))
   assert.match(emitted.find(item => item.type === 'text-delta')?.text ?? '', /基础策略草稿/)
 
   const missing = fixtureRuntime(async () => undefined, () => undefined)

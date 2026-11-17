@@ -16,6 +16,11 @@
 # 不 echo、不写日志、不进 commit、不进文档。脚本正文与所有 echo/tee 仅引用变量名。
 set -euo pipefail
 
+SCRIPT_DIR="$(CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd -P)"
+BUSINESS_ROOT="$(CDPATH= cd -- "$SCRIPT_DIR/../../../../../.." && pwd -P)"
+source "$BUSINESS_ROOT/tools/hep-env.sh"
+[ -n "${HEP_PNPM:-}" ] || { echo "✗ 未找到已生效的 pnpm" >&2; exit 2; }
+
 BIN="$(cd "$(dirname "$1")" && pwd)/$(basename "$1")"
 PORT="${2:-3141}"
 PROMPT="${PROMPT:-请用中文简短回复：你好。}"
@@ -123,7 +128,7 @@ cat > "$DSH_HOME/storages/workspace.json" <<EOF
 EOF
 
 # --- 装 profile + 校验 link 真的建起来 ---
-(cd "$DSH_HOME/profiles/web" && pnpm install --no-frozen-lockfile >"$WORK/pnpm.log" 2>&1) || {
+(cd "$DSH_HOME/profiles/web" && "$HEP_PNPM" install --no-frozen-lockfile >"$WORK/pnpm.log" 2>&1) || {
   echo "✗ profile pnpm install 失败"; tail -20 "$WORK/pnpm.log"; exit 1
 }
 [ -e "$DSH_HOME/profiles/web/node_modules/@aisoc/dsh-voice-hub/package.json" ] || {
@@ -135,7 +140,7 @@ EOF
 # 且无 `--no-open`，此时传 BOOT_ARGS="--profile web --port $PORT --host 127.0.0.1"）。
 echo "== boot dsh 核心（port $PORT）=="
 # shellcheck disable=SC2086
-DSH_HOME="$DSH_HOME" setsid node "$BIN" ${BOOT_ARGS:-web --port "$PORT" --host 127.0.0.1 --no-open} >"$BOOTLOG" 2>&1 &
+DSH_HOME="$DSH_HOME" setsid "$HEP_NODE" "$BIN" ${BOOT_ARGS:-web --port "$PORT" --host 127.0.0.1 --no-open} >"$BOOTLOG" 2>&1 &
 NODE_PID=$!
 
 URL=""
@@ -198,7 +203,7 @@ echo "== 真 LLM 端到端（deepseek-v4-pro）=="
 RPC_OUT="$WORK/rpc.log"
 RPC_PATCHED="$WORK/spoken-prompt-rpc-patched.sh"
 SRC="$(dirname "$0")/../../../test/spoken-prompt-rpc.sh"
-python3 - "$SRC" "$RPC_PATCHED" <<'PY'
+"$HEP_PYTHON" - "$SRC" "$RPC_PATCHED" <<'PY'
 import re, sys
 src, dst = sys.argv[1], sys.argv[2]
 with open(src) as f: text = f.read()

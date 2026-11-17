@@ -251,13 +251,57 @@ export function selectTroubleshootingArtifact(binding, run) {
   const reports = Array.isArray(run.artifacts) ? run.artifacts.filter(item => object(item)
     && (typeof item.filename === 'string' && /\.html?$/iu.test(item.filename)
       || typeof item.contentType === 'string' && /^text\/html\b/iu.test(item.contentType))) : []
-  const report = reports[0]
-  if (reports.length !== 1 || !safeResourceId(report.id) || !safeHtmlName(report.filename) || !htmlMime(report.contentType)
+  // 新故障编排同时提供原生完整报告和紧凑聊天产物。仅接受合同中
+  // 精确配对的 report/chat；其他多个HTML仍属来源歧义，不能挑选绕过。
+  const report = reports.length === 1 ? reports[0] : reports.find(item => item.id === 'report')
+  const chat = reports.find(item => item.id === 'chat')
+  const pairedChat = reports.length === 2 && report?.id === 'report' && chat
+    && chat.filename === report.filename?.replace(/\.html?$/iu, '-chat.html')
+    && safeHtmlName(chat.filename) && htmlMime(chat.contentType)
+    && Number.isSafeInteger(chat.bytes) && chat.bytes > 0 && chat.bytes <= 32 * 1024 * 1024
+    && run.artifacts.filter(item => item?.id === 'chat').length === 1
+  if (reports.length !== 1 && !pairedChat || !report || !safeResourceId(report.id) || !safeHtmlName(report.filename) || !htmlMime(report.contentType)
     || !Number.isSafeInteger(report.bytes) || report.bytes <= 0 || report.bytes > 32 * 1024 * 1024
     || run.artifacts.filter(item => item?.id === report.id).length !== 1) {
     fail('原故障运行没有唯一、合法且不超过32MiB的HTML产物，不能仅按report标识挑选或回退。')
   }
   return report
+}
+
+/** 保留公开 getter 的原 UTF-8 body；不渲染模板、不拼正文、不执行 URL/路径。 */
+export function troubleshootingChatSource(binding, run, artifact) {
+  const report = selectTroubleshootingArtifact(binding, run)
+  const chats = run.artifacts.filter(item => item?.id === 'chat')
+  if (chats.length !== 1) fail('原故障运行没有唯一的聊天产物')
+  const chat = chats[0]
+  if (chat.filename !== report.filename.replace(/\.html?$/iu, '-chat.html') || !htmlMime(chat.contentType)
+    || !Number.isSafeInteger(chat.bytes) || chat.bytes <= 0 || chat.bytes > 256 * 1024
+    || !object(artifact) || artifact.isError === true || artifact.ok !== undefined && artifact.ok !== true
+    || artifact.filename !== chat.filename || artifact.contentType !== chat.contentType || typeof artifact.body !== 'string'
+    || artifact.id !== undefined && artifact.id !== 'chat' || artifact.artifactId !== undefined && artifact.artifactId !== 'chat'
+    || artifact.run_id !== undefined && artifact.run_id !== binding.run_id
+    || artifact.composition_id !== undefined && artifact.composition_id !== binding.composition_id
+    || artifact.workflow !== undefined && artifact.workflow !== binding.workflow
+    || !matchesParent(binding.parent_session_id, chat, artifact)) fail('原故障聊天产物与同Run来源不一致')
+  const data = Buffer.from(artifact.body, 'utf8'), sha256 = hash(artifact.body)
+  if (data.toString('utf8') !== artifact.body || data.byteLength !== chat.bytes
+    || !/^\s*<!doctype\s+html\b[\s\S]*<html\b[\s\S]*<\/html>\s*$/iu.test(artifact.body)
+    || artifact.bytes !== undefined && artifact.bytes !== data.byteLength
+    || [chat.sha256, artifact.sha256].some(value => value !== undefined && String(value).toLowerCase() !== sha256)) {
+    fail('原故障聊天产物不完整或字节摘要不一致')
+  }
+  for (const value of [chat, artifact, chat.metadata, artifact.metadata].filter(object)) {
+    if (value.bytes !== undefined && value.bytes !== data.byteLength
+      || value.sha256 !== undefined && (typeof value.sha256 !== 'string' || value.sha256.toLowerCase() !== sha256)
+      || value.filename !== undefined && value.filename !== chat.filename
+      || value.contentType !== undefined && value.contentType !== chat.contentType
+      || ['id', 'artifactId', 'artifact_id'].some(key => value[key] !== undefined && value[key] !== 'chat')
+      || value.run_id !== undefined && value.run_id !== binding.run_id
+      || value.composition_id !== undefined && value.composition_id !== binding.composition_id
+      || value.workflow !== undefined && value.workflow !== binding.workflow
+      || !matchesParent(binding.parent_session_id, value)) fail('故障聊天产物额外metadata与原Run不一致')
+  }
+  return Object.freeze({ schema: 'fault-chat/v1', run_id: binding.run_id, readonly: true, html: artifact.body, bytes: data.byteLength, sha256 })
 }
 
 /** 保留公开 getter 的原 UTF-8 body；不渲染模板、不拼正文、不执行 URL/路径。 */
