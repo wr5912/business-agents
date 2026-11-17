@@ -43,3 +43,21 @@ test('asset editing keeps the bounded data area instead of expanding the whole i
   const tree = render(await client(), 'asset-preview/v1')
   assert.equal(find(tree, node => node?.props?.className === 'dsh-ui-html-frame').props.style.height, '900px')
 })
+
+test('report chapter numbering follows native asset headings without rewriting the saved artifact or other numbers', async () => {
+  const plugin = await client()
+  for (const schema of ['inspection-chat/v1', 'fault-chat/v1']) {
+    const document = find(render(plugin, schema), node => node?.type === 'iframe').props.srcDoc
+    const script = document.match(/<script data-dsh-business-headings>([\s\S]*?)<\/script>/)?.[1]
+    assert.ok(script, 'the chat view must format report chapters')
+    const nodes = ['01', '02', '03', '04', '05', '一、', '2.1', '121', 'constructor'].map(textContent => ({textContent}))
+    vm.runInNewContext(script, {document: {querySelectorAll: selector => {
+      assert.equal(selector, 'main h2 > .section-number')
+      return nodes
+    }}})
+    assert.deepEqual(nodes.map(node => node.textContent), ['一、', '二、', '三、', '四、', '五、', '一、', '2.1', '121', 'constructor'])
+    assert.ok(document.includes('<p>真实结果，不改内容</p>'))
+  }
+  const asset = find(render(plugin, 'asset-preview/v1'), node => node?.type === 'iframe').props.srcDoc
+  assert.doesNotMatch(asset, /data-dsh-business-headings/)
+})
