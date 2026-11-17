@@ -101,7 +101,7 @@
     "sherpa-onnx": "^1.13.6",
     "sherpa-onnx-node": "^1.13.6",
     "ws": "^8.18.0",
-    "zod": "4.6.5"
+    "zod": "4.6.6"
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.4",
