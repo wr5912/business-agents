@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto'
+import { AsyncLocalStorage } from 'node:async_hooks'
+import { channel } from 'node:diagnostics_channel'
 import { runtimeRequire } from './mcp-manager/runtime.mjs'
 import { selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs'
 import { renderInspectionChat } from './inspection-report-card/presentation.mjs'
@@ -8,6 +10,25 @@ type RecordValue = Record<string, any>
 export const name = 'security-report-runtime'
 export const inject = ['tools']
 const record = (value: any): value is RecordValue => value !== null && typeof value === 'object' && !Array.isArray(value)
+const faultReadContext = new AsyncLocalStorage<symbol>()
+
+async function faultReadDiagnostic(read: () => Promise<any>) {
+  const token = Symbol(), failures: string[] = [], errors = channel('undici:request:error')
+  const listener = (event: any) => {
+    if (faultReadContext.getStore() !== token) return
+    try {
+      const origin = new URL(String(event.request.origin)).origin
+      const code = String(event.error?.code ?? event.error?.cause?.code ?? '')
+      if (/^[A-Z0-9_]+$/.test(code)) failures.push(`${origin} ${code}`)
+    } catch {}
+  }
+  errors.subscribe(listener)
+  try {
+    const result = await faultReadContext.run(token, read)
+    return result.isError && failures.length ? { ...result, error: { ...result.error,
+      message: `${result.error?.message ?? '读取失败'}（${[...new Set(failures)].slice(0, 2).join('；')}）` } } : result
+  } finally { errors.unsubscribe(listener) }
+}
 
 function service(ctx: any, name: string, method: string) {
   const value = ctx.get(name)
@@ -320,7 +341,7 @@ export function apply(ctx: any) {
           binding.assertCurrent()
           const actual = binding.bound.get(raw)
           if (!actual || !ctx.tools.get(actual, agent)) throw new Error('当前没有真实可见的故障组合只读入口，不能回退旧报告。')
-          const result = await readTool(actual, arguments_, `${exec.callId}:${suffix}`, exec)
+          const result = await faultReadDiagnostic(() => readTool(actual, arguments_, `${exec.callId}:${suffix}`, exec))
           exec.signal?.throwIfAborted()
           if (result.isError) throw faultReadFailure(raw, result)
           return reportValue(result.value)
