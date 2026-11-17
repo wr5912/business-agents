@@ -455,6 +455,8 @@ export function apply(ctx) {
                 throw new Error('HTML已保存但原生附件filename或SHA与原故障产物不一致，未声明成功交付。');
             }
             exec.signal?.throwIfAborted();
+            if (faultPresentation)
+                exec.concludeTurn();
             return { schema_version: 'security-report/v1', kind: args.kind, session_id: agent.id,
                 file_path: path, filename: attachment.name, content_type: 'text/html; charset=utf-8', bytes: attachment.bytes,
                 sha256: createHash('sha256').update(data).digest('hex'), attachment_id: attachment.attachmentId,

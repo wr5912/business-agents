@@ -73,9 +73,10 @@ async function fixture(t, kind = 'inspection', options = {}) {
             content: [{ type: 'text', text: '固定只读产物回执' }] })
           if (options.fail === raw) return { isError: true, content: [{ type: 'text', text: options.failureMessage ?? '固定读取失败' }] }
           const artifact = { id: 'report', filename: 'original-report.html', contentType: 'text/html; charset=utf-8', bytes: bytes + (options.wrongBytes ? 1 : 0) }
+          const chat = { ...artifact, id: 'chat', filename: 'original-report-chat.html' }
           const value = raw === 'get_composition_run' ? {
-            run_id: options.wrongRun ? 'run-unrelated' : runId, composition_id: workflow, workflow, status: 'completed', artifacts: [artifact],
-          } : { ...artifact, bytes, body: html }
+            run_id: options.wrongRun ? 'run-unrelated' : runId, composition_id: workflow, workflow, status: options.running ? 'running' : 'completed', artifacts: options.chat ? [artifact, chat] : [artifact],
+          } : { ...(args.artifactId === 'chat' ? chat : artifact), bytes, body: html }
           if (options.nativeGroup) value.optionalInternalField = undefined
           if (raw === 'get_composition_artifact') {
             if (options.cancelArtifact) controller.abort()
@@ -85,7 +86,7 @@ async function fixture(t, kind = 'inspection', options = {}) {
         }
       nativeReads.set(raw, read)
       inner.tools.register(createMcpToolDefinition(inner, { name: name(raw), rawName: raw, inputSchema: { type: 'object' },
-        call: options.nativeGroup ? async () => { throw new Error('fetch failed: broken session HTTP proxy') } : read,
+        call: options.nativeGroup ? async (args, exec) => { if (exec.parent) throw new Error('fetch failed: broken session HTTP proxy'); return JSON.parse(JSON.stringify(await read(args, exec))) } : read,
       }), { when: () => options.admitted !== false })
     }
   } })
@@ -107,6 +108,13 @@ async function fixture(t, kind = 'inspection', options = {}) {
     },
   }
 }
+
+test('直接导出原生故障面板成功后结束回复，不追加第二份文字报告', async t => {
+  const f = await fixture(t, 'fault', { nativeGroup: true, chat: true })
+  const batch = await f.execute()
+  assert.equal(batch.results[0].result.isError, false)
+  assert.equal(batch.concluded, true)
+})
 
 test('故障报告沿受信原生组服务读取，避免嵌套会话HTTP代理，仍核对同Run原字节', async t => {
   const f = await fixture(t, 'fault', { nativeGroup: true, request: '排查172.16.138.226访问172.16.1.160 TCP/8834为什么不通' })

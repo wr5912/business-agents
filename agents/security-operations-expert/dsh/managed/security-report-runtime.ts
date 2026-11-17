@@ -408,6 +408,7 @@ export function apply(ctx: any) {
         throw new Error('HTML已保存但原生附件filename或SHA与原故障产物不一致，未声明成功交付。')
       }
       exec.signal?.throwIfAborted()
+      if (faultPresentation) exec.concludeTurn()
       return { schema_version: 'security-report/v1', kind: args.kind, session_id: agent.id,
         file_path: path, filename: attachment.name, content_type: 'text/html; charset=utf-8', bytes: attachment.bytes,
         sha256: createHash('sha256').update(data).digest('hex'), attachment_id: attachment.attachmentId,
@@ -423,4 +424,5 @@ export function apply(ctx: any) {
           : 'HTML报告文件已生成。可在本次报告卡片预览或下载HTML；生成文件不表示故障已修复或巡检全部正常。' }
     },
   })
+
 }
