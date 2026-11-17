@@ -397,7 +397,7 @@ main [hidden]{display:none!important}
     const identity = el('p', 'report-identity'); append(identity, el('span', 'identity-label', '报告编号'), el('code', 'report-id', current.data.run_id));
     reportHeading.append(identity); answer.append(reportHeading);
     const overview = el('section','operator-overview'); overview.setAttribute('aria-label','系统整体概览');
-    overview.append(numberedHeading(2, '01', '系统整体概览'));
+    overview.append(numberedHeading(2, '1', '系统整体概览'));
     const verdict = el('p','overall-verdict');
     const messages=[];
     if(count(current.status,'offline'))messages.push('设备离线');
@@ -415,7 +415,7 @@ main [hidden]{display:none!important}
     });
     overview.append(summaries); answer.append(overview);
     const priorities = el('section','priority-section'); priorities.setAttribute('aria-label','优先关注与处理建议');
-    priorities.append(numberedHeading(2, '02', '优先问题与修复建议'));
+    priorities.append(numberedHeading(2, '2', '优先问题与修复建议'));
     const list=el('ol','priority-list');
     priorityIssues().forEach(function(issue,index){
       const item=el('li','priority-item'); item.dataset.issueDimension=issue.dimension;
@@ -427,7 +427,7 @@ main [hidden]{display:none!important}
     });
     if(!list.children.length)list.append(el('li','no-priority','本次未发现需要优先处理的明确异常；各项结论及适用范围见下方完整结果。'));
     append(priorities,list); answer.append(priorities);
-    const complete = el('section','complete-section'); append(complete,numberedHeading(2, '03', '全部巡检结果'),el('p','section-note','所有检查结果已包含在本次回复中；展开明细不会重新巡检。'));
+    const complete = el('section','complete-section'); append(complete,numberedHeading(2, '3', '全部巡检结果'),el('p','section-note','所有检查结果已包含在本次回复中；展开明细不会重新巡检。'));
     availableDimensions().forEach(function(d,index){
       const section=el('section','check-section'); section.dataset.resultDimension=d.id;
       append(section,numberedHeading(3, '3.' + (index + 1), d.title, 'check-heading'),el('p','check-conclusion',dimensionSummary(d.id)));
@@ -438,7 +438,7 @@ main [hidden]{display:none!important}
       renderResult(host,d.id); section.append(details); complete.append(section);
     });
     answer.append(complete);
-    const reportBasis = el('section', 'report-basis'); reportBasis.append(numberedHeading(2, '04', '报告与依据'));
+    const reportBasis = el('section', 'report-basis'); reportBasis.append(numberedHeading(2, '4', '报告与依据'));
     const sources = el('details', 'disclosure');
     append(sources, el('summary', '', '本次范围、统计口径与来源'));
     const body = el('div', 'source-copy');
@@ -588,7 +588,7 @@ main [hidden]{display:none!important}
       section.querySelectorAll('button').forEach(function(button) { button.remove(); });
       root.append(section);
     });
-    root.append(numberedHeading(2, '03', '全部巡检结果'));
+    root.append(numberedHeading(2, '3', '全部巡检结果'));
     availableDimensions().forEach(function (d, index) {
       root.append(numberedHeading(3, '3.' + (index + 1), d.title, 'check-heading'));
       const views = d.id === 'vulnerabilities' ? ['assets', 'records'] : ['assets'];
@@ -603,7 +603,7 @@ main [hidden]{display:none!important}
         if (d.id === 'reachability') root.append(nestedTable(['规则', '源 → 目的', '结论 / 说明'], (current.data.checks?.reachability?.items || []).map(function (i) { return [i.ruleName, i.srcIp && i.dstIp ? i.srcIp + ' → ' + i.dstIp : '无适用检查对', (recordLabels[i.status] || i.status) + '：' + i.message]; }), 'print-reach-record'));
       });
     });
-    root.append(numberedHeading(2, '04', '报告与依据'));
+    root.append(numberedHeading(2, '4', '报告与依据'));
     append(root, el('h3', '', '完整结构化来源（保留一次）'));
     const pre = el('pre', '', JSON.stringify(current.data, null, 2)); pre.id = 'print-source'; root.append(pre);
     const css = 'body{font:13px/1.7 "Noto Sans CJK SC",system-ui,sans-serif;color:#283544;margin:30px}h1{font-size:24px;color:#203b57}h2{font-size:17px;margin:28px 0 14px;color:#254a71}h3{font-size:14px;margin:18px 0 9px}table{border-collapse:collapse;width:100%;margin:15px 0;font-size:11px}td,th{border-bottom:1px solid #ddd;text-align:left;padding:8px;vertical-align:top;overflow-wrap:anywhere}td small,td strong{display:block}small{color:#617083}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:10px/1.6 monospace}.section-number,.item-number{font-variant-numeric:tabular-nums;margin-right:10px;color:#42698b}.report-identity{font-size:11px;overflow-wrap:anywhere}.identity-label{margin-right:12px}.overall-verdict{font-weight:550}.overall-verdict>strong{color:#a34439;margin-right:12px}.summary-line{display:flex;gap:20px;padding:5px 0;border-bottom:1px solid #e5e9ee}.summary-name{width:140px;flex:none}.summary-value{margin:0}.priority-list{list-style:none;padding:0}.priority-item{margin-bottom:20px}.priority-heading{display:flex;gap:4px}.issue-advice{color:#234568}.issue-followup summary{display:none}.nested-scroll{max-height:none;overflow:visible}.print-action{padding:10px 15px}.report-heading{border-bottom:1px solid #dce4ed;padding-bottom:12px}@media print{.print-action{display:none}tr{break-inside:avoid}h2,h3{break-after:avoid}}';

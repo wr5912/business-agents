@@ -205,14 +205,21 @@ window.__ModuleLoader__.load({
      * @param {string} csp - host-authored Content-Security-Policy.
      * @returns {string} the srcdoc document.
      */
-    function buildDocument(userHtml, csp) {
+    function buildDocument(userHtml, csp, business = '') {
       const head =
         `<meta charset="utf-8">` +
         `<meta http-equiv="Content-Security-Policy" content="${escapeAttribute(csp)}">` +
         `<meta name="viewport" content="width=device-width, initial-scale=1">` +
         `<style>${BASE_CSS}</style>`
-      const bridge = `<script>${BRIDGE_SCRIPT}<\/script>`
-      const html = typeof userHtml === 'string' ? userHtml : ''
+      const bridge = `<script>${BRIDGE_SCRIPT}<\/script>` +
+        (business === 'inspection' || business === 'fault'
+          ? `<script data-dsh-business-headings>${BUSINESS_HEADINGS_SCRIPT}<\/script>` : '')
+      let html = typeof userHtml === 'string' ? userHtml : ''
+      if (business) {
+        html = html.replace(/<html\b/i, `<html data-dsh-business="${business}"`)
+        const skin = `<style data-dsh-business-style>${BUSINESS_CSS}</style>`
+        html = html.replace(/<\/head\s*>/i, skin + '</head>')
+      }
 
       // The policy meta is only honoured inside <head>, so every branch places
       // it there before any widget markup or script can run.
@@ -279,6 +286,91 @@ window.__ModuleLoader__.load({
       '::-webkit-scrollbar{width:10px;height:10px}',
       '::-webkit-scrollbar-thumb{background:var(--dsw-alias-border-l2,#d0d5dd);border-radius:5px}',
     ].join('')
+
+    // One chat-only skin for the three business schemas. Saved artifacts and
+    // generic show_ui documents retain their own bytes and presentation.
+    const BUSINESS_CSS = `
+html[data-dsh-business]{--business-font:ui-sans-serif,system-ui,-apple-system,"Segoe UI","Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;--ink:light-dark(#202e25,#e7efe9);--muted:light-dark(#69766d,#a4b1a7);--line:light-dark(#e0e6e0,#354239);--soft:light-dark(#f5f8f4,#252e28);--paper:light-dark(#fff,#1c241f);--business-danger:light-dark(#ae4036,#f0a299);--business-warning:light-dark(#885c1e,#e5bd7e);--business-good:light-dark(#286b54,#9ad5aa);--business-info:light-dark(#386b91,#a3c5de);--green:var(--business-good);--report-risk:var(--business-danger);--report-warning:var(--business-warning);--report-good:var(--business-good);--report-muted:var(--muted);--report-navy:var(--ink);color:var(--ink);font:14px/1.65 var(--business-font);scrollbar-gutter:auto}
+html[data-dsh-business] body{margin:0;padding:0;color:var(--ink);background:var(--paper);font:14px/1.65 var(--business-font)}
+html[data-dsh-business] :is(main.answer,main.fault-answer){padding:0;margin:0;max-width:none;width:100%;font:14px/1.65 var(--business-font)}
+html[data-dsh-business] :is(.report-heading h1,.report-header h1,h1){font:700 21px/1.45 var(--business-font);color:var(--ink);margin:0 0 8px;letter-spacing:0;overflow-wrap:anywhere}
+html[data-dsh-business] :is(main.answer .section-heading,main .reply-section-title){display:grid;grid-template-columns:38px minmax(0,1fr);align-items:baseline;font:700 19px/28px var(--business-font);color:var(--ink);margin:0 0 12px;gap:0}
+html[data-dsh-business] main .section-number{display:block;min-width:0;height:auto;padding:0;border:0;border-radius:0;background:none;color:inherit;font:inherit;letter-spacing:0}
+html[data-dsh-business] :is(main.answer .priority-heading,main.answer .check-heading,.fault-answer .check-heading,.fault-answer .next-heading){display:grid;grid-template-columns:38px minmax(0,1fr);align-items:baseline;gap:0;margin:0 0 8px;font:600 16px/1.65 var(--business-font);color:var(--ink)}
+html[data-dsh-business] main.fault-answer .check-heading{grid-template-columns:38px minmax(0,1fr) auto;column-gap:0}
+html[data-dsh-business] :is(.heading-title,.check-heading h3,.next-heading h3){min-width:0;overflow-wrap:anywhere}
+html[data-dsh-business] :is(.priority-heading h4,.check-heading h3,.next-heading h3){font:600 16px/1.65 var(--business-font);color:var(--ink);margin:0;padding:0;border:0}
+html[data-dsh-business] .check-heading .check-state{margin-left:8px}
+html[data-dsh-business] :is(main.answer .issue-fact,main.answer .issue-advice){margin-left:38px!important}
+html[data-dsh-business] main.answer .issue-advice{padding-left:0;border-left:0}
+html[data-dsh-business] :is(.issue-followup,.check-body,.next-objects,.next-basis,.next-owner,.next-details){margin-left:38px}
+html[data-dsh-business] .check-section>:is(.check-conclusion,.check-note){margin-left:38px}
+html[data-dsh-business] .check-section>:is(.full-results,.vulnerability-records)>summary{margin-left:38px}
+html[data-dsh-business] :is(.check-body,.check-conclusion){font-size:14px;line-height:1.65}
+html[data-dsh-business] main .report-heading{padding:0 0 16px;margin:0 0 24px;border-bottom:1px solid var(--line)}
+html[data-dsh-business] :is(.answer-section,.priority-section,.complete-section,.report-basis){margin-top:28px}
+html[data-dsh-business] #overview-section{margin-top:0}
+html[data-dsh-business] :is(strong,b){font-weight:600}
+html[data-dsh-business] :is(.summary-name,.summary-label,.check-state,summary){font-weight:600}
+html[data-dsh-business] .summary-name{font-size:14px}
+html[data-dsh-business] :is(.report-id,.report-identity,.report-heading p,.report-header p,.section-note,.result-intro,.table-count,.hint,.status-line,.resource-status){font-size:12px;line-height:1.65;color:var(--muted)}
+html[data-dsh-business] :is(.summary-line,.summary-value,.check-observation,.check-judgment,.check-line,.check-lines,.next-item p,.current-judgment p){font-size:14px;line-height:1.65}
+html[data-dsh-business] :is(.issue-advice,.issue-advice strong,.issue-followup>summary){color:var(--ink);font-size:14px;line-height:1.65}
+html[data-dsh-business] :is(.issue-fact,.issue-followup,.check-note){font-size:12px;line-height:1.65}
+html[data-dsh-business] :is(.section-index,.item-number,.priority-number){font-size:12px;color:var(--muted);font-weight:400;min-width:0;white-space:nowrap}
+html[data-dsh-business] :is(.metric-risk,.state-offline,.state-abnormal,.state-failed,.severity-critical,.check-state[data-state=confirmed]){color:var(--business-danger);font-weight:600}
+html[data-dsh-business] :is(.metric-warning,.state-warning,.state-conflict,.state-incomplete,.state-has_records,.severity-high,.severity-medium,.check-state[data-state=pending],.evidence-state[data-tone=partial]){color:var(--business-warning);font-weight:600}
+html[data-dsh-business] :is(.metric-good,.state-online,.state-normal,.state-passed,.check-state[data-state=refuted]){color:var(--business-good);font-weight:600}
+html[data-dsh-business] :is(.metric-neutral,.state-unknown,.state-missing,.state-empty,.state-no_data,.state-no_template,.state-not_applicable,.check-state[data-state=uncovered],.line-label,.receipt-badge,.metric-separator){color:var(--muted)}
+html[data-dsh-business] .progress-counts b{color:var(--muted)}
+html[data-dsh-business] .progress-counts span:first-child b{color:var(--business-good)}
+html[data-dsh-business] .progress-counts span:nth-child(2) b{color:var(--business-warning)}
+html[data-dsh-business] :is(.disclosure>summary,.issue-followup>summary,.full-results>summary,.vulnerability-records>summary,.next-details>summary,.raw-source>summary){font:600 12px/1.65 var(--business-font);color:var(--ink);min-height:36px;padding:6px 0;cursor:pointer}
+html[data-dsh-business] :is(.time-value,td small){font-size:12px}
+html[data-dsh-business] main .prototype-footnote{font-size:12px!important;color:var(--muted);line-height:1.65}
+html[data-dsh-business] .source-facts dd{color:var(--ink)}
+html[data-dsh-business] :is(.overall-verdict>strong,.pill){font-size:12px;font-weight:600;line-height:1.65;border-radius:4px}
+html[data-dsh-business] .overall-verdict>strong{color:var(--business-warning);background:light-dark(#fff6e6,#3d3221);border-color:light-dark(#ead4ae,#725e3d)}
+html[data-dsh-business] .p-green{color:var(--business-good);background:light-dark(#eaf4ec,#263d2d)}
+html[data-dsh-business] .p-yellow{color:var(--business-warning);background:light-dark(#fff6e6,#3d3221)}
+html[data-dsh-business] .p-red{color:var(--business-danger);background:light-dark(#fff0ee,#3e2928)}
+html[data-dsh-business] .p-blue{color:var(--business-info);background:light-dark(#eef5fa,#263440)}
+html[data-dsh-business] .p-gray{color:var(--muted);background:var(--soft)}
+html[data-dsh-business] table{font:400 13px/1.6 var(--business-font)}
+html[data-dsh-business] td{font-size:13px;line-height:1.6}
+html[data-dsh-business] th{font:600 12px/1.6 var(--business-font);color:var(--muted);background:var(--soft)}
+html[data-dsh-business] :is(button,input,select,textarea){font-family:var(--business-font);border-radius:6px}
+html[data-dsh-business] button{font-size:12px;font-weight:600}
+html[data-dsh-business] :is(input,select){font-size:13px}
+html[data-dsh-business] :is(.ip,.idx){font-size:12px}
+html[data-dsh-business] :is(button,input,select,summary):focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#247343);outline-offset:2px}
+html[data-dsh-business] :is(.report-actions,.resource-actions){display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+html[data-dsh-business] :is(.report-actions,.resource-actions) :is(button,a){box-sizing:border-box;min-height:36px;padding:6px 10px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink);font:600 12px/1.65 var(--business-font);text-decoration:none;cursor:pointer}
+html[data-dsh-business] :is(.report-actions,.resource-actions) :is(button,a):hover{background:var(--soft)}
+html[data-dsh-business] :is(pre,.receipt-code,.raw-source){font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
+html[data-dsh-business] :is(.table-scroll,.receipt-code,.raw-source,pre,.table-wrap){scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+html[data-dsh-business] .table-scroll{max-height:405px;overflow:auto;overscroll-behavior:contain}
+html[data-dsh-business] ::-webkit-scrollbar{width:8px;height:8px}
+html[data-dsh-business] ::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
+html[data-dsh-business] ::-webkit-scrollbar-thumb:hover{background:var(--muted)}
+html[data-dsh-business="asset"] body{font-size:13px}
+html[data-dsh-business="inspection"],html[data-dsh-business="fault"],html[data-dsh-business="inspection"] body,html[data-dsh-business="fault"] body{height:auto;min-height:0;max-height:none;overflow:visible;scrollbar-gutter:auto}
+html[data-dsh-business="inspection"] body,html[data-dsh-business="fault"] body{display:flow-root}
+`
+
+    // Display-only numbering: the original saved HTML and structured receipt
+    // remain intact, as do subsection numbers and every business value.
+    const BUSINESS_HEADINGS_SCRIPT = `(function(){
+var labels={"01":"1","02":"2","03":"3","04":"4","05":"5","一、":"1","二、":"2","三、":"3","四、":"4","五、":"5"};
+document.querySelectorAll('main h2 > .section-number').forEach(function(node){
+var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=labels[key]+' ';else if(/^[1-5]$/.test(key))node.textContent=key+' ';
+});
+})();`
+
+    function businessKind(meta) {
+      const kinds = { 'asset-preview/v1': 'asset', 'inspection-chat/v1': 'inspection', 'fault-chat/v1': 'fault' }
+      return Object.hasOwn(kinds, meta?.presentation?.schema) ? kinds[meta.presentation.schema] : ''
+    }
 
     /**
      * The widget-side bridge. Runs inside the sandboxed document: it can only
@@ -857,7 +949,10 @@ window.__ModuleLoader__.load({
       const cards = state?.cards ?? []
       // The status result is complete before the final one-line reply. Mount
       // its large iframe once in the settled tail, avoiding a move on closure.
-      return (Array.isArray(cards) ? cards : []).filter((card) => card.seq < seq && (!card.meta?.deviceStatus && !card.meta?.deferUntilTurnEnd || state.ended === true))
+      return (Array.isArray(cards) ? cards : []).filter((card) =>
+        (card.seq < seq || state.ended === true && card.meta?.kind === 'fault'
+          && card.meta.presentation?.schema === 'fault-chat/v1' && card.meta.status === 'static')
+        && (!card.meta?.deviceStatus && !card.meta?.deferUntilTurnEnd || state.ended === true))
     }
 
     /** List turn-tail selector: hand the turn's cards to the host, or decline. */
@@ -920,13 +1015,15 @@ window.__ModuleLoader__.load({
       const description = typeof meta?.description === 'string' ? meta.description.trim() : ''
       const html = typeof meta?.html === 'string' ? meta.html : ''
       const embedded = embeddedPresentation(html)
+      const business = embedded ? businessKind(meta) : ''
+      const flowingReport = readonly && (business === 'inspection' || business === 'fault')
       const layout = useFrameLayout(frameRef, embedded)
       const csp =
         typeof bridge?.info?.csp === 'string'
           ? bridge.info.csp
           : "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
-      const doc = React.useMemo(() => buildDocument(html, csp), [html, csp])
-      const frameHeight = embedded ? `${Math.min(height, layout.maxHeight)}px` : expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
+      const doc = React.useMemo(() => buildDocument(html, csp, business), [html, csp, business])
+      const frameHeight = flowingReport ? `${height}px` : embedded ? `${Math.min(height, layout.maxHeight)}px` : expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
 
       const pushTheme = React.useCallback(() => {
         const frame = frameRef.current
@@ -1060,7 +1157,7 @@ window.__ModuleLoader__.load({
             }
             const next = Number(data.height)
             if (Number.isFinite(next) && next > 0) {
-              setHeight(Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.ceil(next))))
+              setHeight(flowingReport ? Math.max(MIN_HEIGHT, Math.ceil(next)) : Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.ceil(next))))
             }
             return
           }

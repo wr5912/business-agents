@@ -1681,7 +1681,7 @@ function scanOverviewMarkdown(value) {
   const found = [finite(candidate) ? `\u672C\u6B21\u53D1\u73B0 ${candidate} \u53F0\u8BBE\u5907` : "\u53D1\u73B0\u8BBE\u5907\u6570\u91CF\u672A\u77E5", !excel && (finite(scan.unreachable) ? `${scan.unreachable} \u4E2A\u5730\u5740\u672A\u54CD\u5E94` : "\u672A\u54CD\u5E94\u6570\u91CF\u672A\u77E5")].filter(Boolean).join("\uFF0C") + (state === "completed" || excel ? "\u3002" : "\uFF1B\u7ED3\u679C\u5C1A\u672A\u5B8C\u6574\u3002");
   const result = value.kind === "receipt" ? receiptSummary(value) : value.kind === "cancelled" || value.cancelled ? "\u5DF2\u53D6\u6D88\u672C\u6B21\u7EB3\u7BA1\uFF0C\u672A\u63D0\u4EA4\u672C\u6279\u6B21\u3002" : "\u5C1A\u672A\u65B0\u589E\u8D44\u4EA7\uFF0C\u6838\u5BF9\u6E05\u5355\u5E76\u786E\u8BA4\u540E\u624D\u63D0\u4EA4\u3002";
   const candidateScope = finite(summary.already_managed) ? `\u5019\u9009\u4E2D\u5DF2\u7EB3\u7BA1 ${summary.already_managed} \u53F0\uFF0C\u5F85\u7EB3\u7BA1 ${summary.pending} \u53F0\uFF08\u89C1\u5F85\u7EB3\u7BA1\u6E05\u5355\uFF09\uFF0C\u51B2\u7A81 ${summary.conflicts} \u53F0\uFF1B\u5019\u9009\u53BB\u91CD\u4E0D\u542B\u8303\u56F4\u8DF3\u8FC7\u3002` : "";
-  return ["## \u4E00\u3001\u8D44\u4EA7\u626B\u63CF\u6982\u51B5", "", `- \u626B\u63CF\u8303\u56F4\uFF1A${ranges ? cell(ranges) : excel ? "\u672C\u4F1A\u8BDD\u4E0A\u4F20\u7684\u8D44\u4EA7\u8868" : "\u5C1A\u672A\u53D6\u5F97\u8303\u56F4\u4FE1\u606F"}`, `- \u626B\u63CF\u72B6\u6001\uFF1A${status}${finite(scan.done) ? `\uFF0C\u5DF2\u5B8C\u6210 ${scan.done} \u4E2A\u5730\u5740` : ""}`, `- \u5730\u5740\u6982\u51B5\uFF1A${address}`, `- \u53D1\u73B0\u7ED3\u679C\uFF1A${found}`, `- \u7EB3\u7BA1\u6982\u8981\uFF1A${candidateScope}${result}`].join("\n");
+  return ["## 1 \u8D44\u4EA7\u626B\u63CF\u6982\u51B5", "", `- \u626B\u63CF\u8303\u56F4\uFF1A${ranges ? cell(ranges) : excel ? "\u672C\u4F1A\u8BDD\u4E0A\u4F20\u7684\u8D44\u4EA7\u8868" : "\u5C1A\u672A\u53D6\u5F97\u8303\u56F4\u4FE1\u606F"}`, `- \u626B\u63CF\u72B6\u6001\uFF1A${status}${finite(scan.done) ? `\uFF0C\u5DF2\u5B8C\u6210 ${scan.done} \u4E2A\u5730\u5740` : ""}`, `- \u5730\u5740\u6982\u51B5\uFF1A${address}`, `- \u53D1\u73B0\u7ED3\u679C\uFF1A${found}`, `- \u7EB3\u7BA1\u6982\u8981\uFF1A${candidateScope}${result}`].join("\n");
 }
 function receiptSummary(value) {
   if (!Array.isArray(value.results)) return "\u539F\u56DE\u6267\u72B6\u6001\u5F85\u6838\u5B9E\uFF0C\u4E0D\u91CD\u65B0\u63D0\u4EA4\u3002";
@@ -1697,7 +1697,7 @@ function displayMarkdown(value) {
   const result = value.kind === "receipt" ? receiptSummary(value) : value.kind === "cancelled" || value.cancelled ? "\u5DF2\u53D6\u6D88\u672C\u6B21\u7EB3\u7BA1\uFF0C\u672A\u63D0\u4EA4\u672C\u6279\u6B21\u3002" : value.state === "failed" ? "\u672C\u6B21\u626B\u63CF\u5931\u8D25\uFF0C\u672A\u8FDB\u884C\u8D44\u4EA7\u767B\u8BB0\uFF1B\u4FDD\u7559\u539F\u4EFB\u52A1\u4F9B\u6838\u5BF9\u3002" : "";
   return `${scanOverviewMarkdown(value)}
 
-## \u4E8C\u3001${terminal ? "\u7EB3\u7BA1\u7ED3\u679C" : "\u5F85\u7EB3\u7BA1\u6E05\u5355"}${result ? `
+## 2 ${terminal ? "\u7EB3\u7BA1\u7ED3\u679C" : "\u5F85\u7EB3\u7BA1\u6E05\u5355"}${result ? `
 
 ${result}` : ""}`;
 }

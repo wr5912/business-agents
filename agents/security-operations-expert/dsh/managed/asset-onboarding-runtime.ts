@@ -842,7 +842,7 @@ export function scanOverviewMarkdown(value: any) {
   const found = [finite(candidate) ? `本次发现 ${candidate} 台设备` : '发现设备数量未知', !excel && (finite(scan.unreachable) ? `${scan.unreachable} 个地址未响应` : '未响应数量未知')].filter(Boolean).join('，') + (state === 'completed' || excel ? '。' : '；结果尚未完整。')
   const result = value.kind === 'receipt' ? receiptSummary(value) : value.kind === 'cancelled' || value.cancelled ? '已取消本次纳管，未提交本批次。' : '尚未新增资产，核对清单并确认后才提交。'
   const candidateScope = finite(summary.already_managed) ? `候选中已纳管 ${summary.already_managed} 台，待纳管 ${summary.pending} 台（见待纳管清单），冲突 ${summary.conflicts} 台；候选去重不含范围跳过。` : ''
-  return ['## 一、资产扫描概况', '', `- 扫描范围：${ranges ? cell(ranges) : excel ? '本会话上传的资产表' : '尚未取得范围信息'}`, `- 扫描状态：${status}${finite(scan.done) ? `，已完成 ${scan.done} 个地址` : ''}`, `- 地址概况：${address}`, `- 发现结果：${found}`, `- 纳管概要：${candidateScope}${result}`].join('\n')
+  return ['## 1 资产扫描概况', '', `- 扫描范围：${ranges ? cell(ranges) : excel ? '本会话上传的资产表' : '尚未取得范围信息'}`, `- 扫描状态：${status}${finite(scan.done) ? `，已完成 ${scan.done} 个地址` : ''}`, `- 地址概况：${address}`, `- 发现结果：${found}`, `- 纳管概要：${candidateScope}${result}`].join('\n')
 }
 
 function receiptSummary(value: any) {
@@ -857,7 +857,7 @@ function receiptSummary(value: any) {
 function displayMarkdown(value: any) {
   const terminal = value.kind === 'receipt' || value.kind === 'cancelled' || value.cancelled || value.state === 'failed'
   const result = value.kind === 'receipt' ? receiptSummary(value) : value.kind === 'cancelled' || value.cancelled ? '已取消本次纳管，未提交本批次。' : value.state === 'failed' ? '本次扫描失败，未进行资产登记；保留原任务供核对。' : ''
-  return `${scanOverviewMarkdown(value)}\n\n## 二、${terminal ? '纳管结果' : '待纳管清单'}${result ? `\n\n${result}` : ''}`
+  return `${scanOverviewMarkdown(value)}\n\n## 2 ${terminal ? '纳管结果' : '待纳管清单'}${result ? `\n\n${result}` : ''}`
 }
 
 export async function assertPreviewActive(sessionId: string, digest: string) {

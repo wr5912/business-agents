@@ -12,6 +12,16 @@ function service(ctx, name, method) {
         throw new Error(`报告功能不可用：DSH 服务 ${name}.${method} 未就绪；普通对话不受影响`);
     return value;
 }
+function faultReadFailure(operation, result) {
+    const raw = typeof result.error?.message === 'string' ? result.error.message
+        : (result.content ?? []).filter((part) => part?.type === 'text').map((part) => part.text).join('\n');
+    const reason = raw
+        .replace(/-----BEGIN [^-]*(?:PRIVATE KEY|SECRET)[^-]*-----[\s\S]*?-----END [^-]+-----/g, '[已隐藏]')
+        .replace(/\bBearer\s+[^\s"'<>]+/gi, 'Bearer [已隐藏]')
+        .replace(/((?:password|passwd|access[_-]?token|refresh[_-]?token|token|api[_-]?key|secret|credential|cookie)\s*["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&<>]+)/gi, '$1[已隐藏]')
+        .slice(0, 800);
+    return new Error(`原故障组合读取失败（${operation}）：${reason || '原生工具未返回具体原因'}。未保存，也不会回退旧报告。`);
+}
 // 独立包的原生 MCP 挂载不经过旧 resolver 的注册计数；用当前受信组目录核对来源与真实可见工具。
 async function inspectionBindings(ctx, agent) {
     service(ctx, 'mcpSessionManager', 'resolveTool');
@@ -57,13 +67,15 @@ async function faultBindings(ctx, agent) {
     const group = 'troubleshooting-compositions';
     const names = ['get_composition_run', 'get_composition_artifact'];
     const bound = new Map();
+    const readers = new Map();
+    const manager = ctx.get('mcpSessionManager');
     for (const raw of names) {
         const actual = ctx.get('mcpSessionManager')?.resolveTool?.(group, raw);
         if (actual && ctx.tools.get(actual, agent))
             bound.set(raw, actual);
     }
     let assertCurrent = () => { };
-    if (bound.size !== names.length && ctx.get('mcpSessionManager')?.listGroupTools && ctx.get('mcpSessionManager')?.currentGroup) {
+    if ((bound.size !== names.length || manager?.callGroupTool) && manager?.listGroupTools && manager?.currentGroup) {
         const current = ctx.get('mcpSessionManager').currentGroup(group, 2);
         if (current?.targetDigest) {
             const catalog = await ctx.get('mcpSessionManager').listGroupTools(group, 2);
@@ -75,6 +87,8 @@ async function faultBindings(ctx, agent) {
             assertCurrent();
             if (target?.version !== 2 || target.digest !== current.targetDigest)
                 throw new Error('故障目录与当前分组来源不一致');
+            if (manager.callGroupTool)
+                bound.clear();
             for (const tool of catalog.tools ?? []) {
                 const owner = tool?._meta?.['io.deepseek.dsh/mcp-group-tool'];
                 if (owner?.kind !== 'tool' || owner.serverId !== 'platform-compositions' || !names.includes(owner.sourceName))
@@ -83,12 +97,28 @@ async function faultBindings(ctx, agent) {
                 const normalized = joined.replace(/[^A-Za-z0-9_-]/g, '_');
                 const actual = normalized === joined && normalized.length <= 64 ? normalized
                     : `${normalized.slice(0, 51)}_${createHash('sha256').update(`${group}\0${tool.name}`).digest('hex').slice(0, 12)}`;
-                if (ctx.tools.get(actual, agent))
+                const visible = ctx.tools.get(actual, agent);
+                if (visible) {
                     bound.set(owner.sourceName, actual);
+                    if (manager.callGroupTool) {
+                        const { createMcpToolDefinition } = runtimeRequire()('@deepseek-ai/dsh-mcp-client');
+                        readers.set(owner.sourceName, { visible, definition: createMcpToolDefinition(ctx, {
+                                name: actual, rawName: tool.name, inputSchema: tool.inputSchema, outputSchema: tool.outputSchema,
+                                async call(args, execution) {
+                                    assertCurrent();
+                                    const result = await manager.callGroupTool(group, 2, tool.name, args, { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: current.targetDigest } }, execution);
+                                    assertCurrent();
+                                    // 组内服务保留 JS 可选字段；沿 MCP 的 JSON 线格式去掉
+                                    // 未定义属性，与原 HTTP 回执一致，再由原生 Schema 校验。
+                                    return JSON.parse(JSON.stringify(result));
+                                },
+                            }) });
+                    }
+                }
             }
         }
     }
-    return { bound, assertCurrent };
+    return { bound, readers, assertCurrent };
 }
 /** MCP 的公开 JSON 回执；工具错误、业务错误和无法解码均不成为报告。 */
 export function reportValue(value) {
@@ -122,7 +152,7 @@ export function reportValue(value) {
         throw new Error('报告读取失败，未生成下载文件');
     return value;
 }
-export function requireReportRequest(exec) {
+export function requireReportRequest(exec, allowFaultResult) {
     const agent = exec?.agent, session = agent?.session;
     if (!agent?.id || session?.id !== agent.id || (session.header?.delegationDepth ?? 0) !== 0
         || typeof session.snapshotEvents !== 'function')
@@ -141,7 +171,8 @@ export function requireReportRequest(exec) {
     const declinedCreation = /(?:不要|禁止|无需|不需要|暂不|先不|别|取消|停止)[^，。！？；;,\n]{0,8}(?:生成|重建|重绘)/iu.test(text);
     const declinedTransfer = /(?:不要|禁止|无需|不需要|暂不|先不|别|取消|停止)[^，。！？；;,\n]{0,8}(?:下载|导出|保存|提供|交付|输出|给我|给出|出具|发我|发给我|附上)/iu.test(text);
     const reuseOnly = downloadExisting && declinedCreation && !declinedTransfer;
-    if (!user?.data?.id || !requested && !directInspection || inquiryOnly || declinedTransfer || declined && !reuseOnly) {
+    const defaultFault = !requested && !directInspection && allowFaultResult?.(agent, events, user) === true;
+    if (!user?.data?.id || !requested && !directInspection && !defaultFault || inquiryOnly || declinedTransfer || declined && !reuseOnly) {
         throw new Error('当前请求没有报告生成或下载意图，未写入文件');
     }
     return { agent, events, reuseOnly };
@@ -149,7 +180,7 @@ export function requireReportRequest(exec) {
 /** 只取原报告或已完成的故障分析；不启动巡检、诊断、探测或处置。 */
 export function apply(ctx) {
     let pipeline;
-    const readTool = async (name, args, callId, exec) => {
+    const readTool = async (name, args, callId, exec, reader) => {
         if (!pipeline) {
             try {
                 const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline');
@@ -159,13 +190,36 @@ export function apply(ctx) {
                 throw new Error('业务工具读取不可用：当前 DSH Runtime 无法加载原生 ToolExecutionPipeline；请检查标准 Runtime 版本和依赖', { cause });
             }
         }
-        const prepared = await pipeline.prepare({ name, arguments: args, callId,
+        // 原生组内服务读取避免再次经过会话 HTTP 代理。仍由同一原生管线
+        // 核对当前步准入、同名注册、业务 Guard、父调用和结果 Schema。
+        let selected = pipeline;
+        if (reader) {
+            const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline');
+            selected = new ToolExecutionPipeline(ctx, { get(requested, scope, toolSet) {
+                    const admitted = ctx.tools.executable(requested, scope, toolSet);
+                    return requested === name && admitted === reader.visible ? reader.definition : undefined;
+                } });
+        }
+        const prepared = await selected.prepare({ name, arguments: args, callId,
             rootCallId: exec.rootCallId, parent: exec.token, agent: exec.agent, toolSet: exec.toolSet, signal: exec.signal });
-        const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared;
-        const result = await pipeline.complete(prepared.exec, outcome);
+        const outcome = prepared.kind === 'dispatch' ? await selected.dispatch(prepared.exec) : prepared;
+        const result = await selected.complete(prepared.exec, outcome);
         for (const context of result.additionalContexts ?? [])
             exec.deferContext(context);
         return result;
+    };
+    const canonical = (tool) => {
+        for (const [group, names] of [
+            ['inspection-compositions', ['inspection_status', 'inspection_baseline', 'inspection_vulnerabilities', 'inspection_reachability', 'inspection_routine', 'inspection_deep', 'get_composition_run', 'get_composition_details', 'get_composition_artifact']],
+            ['troubleshooting-compositions', ['diagnose_business_access', 'diagnose_device_offline', 'get_composition_run', 'get_composition_details', 'get_composition_artifact']],
+        ]) {
+            for (const raw of names) {
+                const actual = ctx.get('mcpSessionManager')?.resolveTool?.(group, raw);
+                if (actual && actual === tool)
+                    return `mcp__${group}__${raw}`;
+            }
+        }
+        return tool;
     };
     registerDeviceStatus(ctx, readTool);
     ctx.tools.register({
@@ -202,7 +256,7 @@ export function apply(ctx) {
             },
         },
         async execute(args, exec) {
-            const { agent, events, reuseOnly } = requireReportRequest(exec);
+            const { agent, events, reuseOnly } = requireReportRequest(exec, (agent, events, user) => args?.kind === 'fault' && selectTroubleshootingRun(agent.id, events, args.run_id, canonical)?.request_seq === user?.seq);
             if (!record(args) || !['inspection', 'fault'].includes(args.kind)
                 || Object.keys(args).some(key => !['kind', 'run_id', 'selection', 'child_id', 'analysis', 'evidence_call_ids', 'attachment_id'].includes(key))
                 || args.selection !== undefined && (args.kind !== 'inspection' || args.selection !== 'latest_completed'
@@ -220,20 +274,6 @@ export function apply(ctx) {
                     || ['run_id', 'child_id', 'analysis', 'evidence_call_ids'].some(key => args[key] !== undefined)))
                 throw new Error('报告类型或来源参数不符合合同');
             exec.signal?.throwIfAborted();
-            const canonical = (tool) => {
-                for (const [group, names] of [
-                    ['inspection-compositions', ['inspection_status', 'inspection_baseline', 'inspection_vulnerabilities', 'inspection_reachability', 'inspection_routine', 'inspection_deep', 'get_composition_run', 'get_composition_details', 'get_composition_artifact']],
-                    ['troubleshooting-compositions', ['diagnose_business_access', 'diagnose_device_offline', 'get_composition_run', 'get_composition_details', 'get_composition_artifact']],
-                ]) {
-                    for (const raw of names) {
-                        const actual = ctx.get('mcpSessionManager')?.resolveTool?.(group, raw);
-                        if (actual && actual === tool)
-                            return `mcp__${group}__${raw}`;
-                    }
-                }
-                // 原生日志中的完整公开名仍可识别活动；实际读取另须resolveTool + tools.get可见。
-                return tool;
-            };
             const saved = selectSavedSecurityReport(agent.id, events, args.kind, args.attachment_id, canonical);
             if (args.attachment_id !== undefined && !saved)
                 throw new Error('本会话没有该真实已导出报告，不猜测附件或文件路径');
@@ -349,10 +389,10 @@ export function apply(ctx) {
                     const actual = binding.bound.get(raw);
                     if (!actual || !ctx.tools.get(actual, agent))
                         throw new Error('当前没有真实可见的故障组合只读入口，不能回退旧报告。');
-                    const result = await readTool(actual, arguments_, `${exec.callId}:${suffix}`, exec);
+                    const result = await readTool(actual, arguments_, `${exec.callId}:${suffix}`, exec, binding.readers.get(raw));
                     exec.signal?.throwIfAborted();
                     if (result.isError)
-                        throw new Error('原故障组合读取失败，未保存，也不会回退旧报告。');
+                        throw faultReadFailure(raw, result);
                     return reportValue(result.value);
                 };
                 const run = await readOriginal('get_composition_run', 'fault-status', { run_id: troubleshooting.run_id });
@@ -415,6 +455,8 @@ export function apply(ctx) {
                 throw new Error('HTML已保存但原生附件filename或SHA与原故障产物不一致，未声明成功交付。');
             }
             exec.signal?.throwIfAborted();
+            if (faultPresentation)
+                exec.concludeTurn();
             return { schema_version: 'security-report/v1', kind: args.kind, session_id: agent.id,
                 file_path: path, filename: attachment.name, content_type: 'text/html; charset=utf-8', bytes: attachment.bytes,
                 sha256: createHash('sha256').update(data).digest('hex'), attachment_id: attachment.attachmentId,
