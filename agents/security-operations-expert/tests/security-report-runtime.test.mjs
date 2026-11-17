@@ -28,7 +28,8 @@ async function fixture(t, kind = 'inspection', options = {}) {
     { seq: 3, time: 3, type: 'tool/result', data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'start-source',
       source: { kind: 'tool', callId: 'start-source' }, content: [{ type: 'text', text: JSON.stringify({ run_id: runId, composition_id: workflow, workflow, status: 'completed' }) }] } } },
   ]
-  const saved = [], readCalls = [], nested = [], roots = [], controller = new AbortController(), ctx = new Context()
+  const saved = [], readCalls = [], nested = [], roots = [], groupCalls = [], nativeReads = new Map(), controller = new AbortController(), ctx = new Context()
+  const targetDigest = 'd'.repeat(64)
   const agent = { id: 'report-session', session: { id: 'report-session', header: { delegationDepth: 0 }, snapshotEvents: () => events } }
   const services = await ctx.plugin({ name: 'report-native-fixture-services', apply(inner) {
     new SystemPrompt(inner, {})
@@ -44,7 +45,18 @@ async function fixture(t, kind = 'inspection', options = {}) {
     inner.tools.register({ name: 'plain_conversation_tool', description: '普通会话工具', parameters: { type: 'object' },
       output: { schema: { type: 'object' }, render: (_args, value) => [{ type: 'text', text: value.text }] },
       execute: async () => ({ text: '普通对话正常' }) })
-    inner.provide('mcpSessionManager', { resolveTool(selected, raw) { return selected === group ? name(raw) : undefined } })
+    inner.provide('mcpSessionManager', { resolveTool(selected, raw) { return selected === group ? name(raw) : undefined },
+      ...(options.nativeGroup ? {
+        currentGroup() { return { targetDigest } },
+        async listGroupTools() { return { _meta: { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: options.wrongDigest ? 'e'.repeat(64) : targetDigest } },
+          tools: ['get_composition_run', 'get_composition_artifact'].map(raw => ({ name: raw, inputSchema: { type: 'object' },
+            _meta: { 'io.deepseek.dsh/mcp-group-tool': { kind: 'tool', serverId: options.foreignOwner ? 'foreign-server' : 'platform-compositions', sourceName: raw } } })) } },
+        async callGroupTool(selected, version, raw, args, meta, execution) {
+          groupCalls.push({ selected, version, raw, args, meta, execution })
+          return nativeReads.get(raw)(args, execution)
+        },
+      } : {}),
+    })
     inner.tools.register(createMcpToolDefinition(inner, { name: name(start), rawName: start, inputSchema: { type: 'object' },
       async call() { assert.fail('报告读取不得重新启动业务组合') },
     }))
@@ -55,8 +67,7 @@ async function fixture(t, kind = 'inspection', options = {}) {
     })
     inner.tools.guard(execution => options.denied && execution.name === name('get_composition_run') ? '固定只读权限拒绝' : undefined)
     for (const raw of ['get_composition_run', 'get_composition_artifact']) {
-      inner.tools.register(createMcpToolDefinition(inner, { name: name(raw), rawName: raw, inputSchema: { type: 'object' },
-        async call(args, execution) {
+      const read = async (args, execution) => {
           readCalls.push({ raw, args })
           execution.deferContext({ id: `context-${raw}`, role: 'user', source: { kind: 'plugin', plugin: 'report-fixture' },
             content: [{ type: 'text', text: '固定只读产物回执' }] })
@@ -70,7 +81,10 @@ async function fixture(t, kind = 'inspection', options = {}) {
             if (options.newSource) events.push({ seq: 4, type: 'tool/call', data: { callId: 'new-source', name: name(start), arguments: '{}', turn: 2, step: 1 } })
           }
           return { isError: false, structuredContent: value, content: [{ type: 'text', text: JSON.stringify(value) }] }
-        },
+        }
+      nativeReads.set(raw, read)
+      inner.tools.register(createMcpToolDefinition(inner, { name: name(raw), rawName: raw, inputSchema: { type: 'object' },
+        call: options.nativeGroup ? async () => { throw new Error('fetch failed: broken session HTTP proxy') } : read,
       }), { when: () => options.admitted !== false })
     }
   } })
@@ -78,7 +92,7 @@ async function fixture(t, kind = 'inspection', options = {}) {
   agent.ctx = scope.ctx
   const report = await ctx.plugin({ name: 'report-native-fixture', inject, apply })
   t.after(async () => { await report.dispose(); await scope.dispose(); await services.dispose(); await ctx.fiber.dispose() })
-  return { agent, saved, readCalls, nested, roots, controller, events,
+  return { agent, saved, readCalls, nested, roots, groupCalls, controller, events,
     async execute(args = { kind, run_id: runId }, tool = 'export_security_report') {
       const signal = controller.signal
       const toolSet = await ctx.tools.resolve({ agent, signal, modelSelection: { provider: 'offline-fixture', model: 'fixture' } })
@@ -92,6 +106,35 @@ async function fixture(t, kind = 'inspection', options = {}) {
     },
   }
 }
+
+test('故障报告沿受信原生组服务读取，避免嵌套会话HTTP代理，仍核对同Run原字节', async t => {
+  const f = await fixture(t, 'fault', { nativeGroup: true, request: '排查172.16.138.226访问172.16.1.160 TCP/8834为什么不通' })
+  const result = (await f.execute()).results[0].result
+  assert.equal(result.isError, false, JSON.stringify(result))
+  assert.equal(result.value.sha256, sha256)
+  assert.deepEqual(f.saved[0].data, Buffer.from(html))
+  assert.deepEqual(f.groupCalls.map(c => c.raw), ['get_composition_run', 'get_composition_artifact'])
+  for (const call of f.groupCalls) {
+    assert.equal(call.selected, 'troubleshooting-compositions')
+    assert.equal(call.version, 2)
+    assert.equal(call.args.run_id, runId)
+    assert.equal(call.meta['io.deepseek.dsh/mcp-group-target'].digest, 'd'.repeat(64))
+    assert.equal(call.execution.parent, f.roots[0].token)
+    assert.equal(call.execution.toolSet, f.roots[0].toolSet)
+  }
+  assert.equal(f.nested.length, 2)
+})
+
+test('原生组服务读取不绕过Guard、步准入、目录来源和分组摘要', async t => {
+  for (const options of [{ denied: true }, { admitted: false }, { wrongDigest: true }, { foreignOwner: true }]) await t.test(JSON.stringify(options), async t => {
+    const f = await fixture(t, 'fault', { nativeGroup: true, ...options })
+    const result = (await f.execute()).results[0].result
+    assert.equal(result.isError, true)
+    assert.deepEqual(f.groupCalls, [])
+    assert.deepEqual(f.readCalls, [])
+    assert.deepEqual(f.saved, [])
+  })
+})
 
 test('报告附件服务缺失时插件仍启动，普通工具正常，报告调用给出服务名称', async t => {
   const f = await fixture(t, 'inspection', { noReportServices: true })

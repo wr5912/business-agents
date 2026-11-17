@@ -1,6 +1,4 @@
 import { createHash } from 'node:crypto';
-import { AsyncLocalStorage } from 'node:async_hooks';
-import { channel } from 'node:diagnostics_channel';
 import { runtimeRequire } from './mcp-manager/runtime.mjs';
 import { selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs';
 import { renderInspectionChat } from './inspection-report-card/presentation.mjs';
@@ -8,30 +6,6 @@ import { registerDeviceStatus } from './device-status-runtime.mjs';
 export const name = 'security-report-runtime';
 export const inject = ['tools'];
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
-const faultReadContext = new AsyncLocalStorage();
-async function faultReadDiagnostic(read) {
-    const token = Symbol(), failures = [], errors = channel('undici:request:error');
-    const listener = (event) => {
-        if (faultReadContext.getStore() !== token)
-            return;
-        try {
-            const origin = new URL(String(event.request.origin)).origin;
-            const code = String(event.error?.code ?? event.error?.cause?.code ?? '');
-            if (/^[A-Z0-9_]+$/.test(code))
-                failures.push(`${origin} ${code}`);
-        }
-        catch { }
-    };
-    errors.subscribe(listener);
-    try {
-        const result = await faultReadContext.run(token, read);
-        return result.isError && failures.length ? { ...result, error: { ...result.error,
-                message: `${result.error?.message ?? '读取失败'}（${[...new Set(failures)].slice(0, 2).join('；')}）` } } : result;
-    }
-    finally {
-        errors.unsubscribe(listener);
-    }
-}
 function service(ctx, name, method) {
     const value = ctx.get(name);
     if (typeof value?.[method] !== 'function')
@@ -93,13 +67,15 @@ async function faultBindings(ctx, agent) {
     const group = 'troubleshooting-compositions';
     const names = ['get_composition_run', 'get_composition_artifact'];
     const bound = new Map();
+    const readers = new Map();
+    const manager = ctx.get('mcpSessionManager');
     for (const raw of names) {
         const actual = ctx.get('mcpSessionManager')?.resolveTool?.(group, raw);
         if (actual && ctx.tools.get(actual, agent))
             bound.set(raw, actual);
     }
     let assertCurrent = () => { };
-    if (bound.size !== names.length && ctx.get('mcpSessionManager')?.listGroupTools && ctx.get('mcpSessionManager')?.currentGroup) {
+    if ((bound.size !== names.length || manager?.callGroupTool) && manager?.listGroupTools && manager?.currentGroup) {
         const current = ctx.get('mcpSessionManager').currentGroup(group, 2);
         if (current?.targetDigest) {
             const catalog = await ctx.get('mcpSessionManager').listGroupTools(group, 2);
@@ -111,6 +87,8 @@ async function faultBindings(ctx, agent) {
             assertCurrent();
             if (target?.version !== 2 || target.digest !== current.targetDigest)
                 throw new Error('故障目录与当前分组来源不一致');
+            if (manager.callGroupTool)
+                bound.clear();
             for (const tool of catalog.tools ?? []) {
                 const owner = tool?._meta?.['io.deepseek.dsh/mcp-group-tool'];
                 if (owner?.kind !== 'tool' || owner.serverId !== 'platform-compositions' || !names.includes(owner.sourceName))
@@ -119,12 +97,26 @@ async function faultBindings(ctx, agent) {
                 const normalized = joined.replace(/[^A-Za-z0-9_-]/g, '_');
                 const actual = normalized === joined && normalized.length <= 64 ? normalized
                     : `${normalized.slice(0, 51)}_${createHash('sha256').update(`${group}\0${tool.name}`).digest('hex').slice(0, 12)}`;
-                if (ctx.tools.get(actual, agent))
+                const visible = ctx.tools.get(actual, agent);
+                if (visible) {
                     bound.set(owner.sourceName, actual);
+                    if (manager.callGroupTool) {
+                        const { createMcpToolDefinition } = runtimeRequire()('@deepseek-ai/dsh-mcp-client');
+                        readers.set(owner.sourceName, { visible, definition: createMcpToolDefinition(ctx, {
+                                name: actual, rawName: tool.name, inputSchema: tool.inputSchema, outputSchema: tool.outputSchema,
+                                async call(args, execution) {
+                                    assertCurrent();
+                                    const result = await manager.callGroupTool(group, 2, tool.name, args, { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: current.targetDigest } }, execution);
+                                    assertCurrent();
+                                    return result;
+                                },
+                            }) });
+                    }
+                }
             }
         }
     }
-    return { bound, assertCurrent };
+    return { bound, readers, assertCurrent };
 }
 /** MCP 的公开 JSON 回执；工具错误、业务错误和无法解码均不成为报告。 */
 export function reportValue(value) {
@@ -186,7 +178,7 @@ export function requireReportRequest(exec, allowFaultResult) {
 /** 只取原报告或已完成的故障分析；不启动巡检、诊断、探测或处置。 */
 export function apply(ctx) {
     let pipeline;
-    const readTool = async (name, args, callId, exec) => {
+    const readTool = async (name, args, callId, exec, reader) => {
         if (!pipeline) {
             try {
                 const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline');
@@ -196,10 +188,20 @@ export function apply(ctx) {
                 throw new Error('业务工具读取不可用：当前 DSH Runtime 无法加载原生 ToolExecutionPipeline；请检查标准 Runtime 版本和依赖', { cause });
             }
         }
-        const prepared = await pipeline.prepare({ name, arguments: args, callId,
+        // 原生组内服务读取避免再次经过会话 HTTP 代理。仍由同一原生管线
+        // 核对当前步准入、同名注册、业务 Guard、父调用和结果 Schema。
+        let selected = pipeline;
+        if (reader) {
+            const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline');
+            selected = new ToolExecutionPipeline(ctx, { get(requested, scope, toolSet) {
+                    const admitted = ctx.tools.executable(requested, scope, toolSet);
+                    return requested === name && admitted === reader.visible ? reader.definition : undefined;
+                } });
+        }
+        const prepared = await selected.prepare({ name, arguments: args, callId,
             rootCallId: exec.rootCallId, parent: exec.token, agent: exec.agent, toolSet: exec.toolSet, signal: exec.signal });
-        const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared;
-        const result = await pipeline.complete(prepared.exec, outcome);
+        const outcome = prepared.kind === 'dispatch' ? await selected.dispatch(prepared.exec) : prepared;
+        const result = await selected.complete(prepared.exec, outcome);
         for (const context of result.additionalContexts ?? [])
             exec.deferContext(context);
         return result;
@@ -385,7 +387,7 @@ export function apply(ctx) {
                     const actual = binding.bound.get(raw);
                     if (!actual || !ctx.tools.get(actual, agent))
                         throw new Error('当前没有真实可见的故障组合只读入口，不能回退旧报告。');
-                    const result = await faultReadDiagnostic(() => readTool(actual, arguments_, `${exec.callId}:${suffix}`, exec));
+                    const result = await readTool(actual, arguments_, `${exec.callId}:${suffix}`, exec, binding.readers.get(raw));
                     exec.signal?.throwIfAborted();
                     if (result.isError)
                         throw faultReadFailure(raw, result);
