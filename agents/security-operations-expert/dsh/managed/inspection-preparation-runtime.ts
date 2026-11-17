@@ -17,8 +17,18 @@ export function inspectionExecution(raw: string, exec: Value) {
 
 export function apply(ctx: any) {
   const mounted = new WeakMap<object, Map<string, { visible: any; dispose: () => void }>>()
-  function mount(agent: any) {
+  const contexts = new WeakMap<object, Promise<any>>()
+  async function mount(agent: any) {
     if ((agent.session.header?.delegationDepth ?? 0) !== 0) return
+    let context = contexts.get(agent)
+    if (!context) {
+      let scoped: any
+      const fiber = agent.ctx.inject(['tools'], (inner: any) => { scoped = inner })
+      context = Promise.resolve(fiber).then(() => scoped)
+      contexts.set(agent, context)
+      ctx.effect(() => () => fiber.dispose())
+    }
+    const tools = (await context).tools
     let entries = mounted.get(agent)
     if (!entries) { entries = new Map(); mounted.set(agent, entries) }
     for (const raw of [...runs, ...queries]) {
@@ -31,11 +41,11 @@ export function apply(ctx: any) {
         return original.execute(args, runs.includes(raw) ? inspectionExecution(raw, exec) : exec)
       } }
       Object.defineProperty(wrapper, Symbol.for('security-operations.inspection.runtime'), { value: true })
-      const dispose = agent.ctx.tools.register(wrapper)
+      const dispose = tools.register(wrapper)
       entries.set(raw, { visible: wrapper, dispose })
       ctx.effect(() => dispose)
     }
   }
   ctx.on('agent/created', ({ agent }: Value) => mount(agent))
-  ctx.on('agent/pre-step', async ({ agent }: Value, next: () => Promise<any>) => { mount(agent); return next() })
+  ctx.on('agent/pre-step', async ({ agent }: Value, next: () => Promise<any>) => { await mount(agent); return next() })
 }
