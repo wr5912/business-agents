@@ -726,6 +726,20 @@ function renderAssetPreview(preview) {
   return injectJsonData(template, "__ASSET_PREVIEW_DATA__", { preview_digest, session_id, source_file, table, summary });
 }
 
+// assets/managed/mcp-manager/runtime.mjs
+import { createRequire } from "node:module";
+function runtimeRequire() {
+  if (process.env.DSH_MCP_CLIENT_ANCHOR) return createRequire(process.env.DSH_MCP_CLIENT_ANCHOR);
+  const local = createRequire(import.meta.url);
+  try {
+    local.resolve("@deepseek-ai/dsh-mcp-client");
+    return local;
+  } catch (error) {
+    if (error.code !== "MODULE_NOT_FOUND") throw error;
+    return createRequire("/opt/dsh/packages/mcp/mcp-client/package.json");
+  }
+}
+
 // assets/managed/asset-onboarding-runtime.ts
 var name = "asset-onboarding-runtime";
 var inject = ["tools", "mcpSessionManager"];
@@ -1699,6 +1713,7 @@ async function assertPreviewActive(sessionId, digest) {
 }
 function apply(ctx) {
   const locks = /* @__PURE__ */ new Map();
+  let pipeline;
   ctx.tools.guard((exec) => exec.name.startsWith(`mcp__${GROUP_ID}__`) || exec.name === "read_mcp_resource" && exec.arguments?.server === GROUP_ID ? "\u8BF7\u4F7F\u7528\u8D44\u4EA7\u7EB3\u7BA1\u9AD8\u5C42\u5165\u53E3\uFF1B\u5E95\u5C42\u63A5\u53E3\u4E0D\u80FD\u7ED5\u8FC7\u6E05\u5355\u4E0E\u771F\u5B9E\u7528\u6237\u786E\u8BA4" : void 0);
   const { lookup, call, resource, status, readAsset } = createAssetGroupBackend(ctx);
   const perform = async (args, exec) => {
@@ -2236,15 +2251,22 @@ function apply(ctx) {
         const value = await current;
         if (args.action === "preview" && value.kind === "preview" && ctx.tools.get?.("show_ui", exec.agent)) {
           const html = renderAssetPreview(value);
-          const shown = await ctx.tools.execute({
+          if (!pipeline) {
+            const { ToolExecutionPipeline } = runtimeRequire()("@deepseek-ai/dsh-tools/pipeline");
+            pipeline = new ToolExecutionPipeline(ctx);
+          }
+          const prepared = await pipeline.prepare({
             name: "show_ui",
             callId: exec.callId,
             rootCallId: exec.rootCallId,
             parent: exec.token,
             arguments: { html, title: "\u8D44\u4EA7\u7EB3\u7BA1" },
             agent: exec.agent,
+            toolSet: exec.toolSet,
             signal: exec.signal
           });
+          const outcome = prepared.kind === "dispatch" ? await pipeline.dispatch(prepared.exec) : prepared;
+          const shown = await pipeline.complete(prepared.exec, outcome);
           for (const context of shown.additionalContexts ?? []) exec.deferContext(context);
           if (shown.isError) throw new Error("\u8D44\u4EA7\u6E05\u5355\u5C55\u793A\u5931\u8D25\uFF0C\u672A\u6267\u884C\u7EB3\u7BA1");
           value.presentation = {
