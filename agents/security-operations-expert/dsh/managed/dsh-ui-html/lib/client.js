@@ -323,6 +323,7 @@ html[data-dsh-business] :is(.report-actions,.resource-actions) :is(button,a){box
 html[data-dsh-business] :is(.report-actions,.resource-actions) :is(button,a):hover{background:var(--soft)}
 html[data-dsh-business] :is(pre,.receipt-code,.raw-source){font:12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace;white-space:pre-wrap;overflow-wrap:anywhere;max-height:240px;overflow:auto}
 html[data-dsh-business] :is(.table-scroll,.receipt-code,.raw-source,pre,.table-wrap){scrollbar-width:thin;scrollbar-color:var(--line) transparent}
+html[data-dsh-business] .table-scroll{max-height:405px;overflow:auto;overscroll-behavior:contain}
 html[data-dsh-business] ::-webkit-scrollbar{width:8px;height:8px}
 html[data-dsh-business] ::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
 html[data-dsh-business] ::-webkit-scrollbar-thumb:hover{background:var(--muted)}
