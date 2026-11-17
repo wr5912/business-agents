@@ -361,9 +361,9 @@ html[data-dsh-business="inspection"] body,html[data-dsh-business="fault"] body{d
     // Display-only numbering: the original saved HTML and structured receipt
     // remain intact, as do subsection numbers and every business value.
     const BUSINESS_HEADINGS_SCRIPT = `(function(){
-var labels={"01":"一、","02":"二、","03":"三、","04":"四、","05":"五、"};
+var labels={"01":"1","02":"2","03":"3","04":"4","05":"5","一、":"1","二、":"2","三、":"3","四、":"4","五、":"5"};
 document.querySelectorAll('main h2 > .section-number').forEach(function(node){
-var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=labels[key];
+var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=labels[key]+' ';else if(/^[1-5]$/.test(key))node.textContent=key+' ';
 });
 })();`
 

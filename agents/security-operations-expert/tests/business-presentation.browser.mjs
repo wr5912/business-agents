@@ -53,7 +53,7 @@ try{
         const body=getComputedStyle(document.body),main=document.querySelector('main'),title=document.querySelector('h1'),table=document.querySelector('table')
         const s=node=>node?{size:getComputedStyle(node).fontSize,weight:getComputedStyle(node).fontWeight,lineHeight:getComputedStyle(node).lineHeight,color:getComputedStyle(node).color}:null
         const stateAlignment=[...document.querySelectorAll('.check-heading:has(.check-state)')].map(n=>{const t=n.querySelector('h3').getBoundingClientRect(),b=n.querySelector('.check-state').getBoundingClientRect();return {titleRight:t.right,titleY:t.top,stateX:b.x,stateY:b.top}})
-        const headings=[...document.querySelectorAll('main h2,main h3,.next-heading')].map(n=>{const title=n.querySelector('.heading-title,h3')||[...n.children].find(c=>c.className!=='section-number'&&c.className!=='item-number'); const number=n.querySelector('.section-number,.item-number');return {tag:n.tagName,cls:n.className,text:n.textContent,...s(n),number:number?.textContent,titleX:title?.getBoundingClientRect().x,numberX:number?.getBoundingClientRect().x,children:[...n.children].map(c=>({cls:c.className,...s(c),x:c.getBoundingClientRect().x}))}})
+        const headings=[...document.querySelectorAll('main h2,main h3,.next-heading')].map(n=>{const title=n.querySelector('.heading-title,h3')||[...n.children].find(c=>c.className!=='section-number'&&c.className!=='item-number'); const number=n.querySelector('.section-number,.item-number');return {tag:n.tagName,cls:n.className,text:n.textContent,...s(n),number:number?.textContent.trim(),titleX:title?.getBoundingClientRect().x,numberX:number?.getBoundingClientRect().x,children:[...n.children].map(c=>({cls:c.className,...s(c),x:c.getBoundingClientRect().x}))}})
         const tiny=[...document.querySelectorAll('main *')].filter(n=>n.getClientRects().length&&[...n.childNodes].some(c=>c.nodeType===3&&c.textContent.trim())&&parseFloat(getComputedStyle(n).fontSize)<12).map(n=>({cls:n.className,text:n.textContent.slice(0,40),size:getComputedStyle(n).fontSize}))
         const semanticColors=[
           ['danger','.metric-risk,.state-offline,.state-abnormal,.state-failed,.severity-critical,.check-state[data-state=confirmed]'],
@@ -76,7 +76,7 @@ try{
         for(const a of result.stateAlignment){assert.ok(a.stateX>=a.titleRight+7,'State must stay in a separate trailing column');assert.ok(Math.abs(a.stateY-a.titleY)<10,'State must align with the first heading line')}
         for(const body of result.bodyAlignment)assert.equal(body.x,38,'Numbered-item prose follows its heading text: '+body.cls)
         const chapters=result.headings.filter(h=>h.tag==='H2')
-        assert.deepEqual(chapters.map(h=>h.number),kind==='inspection'?['一、','二、','三、','四、']:['一、','二、','三、','四、','五、'])
+        assert.deepEqual(chapters.map(h=>h.number),kind==='inspection'?['1','2','3','4']:['1','2','3','4','5'])
         for(const h of chapters){assert.equal(h.size,'19px');assert.equal(h.weight,'700');assert.equal(h.titleX,38)}
         for(const h of result.headings.filter(h=>h.cls==='priority-heading'||h.cls==='check-heading'||h.cls==='next-heading')){
           if(h.tag==='H3'){assert.equal(h.size,'16px');assert.equal(h.weight,'600')}

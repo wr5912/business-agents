@@ -218,15 +218,15 @@ main [hidden]{display:none!important}
 <template data-fault-part="main">
 <main class="fault-answer" data-fault-business="latest-v1" data-fault-template="fault-diagnosis/v2" data-fault-run="{{RUN_ID}}">
 <header class="report-heading"><h1>{{TITLE}}</h1><p>{{SUBTITLE}}</p></header>
-<section class="answer-section" id="overview-section"><h2 class="reply-section-title"><span class="section-number">01</span><span>排查概况</span></h2>
+<section class="answer-section" id="overview-section"><h2 class="reply-section-title"><span class="section-number">1</span><span>排查概况</span></h2>
 <p class="overall-verdict"><strong>{{ROOT_TITLE}}</strong><span>已核查本轮 {{EVIDENCE_COUNT}} 项记录，剩余方向见后续逐项说明。</span></p>
 <dl class="overview-facts"><div><dt>{{OBJECT_LABEL}}</dt><dd>{{CONNECTION}}</dd></div>{{PATH}}{{RELATED}}<div><dt>排查进展</dt><dd class="progress-counts"><span><b>{{EXCLUDED}}</b> 项已排除</span><span><b>{{REMAINING_COUNT}}</b> 项待核查</span><span><b>{{UNCOVERED}}</b> 项未覆盖</span></dd></div></dl>
 </section>
-<section class="answer-section"><h2 class="reply-section-title"><span class="section-number">02</span><span>逐项排查与依据</span></h2><div class="check-list">{{CHECKS}}</div></section>
-<section class="answer-section judgement-section"><h2 class="reply-section-title"><span class="section-number">03</span><span>当前判断</span></h2>
+<section class="answer-section"><h2 class="reply-section-title"><span class="section-number">2</span><span>逐项排查与依据</span></h2><div class="check-list">{{CHECKS}}</div></section>
+<section class="answer-section judgement-section"><h2 class="reply-section-title"><span class="section-number">3</span><span>当前判断</span></h2>
 <div class="reading"><p class="judgement-lead">{{ROOT_TITLE}}</p><dl class="judgement-facts"><div><dt>已排除</dt><dd>{{EXCLUDED_LABELS}}</dd></div><div><dt>剩余候选</dt><dd>{{REMAINING}}</dd></div><div><dt>尚未覆盖</dt><dd>{{UNCOVERED_LABELS}}</dd></div></dl><p class="reading-note">{{ROOT_NOTE}}</p></div></section>
-<section class="answer-section"><h2 class="reply-section-title"><span class="section-number">04</span><span>下一步核查</span></h2><p class="section-note">以下为建议动作，尚未执行。</p><ol class="next-list">{{NEXT_STEPS}}</ol></section>
-<section class="answer-section" id="evidence-section"><div class="evidence-heading"><h2 class="reply-section-title" id="evidence-heading"><span class="section-number">05</span><span>报告与依据</span></h2><span class="evidence-total">{{EVIDENCE_COUNT}} 项证据</span></div>
+<section class="answer-section"><h2 class="reply-section-title"><span class="section-number">4</span><span>下一步核查</span></h2><p class="section-note">以下为建议动作，尚未执行。</p><ol class="next-list">{{NEXT_STEPS}}</ol></section>
+<section class="answer-section" id="evidence-section"><div class="evidence-heading"><h2 class="reply-section-title" id="evidence-heading"><span class="section-number">5</span><span>报告与依据</span></h2><span class="evidence-total">{{EVIDENCE_COUNT}} 项证据</span></div>
 <p class="evidence-intro">展开查看来源、查询对象和实际返回字段；原始回执按需再展开。</p><div class="evidence-list">{{EVIDENCE_ROWS}}</div><div class="evidence-footer"><p>展示本 Run 已归档记录，展开不会重新查询。</p></div>
 <div class="report-actions" data-fault-report-actions="embedded-v1"><button type="button" data-fault-resource="preview">原始 HTML 预览</button><button type="button" data-fault-resource="download">下载原始 HTML</button><button type="button" data-fault-resource="print">全量打印预览</button></div><p class="resource-status" role="status" aria-live="polite"></p>
 </section></main>

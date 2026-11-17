@@ -78,6 +78,8 @@ test('asset preview renders its fixed template through the real SDK 2.2 nested p
   assert.equal(result.isError, false, JSON.stringify(result))
   assert.equal(f.calls.length, 1)
   assert.equal(result.value.presentation.status, 'presented')
+  assert.deepEqual(result.value.display_markdown.split('\n').filter(line => line.startsWith('## ')),
+    ['## 1 资产扫描概况', '## 2 待纳管清单'])
   assert.equal(result.value.presentation.ui_id, 'asset-native-preview')
   const data = JSON.parse(f.calls[0].args.html.match(/id="asset-preview-data"[^>]*>([\s\S]*?)<\/script>/)[1])
   assert.equal(data.preview_digest, result.value.preview_digest)
