@@ -61,7 +61,8 @@ try{
           ['good','.metric-good,.state-online,.state-normal,.state-passed,.check-state[data-state=refuted]'],
           ['neutral','.metric-neutral,.state-unknown,.state-missing,.state-empty,.state-no_data,.state-no_template,.state-not_applicable,.check-state[data-state=uncovered]']
         ].map(([tone,selector])=>({tone,colors:[...new Set([...document.querySelectorAll(selector)].map(n=>getComputedStyle(n).color))]}))
-        return {semanticColors,tiny,headings,stateAlignment,width:innerWidth,documentWidth:document.documentElement.scrollWidth,height:innerHeight,documentHeight:document.documentElement.scrollHeight,text:(main||document.querySelector('.simple-list')||document.body).textContent,body:s(document.body),main:s(main),title:s(title),table:s(table),tableHeader:s(table?.querySelector('th')),buttons:[...document.querySelectorAll('.report-actions button,.report-actions a,#cancel,#confirm')].filter(n=>n.getClientRects().length).map(n=>({text:n.innerText,...s(n),height:n.getBoundingClientRect().height,radius:getComputedStyle(n).borderRadius})),risk:s(document.querySelector('.metric-risk')),warning:s(document.querySelector('.p-yellow,.check-state[data-state=pending]'))}
+        const bodyAlignment=[...document.querySelectorAll('.issue-fact,.check-body,.next-objects,.check-conclusion')].map(n=>({cls:n.className,x:n.getBoundingClientRect().x-(main?.getBoundingClientRect().x||0)}))
+        return {bodyAlignment,semanticColors,tiny,headings,stateAlignment,width:innerWidth,documentWidth:document.documentElement.scrollWidth,height:innerHeight,documentHeight:document.documentElement.scrollHeight,text:(main||document.querySelector('.simple-list')||document.body).textContent,body:s(document.body),main:s(main),title:s(title),table:s(table),tableHeader:s(table?.querySelector('th')),buttons:[...document.querySelectorAll('.report-actions button,.report-actions a,#cancel,#confirm')].filter(n=>n.getClientRects().length).map(n=>({text:n.innerText,...s(n),height:n.getBoundingClientRect().height,radius:getComputedStyle(n).borderRadius})),risk:s(document.querySelector('.metric-risk')),warning:s(document.querySelector('.p-yellow,.check-state[data-state=pending]'))}
       })
       assert.equal(result.tiny.length,0,'No unreadable small text at this width: '+JSON.stringify(result.tiny.slice(0,5)))
       const palette={danger:'rgb(174, 64, 54)',warning:'rgb(136, 92, 30)',good:'rgb(40, 107, 84)',neutral:'rgb(105, 118, 109)'}
@@ -73,6 +74,7 @@ try{
         assert.equal(result.title.size,'21px');assert.equal(result.title.weight,'700')
         assert.equal(result.main.size,'14px');assert.equal(result.main.lineHeight,'23.1px')
         for(const a of result.stateAlignment){assert.ok(a.stateX>=a.titleRight+7,'State must stay in a separate trailing column');assert.ok(Math.abs(a.stateY-a.titleY)<10,'State must align with the first heading line')}
+        for(const body of result.bodyAlignment)assert.equal(body.x,38,'Numbered-item prose follows its heading text: '+body.cls)
         const chapters=result.headings.filter(h=>h.tag==='H2')
         assert.deepEqual(chapters.map(h=>h.number),kind==='inspection'?['一、','二、','三、','四、']:['一、','二、','三、','四、','五、'])
         for(const h of chapters){assert.equal(h.size,'19px');assert.equal(h.weight,'700');assert.equal(h.titleX,38)}

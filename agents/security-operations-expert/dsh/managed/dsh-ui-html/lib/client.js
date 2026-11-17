@@ -304,6 +304,8 @@ html[data-dsh-business] .check-heading .check-state{margin-left:8px}
 html[data-dsh-business] :is(main.answer .issue-fact,main.answer .issue-advice){margin-left:38px!important}
 html[data-dsh-business] main.answer .issue-advice{padding-left:0;border-left:0}
 html[data-dsh-business] :is(.issue-followup,.check-body,.next-objects,.next-basis,.next-owner,.next-details){margin-left:38px}
+html[data-dsh-business] .check-section>:is(.check-conclusion,.check-note){margin-left:38px}
+html[data-dsh-business] .check-section>:is(.full-results,.vulnerability-records)>summary{margin-left:38px}
 html[data-dsh-business] :is(.check-body,.check-conclusion){font-size:14px;line-height:1.65}
 html[data-dsh-business] main .report-heading{padding:0 0 16px;margin:0 0 24px;border-bottom:1px solid var(--line)}
 html[data-dsh-business] :is(.answer-section,.priority-section,.complete-section,.report-basis){margin-top:28px}
