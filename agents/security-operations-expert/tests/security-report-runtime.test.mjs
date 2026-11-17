@@ -76,6 +76,7 @@ async function fixture(t, kind = 'inspection', options = {}) {
           const value = raw === 'get_composition_run' ? {
             run_id: options.wrongRun ? 'run-unrelated' : runId, composition_id: workflow, workflow, status: 'completed', artifacts: [artifact],
           } : { ...artifact, bytes, body: html }
+          if (options.nativeGroup) value.optionalInternalField = undefined
           if (raw === 'get_composition_artifact') {
             if (options.cancelArtifact) controller.abort()
             if (options.newSource) events.push({ seq: 4, type: 'tool/call', data: { callId: 'new-source', name: name(start), arguments: '{}', turn: 2, step: 1 } })

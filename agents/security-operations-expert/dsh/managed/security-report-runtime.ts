@@ -104,7 +104,9 @@ async function faultBindings(ctx: any, agent: any) {
                 const result = await manager.callGroupTool(group, 2, tool.name, args,
                   { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: current.targetDigest } }, execution)
                 assertCurrent()
-                return result
+                // 组内服务保留 JS 可选字段；沿 MCP 的 JSON 线格式去掉
+                // 未定义属性，与原 HTTP 回执一致，再由原生 Schema 校验。
+                return JSON.parse(JSON.stringify(result))
               },
             }) })
           }
