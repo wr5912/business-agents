@@ -118,7 +118,7 @@ export function reportValue(value: any): RecordValue {
   return value
 }
 
-export function requireReportRequest(exec: any) {
+export function requireReportRequest(exec: any, allowFaultResult?: (agent: any, events: any[], user: any) => boolean) {
   const agent = exec?.agent, session = agent?.session
   if (!agent?.id || session?.id !== agent.id || (session.header?.delegationDepth ?? 0) !== 0
     || typeof session.snapshotEvents !== 'function') throw new Error('报告仅能由当前真实主会话生成')
@@ -136,7 +136,8 @@ export function requireReportRequest(exec: any) {
   const declinedCreation = /(?:不要|禁止|无需|不需要|暂不|先不|别|取消|停止)[^，。！？；;,\n]{0,8}(?:生成|重建|重绘)/iu.test(text)
   const declinedTransfer = /(?:不要|禁止|无需|不需要|暂不|先不|别|取消|停止)[^，。！？；;,\n]{0,8}(?:下载|导出|保存|提供|交付|输出|给我|给出|出具|发我|发给我|附上)/iu.test(text)
   const reuseOnly = downloadExisting && declinedCreation && !declinedTransfer
-  if (!user?.data?.id || !requested && !directInspection || inquiryOnly || declinedTransfer || declined && !reuseOnly) {
+  const defaultFault = !requested && !directInspection && allowFaultResult?.(agent, events, user) === true
+  if (!user?.data?.id || !requested && !directInspection && !defaultFault || inquiryOnly || declinedTransfer || declined && !reuseOnly) {
     throw new Error('当前请求没有报告生成或下载意图，未写入文件')
   }
   return { agent, events, reuseOnly }
@@ -160,6 +161,18 @@ export function apply(ctx: any) {
     const result = await pipeline.complete(prepared.exec, outcome)
     for (const context of result.additionalContexts ?? []) exec.deferContext(context)
     return result
+  }
+  const canonical = (tool: string) => {
+    for (const [group, names] of [
+      ['inspection-compositions', ['inspection_status', 'inspection_baseline', 'inspection_vulnerabilities', 'inspection_reachability', 'inspection_routine', 'inspection_deep', 'get_composition_run', 'get_composition_details', 'get_composition_artifact']],
+      ['troubleshooting-compositions', ['diagnose_business_access', 'diagnose_device_offline', 'get_composition_run', 'get_composition_details', 'get_composition_artifact']],
+    ] as const) {
+      for (const raw of names) {
+        const actual = ctx.get('mcpSessionManager')?.resolveTool?.(group, raw)
+        if (actual && actual === tool) return `mcp__${group}__${raw}`
+      }
+    }
+    return tool
   }
   registerDeviceStatus(ctx, readTool)
   ctx.tools.register({
@@ -195,7 +208,8 @@ export function apply(ctx: any) {
       },
     },
     async execute(args: RecordValue, exec: any) {
-      const { agent, events, reuseOnly } = requireReportRequest(exec)
+      const { agent, events, reuseOnly } = requireReportRequest(exec, (agent, events, user) =>
+        args?.kind === 'fault' && selectTroubleshootingRun(agent.id, events, args.run_id, canonical)?.request_seq === user?.seq)
       if (!record(args) || !['inspection', 'fault'].includes(args.kind)
         || Object.keys(args).some(key => !['kind', 'run_id', 'selection', 'child_id', 'analysis', 'evidence_call_ids', 'attachment_id'].includes(key))
         || args.selection !== undefined && (args.kind !== 'inspection' || args.selection !== 'latest_completed'
@@ -212,19 +226,6 @@ export function apply(ctx: any) {
         || args.attachment_id !== undefined && (typeof args.attachment_id !== 'string' || !/^sha256:[a-f0-9]{64}$/u.test(args.attachment_id)
           || ['run_id', 'child_id', 'analysis', 'evidence_call_ids'].some(key => args[key] !== undefined))) throw new Error('报告类型或来源参数不符合合同')
       exec.signal?.throwIfAborted()
-      const canonical = (tool: string) => {
-        for (const [group, names] of [
-          ['inspection-compositions', ['inspection_status', 'inspection_baseline', 'inspection_vulnerabilities', 'inspection_reachability', 'inspection_routine', 'inspection_deep', 'get_composition_run', 'get_composition_details', 'get_composition_artifact']],
-          ['troubleshooting-compositions', ['diagnose_business_access', 'diagnose_device_offline', 'get_composition_run', 'get_composition_details', 'get_composition_artifact']],
-        ] as const) {
-          for (const raw of names) {
-            const actual = ctx.get('mcpSessionManager')?.resolveTool?.(group, raw)
-            if (actual && actual === tool) return `mcp__${group}__${raw}`
-          }
-        }
-        // 原生日志中的完整公开名仍可识别活动；实际读取另须resolveTool + tools.get可见。
-        return tool
-      }
       const saved = selectSavedSecurityReport(agent.id, events, args.kind, args.attachment_id, canonical)
       if (args.attachment_id !== undefined && !saved) throw new Error('本会话没有该真实已导出报告，不猜测附件或文件路径')
       if (args.attachment_id !== undefined && args.kind === 'fault' && saved!.has_new_troubleshooting_source) {

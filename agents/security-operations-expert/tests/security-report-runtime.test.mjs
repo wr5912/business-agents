@@ -23,7 +23,7 @@ async function fixture(t, kind = 'inspection', options = {}) {
   const workflow = kind === 'inspection' ? 'inspection-routine' : 'troubleshooting-business-access'
   const name = raw => `mcp__${group}__${raw}`
   const events = [
-    { seq: 1, time: 1, type: 'user/message', data: { id: 'request-source', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '导出本次原HTML报告' }] } },
+    { seq: 1, time: 1, type: 'user/message', data: { id: 'request-source', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: options.request ?? '导出本次原HTML报告' }] } },
     { seq: 2, time: 2, type: 'tool/call', data: { callId: 'start-source', name: name(start), arguments: '{}', turn: 1, step: 1 } },
     { seq: 3, time: 3, type: 'tool/result', data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'start-source',
       source: { kind: 'tool', callId: 'start-source' }, content: [{ type: 'text', text: JSON.stringify({ run_id: runId, composition_id: workflow, workflow, status: 'completed' }) }] } } },
@@ -195,4 +195,28 @@ test('故障报告保留原生守卫拒绝原因，拒绝后不访问MCP或保�
   assert.match(result.error.message, /固定只读权限拒绝/)
   assert.deepEqual(f.readCalls, [])
   assert.deepEqual(f.saved, [])
+})
+
+test('普通故障排查默认交付同次Run的原报告，不要求用户追加HTML口令', async t => {
+  const f = await fixture(t, 'fault', { request: '排查源资产访问目标主机 TCP/8834 为什么不通' })
+  const batch = await f.execute(), result = batch.results[0].result
+  assert.equal(result.isError, false, JSON.stringify(result))
+  assert.deepEqual(f.saved[0].data, Buffer.from(html))
+  assert.equal(result.value.source.run_id, runId)
+  assert.deepEqual(f.readCalls.map(x => x.raw), ['get_composition_run', 'get_composition_artifact'])
+})
+
+test('默认故障呈现不借旧任务、巡检来源、空来源或明确禁止报告绕过当前请求', async t => {
+  for (const kind of ['declined', 'inquiry', 'old', 'empty', 'inspection']) await t.test(kind, async t => {
+    const request = kind === 'declined' ? '排查这条连接，不要生成报告'
+      : kind === 'inquiry' ? '如何生成故障排查报告？' : '排查这条连接为什么不通'
+    const f = await fixture(t, kind === 'inspection' ? 'inspection' : 'fault', { request })
+    if (kind === 'old') f.events.push({ seq: 4, time: 4, type: 'user/message', data: { id: 'unrelated-current',
+      role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '你好' }] } })
+    if (kind === 'empty') f.events.splice(1)
+    const batch = await f.execute()
+    assert.equal(batch.results[0].result.isError, true)
+    assert.deepEqual(f.readCalls, [])
+    assert.deepEqual(f.saved, [])
+  })
 })
