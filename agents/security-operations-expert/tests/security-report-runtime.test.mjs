@@ -60,7 +60,7 @@ async function fixture(t, kind = 'inspection', options = {}) {
           readCalls.push({ raw, args })
           execution.deferContext({ id: `context-${raw}`, role: 'user', source: { kind: 'plugin', plugin: 'report-fixture' },
             content: [{ type: 'text', text: '固定只读产物回执' }] })
-          if (options.fail === raw) return { isError: true, content: [{ type: 'text', text: '固定读取失败' }] }
+          if (options.fail === raw) return { isError: true, content: [{ type: 'text', text: options.failureMessage ?? '固定读取失败' }] }
           const artifact = { id: 'report', filename: 'original-report.html', contentType: 'text/html; charset=utf-8', bytes: bytes + (options.wrongBytes ? 1 : 0) }
           const value = raw === 'get_composition_run' ? {
             run_id: options.wrongRun ? 'run-unrelated' : runId, composition_id: workflow, workflow, status: 'completed', artifacts: [artifact],
@@ -169,4 +169,30 @@ test('取消或读取期间出现新来源时不保存旧报告，也不重跑�
     assert.deepEqual(f.readCalls.map(call => call.raw), ['get_composition_run', 'get_composition_artifact'])
     if (options.cancelArtifact) assert.equal(f.nested[1].signal.aborted, true)
   })
+})
+
+test('故障报告保留失败的原生读取操作和脱敏原因，不重放或保存', async t => {
+  for (const fail of ['get_composition_run', 'get_composition_artifact']) await t.test(fail, async t => {
+    const f = await fixture(t, 'fault', {
+      fail, failureMessage: '原生读取被拒绝：缺少调用上下文；Authorization: Bearer private-fixture-token api_key="private-fixture-key" token=private-fixture-plain-token',
+    })
+    const batch = await f.execute(), result = batch.results[0].result
+    assert.equal(result.isError, true)
+    assert.match(result.error.message, new RegExp(fail))
+    assert.match(result.error.message, /原生读取被拒绝：缺少调用上下文/)
+    assert.doesNotMatch(JSON.stringify(result), /private-fixture-token|private-fixture-key|private-fixture-plain-token/)
+    assert.deepEqual(f.saved, [])
+    assert.deepEqual(f.readCalls.map(call => call.raw), fail === 'get_composition_run'
+      ? ['get_composition_run'] : ['get_composition_run', 'get_composition_artifact'])
+  })
+})
+
+test('故障报告保留原生守卫拒绝原因，拒绝后不访问MCP或保存', async t => {
+  const f = await fixture(t, 'fault', { denied: true })
+  const batch = await f.execute(), result = batch.results[0].result
+  assert.equal(result.isError, true)
+  assert.match(result.error.message, /get_composition_run/)
+  assert.match(result.error.message, /固定只读权限拒绝/)
+  assert.deepEqual(f.readCalls, [])
+  assert.deepEqual(f.saved, [])
 })

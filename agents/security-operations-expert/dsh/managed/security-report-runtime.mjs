@@ -12,6 +12,16 @@ function service(ctx, name, method) {
         throw new Error(`报告功能不可用：DSH 服务 ${name}.${method} 未就绪；普通对话不受影响`);
     return value;
 }
+function faultReadFailure(operation, result) {
+    const raw = typeof result.error?.message === 'string' ? result.error.message
+        : (result.content ?? []).filter((part) => part?.type === 'text').map((part) => part.text).join('\n');
+    const reason = raw
+        .replace(/-----BEGIN [^-]*(?:PRIVATE KEY|SECRET)[^-]*-----[\s\S]*?-----END [^-]+-----/g, '[已隐藏]')
+        .replace(/\bBearer\s+[^\s"'<>]+/gi, 'Bearer [已隐藏]')
+        .replace(/((?:password|passwd|access[_-]?token|refresh[_-]?token|token|api[_-]?key|secret|credential|cookie)\s*["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&<>]+)/gi, '$1[已隐藏]')
+        .slice(0, 800);
+    return new Error(`原故障组合读取失败（${operation}）：${reason || '原生工具未返回具体原因'}。未保存，也不会回退旧报告。`);
+}
 // 独立包的原生 MCP 挂载不经过旧 resolver 的注册计数；用当前受信组目录核对来源与真实可见工具。
 async function inspectionBindings(ctx, agent) {
     service(ctx, 'mcpSessionManager', 'resolveTool');
@@ -352,7 +362,7 @@ export function apply(ctx) {
                     const result = await readTool(actual, arguments_, `${exec.callId}:${suffix}`, exec);
                     exec.signal?.throwIfAborted();
                     if (result.isError)
-                        throw new Error('原故障组合读取失败，未保存，也不会回退旧报告。');
+                        throw faultReadFailure(raw, result);
                     return reportValue(result.value);
                 };
                 const run = await readOriginal('get_composition_run', 'fault-status', { run_id: troubleshooting.run_id });
