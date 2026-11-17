@@ -19,6 +19,23 @@ import {
 const prompt = JSON.stringify({ type: 'threat-analysis.pending', version: 1, batchSize: 1 })
 let messageNumber = 0
 
+// DSH 只接受无损 JSON：undefined、非有限数或非普通原型都会让整条工具结果被替换为 INVALID_TOOL_OUTPUT。
+function assertLosslessJson(value, label) {
+  const walk = (node, path) => {
+    if (node === null || ['boolean', 'string'].includes(typeof node)) return
+    if (typeof node === 'number') {
+      assert.ok(Number.isFinite(node) && !Object.is(node, -0), `${label}: ${path} 不是 JSON 可无损表示的数字`)
+      return
+    }
+    assert.ok(node !== null && typeof node === 'object', `${label}: ${path} 不是可序列化的 JSON 值`)
+    assert.equal(Object.getPrototypeOf(node), Array.isArray(node) ? Array.prototype : Object.prototype,
+      `${label}: ${path} 不是普通对象或数组`)
+    for (const key of Object.keys(node)) walk(node[key], `${path}.${key}`)
+  }
+  walk(value, '$')
+  assert.deepEqual(JSON.parse(JSON.stringify(value)), value, `${label}: 必须能通过 JSON 往返`)
+}
+
 function scheduleEvent(value, scheduleId = 'schedule-single', occurrenceAt = new Date().toISOString()) {
   return { type: 'user/message', data: { id: `schedule-message-${++messageNumber}`, source: { kind: 'schedule' }, content: [
     { type: 'text', text: `[SCHEDULE REMINDER]\nschedule_id_json: ${JSON.stringify(scheduleId)}\noccurrence_at: ${occurrenceAt}\nreminder_prompt_json: ${JSON.stringify(value)}` },
@@ -372,6 +389,7 @@ fi
     tool = instance.definitions.get('analyze_pending_threat_incidents')
     await instance.prepare([events[0].data])
     const value = await tool.execute({ batch_size: 1 }, instance.execute('locked'))
+    assertLosslessJson(value, '自动研判批次结果')
     assert.equal(value.found, 2)
     assert.equal(value.attempted, 1)
     assert.equal(value.skipped_claim_rejected, 1)
