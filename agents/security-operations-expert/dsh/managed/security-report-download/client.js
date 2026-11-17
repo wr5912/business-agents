@@ -153,7 +153,7 @@ window.__ModuleLoader__.load({
     function redundantDeliveryNodes(node, receipts) {
       if (!receipts.length) return [];
       const normalize = value => value.replace(/\s+/g, '').replace(/[：:。.!！]+$/g, '');
-      const intro = value => /^(排查结果如下|排查结果已展示|完整证据见本消息附件\/报告|巡检结果已展示[，,]可查看完整明细和原始报告|面板未成功展示时的报告兜底入口[（(]同Run原HTML[，,][\d,，]+字节[）)])$/.test(normalize(value));
+      const intro = value => /^(排查结果如下|排查结果已展示|完整证据见本消息附件\/报告|巡检结果已展示[，,]可查看完整明细和原始报告(?:[。.]?报告入口[：:]?)?|面板未成功展示时的报告兜底入口[（(]同Run原HTML[，,][\d,，]+字节[）)])$/.test(normalize(value));
       const hint = value => /^(?:[（(](?:可预览[\/／、]?下载|可预览|可下载)[）)])?$/.test(normalize(value));
       const references = [...node.querySelectorAll('button[title],a[href]')].filter(link => receipts.some(receipt =>
         link.getAttribute('title') === receipt.file_path || link.getAttribute('href') === receipt.file_path));
@@ -338,7 +338,7 @@ window.__ModuleLoader__.load({
               || value.presentation.run_id !== value.source.run_id
               || !(value.presentation.renderer === 'dsh-ui-html' && value.status === 'static' && typeof value.html === 'string' || typeof value.presentation.html === 'string')
               || state.cards.some(card => card.callId === callId)) return state;
-            return { ...state, cards: [...state.cards, { callId, seq: event.seq,
+            return { ...state, cards: [...state.cards, { callId, seq: event.seq, step: event.data.step,
               block: { kind: 'tool-result', name: TOOL, callId, isError: false, meta: value, content: message.content } }] };
           },
           buildLocationData(context, scope) {
@@ -377,10 +377,16 @@ window.__ModuleLoader__.load({
                 footer.dataset.panelReady = String(ready.some(receipt => receipt.source.run_id === footer.dataset.reportRun));
               }
               const wanted = new Set();
+              // Only completed, same-Run report cards can replace process
+              // narration. Keep the native execution trace and later answers.
+              const reportStep = Math.max(0, ...cards.filter(card => ready.includes(card.block.meta))
+                .map(card => Number.isSafeInteger(card.step) ? card.step : 0));
               for (const node of flow.querySelectorAll('[data-chat-flow-kind="assistant-step"]')) {
                 if (node.dataset.chatTurn !== turn || node.contains(root.current) || node.dataset.chatGroupPart === 'reasoning') continue;
+                const step = /assistant-step\d+:(\d+)$/.exec(node.dataset.chatFlowKey || '');
                 const text = node.textContent;
-                if (ready.some(receipt => receipt.kind === 'fault' && text.includes(receipt.source.run_id)) && chapters.every(chapter => text.includes(chapter)) && /证据原文与来源|报告与依据/.test(text)) wanted.add(node);
+                if (reportStep > 0 && step && Number(step[1]) <= reportStep) wanted.add(node);
+                else if (ready.some(receipt => receipt.kind === 'fault' && text.includes(receipt.source.run_id)) && chapters.every(chapter => text.includes(chapter)) && /证据原文与来源|报告与依据/.test(text)) wanted.add(node);
                 else redundantDeliveryNodes(node, ready).forEach(element => wanted.add(element));
               }
               for (const [node, original] of hidden) if (!wanted.has(node)) { restore(node, original); hidden.delete(node); }

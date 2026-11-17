@@ -32,7 +32,7 @@ for (const path of ['dsh-ui-html/lib/client.js', 'security-report-download/clien
     let state = definition.start({}, { event: start })
     const append = event => { if (definition.match(event)) state = definition.update({ state }, { event }) }
     append({ seq: 68, type: 'tool/call', data: { turn: 1, callId: 'report-call', name: 'export_security_report' } })
-    const result = { seq: 70, type: 'tool/result', data: { turn: 1, meta: meta(kind), message: {
+    const result = { seq: 70, type: 'tool/result', data: { turn: 1, step: 10, meta: meta(kind), message: {
       role: 'tool', toolCallId: 'report-call', source: { kind: 'tool', callId: 'report-call' }, content: [],
     } } }
     append(result)
@@ -44,6 +44,7 @@ for (const path of ['dsh-ui-html/lib/client.js', 'security-report-download/clien
   const fault = replay('fault')
   assert.equal(fault.selected?.length, 1)
   assert.equal(fault.selected[0].callId, 'report-call')
+  if (path === 'security-report-download/client.js') assert.equal(fault.selected[0].step, 10, '报告来源步骤用于区分过程说明与报告后的真实答复')
   assert.equal(fault.select(fault.owner(75)).length, 1)
   const inspection = replay('inspection')
   assert.equal(inspection.selected, null, '巡检继续保留原来的消息序号条件')
