@@ -1,4 +1,5 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
+import { setTimeout as delay } from 'node:timers/promises'
 import { runtimeRequire } from './mcp-manager/runtime.mjs'
 import { selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs'
 import { renderInspectionChat } from './inspection-report-card/presentation.mjs'
@@ -164,8 +165,127 @@ export function requireReportRequest(exec: any, allowFaultResult?: (agent: any, 
   return { agent, events, reuseOnly }
 }
 
+const routineTool = 'mcp__inspection-compositions__inspection_routine'
+const exportTool = 'export_security_report'
+// 平台组合预算 36 分钟，报告工具额外留出终态读取和附件保存时间。
+const routineWaitMs = 37 * 60_000
+const runningStatuses = new Set(['accepted', 'pending', 'queued', 'running', 'in_progress'])
+
+type RoutineDelivery = { turn: number; step: number; runId: string; callId: string; sourceId: string; emitted?: boolean; closingText?: string; failure?: string }
+
+function routineSource(ctx: any, agent: any, turn: number, step: number) {
+  if (step < 2) return undefined
+  try {
+    const { events, reuseOnly } = requireReportRequest({ agent })
+    if (reuseOnly) return undefined
+    const start = events.findLast((e: any) => e.type === 'turn/start')
+    const user = events.findLast((e: any) => e.type === 'user/message' && e.data?.source?.kind === 'user')
+    if (start?.data.turn !== turn || !user || user.seq <= start.seq) return undefined
+    const alias = ctx.get('mcpSessionManager')?.resolveTool?.('inspection-compositions', 'inspection_routine')
+    const canonical = (name: string) => name === alias ? routineTool : name
+    const scoped = events.filter((e: any) => e.seq > user.seq)
+    const calls = scoped.filter((e: any) => e.type === 'tool/call')
+    if (calls.some((e: any) => e.data.name === exportTool)
+      || !calls.some((e: any) => e.data.step === step - 1 && canonical(e.data.name) === routineTool && ctx.tools.get(e.data.name, agent))) return undefined
+    const [run] = selectInspectionRuns(scoped, undefined, canonical)
+    return run?.workflow === 'inspection-routine' ? { runId: run.run_id, sourceId: user.data.id } : undefined
+  } catch {
+    // 普通会话、无报告意图或来源不完整时保留原生模型路径。
+    return undefined
+  }
+}
+
+async function* routineDeliveryStream(delivery: RoutineDelivery, signal: AbortSignal) {
+  signal.throwIfAborted()
+  if (delivery.closingText !== undefined) {
+    const text = delivery.closingText
+    yield { type: 'block-start', index: 0, blockType: 'text' }
+    yield { type: 'text-delta', index: 0, text }
+    yield { type: 'block-end', index: 0, block: { type: 'text', text } }
+    yield { type: 'finish', reason: { kind: 'stop' } }
+    return
+  }
+  delivery.emitted = true
+  const args = JSON.stringify({ kind: 'inspection', run_id: delivery.runId })
+  yield { type: 'block-start', index: 0, blockType: 'tool-call' }
+  yield { type: 'tool-call-delta', index: 0, id: delivery.callId, name: exportTool, argumentsDelta: args }
+  yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: delivery.callId, name: exportTool, arguments: args } }
+  yield { type: 'finish', reason: { kind: 'tool-calls' } }
+}
+
+async function waitRoutineState(delivery: RoutineDelivery, read: () => Promise<any>, signal: AbortSignal) {
+  const deadline = Date.now() + routineWaitMs
+  let consecutiveFailures = 0
+  while (Date.now() < deadline) {
+    signal.throwIfAborted()
+    const state = await read()
+    signal.throwIfAborted()
+    if (state.isError) {
+      const error = state.error?.message ?? state.content?.find((part: any) => part.type === 'text')?.text ?? ''
+      if (typeof error === 'string' && /^(?:(?:Type)?Error:\s*)?fetch failed(?::|$)/iu.test(error) && consecutiveFailures < 4) {
+        await delay(500 * 2 ** consecutiveFailures++, undefined, { signal })
+        continue
+      }
+      delivery.failure = '原巡检的状态读取失败，已保留原运行。当前无法确认报告是否就绪。'
+      throw new Error(delivery.failure)
+    }
+    consecutiveFailures = 0
+    const run = reportValue(state.value)
+    if (run.run_id !== delivery.runId || run.composition_id !== 'inspection-routine'
+      || run.workflow !== undefined && run.workflow !== 'inspection-routine') throw new Error('巡检状态与原运行不一致')
+    if (!runningStatuses.has(run.status)) return run
+    await delay(5_000, undefined, { signal })
+  }
+  delivery.failure = '原巡检超出本次状态等待时间，已保留原运行。当前无法确认报告是否就绪。'
+  throw new Error(delivery.failure)
+}
+
 /** 只取原报告或已完成的故障分析；不启动巡检、诊断、探测或处置。 */
 export function apply(ctx: any) {
+  const routineDeliveries = new Map<string, RoutineDelivery>()
+  const ready = new Map<string, RoutineDelivery>()
+  ctx.on('agent/pre-step', async ({ agent, turn, step, signal }: any, next: any) => {
+    const decision = await next()
+    ready.delete(agent.id)
+    if (signal.aborted || decision?.kind !== 'enter'
+      || decision.messages.some((message: any) => ['user', 'schedule', 'subagent-settled'].includes(message.source?.kind))) {
+      routineDeliveries.delete(agent.id)
+      return decision
+    }
+    const current = routineDeliveries.get(agent.id)
+    if (current?.turn === turn && current.step + 1 === step && current.emitted) {
+      const receipt = agent.session.snapshotEvents().findLast((event: any) => event.type === 'tool/result'
+        && event.data.turn === turn && event.data.step === current.step && event.data.message?.source?.callId === current.callId
+        && event.data.message?.toolCallId === current.callId)
+      const report = receipt?.data.meta ?? receipt?.data.message.meta
+      const delivered = receipt?.data.message.isError !== true && report?.session_id === agent.id
+        && report.presentation?.schema === 'inspection-chat/v1' && report.presentation.run_id === current.runId
+        && typeof report.filename === 'string' && typeof report.file_path === 'string'
+      current.closingText = delivered
+        ? `巡检结果已展示，可查看完整明细和原始报告。\n\n[${report.filename}](${report.file_path})`
+        : `${current.failure ?? '原巡检报告交付未成功，已保留原运行。'}\n\n运行标识：${current.runId}`
+      ready.set(agent.id, current)
+    } else {
+      routineDeliveries.delete(agent.id)
+      const source = routineSource(ctx, agent, turn, step)
+      if (source) {
+        const delivery = { ...source, turn, step, callId: `inspection-report-${randomUUID()}` }
+        routineDeliveries.set(agent.id, delivery)
+        ready.set(agent.id, delivery)
+      }
+    }
+    return decision
+  })
+  ctx.on('llm/stream', (request: any, next: any) => {
+    const delivery = ready.get(request.sessionId)
+    if (!delivery) return next()
+    ready.delete(request.sessionId)
+    return routineDeliveryStream(delivery, request.signal)
+  })
+  const clearDelivery = (id: string) => { ready.delete(id); routineDeliveries.delete(id) }
+  ctx.on('session/event', (session: any, event: any) => { if (event.type === 'turn/end') clearDelivery(session.id) })
+  ctx.on('agent/disposed', ({ agent }: any) => clearDelivery(agent.id))
+
   let pipeline: any
   const readTool = async (name: string, args: RecordValue, callId: string, exec: any, reader?: any) => {
     if (!pipeline) {
@@ -207,7 +327,8 @@ export function apply(ctx: any) {
   }
   registerDeviceStatus(ctx, readTool)
   ctx.tools.register({
-    name: 'export_security_report',
+    name: exportTool,
+    timeoutMs: routineWaitMs + 60_000,
     description: '保存当前会话真实巡检或故障组合的原HTML，可原生预览、下载。fault默认核验本会话最新真实启动的troubleshooting-business-access/diagnose_business_access或troubleshooting-device-offline/diagnose_device_offline；显式run_id可选择本会话真实绑定的原故障Run，不冒称最新。只读原Run及唯一完整HTML，保留原filename/UTF-8字节，不让模型重绘。新流程失败、运行中、未知或读取校验失败均拒绝，不回退旧报告。仅无新流程活动时兼容analysis主助手只读取证正文或已完成故障子结果。再次下载复用真实attachment_id/原file；出现更晚新故障组合来源时不能用旧附件绕过；无新编排时仍可显式复用真实历史附件。不能传HTML、路径、URL或其他会话；生成不等于修复或已下载。',
     parameters: { type: 'object', additionalProperties: false, required: ['kind'], properties: {
       kind: { type: 'string', enum: ['inspection', 'fault'] },
@@ -241,6 +362,10 @@ export function apply(ctx: any) {
     async execute(args: RecordValue, exec: any) {
       const { agent, events, reuseOnly } = requireReportRequest(exec, (agent, events, user) =>
         args?.kind === 'fault' && selectTroubleshootingRun(agent.id, events, args.run_id, canonical)?.request_seq === user?.seq)
+      const pending = routineDeliveries.get(agent.id)
+      const requestId = events.findLast((event: any) => event.type === 'user/message' && event.data.source?.kind === 'user')?.data.id
+      const autoRoutine = pending?.emitted && pending.callId === exec.callId && pending.sourceId === requestId
+        && args?.kind === 'inspection' && pending.runId === args.run_id ? pending : undefined
       if (!record(args) || !['inspection', 'fault'].includes(args.kind)
         || Object.keys(args).some(key => !['kind', 'run_id', 'selection', 'child_id', 'analysis', 'evidence_call_ids', 'attachment_id'].includes(key))
         || args.selection !== undefined && (args.kind !== 'inspection' || args.selection !== 'latest_completed'
@@ -292,16 +417,28 @@ export function apply(ctx: any) {
         let selected: (typeof candidates)[number] | undefined
         let report: RecordValue | undefined
         let detailArtifact: RecordValue | undefined
-        // 有限遍历本会话来源，不轮询业务；显式run_id的候选始终只有它自己。
+        // 显式run_id的候选始终只有它自己。只有本轮原生自动交付等待终态。
         for (const [index, candidate] of candidates.entries()) {
-          const state = await readTool(query, { run_id: candidate.run_id }, `${exec.callId}:status${index ? `:${index}` : ''}`, exec)
+          let polls = 0
+          const readState = () => {
+            binding.assertCurrent()
+            const suffix = autoRoutine ? `:${++polls}` : index ? `:${index}` : ''
+            return readTool(query, { run_id: candidate.run_id }, `${exec.callId}:status${suffix}`, exec)
+          }
+          const state = autoRoutine ? undefined : await readState()
           exec.signal?.throwIfAborted()
-          if (state.isError) throw new Error('原巡检终态读取失败，未导出报告')
-          const run = reportValue(state.value)
+          if (state?.isError) throw new Error('原巡检终态读取失败，未导出报告')
+          const run = autoRoutine ? await waitRoutineState(autoRoutine, readState, exec.signal) : reportValue(state.value)
           if (run.run_id !== candidate.run_id || run.composition_id !== candidate.workflow
             || run.workflow !== undefined && run.workflow !== candidate.workflow) throw new Error('巡检结果与本会话原始运行或流程不一致')
           // result.status是业务完整性；未知/读取失败不能跳过并冒称较旧报告最新。
           if (run.status !== 'completed') {
+            if (autoRoutine) {
+              const status = ({ failed: '失败', interrupted: '已中断', canceled: '已取消', cancelled: '已取消' } as Record<string, string>)[run.status] ?? '未知'
+              const saved = Number.isSafeInteger(run.nodes_summary?.completed) ? `已保存 ${run.nodes_summary.completed} 个已完成检查节点。` : ''
+              autoRoutine.failure = `原巡检执行状态为${status}，未交付完整报告。${saved}`
+              throw new Error(autoRoutine.failure)
+            }
             if (args.selection === 'latest_completed' && ['accepted', 'pending', 'queued', 'running', 'in_progress', 'failed', 'canceled', 'cancelled'].includes(run.status)) {
               skippedInspectionRuns.push({ run_id: candidate.run_id, status: run.status }); continue
             }

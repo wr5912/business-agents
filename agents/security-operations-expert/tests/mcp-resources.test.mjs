@@ -27,7 +27,10 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   const definitions = new Map(), adapters = new Map(), hooks = new Map(), events = []
   const ctx = { tools: { register: tool => definitions.set(tool.name, tool), guard() {} },
     llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) },
-    on: (event, hook) => hooks.set(event, hook) }
+    on(event, hook) {
+      const previous = hooks.get(event)
+      hooks.set(event, previous ? (payload, next) => previous(payload, () => hook(payload, next)) : hook)
+    } }
   const threat = await import('../dsh/managed/threat-analysis.mjs')
   threat.apply(ctx)
   for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs']) {

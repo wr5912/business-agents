@@ -23,10 +23,11 @@ async function fixture(t, kind = 'inspection', options = {}) {
   const workflow = kind === 'inspection' ? 'inspection-routine' : 'troubleshooting-business-access'
   const name = raw => `mcp__${group}__${raw}`
   const events = [
+    { seq: 0, time: 0, type: 'turn/start', data: { turn: 1 } },
     { seq: 1, time: 1, type: 'user/message', data: { id: 'request-source', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: options.request ?? '导出本次原HTML报告' }] } },
     { seq: 2, time: 2, type: 'tool/call', data: { callId: 'start-source', name: name(start), arguments: '{}', turn: 1, step: 1 } },
     { seq: 3, time: 3, type: 'tool/result', data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'start-source',
-      source: { kind: 'tool', callId: 'start-source' }, content: [{ type: 'text', text: JSON.stringify({ run_id: runId, composition_id: workflow, workflow, status: 'completed' }) }] } } },
+      source: { kind: 'tool', callId: 'start-source' }, content: [{ type: 'text', text: JSON.stringify({ run_id: runId, composition_id: workflow, workflow, status: options.states ? 'accepted' : 'completed' }) }] } } },
   ]
   const saved = [], readCalls = [], nested = [], roots = [], groupCalls = [], nativeReads = new Map(), controller = new AbortController(), ctx = new Context()
   const targetDigest = 'd'.repeat(64)
@@ -74,9 +75,13 @@ async function fixture(t, kind = 'inspection', options = {}) {
           if (options.fail === raw) return { isError: true, content: [{ type: 'text', text: options.failureMessage ?? '固定读取失败' }] }
           const artifact = { id: 'report', filename: 'original-report.html', contentType: 'text/html; charset=utf-8', bytes: bytes + (options.wrongBytes ? 1 : 0) }
           const chat = { ...artifact, id: 'chat', filename: 'original-report-chat.html' }
+          const inspectionDetail = { id: 'details', filename: 'inspection-details.json', contentType: 'application/json' }
+          const status = raw === 'get_composition_run' && options.states?.shift()
+          if (status instanceof Error) throw status
           const value = raw === 'get_composition_run' ? {
-            run_id: options.wrongRun ? 'run-unrelated' : runId, composition_id: workflow, workflow, status: options.running ? 'running' : 'completed', artifacts: options.chat ? [artifact, chat] : [artifact],
-          } : { ...(args.artifactId === 'chat' ? chat : artifact), bytes, body: html }
+            run_id: options.wrongRun ? 'run-unrelated' : runId, composition_id: workflow, workflow, status: status || (options.running ? 'running' : 'completed'), artifacts: options.chat ? [artifact, chat] : options.details ? [artifact, inspectionDetail] : [artifact],
+          } : args.artifactId === 'details' ? { ...inspectionDetail, body: JSON.stringify({ kind: 'routine', run_id: runId, status: 'incomplete', checks: {} }) }
+            : { ...(args.artifactId === 'chat' ? chat : artifact), bytes, body: html }
           if (options.nativeGroup) value.optionalInternalField = undefined
           if (raw === 'get_composition_artifact') {
             if (options.cancelArtifact) controller.abort()
@@ -95,12 +100,21 @@ async function fixture(t, kind = 'inspection', options = {}) {
   const report = await ctx.plugin({ name: 'report-native-fixture', inject, apply })
   t.after(async () => { await report.dispose(); await scope.dispose(); await services.dispose(); await ctx.fiber.dispose() })
   return { agent, saved, readCalls, nested, roots, groupCalls, controller, events,
-    async execute(args = { kind, run_id: runId }, tool = 'export_security_report') {
+    async step(step, messages = []) {
+      const signal = controller.signal
+      await ctx.waterfall('agent/pre-step', { agent, turn: 1, step, signal, messages }, async () => ({ kind: 'enter', messages }))
+      const chunks = []
+      for await (const chunk of ctx.waterfall('llm/stream', { sessionId: agent.id, signal }, async function* () {
+        yield { type: 'ordinary-model-stream' }
+      })) chunks.push(chunk)
+      return chunks
+    },
+    async execute(args = { kind, run_id: runId }, tool = 'export_security_report', callId = 'export-call') {
       const signal = controller.signal
       const toolSet = await ctx.tools.resolve({ agent, signal, modelSelection: { provider: 'offline-fixture', model: 'fixture' } })
       try {
         return await ctx.tools.execute({ agent, signal, toolSet,
-          calls: [{ id: 'export-call', name: tool, arguments: JSON.stringify(args) }] })
+          calls: [{ id: callId, name: tool, arguments: JSON.stringify(args) }] })
       } finally {
         toolSet.dispose()
         assert.equal(toolSet.view(agent).size, 0)
@@ -108,6 +122,54 @@ async function fixture(t, kind = 'inspection', options = {}) {
     },
   }
 }
+
+test('原用户消息启动一次常规巡检，原生链自动等待和交付，状态传输失败不结束同轮', async t => {
+  const f = await fixture(t, 'inspection', { request: '帮我做一次常规巡检', details: true,
+    states: [new TypeError('fetch failed'), 'running', 'completed'] })
+  const dispatch = await f.step(2)
+  const call = dispatch.find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.equal(call?.name, 'export_security_report')
+  const args = JSON.parse(call.arguments)
+  assert.deepEqual(args, { kind: 'inspection', run_id: runId })
+  const result = (await f.execute(args, call.name, call.id)).results[0].result
+  assert.equal(result.isError, false, JSON.stringify(result))
+  assert.equal(result.value.presentation.schema, 'inspection-chat/v1')
+  assert.equal(result.value.sha256, sha256)
+  assert.deepEqual(f.readCalls.map(x => x.raw), ['get_composition_run', 'get_composition_run', 'get_composition_run',
+    'get_composition_artifact', 'get_composition_artifact'])
+  assert.ok(f.readCalls.every(x => x.args.run_id === runId))
+  assert.equal(f.saved.length, 1)
+  f.events.push({ seq: 4, type: 'tool/result', data: { turn: 1, step: 2, message: { toolCallId: call.id,
+    source: { kind: 'tool', callId: call.id }, role: 'tool', meta: result.value } } })
+  const finale = await f.step(3)
+  const finalText = finale.find(chunk => chunk.block?.type === 'text')?.block.text
+  assert.match(finalText ?? '', /^巡检结果已展示/)
+  assert.match(finalText, /\/fixture\/inspection-report-run-report-fixture.html/)
+  assert.equal(f.events.filter(e => e.type === 'user/message').length, 1)
+  assert.deepEqual(await f.step(4), [{ type: 'ordinary-model-stream' }])
+})
+
+test('修改中的用户指令和只咨询的旧回执不触发自动报告', async t => {
+  const f = await fixture(t, 'inspection', { request: '只咨询常规巡检如何执行，不要生成报告' })
+  assert.deepEqual(await f.step(2), [{ type: 'ordinary-model-stream' }])
+  f.events[1].data.content[0].text = '帮我做一次常规巡检'
+  assert.deepEqual(await f.step(2, [{ id: 'new-user', source: { kind: 'user' }, content: [{ type: 'text', text: '停止' }] }]),
+    [{ type: 'ordinary-model-stream' }])
+  assert.deepEqual(f.readCalls, [])
+})
+
+test('原常规巡检失败时结束本轮并保留原运行，不读取报告或起新任务', async t => {
+  const f = await fixture(t, 'inspection', { request: '帮我做一次常规巡检', states: ['failed'] })
+  const call = (await f.step(2)).find(chunk => chunk.block?.type === 'tool-call').block
+  const result = (await f.execute(JSON.parse(call.arguments), call.name, call.id)).results[0].result
+  assert.equal(result.isError, true)
+  assert.deepEqual(f.readCalls, [{ raw: 'get_composition_run', args: { run_id: runId } }])
+  assert.deepEqual(f.saved, [])
+  const output = (await f.step(3)).find(chunk => chunk.block?.type === 'text').block.text
+  assert.match(output, /原巡检执行状态为失败/)
+  assert.match(output, /run-report-fixture/)
+  assert.doesNotMatch(output, /回复.*继续/)
+})
 
 test('直接导出原生故障面板成功后结束回复，不追加第二份文字报告', async t => {
   const f = await fixture(t, 'fault', { nativeGroup: true, chat: true })
