@@ -318,6 +318,7 @@ html[data-dsh-business] :is(.summary-line,.summary-value,.check-observation,.che
 html[data-dsh-business] :is(.issue-advice,.issue-advice strong,.issue-followup>summary){color:var(--ink);font-size:14px;line-height:1.65}
 html[data-dsh-business] :is(.issue-fact,.issue-followup,.check-note){font-size:12px;line-height:1.65}
 html[data-dsh-business] :is(.section-index,.item-number,.priority-number){font-size:12px;color:var(--muted);font-weight:400;min-width:0;white-space:nowrap}
+html:is([data-dsh-business=inspection],[data-dsh-business=fault]) :is(.priority-heading,.check-heading,.next-heading)>:is(.item-number,.priority-number){font:inherit;color:inherit}
 html[data-dsh-business] :is(.metric-risk,.state-offline,.state-abnormal,.state-failed,.severity-critical,.check-state[data-state=confirmed]){color:var(--business-danger);font-weight:600}
 html[data-dsh-business] :is(.metric-warning,.state-warning,.state-conflict,.state-incomplete,.state-has_records,.severity-high,.severity-medium,.check-state[data-state=pending],.evidence-state[data-tone=partial]){color:var(--business-warning);font-weight:600}
 html[data-dsh-business] :is(.metric-good,.state-online,.state-normal,.state-passed,.check-state[data-state=refuted]){color:var(--business-good);font-weight:600}
