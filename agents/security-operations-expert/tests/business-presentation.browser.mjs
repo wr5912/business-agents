@@ -54,6 +54,11 @@ try{
         const s=node=>node?{size:getComputedStyle(node).fontSize,weight:getComputedStyle(node).fontWeight,lineHeight:getComputedStyle(node).lineHeight,color:getComputedStyle(node).color}:null
         const stateAlignment=[...document.querySelectorAll('.check-heading:has(.check-state)')].map(n=>{const t=n.querySelector('h3').getBoundingClientRect(),b=n.querySelector('.check-state').getBoundingClientRect();return {titleRight:t.right,titleY:t.top,stateX:b.x,stateY:b.top}})
         const headings=[...document.querySelectorAll('main h2,main h3,.next-heading')].map(n=>{const title=n.querySelector('.heading-title,h3')||[...n.children].find(c=>c.className!=='section-number'&&c.className!=='item-number'); const number=n.querySelector('.section-number,.item-number');return {tag:n.tagName,cls:n.className,text:n.textContent,...s(n),number:number?.textContent.trim(),titleX:title?.getBoundingClientRect().x,numberX:number?.getBoundingClientRect().x,children:[...n.children].map(c=>({cls:c.className,...s(c),x:c.getBoundingClientRect().x}))}})
+        const itemHeadings=[...document.querySelectorAll('main :is(.priority-heading,.check-heading,.next-heading)')].map(heading=>{
+          const number=heading.querySelector(':scope > :is(.item-number,.priority-number)')
+          const title=heading.querySelector(':scope > :is(.heading-title,h3,h4)')
+          return { label:number?.textContent,number:s(number),title:s(title) }
+        })
         const tiny=[...document.querySelectorAll('main *')].filter(n=>n.getClientRects().length&&[...n.childNodes].some(c=>c.nodeType===3&&c.textContent.trim())&&parseFloat(getComputedStyle(n).fontSize)<12).map(n=>({cls:n.className,text:n.textContent.slice(0,40),size:getComputedStyle(n).fontSize}))
         const semanticColors=[
           ['danger','.metric-risk,.state-offline,.state-abnormal,.state-failed,.severity-critical,.check-state[data-state=confirmed]'],
@@ -62,7 +67,7 @@ try{
           ['neutral','.metric-neutral,.state-unknown,.state-missing,.state-empty,.state-no_data,.state-no_template,.state-not_applicable,.check-state[data-state=uncovered]']
         ].map(([tone,selector])=>({tone,colors:[...new Set([...document.querySelectorAll(selector)].map(n=>getComputedStyle(n).color))]}))
         const bodyAlignment=[...document.querySelectorAll('.issue-fact,.check-body,.next-objects,.check-conclusion')].map(n=>({cls:n.className,x:n.getBoundingClientRect().x-(main?.getBoundingClientRect().x||0)}))
-        return {bodyAlignment,semanticColors,tiny,headings,stateAlignment,width:innerWidth,documentWidth:document.documentElement.scrollWidth,height:innerHeight,documentHeight:document.documentElement.scrollHeight,text:(main||document.querySelector('.simple-list')||document.body).textContent,body:s(document.body),main:s(main),title:s(title),table:s(table),tableHeader:s(table?.querySelector('th')),buttons:[...document.querySelectorAll('.report-actions button,.report-actions a,#cancel,#confirm')].filter(n=>n.getClientRects().length).map(n=>({text:n.innerText,...s(n),height:n.getBoundingClientRect().height,radius:getComputedStyle(n).borderRadius})),risk:s(document.querySelector('.metric-risk')),warning:s(document.querySelector('.p-yellow,.check-state[data-state=pending]'))}
+        return {bodyAlignment,semanticColors,tiny,headings,itemHeadings,stateAlignment,width:innerWidth,documentWidth:document.documentElement.scrollWidth,height:innerHeight,documentHeight:document.documentElement.scrollHeight,text:(main||document.querySelector('.simple-list')||document.body).textContent,body:s(document.body),main:s(main),title:s(title),table:s(table),tableHeader:s(table?.querySelector('th')),buttons:[...document.querySelectorAll('.report-actions button,.report-actions a,#cancel,#confirm')].filter(n=>n.getClientRects().length).map(n=>({text:n.innerText,...s(n),height:n.getBoundingClientRect().height,radius:getComputedStyle(n).borderRadius})),risk:s(document.querySelector('.metric-risk')),warning:s(document.querySelector('.p-yellow,.check-state[data-state=pending]'))}
       })
       assert.equal(result.tiny.length,0,'No unreadable small text at this width: '+JSON.stringify(result.tiny.slice(0,5)))
       const palette={danger:'rgb(174, 64, 54)',warning:'rgb(136, 92, 30)',good:'rgb(40, 107, 84)',neutral:'rgb(105, 118, 109)'}
@@ -78,6 +83,11 @@ try{
         const chapters=result.headings.filter(h=>h.tag==='H2')
         assert.deepEqual(chapters.map(h=>h.number),kind==='inspection'?['1','2','3','4']:['1','2','3','4','5'])
         for(const h of chapters){assert.equal(h.size,'19px');assert.equal(h.weight,'700');assert.equal(h.titleX,38)}
+        assert.ok(result.itemHeadings.length>0,'The report fixture must include subheadings')
+        for(const item of result.itemHeadings){
+          assert.ok(item.number&&item.title,'The subheading must contain a separate number and title')
+          assert.deepEqual(item.number,item.title,'Subheading number must inherit title typography and color: '+item.label)
+        }
         for(const h of result.headings.filter(h=>h.cls==='priority-heading'||h.cls==='check-heading'||h.cls==='next-heading')){
           if(h.tag==='H3'){assert.equal(h.size,'16px');assert.equal(h.weight,'600')}
           else assert.equal(h.children.find(c=>!['item-number','check-state'].includes(c.cls)).size,'16px')
