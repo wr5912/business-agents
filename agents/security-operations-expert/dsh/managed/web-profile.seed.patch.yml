@@ -37,10 +37,7 @@
         serverName: ai-soc-correlate
         description: SOC 关联/研判读取（应急处置资源）
         enabled: true
-        specUrl: http://172.16.138.223:18085/v3/api-docs/mcp
-        apiKey: ''
-        authType: credential
-        authHeader: X-API-Key
+        url: http://172.16.138.228:18120/hep/mcp/servers/ai-soc-correlate/v2
         headers: []
         tools:
           mode: all
@@ -49,10 +46,7 @@
         serverName: ai-soc-master
         description: SOC Master 资产发现与纳管动作（asset-management组唯一来源）
         enabled: true
-        specUrl: http://172.16.138.232:18087/v3/api-docs/mcp
-        apiKey: ''
-        authType: credential
-        authHeader: X-API-Key
+        url: http://172.16.138.228:18120/hep/mcp/servers/ai-soc-master/v2
         headers: []
         tools:
           mode: all
