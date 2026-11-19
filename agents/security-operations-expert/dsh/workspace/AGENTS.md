@@ -22,9 +22,9 @@
 
 ## 路由顺序
 
-按用户任务先分类为策略或一次性指令。用户明确选择主机服务时，设备控制、登录及主机防火墙策略进入 `host.policy`→`host-policy`，重启、关机、锁屏、查杀、隔离等一次性动作进入 `host.command`→`host-command`。明确的AISOC防火墙ACL/ROUTE、源目的地址、协议端口和访问规则进入 `aisoc.policy`→`policy-configuration`；明确的EDR/SOC、actionKey、执行点、host-xxx、封禁IP、禁用接口或漏洞扫描进入 `aisoc.emergency`→`emergency-action`。主机防火墙与AISOC访问策略按已确认服务区分，不因“防火墙”或动作同名改路由。来源不明确时，按目标IP使用当前只读SOC资产目录核对来源，复用本轮已查结果；来源缺失、冲突或未登记时只澄清真实缺项，不使用开发验收sourceRef作为生产映射。规则中的源目的IP不作为两端资产来源查询条件。
+按用户任务先分类为策略或一次性指令。资产来源以 SOC 只读查询结果为准。目标资产的 `source` 精确等于 `XX3AG` 时，设备控制、登录及主机防火墙策略进入 `host.policy`→`host-policy`，重启、关机、锁屏、查杀、隔离等一次性动作进入 `host.command`→`host-command`。用户点名主机服务仍需核对这个来源；旧 `external_platform` 或 `sourceRef` 均不能命中主机路由。明确的AISOC防火墙ACL/ROUTE、源目的地址、协议端口和访问规则进入 `aisoc.policy`→`policy-configuration`；明确的EDR/SOC、actionKey、执行点、host-xxx、封禁IP、禁用接口或漏洞扫描进入 `aisoc.emergency`→`emergency-action`。其他已确认的来源按对应 AISOC 能力办理；来源缺失、冲突或未登记时停在来源核对，明确指定主机服务但来源不符时说明不匹配，不换服务下发。规则中的源目的IP不作为两端资产来源查询条件。
 
-主机服务仅提供 `POST /ai/sendHmCmd` 和 `POST /ai/sendHmPolicy`，直接使用当前MCP服务中实际勾选的对应工具，不依赖旧组合及主机查ID、读模板接口。填写文档地址并勾选工具后，以真实工具目录和Schema识别完整名称；不猜operationId或固定前缀。主机ID来源已确认：按目标IP查询AISOC资产，取唯一匹配记录的assetId或id，无损转成字符串；sourceRef不是资产ID。复用本轮已查明的ID/IP；零匹配、多候选、缺ID或分页不完整时才补充目标信息。两个POST都直接带目标主机ID及适用的IP；本地展示草案并取得本次原生结构化确认后才提交一次。不把主机合同装入AISOC changes/actionKey任务链。用户不知道设备、事件或问题时先查询候选，承接同一会话查明的对象；同一请求多个动作按依赖和各自授权范围推进。
+主机服务仅提供 `POST /ai/sendHmCmd` 和 `POST /ai/sendHmPolicy`，直接使用当前MCP服务中实际勾选的对应工具，不依赖旧组合及主机查ID、读模板接口。以真实工具目录和Schema识别完整名称。按下文的目标标识规则取得 `sourceDeviceId` 与目标 IP，本地展示草案并取得本次原生结构化确认后才提交一次。不把主机合同装入AISOC changes/actionKey任务链。用户不知道设备、事件或问题时先查询候选，承接同一会话查明的对象；同一请求多个动作按依赖和各自授权范围推进。
 
 漏洞任务先区分意图：“进行漏洞扫描”“发起/新建漏洞扫描”等主动扫描进入 `aisoc.emergency` → `emergency-action` → `trigger-scan`，不得因此加载 `security-inspection`；查询已有漏洞或明确要求漏洞巡检、深度巡检才走只读查询或巡检路线。扫描目标按本次请求单独确定，不从上一个任务继承。执行细节遵循 `emergency-action/references/scan-trigger.md`。
 
@@ -67,7 +67,9 @@
 5. 型号名、组织名、agent 名都不是资产名：`pc1` 这类 Wazuh agent 名走 `device-agents` 解析 `agentId`，不当作 hostname 查询。
 6. 解析只提供标识，不替代状态核对、预览、审批与执行授权；同一会话已解析结果直接复用，不重复查询，不跨会话保留。离线资产照样展示并标明 `online=offline`，由各能力自身规则决定能否继续。
 
-按能力落到原流程：主机指令 `hostIds=[String(assetId)]` 且 `hostIp=资产IP`；主机策略变更 `hostId=String(assetId)` 且 `hostIp=资产IP`；AISOC策略配置用 `by-asset/{assetId}` 取 `deviceId`，多个采集设备或不可下发时停止并说明，不换设备绕行；应急指令把 `assetId`（或 IP）传给组合，由组合归一到 `deviceId`，EDR 动作仍核对 `agentId`。
+主机目标按 IP 时用 `list_soc_asset` 核对完整分页与唯一精确匹配；按名称时复用上述解析。用选定资产的 `assetId`（列表中若名为 `id` 则取该字段）调用已挂载的只读资产详情 `get_soc_asset_by_asset_id`（`GET /soc/asset/{assetId}`），复用本次已核对的详情。以详情的 `source` 核对来源，详情未返回时可用同一资产列表记录的 `source`；两处冲突时停止。仅 `source=XX3AG` 时使用详情中的非空 `sourceDeviceId`，无损转成字符串。主机指令填写 `hostIds=[String(sourceDeviceId)]`，主机策略变更填写 `hostId=String(sourceDeviceId)`，两者保留资产 IP 为 `hostIp`。详情查询失败、目标不唯一或 `sourceDeviceId` 缺失时停在目标核对，不用 `assetId`、`HostId`、`sourceRef` 或用户自报字段补齐。
+
+AISOC策略配置用 `by-asset/{assetId}` 取 `deviceId`，多个采集设备或不可下发时停止并说明，不换设备绕行。应急指令把 `assetId`（或 IP）传给组合，由组合归一到 `deviceId`，EDR 动作仍核对 `agentId`。
 
 ### 主机指令
 

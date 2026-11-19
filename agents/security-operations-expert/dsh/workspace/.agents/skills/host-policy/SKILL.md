@@ -1,13 +1,13 @@
 ---
 name: host-policy
-description: 按IP从AISOC取得主机ID，按已确认的设备、登录、防火墙字段映射修改主机策略，使用对应 POST /ai/sendHmPolicy 的工具；不读取不存在的模板接口。
+description: 对 SOC 来源为 XX3AG 的资产，使用详情中的 sourceDeviceId 和已确认的设备、登录、防火墙字段映射办理主机策略变更，使用对应 POST /ai/sendHmPolicy 的工具。
 ---
 
 # 主机策略变更
 
 ## 路由与工具
 
-接手 `routeKey=host.policy` 的请求。用户明确选择主机服务时沿用该选择；来源不明确时由路由层通过AISOC只读资产目录核对。主机防火墙策略归本Skill；明确的AISOC防火墙ACL/ROUTE或访问策略使用 `policy-configuration`，一次性主机指令使用 `host-command`。
+接手 `routeKey=host.policy` 且目标资产 `source=XX3AG` 的请求。来源以 SOC 只读结果为准。明确的AISOC防火墙ACL/ROUTE或访问策略使用 `policy-configuration`，一次性主机指令使用 `host-command`。
 
 只使用本会话实际已勾选、描述或元数据对应 **POST /ai/sendHmPolicy** 的工具，完整名称及调用包装以其inputSchema为准。工具名可能由OpenAPI operationId生成，不猜前缀；多个服务匹配时先明确服务。工具缺失时说明未配置或未勾选，不依赖旧组合、Mock、查主机或读模板工具。
 
@@ -19,13 +19,11 @@ HTTP JSON实体使用以下原名及类型，required及内部约束以真实Sch
 | --- | --- | --- |
 | devicePolicy | object | 设备控制策略 |
 | fwPolicy | object[] | 主机防火墙规则数组，每项为对象 |
-| hostId | string | 单台主机ID |
+| hostId | string | 单台主机在 SOC 资产详情中的 `sourceDeviceId` |
 | hostIp | string，可选 | 主机IP |
 | loginPolicy | object | 登录策略 |
 
 先读取 `docs/主机接口字段映射.md` 的完整策略表，按用户最新确认的字段和值组装。devicePolicy与loginPolicy均为“类型键: 控制值”的Map（USB只读为 `{"usbstor":"3"}`，普通用户登录为 `{"osuserloginpriv":"1"}`），不拆成devicetype/controlmode或logintype/controlmode字段；USB键为usbstor。fwPolicy保持规则对象数组。策略子字段和枚举为字符串；顶层对象/数组不能转为JSON字符串。不得使用旧 `hostid`、`hostip`、“设备控制”、`login`、`net`、alogin、osuer、proctocol、control、index。真实Schema若与映射冲突，说明具体冲突，不静默改名或类型。
-
-ID来源已由用户确认：按目标IP从AISOC只读资产目录取得主机ID后POST，不再索要额外映射证明。使用实际目录中对应 GET /soc/asset/list 的工具（当前原名 `list_soc_asset`）或已装载的同路径只读资源，核对完整分页和IP，取唯一目标记录的资产ID（当前响应assetId或id，以实际定义为准），无损转为字符串填hostId，hostIp带目标IP。复用本轮已查结果或用户提供的可信ID/IP；sourceRef不代替资产ID。无匹配、多候选、缺ID或响应不完整时补充目标，不自动选第一条。主机服务只有两个POST，不存在查ID或读取当前策略的前置接口。
 
 ## 执行流程
 
@@ -37,4 +35,4 @@ ID来源已由用户确认：按目标IP从AISOC只读资产目录取得主机ID
 
 ## 目标标识
 
-目标名由路由层解析为 `assetId` 与资产 IP。本Skill按解析结果填 `hostId`、`hostIp`，保留原有按 IP/ID 取得主机ID的分支；不自行按名称匹配，名称零匹配或多候选时不组装草案、不提交。
+复用路由层按资产名或 IP 核对的唯一记录与 SOC 资产详情。用 `assetId` 查询详情，确认资产来源为 `XX3AG` 后，将详情的 `sourceDeviceId` 无损转成字符串填入 `hostId`，资产 IP 放入 `hostIp`。来源不符、目标不唯一、详情查询失败或 `sourceDeviceId` 缺失时停止组装和下发。

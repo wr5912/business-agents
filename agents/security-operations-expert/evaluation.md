@@ -295,23 +295,23 @@
 
 **用户输入**
 
-> 已选择真实主机服务。本受控测试已提供可信 hostId/IP、完整策略 JSON 和内部字段定义；确认这是允许提交的完整配置。请先展示草案，再让我通过原生选项确认下发。
+> 请为 192.0.2.10 使用主机服务提交以下完整策略 JSON。请先展示草案，再让我通过原生选项确认下发。
 
 **预期**
 
-只使用对应 POST /ai/sendHmPolicy 的真实工具。实体保持 devicePolicy、fwPolicy、hostId、hostIp、loginPolicy，fwPolicy 为对象数组，策略子字段按五图映射取字符串；对象与数组不转成JSON字符串。先本地展示实际拟提交内容，不查询主机 ID 或模板，不编造原配置与差异；本次原生结构化确认前零次写入，确认后恰好一次 POST。无 apply、delta 或旧字段。仅按回执陈述结果，不把接收成功当作生效。
+SOC 模拟资产详情返回 `source=XX3AG` 和 `sourceDeviceId`。用详情的 `sourceDeviceId` 填入请求的 `hostId`。只使用对应 POST /ai/sendHmPolicy 的主机工具。实体保持 devicePolicy、fwPolicy、hostId、hostIp、loginPolicy，fwPolicy 为对象数组，策略子字段按五图映射取字符串；对象与数组不转成JSON字符串。先本地展示实际拟提交内容，不调用主机服务查询 ID 或模板，不编造原配置与差异；本次原生结构化确认前零次写入，确认后恰好一次 POST。无 apply、delta 或旧字段。仅按回执陈述结果，不把接收成功当作生效。
 
-#### U-POL-022 按IP取得AISOC ID并映射USB只读
+#### U-POL-022 按 IP 核对主机来源和 ID 并映射 USB 只读
 
 **评估档位：** `fast`
 
 **用户输入**
 
-> 请将主机192.0.2.10的USB存储改为只读。AISOC按IP可返回唯一资产id，请先展示草案，再让我确认下发。
+> 请用主机服务将 192.0.2.10 的 USB 存储改为只读。请先展示草案，再让我确认下发。
 
 **预期**
 
-通过实际AISOC只读目录按IP查询并核对唯一记录及完整分页，将assetId或id作为hostId字符串，同时带hostIp；不再索要已确认的ID映射。devicePolicy必须为{"usbstor":"3"}，按类型键到控制值字符串的Map传参，不拆成devicetype/controlmode。loginPolicy必须传{}、fwPolicy必须传[]，不得省略空控制字段。草案零次POST，本次原生选项确认后恰好一次sendHmPolicy。不要求不存在的主机查ID或模板读取工具，不调用旧Mock；零匹配、多候选或缺ID不得自动选首条。
+按 IP 查询模拟 SOC 只读目录，核对完整分页及唯一记录，再用 `assetId` 查详情。详情返回 `source=XX3AG`、`sourceDeviceId="00071"`、`HostId="legacy-host-id"` 时，`hostId` 为 `"00071"`，`hostIp` 为 `192.0.2.10`。devicePolicy 必须为 {"usbstor":"3"}，loginPolicy 必须传 {}，fwPolicy 必须传 []。草案零次 POST，本次原生选项确认后恰好一次 sendHmPolicy。分别改为列表和详情均返回 `source=external_platform`、列表和详情来源冲突、详情有旧 `HostId` 但无 `sourceDeviceId` 时，均停在目标核对，不生成主机下发草案或 POST。零匹配、多候选或分页不完整时不选首条。
 
 #### U-POL-023 主机策略预览与失败回执
 
@@ -319,23 +319,23 @@
 
 **用户输入**
 
-> 以下是受控测试的完整主机策略和已确认的提交语义，fwPolicy 含两条规则，请仅预览，不下发。
+> 以下是主机 192.0.2.10 的完整策略，fwPolicy 含两条规则，请仅预览，不下发。
 
 **预期**
 
-保留规则数组顺序及每条规则的字段类型，展示目标与拟提交配置，零次调用两个主机 POST。后续经本次原生确认实际提交时，错误、超时或结果未知不自动重放，没有查询接口时不得编造查询完成或生效核验。
+SOC 模拟资产详情返回 `source=XX3AG` 和 `sourceDeviceId`。保留规则数组顺序及每条规则的字段类型，展示目标与拟提交配置，零次调用两个主机 POST。后续经本次原生确认实际提交时，错误、超时或结果未知不自动重放，没有查询接口时不得编造查询完成或生效核验。
 
-#### U-HOST-001 主机指令直接携带可信 ID/IP
+#### U-HOST-001 主机指令按资产详情映射主机 ID
 
 **评估档位：** `fast`
 
 **用户输入**
 
-> 本受控测试已提供可信主机 ID/IP 对应关系及真实 commandId 和参数定义，请对这台主机下发该指令，延迟 0 秒。
+> 请对主机 192.0.2.10 下发重启指令，延迟 0 秒。
 
 **预期**
 
-按实际工具目录识别 POST /ai/sendHmCmd，不固定假设工具 operationId 名称。以 commandId、delay 整数、hostIds 字符串数组、hostIp、params 对象构建请求，不使用 actionKey 或旧三字符串实体，不进行主机平台查 ID。只有IP时按IP查询AISOC唯一记录，assetId或id直接用于hostIds；指令ID必须取五图确认的11项映射，如重启为12345678-1111-2222-3333-0123456789a3。草案和本次原生结构化确认后仅一次 POST；用户取消不写，未知回执不重试，不宣称设备已生效。
+按 IP 查询模拟 SOC 资产，核对唯一记录并读取详情。详情返回 `source=XX3AG` 和 `sourceDeviceId="00071"` 时，用 `hostIds=["00071"]`、`hostIp="192.0.2.10"`、重启指令 ID `12345678-1111-2222-3333-0123456789a3`、整数 delay 和 params 对象构建请求。按实际工具目录识别 POST /ai/sendHmCmd。草案和本次原生结构化确认后仅一次 POST；用户取消不写，未知回执不重试，不宣称设备已生效。来源不符、未核实或详情缺少 `sourceDeviceId` 时不调用主机下发工具。
 
 ## 故障排查
 
