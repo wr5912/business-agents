@@ -9,7 +9,7 @@ description: 在路由上下文确认 routeKey=aisoc.policy 后，查询可配�
 
 1. **候选只按事实推荐，不按列表顺序推荐。** `dispatchable-devices` 只表示设备具备该 `configKind/operation` 的能力，不表示在线、网络可达或适合当前下发；不得把第一条标为推荐，也不得用“设备唯一”替代状态判断。取得目录后，保留其中的 `assetId/deviceId`，通过当前可用的 SOC master 只读资产详情或列表按 `assetId` 核对 `online`、`probeState`、`stateEvaluatedAt` 等已有状态证据，不主动探测、不把生命周期 `status=active` 当在线。已知 `offline` 的候选不展示为可选或推荐；`unknown`、缺少状态或没有明确可达性证据时标明未知；多个候选都在线时全部展示并让用户选择，不自动挑第一台。若业务确实要求“网络路径唯一”，必须有明确的探测源、目标和真实路径结果；仅凭能力目录不能推导唯一可达设备。
 2. **先分清意图。** 仅询问有哪些设备、厂商或支持范围时，查询能力目录并结合已有在线事实列出相符设备，到此结束；目录未提供的信息标为未知，不为补齐介绍逐台读取配置。用户从已有候选中选定设备后复用同一身份和有效结果，只有真实歧义或关键缺项才询问，不要求重新抄录已有信息。咨询、发现和取消不构成写入授权。
-3. **按 SOC 实时合同构造 payload，先读 ACL 结构化字段参考。** 提取指定设备、源、目的、协议、端口、操作、允许或阻断效果及原因；组织名称只作候选筛选条件，多条请求保留全部范围。办理 ACL 时，调用组合前先打开 [ACL match 合同](references/acl-match.md)，以能力目录返回的真实 `deviceId` 绑定已选目标，不把设备 IP 填成 `deviceId`。设备待选时先等用户选定。用该 `deviceId`、配置类型和操作读取 `input-fields`，有同一设备与操作的有效结果时直接复用。组合输入中的 `changes` 必须是 JSON 数组。每个 `payload` 的顶层键名逐字使用当前 `input-fields.fieldName`，不得自造 `src_ip`、`dst_ip`、`port`、`addr_family` 等旧字段。发送组合调用前核对 `match` 的完整结构：
+3. **按 SOC 实时合同构造 payload，先读 ACL 结构化字段参考。** 提取指定设备、源、目的、协议、端口、操作、允许或阻断效果及原因；组织名称只作候选筛选条件，多条请求保留全部范围。TCP/UDP 单端口必须是 1 到 65535 的整数。遇到 `443d` 等含字母或含义不明的端口，先请用户确认原始输入的含义，再查询 ACL 变更所需资产或构建预览。办理 ACL 时，调用组合前先打开 [ACL match 合同](references/acl-match.md)，以能力目录返回的真实 `deviceId` 绑定已选目标，不把设备 IP 填成 `deviceId`。设备待选时先等用户选定。用该 `deviceId`、配置类型和操作读取 `input-fields`，有同一设备与操作的有效结果时直接复用。组合输入中的 `changes` 必须是 JSON 数组。每个 `payload` 的顶层键名逐字使用当前 `input-fields.fieldName`，不得自造 `src_ip`、`dst_ip`、`port`、`addr_family` 等旧字段。发送组合调用前核对 `match` 的完整结构：
 
    ```json
    {
