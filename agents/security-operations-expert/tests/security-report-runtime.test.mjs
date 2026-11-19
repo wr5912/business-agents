@@ -79,7 +79,8 @@ async function fixture(t, kind = 'inspection', options = {}) {
           const status = raw === 'get_composition_run' && options.states?.shift()
           if (status instanceof Error) throw status
           const value = raw === 'get_composition_run' ? {
-            run_id: options.wrongRun ? 'run-unrelated' : runId, composition_id: workflow, workflow, status: status || (options.running ? 'running' : 'completed'), artifacts: options.chat ? [artifact, chat] : options.details ? [artifact, inspectionDetail] : [artifact],
+            run_id: options.wrongRun ? 'run-unrelated' : runId, composition_id: workflow, workflow, status: status || (options.running ? 'running' : 'completed'),
+            artifacts: options.missingArtifact ? [] : options.chat ? [artifact, chat] : options.details ? [artifact, inspectionDetail] : [artifact],
           } : args.artifactId === 'details' ? { ...inspectionDetail, body: JSON.stringify({ kind: 'routine', run_id: runId, status: 'incomplete', checks: {} }) }
             : { ...(args.artifactId === 'chat' ? chat : artifact), bytes, body: html }
           if (options.nativeGroup) value.optionalInternalField = undefined
@@ -156,6 +157,38 @@ test('修改中的用户指令和只咨询的旧回执不触发自动报告', as
   assert.deepEqual(await f.step(2, [{ id: 'new-user', source: { kind: 'user' }, content: [{ type: 'text', text: '停止' }] }]),
     [{ type: 'ordinary-model-stream' }])
   assert.deepEqual(f.readCalls, [])
+})
+
+test('常规巡检同义请求沿本轮实际启动的原运行自动交付', async t => {
+  const f = await fixture(t, 'inspection', { request: '请对所有资产做一次常规巡检。', details: true, states: ['completed'] })
+  const call = (await f.step(2)).find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.ok(call, '本轮应直接接续原运行，无需用户回复继续')
+  const args = JSON.parse(call.arguments)
+  assert.deepEqual(args, { kind: 'inspection', run_id: runId })
+  const result = (await f.execute(args, call.name, call.id)).results[0].result
+  assert.equal(result.isError, false, JSON.stringify(result.error))
+  assert.equal(result.value.presentation.schema, 'inspection-chat/v1')
+  assert.equal(f.saved.length, 1)
+  assert.ok(f.readCalls.every(read => read.args.run_id === runId))
+  assert.equal(f.events.filter(e => e.type === 'user/message').length, 1)
+})
+
+test('巡检默认报告仅绑定本轮有效启动，询问、取消和指定旧运行不得触发', async t => {
+  for (const label of ['只咨询常规巡检怎么做', '不要执行巡检', '请做一次常规巡检，不要生成报告', '旧回执', '启动失败', '其他运行']) {
+    await t.test(label, async t => {
+      const f = await fixture(t, 'inspection', { request: label.includes('巡检') ? label : '安排一遍常规巡检' })
+      if (label === '旧回执') {
+        f.events[2].data.turn = 0
+        f.events[3].data.turn = 0
+      }
+      if (label === '启动失败') f.events[3].data.message.isError = true
+      if (label !== '其他运行') assert.deepEqual(await f.step(2), [{ type: 'ordinary-model-stream' }])
+      const args = { kind: 'inspection', run_id: label === '其他运行' ? 'run-foreign-fixture' : runId }
+      assert.equal((await f.execute(args)).results[0].result.isError, true)
+      assert.deepEqual(f.readCalls, [])
+      assert.deepEqual(f.saved, [])
+    })
+  }
 })
 
 test('原常规巡检失败时结束本轮并保留原运行，不读取报告或起新任务', async t => {
@@ -318,6 +351,21 @@ test('普通故障排查默认交付同次Run的原报告，不要求用户追�
   assert.deepEqual(f.saved[0].data, Buffer.from(html))
   assert.equal(result.value.source.run_id, runId)
   assert.deepEqual(f.readCalls.map(x => x.raw), ['get_composition_run', 'get_composition_artifact'])
+})
+
+test('故障原运行执行中、失败或缺报告时只读状态，拒绝保存', async t => {
+  for (const [label, options] of [
+    ['执行中', { states: ['running'] }],
+    ['失败', { states: ['failed'] }],
+    ['报告缺失', { missingArtifact: true }],
+  ]) {
+    await t.test(label, async t => {
+      const f = await fixture(t, 'fault', { ...options, request: '排查这条连接为什么不通' })
+      assert.equal((await f.execute()).results[0].result.isError, true)
+      assert.deepEqual(f.readCalls, [{ raw: 'get_composition_run', args: { run_id: runId } }])
+      assert.deepEqual(f.saved, [])
+    })
+  }
 })
 
 test('默认故障呈现不借旧任务、巡检来源、空来源或明确禁止报告绕过当前请求', async t => {
