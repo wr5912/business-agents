@@ -8,7 +8,9 @@ const text = message => (message?.content ?? []).filter(b => b.type === 'text').
 const json = value => { try { return typeof value === 'string' ? JSON.parse(value) : value } catch { return undefined } }
 const portValid = port => Number.isInteger(port) && port > 0 && port <= 65535
 const same = (a, b) => a?.sourceIp === b?.sourceIp && a?.targetIp === b?.targetIp && a?.port === b?.port
-const sessionFailure = r => !r.observation && r.data.finished === true && /SSH|会话|prompt|提示符|session|connection.*(?:closed|failed)/i.test(r.output?.error ?? '')
+const connectionFailure = /connection_or_authentication_failed/
+const sessionFailure = r => !r.observation && r.data.finished === true &&
+  /connection_or_authentication_failed|SSH\b.*(?:failed|timeout|closed|denied|拒绝|失败|超时)|设备会话|提示符|(?:session|connection|prompt).*(?:closed|failed|timeout|timed out)/i.test(r.output?.error ?? '')
 const bodyOf = call => json(call?.arguments)?.body
 const resultOf = event => {
   if (event?.data?.message?.isError) return undefined
@@ -70,8 +72,18 @@ export function render(receipts, candidates = []) {
     const error = r.output?.error
     if (!valid && typeof error === 'string' && error) rows.push(['失败原因', error])
     const sessionError = sessionFailure(r)
-    return '源端 TCP 连通性探测结果\n\n| [字段](#source-tcp-probe-result) | 结果 |\n| :--- | :--- |\n' + rows.map(([k,v]) => `| **${k}** | ${escape(v)} |`).join('\n') +
-      (valid ? '\n\n本次结果仅反映该源端在探测时刻到目标端口的 TCP 连通性。' : sessionError ? '\n\n该设备会话异常，是否换一台' : '')
+    let title = '源端 TCP 连通性探测结果'
+    if (sessionError) {
+      title = connectionFailure.test(error) ? '设备侧问题 · 执行点连接或认证失败' : '设备侧问题 · 探测源会话失败'
+      rows.push(['本次状态', '设备执行已结束，未取得有效 TCP 探测结果'])
+      const tracking = [
+        ['requestId', r.data.requestId], ['executionId', r.data.executionId], ['taskId', r.data.taskId],
+        ['taskNo', r.data.taskNo], ['traceId', r.data.traceId], ['run_id', r.data.run_id], ['deviceId', r.body.target.value],
+      ].filter(([, value]) => value).map(([key, value]) => `${key} ${value}`).join('，')
+      if (tracking) rows.push(['追踪信息', tracking])
+    }
+    return `${title}\n\n| [字段](#source-tcp-probe-result) | 结果 |\n| :--- | :--- |\n` + rows.map(([k,v]) => `| **${k}** | ${escape(v)} |`).join('\n') +
+      (valid ? '\n\n本次结果仅反映该源端在探测时刻到目标端口的 TCP 连通性。' : '')
   }).join('\n\n')
 }
 
@@ -112,7 +124,7 @@ export function apply(ctx) {
           if (!queried && available(names.query)) {
             yield* blocksStream([callBlock(names.query, { requestId: bodyOf(state.previous).requestId })]); return
           }
-          yield* blocksStream([textBlock('原探测尚未确认结束，目的端口状态未知；请先确认原请求状态。')]); return
+          yield* blocksStream([textBlock('原探测尚未确认结束，目的端口状态未知。')]); return
         }
         if (state.candidatesCall?.turn !== state.turn && available(names.candidates)) {
           yield* blocksStream([callBlock(names.candidates, { actionKey })]); return
@@ -125,22 +137,8 @@ export function apply(ctx) {
         }
       }
       const receipts = state.current.map(call => receipt(call, resultOf(state.results.get(call.callId)))).filter(Boolean)
-      const failed = receipts.at(-1)
-      const failedCall = state.current.at(-1)
-      if (failed && sessionFailure(failed) && !state.calls.some(c => c.name === 'ask_user_question' && c.seq > failedCall.seq)) {
-        if (!(state.candidatesCall?.seq > failedCall.seq) && available(names.candidates)) {
-          yield* blocksStream([callBlock(names.candidates, { actionKey })]); return
-        }
-        if (!Array.isArray(state.candidates)) {
-          yield* blocksStream([textBlock(render([failed]) + '\n\n无法取得当前候选列表。')]); return
-        }
-        const alternatives = Array.isArray(state.candidates) ? state.candidates.filter(d => d.mode === 'device' && d.value && isIPv4(d.ip ?? '') && d.value !== failed.body.target.value) : []
-        if (alternatives.length && available('ask_user_question')) {
-          yield* blocksStream([textBlock(render([failed], state.candidates)), callBlock('ask_user_question', { questions: [{ id: 'tcp-change-source', header: '更换探测源', question: '该设备会话异常，是否换一台？其他候选设备的会话状态尚未验证。', multiSelect: false, options: [...alternatives.map(d => ({ label: `${d.label.split(' · ')[0]} · ${d.ip}` })), { label: '不再探测' }] }] })]); return
-        }
-        if (!alternatives.length) {
-          yield* blocksStream([textBlock(render([failed], state.candidates ?? []) + '\n\n当前没有其他可选择的探测源设备。')]); return
-        }
+      if (receipts.some(sessionFailure)) {
+        yield* blocksStream([textBlock(render(receipts, Array.isArray(state.candidates) ? state.candidates : []))]); return
       }
       if (receipts.length && receipts.every(r => r.observation)) {
         const missing = state.pairs.filter(pair => !receipts.some(r => r.body.params.targetIp === pair.targetIp && r.body.params.port === pair.port))
@@ -155,7 +153,7 @@ export function apply(ctx) {
       for await (const chunk of next()) chunks.push(chunk)
       const finish = chunks.findLast(c => c.type === 'finish')
       if (!finish || ['error', 'aborted'].includes(finish.reason.kind)) {
-        yield* blocksStream([textBlock('本次响应中断，未取得可确认的探测结论；已发送的请求应按原号查询。')]); return
+        yield* blocksStream([textBlock('本次响应中断，未取得可确认的探测结论。')]); return
       }
       for (const chunk of chunks.filter(c => c.type === 'usage')) yield chunk
       const blocks = chunks.filter(c => c.type === 'block-end').map(c => c.block)

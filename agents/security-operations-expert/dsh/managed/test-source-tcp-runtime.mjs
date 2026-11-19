@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { render, requestBody, receipt } from './source-tcp-runtime.mjs'
+import { apply, render, requestBody, receipt } from './source-tcp-runtime.mjs'
 
 const body = {
   actionKey: 'diagnose-source-tcp',
@@ -34,4 +34,36 @@ test('only a matching real execution receipt renders a successful result', () =>
   assert.match(rendered, /\*\*探测结果\*\*/)
   assert.match(rendered, /本次结果仅反映该源端在探测时刻到目标端口的 TCP 连通性。/)
   assert.doesNotMatch(rendered, /回执/)
+})
+
+test('a confirmed SSH failure reports the stop and tracking information without querying other candidates', async () => {
+  const request = requestBody(body, state)
+  const call = { turn: 1, callId: 'call-1', name: 'execute_resp_agent_actions', arguments: JSON.stringify({ body: request }) }
+  const result = { data: {
+    actionKey: 'diagnose-source-tcp', requestId: request.requestId, executionId: 'exec-1', finished: true,
+    resultJson: JSON.stringify({ error: 'connection_or_authentication_failed' }),
+  } }
+  const events = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'tool/call', data: call },
+    { type: 'tool/result', data: { message: { toolCallId: call.callId, content: [{ type: 'text', text: JSON.stringify(result) }] } } },
+  ]
+  const hooks = {}
+  apply({
+    mcpSessionManager: { resolveTool: (_group, operation) => operation },
+    on: (name, handler) => { hooks[name] = handler },
+  })
+  const agent = { session: { id: 'session-1', snapshotEvents: () => events } }
+  await hooks['agent/pre-step']({ agent }, () => {})
+  const stream = hooks['llm/stream']({
+    sessionId: agent.session.id,
+    tools: [{ name: 'get_resp_actions_target_candidates' }, { name: 'ask_user_question' }],
+  }, () => assert.fail('the failure should end the turn without another model call'))
+  const blocks = []
+  for await (const chunk of stream) if (chunk.type === 'block-end') blocks.push(chunk.block)
+  assert.deepEqual(blocks.map(block => block.type), ['text'])
+  assert.match(blocks[0].text, /^设备侧问题 · 执行点连接或认证失败/)
+  assert.match(blocks[0].text, /目的端口状态未知/)
+  assert.match(blocks[0].text, /追踪信息.*executionId exec-1/)
+  assert.doesNotMatch(blocks[0].text, /是否换一台|重试/)
 })

@@ -49,6 +49,10 @@
   name: /opt/dsh-managed/source-tcp-runtime.mjs
   disabled: false
 
+- id: policy-preview-failure
+  name: /opt/dsh-managed/policy-preview-failure.mjs
+  disabled: false
+
 # 高层入口独立核对真实会话、完整清单及确认；旧附件工具保持停用。
 - id: asset-onboarding-runtime
   name: /opt/dsh-managed/asset-onboarding-runtime.mjs
