@@ -42,6 +42,8 @@ description: 在路由上下文确认 routeKey=aisoc.policy 后，查询可配�
 
 **风险确认与提交绑定。** 用户确认风险后，再次调用组合必须使用同一 `taskId`（已有草稿）或同一次 `changes`+`riskAck`；`riskAck.digest` 原样复用该次预览或草稿回执中的 `riskReview.digest`，`riskAck.reason` 记录用户确认理由。确认后不得再次预览、修改参数、更换设备或重建任务，否则摘要会失效并再次停在风险确认。组合返回“草稿变化/请重新确认”时，先展示变化并取得新的明确确认，再用新回执的 digest 提交；不自行重试、不反复向用户要同一确认。组合缺少 `riskAck` 入口或确认后仍停在风险确认且无新事实时，保留原 `taskId`、错误与摘要，报告停点，不声称已提交。
 
+**预览阻断与风险确认区分。** `items[].status=blocked` 表示该条变更的预览被阻断，不等于风险待确认；不得把 blocked 误报为“风险确认未生效”“组合未返回确认入口”或“策略变更能力缺口”。只有 `submissionDecision.reviewRequired=true` 或 `submissionDecision.status=REVIEW_REQUIRED` 且 `submissionDecision.blocked=false` 才是风险确认。blocked 时按 `onlineEvidence`、`precheck`、`submissionDecision` 的真实原因报告停点，保留原始回执与 `traceId`，不反复让用户确认同一请求；`stage=preview`、`proceed=false`、`task` 为空且未取得 `taskId` 时，说明尚未进入草稿、提交或下发。
+
 设备、SOC、采集网络或执行通道的失败统一使用“设备侧问题 · <实际停点>”。`601` 按原文和阶段定位。只有通用状态码时归到实际接口停点，原因待确认。
 
 | 回执证据 | 标题中的停点与正文要点 |
