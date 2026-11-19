@@ -40,7 +40,7 @@ description: 在路由上下文确认 routeKey=aisoc.policy 后，查询可配�
 
 预览先看 `submissionDecision.blocked` 和 `submissionDecision.status`，再看 `precheck.status`，最后看外层 `success`。`blocked=true` 或 `INCOMPLETE` 时停止；HTTP 200、`success=true` 均不能覆盖阻断。`REVIEW_REQUIRED` 且 `blocked=false`、预检无阻断时属于风险待确认，用户确认且有提交授权后才继续。进入提交须有有效的预览成功回执，且所有阻断和待确认条件已解除。审批通过只标明审批状态。任务终态优先于较早的 `EXECUTING`；确认设备已生效需要对应设备的执行与回读证据。ACL 新增应核对可见的 `addRule`、应用和回读阶段，并区分任务 `SUCCESS` 与实际核验到的设备效果。
 
-**风险确认与提交绑定。** 用户确认风险后，再次调用组合必须使用同一 `taskId`（已有草稿）或同一次 `changes`+`riskAck`；`riskAck.digest` 原样复用该次预览或草稿回执中的 `riskReview.digest`，`riskAck.reason` 记录用户确认理由。确认后不得再次预览、修改参数、更换设备或重建任务，否则摘要会失效并再次停在风险确认。组合返回“草稿变化/请重新确认”时，先展示变化并取得新的明确确认，再用新回执的 digest 提交；不自行重试、不反复向用户要同一确认。组合缺少 `riskAck` 入口或确认后仍停在风险确认且无新事实时，保留原 `taskId`、错误与摘要，报告停点，不声称已提交。
+**风险确认与提交绑定。** 预览出现 `REVIEW_REQUIRED`（`blocked=false`）时，向用户展示影响范围并取得一次确认。确认后以同一 `taskId`（或同一次 `changes`）再次调用 `stop=apply`；组合会在存在 `reviewFingerprint` 时提交，不需要额外 `riskAck` 字段，也不要再次预览或修改参数。若组合返回 `stage=risk-confirmation-required`，说明缺少 `reviewFingerprint` 或草稿已变化：先展示回执原因与影响范围，取得新的明确确认后再按组合实际支持的字段提交；组合不支持确认字段时保留原 `taskId` 与错误，报告停点，不反复索要同一确认。
 
 **预览阻断与风险确认区分。** `items[].status=blocked` 表示该条变更的预览被阻断，不等于风险待确认；不得把 blocked 误报为“风险确认未生效”“组合未返回确认入口”或“策略变更能力缺口”。只有 `submissionDecision.reviewRequired=true` 或 `submissionDecision.status=REVIEW_REQUIRED` 且 `submissionDecision.blocked=false` 才是风险确认。blocked 时按 `onlineEvidence`、`precheck`、`submissionDecision` 的真实原因报告停点，保留原始回执与 `traceId`，不反复让用户确认同一请求；`stage=preview`、`proceed=false`、`task` 为空且未取得 `taskId` 时，说明尚未进入草稿、提交或下发。
 
