@@ -153,7 +153,7 @@ export function reportValue(value) {
         throw new Error('报告读取失败，未生成下载文件');
     return value;
 }
-export function requireReportRequest(exec, allowFaultResult) {
+export function requireReportRequest(exec, allowCurrentResult) {
     const agent = exec?.agent, session = agent?.session;
     if (!agent?.id || session?.id !== agent.id || (session.header?.delegationDepth ?? 0) !== 0
         || typeof session.snapshotEvents !== 'function')
@@ -163,8 +163,7 @@ export function requireReportRequest(exec, allowFaultResult) {
     const content = user?.data?.content;
     const text = typeof content === 'string' ? content : Array.isArray(content)
         ? content.filter((part) => part?.type === 'text').map((part) => part.text).join('') : '';
-    const requested = /(?:生成|导出|下载|保存|提供|交付|输出|给我|给出|出具|发我|发给我|附上)[^，。！？；;,\n]*(?:报告|HTML)|(?:报告|HTML)[\s\S]{0,20}(?:生成|导出|下载|保存|给我|给出|出具|发我|发给我)|(?:执行|开始|运行)[\s\S]{0,20}巡检/iu.test(text);
-    const directInspection = /^\s*帮我做一次(?:常规|深度)巡检[。！!]*\s*$/u.test(text);
+    const requested = /(?:生成|导出|下载|保存|提供|交付|输出|给我|给出|出具|发我|发给我|附上)[^，。！？；;,\n]*(?:报告|HTML)|(?:报告|HTML)[\s\S]{0,20}(?:生成|导出|下载|保存|给我|给出|出具|发我|发给我)/iu.test(text);
     const inquiryOnly = /^\s*(?:(?:(?:请问|请(?:介绍|说明|解释))\s*)?(?:如何|怎么|怎样)[\s\S]*(?:报告|HTML)|(?:请问\s*)?(?:本次|这次)?(?:完整|巡检)?(?:报告|HTML)\s*(?:如何|怎么|怎样)[\s\S]*|请(?:介绍|说明|解释)[\s\S]{0,20}(?:报告|HTML)[\s\S]{0,20}(?:步骤|方法|用途|格式|内容))[\s\S]*$/iu.test(text);
     const declined = /(?:不要|禁止|无需|不需要|暂不|先不|别|取消|停止)[\s\S]{0,8}(?:生成|导出|下载|保存|提供|交付|输出|给我|给出|出具|发我|发给我|附上|报告|HTML)/iu.test(text);
     const downloadExisting = /(?:下载|导出)[^，。！？；;,\n]*(?:报告|HTML)|(?:报告|HTML)[\s\S]{0,20}(?:下载|导出)/iu.test(text)
@@ -172,31 +171,39 @@ export function requireReportRequest(exec, allowFaultResult) {
     const declinedCreation = /(?:不要|禁止|无需|不需要|暂不|先不|别|取消|停止)[^，。！？；;,\n]{0,8}(?:生成|重建|重绘)/iu.test(text);
     const declinedTransfer = /(?:不要|禁止|无需|不需要|暂不|先不|别|取消|停止)[^，。！？；;,\n]{0,8}(?:下载|导出|保存|提供|交付|输出|给我|给出|出具|发我|发给我|附上)/iu.test(text);
     const reuseOnly = downloadExisting && declinedCreation && !declinedTransfer;
-    const defaultFault = !requested && !directInspection && allowFaultResult?.(agent, events, user) === true;
-    if (!user?.data?.id || !requested && !directInspection && !defaultFault || inquiryOnly || declinedTransfer || declined && !reuseOnly) {
+    if (!user?.data?.id || inquiryOnly || declinedTransfer || declined && !reuseOnly
+        || !requested && allowCurrentResult?.(agent, events, user, text) !== true) {
         throw new Error('当前请求没有报告生成或下载意图，未写入文件');
     }
-    return { agent, events, reuseOnly };
+    return { agent, events, user, reuseOnly };
 }
 const routineTool = 'mcp__inspection-compositions__inspection_routine';
 const exportTool = 'export_security_report';
 // 平台组合预算 36 分钟，报告工具额外留出终态读取和附件保存时间。
 const routineWaitMs = 37 * 60_000;
 const runningStatuses = new Set(['accepted', 'pending', 'queued', 'running', 'in_progress']);
-function routineSource(ctx, agent, turn, step) {
+function inspectionResultRequested(text) {
+    return text.includes('巡检')
+        && !/^\s*(?:(?:请问|请)\s*)?(?:(?:只|仅)(?:咨询|问|了解|查看|查询|预览)|如何|怎么|怎样)/u.test(text)
+        && !/巡检\s*(?:如何|怎么|怎样)|(?:不要|不用|无需|不需要|暂不|先不|别|取消|停止|不(?:做|执行|启动|开始|运行))[^，。！？；;,\n]{0,12}巡检/u.test(text);
+}
+function currentInspectionEvents(events, user) {
+    const start = events.findLast(e => e.type === 'turn/start');
+    if (!start || user.seq <= start.seq)
+        return [];
+    return events.filter(e => e.seq > user.seq && e.data.turn === start.data.turn);
+}
+function routineSource(ctx, agent, turn, step, canonical) {
     if (step < 2)
         return undefined;
     try {
-        const { events, reuseOnly } = requireReportRequest({ agent });
+        const { events, user, reuseOnly } = requireReportRequest({ agent }, (_agent, _events, _user, text) => inspectionResultRequested(text));
         if (reuseOnly)
             return undefined;
         const start = events.findLast((e) => e.type === 'turn/start');
-        const user = events.findLast((e) => e.type === 'user/message' && e.data?.source?.kind === 'user');
-        if (start?.data.turn !== turn || !user || user.seq <= start.seq)
+        if (start?.data.turn !== turn)
             return undefined;
-        const alias = ctx.get('mcpSessionManager')?.resolveTool?.('inspection-compositions', 'inspection_routine');
-        const canonical = (name) => name === alias ? routineTool : name;
-        const scoped = events.filter((e) => e.seq > user.seq);
+        const scoped = currentInspectionEvents(events, user);
         const calls = scoped.filter((e) => e.type === 'tool/call');
         if (calls.some((e) => e.data.name === exportTool)
             || !calls.some((e) => e.data.step === step - 1 && canonical(e.data.name) === routineTool && ctx.tools.get(e.data.name, agent)))
@@ -282,7 +289,7 @@ export function apply(ctx) {
         }
         else {
             routineDeliveries.delete(agent.id);
-            const source = routineSource(ctx, agent, turn, step);
+            const source = routineSource(ctx, agent, turn, step, canonical);
             if (source) {
                 const delivery = { ...source, turn, step, callId: `inspection-report-${randomUUID()}` };
                 routineDeliveries.set(agent.id, delivery);
@@ -380,10 +387,16 @@ export function apply(ctx) {
             },
         },
         async execute(args, exec) {
-            const { agent, events, reuseOnly } = requireReportRequest(exec, (agent, events, user) => args?.kind === 'fault' && selectTroubleshootingRun(agent.id, events, args.run_id, canonical)?.request_seq === user?.seq);
+            const { agent, events, user, reuseOnly } = requireReportRequest(exec, (agent, events, user, text) => {
+                if (args?.kind === 'fault')
+                    return selectTroubleshootingRun(agent.id, events, args.run_id, canonical)?.request_seq === user.seq;
+                if (args?.kind !== 'inspection' || typeof args.run_id !== 'string' || !inspectionResultRequested(text))
+                    return false;
+                const [run] = selectInspectionRuns(currentInspectionEvents(events, user), undefined, name => ctx.tools.get(name, agent) ? canonical(name) : undefined);
+                return run?.run_id === args.run_id;
+            });
             const pending = routineDeliveries.get(agent.id);
-            const requestId = events.findLast((event) => event.type === 'user/message' && event.data.source?.kind === 'user')?.data.id;
-            const autoRoutine = pending?.emitted && pending.callId === exec.callId && pending.sourceId === requestId
+            const autoRoutine = pending?.emitted && pending.callId === exec.callId && pending.sourceId === user.data.id
                 && args?.kind === 'inspection' && pending.runId === args.run_id ? pending : undefined;
             if (!record(args) || !['inspection', 'fault'].includes(args.kind)
                 || Object.keys(args).some(key => !['kind', 'run_id', 'selection', 'child_id', 'analysis', 'evidence_call_ids', 'attachment_id'].includes(key))

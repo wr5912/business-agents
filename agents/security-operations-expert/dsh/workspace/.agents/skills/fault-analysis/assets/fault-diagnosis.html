@@ -590,7 +590,7 @@ if(rows.length)applyFilter();
     const protocol = String(objects.protocol ?? report?.scope?.protocol ?? "tcp").toUpperCase();
     const port = objects.port ?? report?.scope?.port;
     const offline = report.kind === "device-offline";
-    const title = offline ? `\u8BBE\u5907 ${text(objects.asset ?? report?.scope?.asset?.ip, "\u5BF9\u8C61")} \u5728\u7EBF\u6545\u969C\u6392\u67E5` : `${text(objects.source ?? report?.scope?.source?.ip, "\u6E90\u7AEF")} \u8BBF\u95EE ${text(objects.target ?? report?.scope?.target?.ip, "\u76EE\u6807")}:${text(port, "\u7AEF\u53E3")} \u4E0D\u901A\u6392\u67E5`;
+    const title = offline ? `\u8BBE\u5907 ${text(objects.asset ?? report?.scope?.asset?.ip, "\u5BF9\u8C61")} \u5728\u7EBF\u6545\u969C\u6392\u67E5` : `${text(objects.source ?? report?.scope?.source?.ip, "\u6E90\u7AEF")} \u8BBF\u95EE ${text(objects.target ?? report?.scope?.target?.ip, "\u76EE\u6807")}:${text(port, "\u7AEF\u53E3")} \u6392\u67E5`;
     const causeRows = records(report.causes).filter((cause) => cause.id !== "insufficient-evidence");
     const byCheck = new Map(evidence.map((entry) => [String(entry.item?.check ?? ""), entry]));
     const byId = new Map(evidence.map((entry) => [String(entry.item?.id ?? ""), entry]));
@@ -701,6 +701,11 @@ if(rows.length)applyFilter();
     const relatedText = relatedDevices.length ? faultFill("related", { DEVICES: relatedDevices.map((node) => `${node.name || node.id}\uFF08${node.ip || node.id}\uFF09`).join("\u3001") }) : "";
     const pathText = records(path.nodes).map((node) => [node.name || node.id, node.ip ? `\uFF08${node.ip}\uFF09` : ""].join("")).join(" \u2192 ");
     const pathOverview = offline ? "" : faultFill("path", { NODES: path.complete && pathText ? pathText : `${sourceIp ?? "\u6E90\u7AEF"} \u2192 \u8DEF\u5F84\u8BBE\u5907\u5F85\u8865\u9F50 \u2192 ${targetIp ?? "\u76EE\u6807"}`, REFERENCE: fragment(pathEntry ? cite(pathEntry) : "") });
+    const flowItem = byCheck.get("policyEvidence");
+    const flows = flowItem?.item.execution_status === "completed" && sameRun(flowItem) ? asObject(flowItem.item.flow_summary) : {};
+    const connectionStatus = flows.passed_count > 0 && flows.failed_count > 0 ? "有放行和阻断记录，当前连接待核实"
+      : flows.failed_count > 0 ? "有阻断记录，当前连接待核实"
+      : flows.passed_count > 0 ? "有放行记录，当前连接待核实" : "尚未核实该连接是否失败";
     const nextSteps = [asObject(c.primaryRecommendation), ...records(c.followupRecommendations)].filter((item) => Object.keys(item).length);
     const nextHtml = nextSteps.map((item, index) => {
       const title2 = text(item.title, "\u672A\u4FDD\u5B58\u52A8\u4F5C"), split = title2.indexOf("\uFF1A");
@@ -710,9 +715,9 @@ if(rows.length)applyFilter();
     return faultFill("main", {
       RUN_ID: text(report.run_id),
       TITLE: title,
-      SUBTITLE: offline ? "\u8BBE\u5907\u5728\u7EBF\u5F02\u5E38 \xB7 \u53EA\u8BFB\u8BB0\u5F55" : `\u4E1A\u52A1\u8BBF\u95EE\u5F02\u5E38 \xB7 ${protocol}/${text(port, "?")} \xB7 \u53EA\u8BFB\u8BB0\u5F55`,
-      OBJECT_LABEL: offline ? "\u5F02\u5E38\u5BF9\u8C61" : "\u8BBF\u95EE\u5F02\u5E38",
-      CONNECTION: offline ? `\u8BBE\u5907 ${text(objects.asset ?? frozen.asset?.ip, "\u672A\u6838")}` : `${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")} \xB7 ${protocol}/${text(port, "?")} \xB7 \u4E0D\u901A`,
+      SUBTITLE: offline ? "\u8BBE\u5907\u5728\u7EBF\u5F02\u5E38 \xB7 \u53EA\u8BFB\u8BB0\u5F55" : `\u4E1A\u52A1\u8BBF\u95EE\u6392\u67E5 \xB7 ${protocol}/${text(port, "?")} \xB7 \u53EA\u8BFB\u8BB0\u5F55`,
+      OBJECT_LABEL: offline ? "\u5F02\u5E38\u5BF9\u8C61" : "\u8BBF\u95EE\u5BF9\u8C61",
+      CONNECTION: offline ? `\u8BBE\u5907 ${text(objects.asset ?? frozen.asset?.ip, "\u672A\u6838")}` : `${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")} \xB7 ${protocol}/${text(port, "?")} \xB7 ${connectionStatus}`,
       PATH: fragment(pathOverview),
       RELATED: fragment(relatedText),
       EXCLUDED: excluded.length,
