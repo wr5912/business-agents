@@ -9,14 +9,42 @@ description: 通过明确IP或IP范围发现设备，或从本会话上传的Exc
 
 ## 起步
 
-- 用户仅问用法或只整理材料：直接说明，不探测、不新增。
-- 用户明确问当前接入或可用状态：调用 `action: status`，只核当前主会话受管组v2的6动作与1任务模板是否唯一绑定，不用探测或新增试连接。组目录绑定不等于原始工具已注册给模型，也不要求模型直接读取底层资源provider；提供者版本未就绪时按停点说明，不换组或猜名。区分本地入口已加载、后端目录就绪、SOC业务验证三个层次；任一后端缺口都不能称“服务已接入”，目录就绪也不能称登记业务已验证。`attachments/read_excel` 不检查后端；其中 `group_id` 只是声明目标，`import_authorized` 是导入确认状态，均不是SOC连接或权限证明。不猜旧分组名，不跨组查业务数据或以其他组成功掩盖本组缺口。
+- **“资产纳管调用了哪些 MCP 工具？”属于接线核对。** 遇到这类工具名称、接入状态或找不到工具的问题，回答前先调用工具 `asset_onboarding`，参数为 `{"action":"status"}`。该只读调用可直接执行。取得回执后按下表说明原名，用 `backend.routes`、`backend.interfaces` 和模板状态核对当前实例。仅将 `source_verified: true` 的动作列为已验证绑定；`registered_count: null` 表示无法核实，0 表示目录已读到且该项未匹配。整组目录失败时说明“纳管服务接线未就绪”，具体缺项留在 `backend.binding_details`，不推断六项均未加载。入口在实际目录中缺失时说明入口未装载。附件回执只证明本地读取状态。
+- 用户只询问一般操作流程或只整理材料时，直接说明。接线与工具名称问题走上一条。
+- 本模块只调用实际装载的 `asset_onboarding`。发现用 `discover`，查询原任务用 `query`，预览用 `preview`，用户确认最新清单后才用 `commit`。这些是入口的 `action` 参数，底层动作由程序经 `asset-management` v2 分组派发。
 - 本资产纳管流程中，当前消息仅为完整合法IP范围时可进入发现，不强迫固定授权句；“若失败或状态未知立即停止，不重试”是失败后边界，不是当前取消。当前取消、否定、咨询、Excel输入不扫描。相同范围已有原请求时仅查询原任务；若旧高层回执顶层taskId为空，但本会话原facts.prepared保留精确字符串taskId与未启动preview，用户本轮明确继续同范围时调用 `action: resume`，传当前明确的ranges/excluded_ranges，不传或手抄taskId。入口只恢复本会话原证据，核同任务scope后最多启动一次；已running/done只查询。没有prepared的未知受理不恢复、不创建、不重放；所有taskId/findingId保持原十进制字符串，禁止转Number或使用历史模型四舍五入编号。
 - 用户提供单个IP、CIDR或起止IP范围并要求发现设备：调用实际目录中的 `asset_onboarding`，`action: discover`、`ranges`严格取当前用户明确范围；两个完整合法IPv4同一起止端点的 `A到B`、`A至B`、`A-B`（含连接符两侧空白）可无损规范为 `A-B`，不把散落IP拼成范围、不补端点、不换算CIDR或借旧消息授权。用户有排除地址时同时完整传 `excluded_ranges`，包含与排除分别核对；无法准确解析排除条件则先澄清，不忽略后扫描。不猜网段、不自行扩大范围。单IP分开核对连通性和设备识别；批量发现始终 `autoAdopt=false`，只扫描不纳管。
+- “帮我纳管〈完整范围〉的资产”是明确网络发现请求，直接按照上条提交一次发现。只有范围或动作存在歧义时才澄清，澄清后以本轮真实用户文本明确的完整范围为准。“确认执行扫描”这类单独的确认没有范围时，请用户在同一句补齐范围和发现动作。纳管登记仍以最新预览后的独立确认办理。
+- 发现入口返回 `display_markdown` 且明确未提交、失败或零候选时，逐字展示该结果。扫描未启动时说明具体业务停点。内部错误码、目录 URI 和技术详情留在工具回执。已受理、受理未知和明确未提交按各自回执处理；只在证实未提交并恢复接线后，接受用户新的明确发现请求。
 - Excel：用 `action: attachments` 列本会话真实附件，再以返回的 `attachment_id` 调用 `action: read_excel`。只支持 `.xlsx`；不读任意路径，不执行公式、宏和外链。解析问题、超限或不完整则停止并请用户修正文件。Excel路径不调用探测。
 - 没有实际装载的高层工具或分组接口时，说明具体缺口，不改用底层HTTP、其他组或文件绕读。
 
+## SOC MCP 工具与对应阶段
+
+主助手调用工具 `asset_onboarding`，按业务阶段传入下表的 `action`。运行时通过 `asset-management` v2 分组调用 `ai-soc-master` 的动作和查询模板。
+
+发起发现会执行探测或创建发现任务。登记发生在用户确认后的 `commit`。接线核对只读取分组目录。
+
+| 业务阶段 | `action` | 运行时使用的 SOC MCP 原名或目录操作 |
+| --- | --- | --- |
+| 核对当前接线 | `status` | 读取分组工具和模板目录 |
+| 单 IP 发现 | `discover` | 先 `create_soc_asset_probe`，再 `create_soc_discovery_identify` |
+| 批量发现 | `discover` | 先 `create_soc_discovery_tasks`，经 `get_soc_discovery_tasks_scope` 核对范围后调用 `start_soc_discovery_tasks` |
+| 查询原任务 | `query` | `get_soc_discovery_tasks_by_task_id`；需要核对原任务关联时使用范围模板 |
+| 恢复原任务 | `resume` | 读取原任务和范围；仅满足原任务恢复条件时沿批量发现的启动步骤办理 |
+| 列出与读取本会话附件 | `attachments` / `read_excel` | 读取本会话附件，无 SOC 调用 |
+| 预览待纳管清单 | `preview` | `list_soc_asset` 核对已纳管资产及冲突 |
+| 确认后登记发现清单 | `commit` | `create_soc_discovery_tasks_adopt` |
+| 确认后登记 Excel 或单 IP 设备 | `commit` | `create_soc_asset` |
+| 登记前复核、登记后读回 | `commit` 内部 | `list_soc_asset`、`get_soc_asset_by_asset_id` |
+| 查看批次回执、取消或核验界面事件 | `receipt` / `cancel` / `ui_event` | 使用同会话回执、预览或界面事件，无 SOC 调用 |
+
 ## 解析与展示
+
+发现或查询后按同次回执的 `next_action` 办理。批量结果须同时满足 `state=completed`、`candidate_complete=true`、`ready_for_preview=true` 才可预览。单 IP 发现使用已完成的连通性及识别回执，按 `ready_for_preview` 办理。Excel 仍走真实附件预览。
+
+- `next_action=query` 时沿用回执的原 `taskId` 续查。示例：`pending/running`、`total=205`、`doneCount=4` 时说明“扫描中，已完成 4 个地址”，继续查询原任务，不宣布完成或生成清单。`completion_contract_verified=true`、已有候选或地址总数都不能代替终态。
+- `next_action=none` 时按回执说明空结果、失败或证据缺口，不生成清单、不重发扫描。受理未知保留原请求与停点。目录异常示例：`ASSET_GROUP_CATALOG_INVALID` 伴随一条范围模板不可用，说明本次扫描未启动、分组接线需核对，保留具体模板诊断。
 
 模型根据真实工作表原表头与原值，映射 `ip`、`hostname`、`assetType`、`modelId`、`deployForm`、`hostAssetId`；IP必填，未知可选字段不编造。保留来源工作表及行号，缺失、重复IP、冲突和不能映射的字段向用户说明，先修正再预览。软件登记不冒用设备新增；宿主和型号必须来自真实输入或目录，不把型号名称补成ID。
 
