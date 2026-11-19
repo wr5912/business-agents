@@ -18,7 +18,7 @@ async function fixture(t, {denied = false, showError = false} = {}) {
     authorized_ranges: '192.0.2.1', counts, candidate_summary: [{ip: '192.0.2.1', findingId}],
     facts: {task: {id: taskId, status: 'done', ...counts},
       findings: [{ip: '192.0.2.1', findingId, alive: 1, identifyStatus: 'done'}]}}
-  const events = [{type: 'turn/start'}, {type: 'user/message', data: {id: 'request', source: {kind: 'user'},
+  const events = [{seq: 0, type: 'turn/start', data: {turn: 1}}, {seq: 1, type: 'user/message', data: {id: 'request', source: {kind: 'user'},
     content: [{type: 'text', text: '展示本次发现的待纳管清单'}]}},
     {type: 'tool/call', data: {name: 'asset_onboarding', callId: 'source'}},
     {type: 'tool/result', data: {message: {source: {kind: 'tool', callId: 'source'},
@@ -61,7 +61,28 @@ async function fixture(t, {denied = false, showError = false} = {}) {
   const scope = createScope(ctx, agent); agent.ctx = scope.ctx
   const plugin = await ctx.plugin({name: 'asset-native-subject', inject, apply})
   t.after(async () => {await plugin.dispose(); await scope.dispose(); await services.dispose(); await ctx.fiber.dispose()})
-  return {calls, roots, nested, reads, events, sid, definition: ctx.tools.get('asset_onboarding', agent), async execute() {
+  const definition = ctx.tools.get('asset_onboarding', agent)
+  let modelCalls = 0
+  return {calls, roots, nested, reads, events, sid, definition, get modelCalls() { return modelCalls },
+    recordPreview(value) {
+      events.push({seq: 4, type: 'tool/call', data: {name: 'asset_onboarding', callId: 'asset-native-preview', turn: 1, step: 2}},
+        {seq: 5, type: 'tool/result', data: {turn: 1, step: 2, meta: definition.output.presentationMeta({}, value),
+          message: {role: 'tool', toolCallId: 'asset-native-preview', source: {kind: 'tool', callId: 'asset-native-preview'},
+            content: definition.output.render({}, value)}}})
+    },
+    async enterStep({turn = 1, step = 3, messages = []} = {}) {
+      const signal = controller.signal
+      await ctx.waterfall('agent/pre-step', {agent, signal, turn, step, messages}, async () => ({kind: 'enter', messages}))
+    },
+    async stream() {
+      const chunks = []
+      for await (const chunk of ctx.waterfall('llm/stream', {sessionId: sid, signal: controller.signal}, async function* () {
+        modelCalls++
+        yield {type: 'text-delta', text: '| 序号 | IP | 部署形态 |\n| 1 | 192.0.2.1 | |\n可以直接确认。'}
+      })) chunks.push(chunk)
+      return chunks
+    },
+    async execute() {
     const toolSet = await ctx.tools.resolve({agent, signal: controller.signal,
       modelSelection: {provider: 'offline', model: 'fixture'}})
     try {
@@ -123,4 +144,45 @@ test('asset preview cannot claim presentation when the native HTML tool fails', 
   assert.equal(batch.results[0].result.isError, true)
   assert.equal(f.calls.length, 1)
   assert.deepEqual(f.reads, ['list_soc_asset'])
+})
+
+test('原生资产预览成功后原样结束正文，模型没有机会重复清单', async t => {
+  const f = await fixture(t), batch = await f.execute(), result = batch.results[0].result
+  assert.equal(result.isError, false)
+  f.recordPreview(result.value)
+
+  await f.enterStep()
+  const chunks = await f.stream()
+  assert.deepEqual(chunks, [
+    {type: 'block-start', index: 0, blockType: 'text'},
+    {type: 'text-delta', index: 0, text: result.value.display_markdown},
+    {type: 'block-end', index: 0, block: {type: 'text', text: result.value.display_markdown}},
+    {type: 'finish', reason: {kind: 'stop'}},
+  ])
+  assert.equal(f.modelCalls, 0)
+  assert.equal(f.calls.length, 1, '正式回复沿用已展示的原生卡片')
+  assert.match(chunks[1].text, /## 2 待纳管清单$/u)
+  assert.doesNotMatch(chunks[1].text, /^\s*\||可以直接确认/mu)
+  await f.stream()
+  assert.equal(f.modelCalls, 1, '交付只消费一次')
+})
+
+test('原生资产预览收尾核对本轮、当前用户、同次工具回执和卡片状态', async t => {
+  for (const scenario of ['新用户消息', '旧轮次', '其他会话', '回执错误', '其他批次', '卡片不可用', '并行调用']) await t.test(scenario, async t => {
+    const f = await fixture(t), batch = await f.execute(), result = batch.results[0].result
+    assert.equal(result.isError, false)
+    const value = structuredClone(result.value)
+    if (scenario === '其他会话') value.session_id = 'session-other'
+    if (scenario === '其他批次') value.preview_digest = 'f'.repeat(64)
+    if (scenario === '卡片不可用') value.presentation.status = 'unavailable'
+    f.recordPreview(value)
+    if (scenario === '回执错误') f.events.at(-1).data.message.isError = true
+    if (scenario === '并行调用') f.events.splice(-1, 0, {
+      type: 'tool/call', data: {name: 'read', callId: 'other-call', turn: 1, step: 2},
+    })
+    const messages = scenario === '新用户消息' ? [{id: 'new-user', source: {kind: 'user'}}] : []
+    await f.enterStep({turn: scenario === '旧轮次' ? 2 : 1, messages})
+    await f.stream()
+    assert.equal(f.modelCalls, 1)
+  })
 })
