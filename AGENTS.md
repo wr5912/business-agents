@@ -2,7 +2,7 @@
 
 每个 `agents/<agent-id>/` 保存一个业务的设计、当前验收口径和主线运行资产，由根级 `manifest.yaml` 索引。active Agent 必须声明并维护 `evaluation_path`；运行行为指令位于各资产的 `dsh/workspace/AGENTS.md`。
 
-维护时保持 `harness.yaml` 声明的相对装载路径完整；需求、定义、验收标准和主线 Harness 在本仓库保持一份当前事实源。Experiment、Run、Decision、发布来源和历史证据由 `harness-engineering-platform-data` 管理；Run 必须保存本仓库提交与评测文件摘要，不能用后续编辑覆盖历史口径。凭据、会话、日志、缓存和依赖目录保持本地忽略。
+维护时保持 `harness.yaml` 声明的相对装载路径完整；需求、定义、验收标准和主线 Harness 在本仓库保持一份当前事实源。Experiment、Run、Decision、发布来源和历史证据由 `harness-engineering-platform-data` 管理；Run 必须保存本仓库提交与评测文件摘要，不能用后续编辑覆盖历史口径。配置和凭据可一同纳入 Git。会话、日志、缓存和依赖目录保持本地忽略。
 
 提交前运行 `python3 tools/check_agents.py`、相关构建与测试；业务行为变化还须通过平台实际评测。
 

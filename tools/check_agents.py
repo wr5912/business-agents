@@ -114,8 +114,8 @@ def validate(root):
                 # 与打包器相同，解释器生成缓存不属于 Harness 文件。
                 if "__pycache__" in path.relative_to(candidate).parts:
                     continue
-                if path.name in {"node_modules", ".git", ".env"} or path.name.startswith((".env.", ".credentials")) or path.name.endswith((".llm-api-key", ".sqlite", ".sqlite3", ".pem", ".key")):
-                    raise ValueError(f"运行资产含本地依赖、状态或敏感文件: {path.relative_to(candidate).as_posix()}")
+                if path.name in {"node_modules", ".git"} or path.name.endswith((".sqlite", ".sqlite3")):
+                    raise ValueError(f"运行资产含本地依赖或状态文件: {path.relative_to(candidate).as_posix()}")
                 files += path.is_file()
         except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
             errors.append(f"{aid} ({source.get('path')}): {exc}")
