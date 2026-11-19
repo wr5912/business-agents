@@ -60,23 +60,15 @@ export const TOOL_ROUTES = Object.freeze({
     'read_mcp_resource',
   ]),
   assetOnboarding: Object.freeze(['asset_onboarding']),
-  // 底层工具保留可解析身份；只有受信纳管代码使用，模型直接调用始终拒绝。
-  assetOnboardingSoc: Object.freeze([
-    'mcp__asset-management__create_soc_asset_probe',
-    'mcp__asset-management__create_soc_discovery_identify',
-    'mcp__asset-management__create_soc_discovery_tasks',
-    'mcp__asset-management__start_soc_discovery_tasks',
-    'mcp__asset-management__create_soc_discovery_tasks_adopt',
-    'mcp__asset-management__create_soc_asset',
-  ]),
-  assetOnboardingSoc: Object.freeze([
-    'mcp__asset-management__create_soc_asset_probe',
-    'mcp__asset-management__create_soc_discovery_identify',
-    'mcp__asset-management__create_soc_discovery_tasks',
-    'mcp__asset-management__start_soc_discovery_tasks',
-    'mcp__asset-management__create_soc_discovery_tasks_adopt',
-    'mcp__asset-management__create_soc_asset',
-  ]),
+  // 分组和直连来源均保留给受信纳管运行时，主会话只调用 asset_onboarding。
+  assetOnboardingSoc: Object.freeze(['asset-management', 'ai-soc-master'].flatMap(source => [
+    'create_soc_asset_probe',
+    'create_soc_discovery_identify',
+    'create_soc_discovery_tasks',
+    'start_soc_discovery_tasks',
+    'create_soc_discovery_tasks_adopt',
+    'create_soc_asset',
+  ].map(operation => `mcp__${source}__${operation}`))),
   readonly: Object.freeze([
     'mcp__soc-readonly__search_graph_assets',
     'mcp__soc-readonly__get_graph_resolve_ip_host',
