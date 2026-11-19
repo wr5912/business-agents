@@ -1755,6 +1755,28 @@ function displayMarkdown(value) {
 
 ${result}` : ""}`;
 }
+function presentedPreviewReply(agent, turn, step, signal) {
+  if (step < 2) return void 0;
+  try {
+    const { events, current, sessionId, messageId } = mainIdentity({ agent, signal });
+    const start = events.findLast((event) => event.type === "turn/start");
+    if (start?.data.turn !== turn) return void 0;
+    const previous = events.slice(events.indexOf(current) + 1).filter((event) => event.data?.turn === turn && event.data.step === step - 1);
+    const calls = previous.filter((event) => event.type === "tool/call");
+    const results = previous.filter((event) => event.type === "tool/result");
+    const [call] = calls, [result] = results;
+    if (calls.length !== 1 || results.length !== 1 || call.data.name !== TOOL_NAME || previous.indexOf(result) <= previous.indexOf(call)) return void 0;
+    const message = result.data.message, meta = message?.meta ?? result.data.meta;
+    const callId = call.data.callId;
+    if (typeof callId !== "string" || !callId || message?.role !== "tool" || message.toolCallId !== callId || message.source?.callId !== callId || meta?.status !== "presented" || meta.ui_id !== callId || meta.presentation?.schema !== "asset-preview/v1" || typeof meta.html !== "string") return void 0;
+    const [record2] = history([call, result]);
+    const value = record2?.value;
+    if (value?.kind !== "preview" || value.session_id !== sessionId || value.group_id !== GROUP_ID || value.preview_user_message_id !== messageId || value.presentation?.native_card !== true || !htmlMatchesPreview(htmlPreviewData(meta.html), value) || typeof value.display_markdown !== "string" || !value.display_markdown) return void 0;
+    return value.display_markdown;
+  } catch {
+    return void 0;
+  }
+}
 async function assertPreviewActive(sessionId, digest) {
   if (await cancelledBatch(sessionId, digest)) throw new Error("\u672C\u6279\u6B21\u5DF2\u53D6\u6D88\uFF0C\u65E7\u786E\u8BA4\u5931\u6548\uFF1B\u8BF7\u91CD\u65B0\u9884\u89C8");
   try {
@@ -1767,6 +1789,31 @@ async function assertPreviewActive(sessionId, digest) {
 }
 function apply(ctx) {
   const locks = /* @__PURE__ */ new Map();
+  const previewReplies = /* @__PURE__ */ new Map();
+  ctx.on?.("agent/pre-step", async ({ agent, turn, step, signal }, next) => {
+    const decision = await next();
+    previewReplies.delete(agent.id);
+    if (signal.aborted || decision?.kind !== "enter" || decision.messages.some((message) => ["user", "schedule", "subagent-settled"].includes(message.source?.kind))) return decision;
+    const markdown = presentedPreviewReply(agent, turn, step, signal);
+    if (markdown !== void 0) previewReplies.set(agent.id, markdown);
+    return decision;
+  });
+  ctx.on?.("llm/stream", (request, next) => {
+    const markdown = previewReplies.get(request.sessionId);
+    if (markdown === void 0) return next();
+    previewReplies.delete(request.sessionId);
+    return (async function* () {
+      request.signal.throwIfAborted();
+      yield { type: "block-start", index: 0, blockType: "text" };
+      yield { type: "text-delta", index: 0, text: markdown };
+      yield { type: "block-end", index: 0, block: { type: "text", text: markdown } };
+      yield { type: "finish", reason: { kind: "stop" } };
+    })();
+  });
+  ctx.on?.("session/event", (session, event) => {
+    if (event.type === "turn/end") previewReplies.delete(session.id);
+  });
+  ctx.on?.("agent/disposed", ({ agent }) => previewReplies.delete(agent.id));
   let pipeline;
   ctx.tools.guard((exec) => exec.name.startsWith(`mcp__${GROUP_ID}__`) || exec.name === "read_mcp_resource" && exec.arguments?.server === GROUP_ID ? "\u8BF7\u4F7F\u7528\u8D44\u4EA7\u7EB3\u7BA1\u9AD8\u5C42\u5165\u53E3\uFF1B\u5E95\u5C42\u63A5\u53E3\u4E0D\u80FD\u7ED5\u8FC7\u6E05\u5355\u4E0E\u771F\u5B9E\u7528\u6237\u786E\u8BA4" : void 0);
   const { lookup, call, resource, status, readAsset } = createAssetGroupBackend(ctx);
@@ -2306,7 +2353,7 @@ function apply(ctx) {
     } },
     output: {
       schema: { type: "object", additionalProperties: true },
-      render: (_args, value) => [{ type: "text", text: JSON.stringify(value.presentation?.schema === "asset-preview/v1" ? { ...value, presentation: { ...value.presentation, html: void 0, native_card: value.presentation.status === "presented" }, message: value.presentation.status === "presented" ? "\u672C\u6279\u51BB\u7ED3\u6E05\u5355\u5DF2\u901A\u8FC7dsh-ui-html\u5C55\u793A\u3002\u6309display_markdown\u8F93\u51FA\u626B\u63CF\u6982\u51B5\u53CA\u6E05\u5355\u6807\u9898\uFF0C\u4E0D\u518D\u8BFB\u53D6\u3001\u8F6C\u6284HTML\u6216\u8C03\u7528show_ui\u3002" : "\u5F53\u524D\u8868\u683C\u4EA4\u4E92\u901A\u9053\u4E0D\u53EF\u7528\u3002\u8BF7\u56DE\u9000\u5B8C\u6574Markdown\u6E05\u5355\u5E76\u8BF4\u660E\u7F3A\u53E3\uFF0C\u4E0D\u62FC\u88C5HTML\u3001\u4E0D\u63D0\u4EA4\u7EB3\u7BA1\u3002" } : value) }],
+      render: (_args, value) => [{ type: "text", text: JSON.stringify(value.presentation?.schema === "asset-preview/v1" ? { ...value, presentation: { ...value.presentation, html: void 0, native_card: value.presentation.status === "presented" }, message: value.presentation.status === "presented" ? "\u672C\u6279\u51BB\u7ED3\u6E05\u5355\u5DF2\u901A\u8FC7dsh-ui-html\u5C55\u793A\u3002\u8FD0\u884C\u65F6\u7528display_markdown\u4EA4\u4ED8\u626B\u63CF\u6982\u51B5\u548C\u6E05\u5355\u6807\u9898\u3002\u4E0D\u518D\u8BFB\u53D6\u3001\u8F6C\u6284HTML\u6216\u8C03\u7528show_ui\u3002" : "\u5F53\u524D\u8868\u683C\u4EA4\u4E92\u901A\u9053\u4E0D\u53EF\u7528\u3002\u8BF7\u56DE\u9000\u5B8C\u6574Markdown\u6E05\u5355\u5E76\u8BF4\u660E\u7F3A\u53E3\uFF0C\u4E0D\u62FC\u88C5HTML\u3001\u4E0D\u63D0\u4EA4\u7EB3\u7BA1\u3002" } : value) }],
       presentationMeta: (_args, value) => value.presentation?.schema === "asset-preview/v1" ? {
         v: 1,
         status: value.presentation.status,

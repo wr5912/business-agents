@@ -910,6 +910,37 @@ function displayMarkdown(value: any) {
   return `${scanOverviewMarkdown(value)}\n\n## 2 ${terminal ? '纳管结果' : '待纳管清单'}${result ? `\n\n${result}` : ''}`
 }
 
+/** 只接续本轮刚完成的原生预览，保留其他调用或新消息的正常处理。 */
+function presentedPreviewReply(agent: any, turn: number, step: number, signal: AbortSignal) {
+  if (step < 2) return undefined
+  try {
+    const { events, current, sessionId, messageId } = mainIdentity({ agent, signal })
+    const start = events.findLast(event => event.type === 'turn/start')
+    if (start?.data.turn !== turn) return undefined
+    const previous = events.slice(events.indexOf(current) + 1).filter(event => event.data?.turn === turn && event.data.step === step - 1)
+    const calls = previous.filter(event => event.type === 'tool/call')
+    const results = previous.filter(event => event.type === 'tool/result')
+    const [call] = calls, [result] = results
+    if (calls.length !== 1 || results.length !== 1 || call.data.name !== TOOL_NAME
+      || previous.indexOf(result) <= previous.indexOf(call)) return undefined
+    const message = result.data.message, meta = message?.meta ?? result.data.meta
+    const callId = call.data.callId
+    if (typeof callId !== 'string' || !callId || message?.role !== 'tool' || message.toolCallId !== callId || message.source?.callId !== callId
+      || meta?.status !== 'presented' || meta.ui_id !== callId || meta.presentation?.schema !== 'asset-preview/v1'
+      || typeof meta.html !== 'string') return undefined
+    const [record] = history([call, result])
+    const value = record?.value
+    if (value?.kind !== 'preview' || value.session_id !== sessionId || value.group_id !== GROUP_ID
+      || value.preview_user_message_id !== messageId || value.presentation?.native_card !== true
+      || !htmlMatchesPreview(htmlPreviewData(meta.html), value)
+      || typeof value.display_markdown !== 'string' || !value.display_markdown) return undefined
+    return value.display_markdown
+  } catch {
+    // 缺少完整预览证据时交回现有回复路径。
+    return undefined
+  }
+}
+
 export async function assertPreviewActive(sessionId: string, digest: string) {
   if (await cancelledBatch(sessionId, digest)) throw new Error('本批次已取消，旧确认失效；请重新预览')
   try { await readFile(join(STATE_ROOT, hash([GROUP_ID, sessionId]), `invalidated-${digest}.json`), 'utf8') }
@@ -919,6 +950,30 @@ export async function assertPreviewActive(sessionId: string, digest: string) {
 
 export function apply(ctx: any) {
   const locks = new Map<string, Promise<any>>()
+  const previewReplies = new Map<string, string>()
+  ctx.on?.('agent/pre-step', async ({ agent, turn, step, signal }: any, next: any) => {
+    const decision = await next()
+    previewReplies.delete(agent.id)
+    if (signal.aborted || decision?.kind !== 'enter'
+      || decision.messages.some((message: any) => ['user', 'schedule', 'subagent-settled'].includes(message.source?.kind))) return decision
+    const markdown = presentedPreviewReply(agent, turn, step, signal)
+    if (markdown !== undefined) previewReplies.set(agent.id, markdown)
+    return decision
+  })
+  ctx.on?.('llm/stream', (request: any, next: any) => {
+    const markdown = previewReplies.get(request.sessionId)
+    if (markdown === undefined) return next()
+    previewReplies.delete(request.sessionId)
+    return (async function* () {
+      request.signal.throwIfAborted()
+      yield { type: 'block-start', index: 0, blockType: 'text' }
+      yield { type: 'text-delta', index: 0, text: markdown }
+      yield { type: 'block-end', index: 0, block: { type: 'text', text: markdown } }
+      yield { type: 'finish', reason: { kind: 'stop' } }
+    })()
+  })
+  ctx.on?.('session/event', (session: any, event: any) => { if (event.type === 'turn/end') previewReplies.delete(session.id) })
+  ctx.on?.('agent/disposed', ({ agent }: any) => previewReplies.delete(agent.id))
   let pipeline: any
   // 原生高层工具拥有固定流程。底层SOC工具不对模型开放，内部仍沿既有MCP连接，不新增HTTP代理。
   ctx.tools.guard((exec: any) => exec.name.startsWith(`mcp__${GROUP_ID}__`) || exec.name === 'read_mcp_resource' && exec.arguments?.server === GROUP_ID ? '请使用资产纳管高层入口；底层接口不能绕过清单与真实用户确认' : undefined)
@@ -1351,7 +1406,7 @@ export function apply(ctx: any) {
       schema: { type: 'object', additionalProperties: true },
       render: (_args: any, value: any) => [{ type: 'text', text: JSON.stringify(value.presentation?.schema === 'asset-preview/v1'
         ? { ...value, presentation: { ...value.presentation, html: undefined, native_card: value.presentation.status === 'presented' }, message: value.presentation.status === 'presented'
-          ? '本批冻结清单已通过dsh-ui-html展示。按display_markdown输出扫描概况及清单标题，不再读取、转抄HTML或调用show_ui。'
+          ? '本批冻结清单已通过dsh-ui-html展示。运行时用display_markdown交付扫描概况和清单标题。不再读取、转抄HTML或调用show_ui。'
           : '当前表格交互通道不可用。请回退完整Markdown清单并说明缺口，不拼装HTML、不提交纳管。' }
         : value) }],
       presentationMeta: (_args: any, value: any) => value.presentation?.schema === 'asset-preview/v1' ? {
