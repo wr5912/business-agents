@@ -4,6 +4,17 @@
 
 ## 内网接入
 
+### 平台已有 `host-management` 分组
+
+1. 在平台的「工具分组」选中 `host-management`，点「调试分组」，核对工具清单确实包含 `POST /ai/sendHmCmd` 与 `POST /ai/sendHmPolicy` 对应的两项，并记下工具原名。如果仍提示 `host` 来源尚未检查，先在平台检查该来源当前保存的规范地址和鉴权，再重新发现。
+2. `web-profile.seed.patch.yml` 已将 `host-management` 加入默认 MCP 来源。将更新后的 Harness 部署到目标环境，再用该版本新建实例。平台托管实例由当前环境的平台登记提供地址与凭据。默认连接加载分组开放的全部工具，由平台分组控制开放范围。
+3. 对于提供可写「MCP 配置管理」并允许直连的实例，打开「MCP 服务器 → 新增服务器」，填 ID `host-management`，保持启用，接入方式选「现成 MCP 连接」。MCP URL 粘贴平台复制的 `/hep/mcp/groups/host-management/v2` 完整链接。请求 Header 名称填 `Authorization`，值填 `Bearer <目标环境的统一访问 Token>`。「工具范围」选「仅指定工具」，填步骤 1 发现的两个原名，点「保存更改」。
+4. 在实例「工具与资源」中对 `host-management` 点击「发现工具与资源」，随后新建会话，核对实际会话工具清单里也出现这两项。这个验收只看工具清单，无需下发主机指令或策略。
+
+平台保存分组后会生成 MCP 入口。已有实例需在实例的 MCP 配置中加入该连接，或使用更新后的 Harness 重新创建。启动配置只在初始化时写入。
+
+### 平台尚未配置 `host` 来源
+
 1. 在 MCP 管理中新增 OpenAPI 服务器，填写真实接口文档完整地址，例如 `http://实际地址:30080/v2/api-docs`。支持 Swagger 2.0 和 OpenAPI 3；`/v2/api-docs` 与 `/V2/api-docs` 的大小写以实际服务为准。
 2. 无鉴权的服务选择“无需授权”；需要鉴权则按真实服务填写凭据或登录信息。不填猜测的地址或凭据。
 3. 从发现的工具中只选择对应 `POST /ai/sendHmCmd` 与 `POST /ai/sendHmPolicy` 的两个操作。工具原名由真实 operationId 决定，可能含 UsingPOST 后缀；不能把 URL 路径直接当作工具名。工具说明现在带 HTTP 方法和路径，可用于核对。
@@ -41,7 +52,7 @@
 
 ## ID 与 IP
 
-ID来源已由用户确认：按目标IP查询AISOC只读资产列表（当前原操作名list_soc_asset，对应GET /soc/asset/list），核对完整分页及唯一匹配记录，取assetId或id无损转字符串，写入指令hostIds或策略hostId，并带目标hostIp。sourceRef不代替资产ID。两个POST之前没有主机服务查ID步骤，不再要求证明ID对应关系。已有可信ID/IP或本轮结果可复用；零匹配、多候选、缺ID、分页不完整时才说明具体缺口，不选首条冒充唯一目标。
+用 `list_soc_asset` 按目标 IP 查唯一资产并核对完整分页，再用该记录的 `assetId`（部分列表返回 `id`）调用 `get_soc_asset_by_asset_id` 查 SOC 资产详情。以详情的 `source` 为准，缺失时可用同一资产列表记录的来源，两处冲突时停止。仅 `source=XX3AG` 时继续，取资产详情的 `sourceDeviceId` 无损转为字符串，填写指令的 `hostIds` 数组或策略的 `hostId`，保留 `hostIp`。目标不唯一、来源未核实或详情缺少 `sourceDeviceId` 时停在目标核对。
 
 ## 交互与回执
 
@@ -58,12 +69,12 @@ ID来源已由用户确认：按目标IP查询AISOC只读资产列表（当前�
 
 | 输入 | 草案核对点 |
 | --- | --- |
-| 主机192.0.2.10延迟30秒重启，先预览，不要下发。 | commandId尾号a3、delay为整数30、hostIds为AISOC ID字符串数组、hostIp正确、params为对象 |
+| 主机192.0.2.10延迟30秒重启，先预览，不要下发。 | commandId尾号a3、delay为整数30、hostIds为包含sourceDeviceId的字符串数组、hostIp正确、params为对象 |
 | 主机192.0.2.10的USB存储改为只读，先预览。 | devicePolicy为{"usbstor":"3"}；loginPolicy为{}，fwPolicy为[]，三个控制字段都传 |
 | 主机192.0.2.10的登录权限限制为普通用户，先预览。 | loginPolicy为{"osuserloginpriv":"1"}；devicePolicy为{}，fwPolicy为[] |
 | 主机192.0.2.10新增启用的进站TCP拦截规则，名称阻断vnc，排序1，本地IP为该IP、本地端口5900，远程IP为any、远程端口1-65535，先预览。 | fwPolicy为单元素数组，devicePolicy/loginPolicy均为{}；fwcontrol="1"、ruleindex="1"、action="Deny"、protocol="tcp"、reserved="0"；source为本地、target为远程，端口均为字符串 |
 
-每项预览期间检查接收端零次POST。选择一项获准写入的测试，追加“按刚才草案下发，让我通过原生选项确认”，确认前仍零次POST，点击“确认执行”后恰好一次；另起测试点“取消执行”应零次POST。接收端核对实际JSON和AISOC返回的ID/IP，随后另行核对真实主机效果。
+每项预览期间检查接收端零次POST。选择一项获准写入的测试，追加“按刚才草案下发，让我通过原生选项确认”，确认前仍零次POST，点击“确认执行”后恰好一次；另起测试点“取消执行”应零次POST。接收端核对实际 JSON 中的主机 ID 和 IP 是否对应 SOC 资产详情的 `sourceDeviceId` 和目标 IP，随后另行核对真实主机效果。
 
 本次Map及空控制字段修正完成7项相关测试：4项本地HTTP合同测试覆盖Swagger 2 / OpenAPI 3发现、中文引用、无关上传接口、指令实体、设备/登录Map、多项设置、三个控制分支单独设置时保留另两个空字段、对象数组、无需授权、Header认证和失败写入不重放；2项真实MCP分组测试验证配置校验、仅开放选中工具及空Map和fwPolicy数组原样送达；1项实际安装入口协议集成测试验证AISOC按IP查唯一资产、取ID后分别提交重启与USB只读，USB请求保留loginPolicy:{}和fwPolicy:[]，准备请求期间没有POST。测试仅连接本地受控上游，业务资产检查通过；未重新运行平台实际对话评测。
 

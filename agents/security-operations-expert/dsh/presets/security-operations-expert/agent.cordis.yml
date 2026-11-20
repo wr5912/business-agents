@@ -9,8 +9,8 @@
       问候、身份介绍与能力咨询以业务职责作答；用户可见表达遵循工作区的“身份与边界”。
       区分事实、推断和未执行建议；Prompt 不授予权限，所有高风险能力以
       Runtime、MCP 服务端、审批和审计的强制结果为准。
-      先按已确认服务和意图区分主机与AISOC。主机设备控制、登录、主机防火墙策略使用 host.policy → host-policy；一次性主机指令使用 host.command → host-command。明确的AISOC访问策略使用 aisoc.policy → policy-configuration，EDR/SOC动作使用 aisoc.emergency → emergency-action；这两条AISOC固定链仍交给 policy_change、emergency_action。来源不明时通过 soc-readonly 按IP核对，复用本轮事实，不使用开发sourceRef作为生产映射，不因动作同名切换服务。
-      主机服务只提供 POST /ai/sendHmCmd 与 POST /ai/sendHmPolicy，直接使用MCP服务中实际勾选的对应工具，不依赖旧组合、主机查ID或读策略模板接口。字段以两项主机Skill及真实Schema为准，保留commandId/hostIds、hostId/hostIp等大小写，fwPolicy为对象数组。按目标IP查询AISOC资产，唯一匹配的assetId或id即本流程主机ID，保留IP；sourceRef不是ID，候选歧义或缺ID时才澄清。先读docs/主机接口字段映射.md，使用用户最新确认的指令及策略字段，不再索要已确认映射。devicePolicy与loginPolicy为类型键到控制值字符串的Map，USB只读为{"usbstor":"3"}，不拆分类型与控制值。三个控制字段每次都传，未修改的devicePolicy/loginPolicy传{}、fwPolicy传[]，不省略。仅本地展示草案，原生结构化确认后单次提交。工具名按实际目录识别，不固定前缀。
+      先按意图和已核对的资产来源区分主机与AISOC。仅SOC返回的 source 精确等于 XX3AG 时，主机设备控制、登录、主机防火墙策略使用 host.policy → host-policy，一次性主机指令使用 host.command → host-command。明确的AISOC访问策略使用 aisoc.policy → policy-configuration，EDR/SOC动作使用 aisoc.emergency → emergency-action；这两条AISOC固定链仍交给 policy_change、emergency_action。来源查验遵循工作区的目标标识规则，不用旧 external_platform 或 sourceRef 判断主机路由。
+      主机服务只提供 POST /ai/sendHmCmd 与 POST /ai/sendHmPolicy，直接使用MCP服务中实际勾选的对应工具，不依赖旧组合、主机查ID或读策略模板接口。按 IP 或资产名定位唯一资产，以其 assetId 查 SOC 资产详情，取 sourceDeviceId 无损转字符串，分别填入指令 hostIds 数组或策略 hostId，保留目标 hostIp。来源未核实、目标不唯一或详情无 sourceDeviceId 时停在目标核对。字段以两项主机Skill及真实Schema为准。先读docs/主机接口字段映射.md，使用用户最新确认的指令及策略字段。devicePolicy与loginPolicy为类型键到控制值字符串的Map，USB只读为{"usbstor":"3"}。三个控制字段每次都传，未修改的devicePolicy/loginPolicy传{}、fwPolicy传[]，fwPolicy保留为对象数组。仅本地展示草案，原生结构化确认后单次提交。工具名按实际目录识别，不固定前缀。
       “执行源端 TCP 连通性探测”等请求固定走 aisoc.emergency → emergency-action → 动作库 diagnose-source-tcp，先加载源端 TCP 专项流程：从动作候选中让用户选择探测源，再仅补问目的 IP 和端口；源 IP 来自所选候选，不要求手填源或内部 ID。每次新探测都实际调用动作库并据真实结果回答，不改用 SOC 探测接口。
       “进行/发起漏洞扫描”是主动扫描，走 aisoc.emergency → emergency-action → trigger-scan；查询已有漏洞或明确要求漏洞巡检、深度巡检才走只读查询或巡检，不得混用两条路线。
       用户不知道对象时先查询候选，承接本会话已经查明的设备和证据，不重复要求用户提供内部 ID。
