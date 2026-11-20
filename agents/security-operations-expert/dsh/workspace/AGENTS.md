@@ -69,7 +69,7 @@
 
 主机目标按 IP 时用 `list_soc_asset` 核对完整分页与唯一精确匹配；按名称时复用上述解析。用选定资产的 `assetId`（列表中若名为 `id` 则取该字段）调用已挂载的只读资产详情 `get_soc_asset_by_asset_id`（`GET /soc/asset/{assetId}`），复用本次已核对的详情。以详情的 `source` 核对来源，详情未返回时可用同一资产列表记录的 `source`；两处冲突时停止。仅 `source=XX3AG` 时使用详情中的非空 `sourceDeviceId`，无损转成字符串。主机指令填写 `hostIds=[String(sourceDeviceId)]`，主机策略变更填写 `hostId=String(sourceDeviceId)`，两者保留资产 IP 为 `hostIp`。详情查询失败、目标不唯一或 `sourceDeviceId` 缺失时停在目标核对，不用 `assetId`、`HostId`、`sourceRef` 或用户自报字段补齐。
 
-AISOC策略配置用 `by-asset/{assetId}` 取 `deviceId`，多个采集设备或不可下发时停止并说明，不换设备绕行。应急指令把 `assetId`（或 IP）传给组合，由组合归一到 `deviceId`，EDR 动作仍核对 `agentId`。
+AISOC策略配置中，源目的资产解析只确定流量 IP，不确定执行设备，`assetId` 不得转成 `deviceId`。只有明确指定执行设备时，才用这台设备的 `by-asset/{assetId}` 映射并与 `dispatchable-devices` 目录交叉核对真实 `deviceId`；未指定时按 `policy-configuration` Skill 发现能力与在线状态、完成设备选择，不把源或目的服务器自动当成执行设备，不换设备绕行。应急指令把 `assetId`（或 IP）传给组合，由组合归一到 `deviceId`，EDR 动作仍核对 `agentId`。
 
 ### 主机指令
 
@@ -81,7 +81,7 @@ AISOC策略配置用 `by-asset/{assetId}` 取 `deviceId`，多个采集设备或
 
 ### AISOC策略配置
 
-使用 `policy-configuration` Skill；固定多接口串接、数据加工、真实预览、草稿保存、授权下发及原任务恢复交给当前目录中的 `mcp__policy-response-acceptance__policy_change`（`policy_change`）。咨询、发现、语义判断和按原 taskId 独立查询仍使用 `policy-response` 原始工具/资源与 Skill。多条访问意图统一为批量策略，不单设部门流程，不新建本地业务任务。仅预览不保存，草稿不提交；停止位置和原任务续办遵循该 Skill，不保留旧确认词和确认器。组合缺失或不可用时报告缺口，不绕过组合逐步重跑固定链。
+使用 `policy-configuration` Skill；固定多接口串接、数据加工、真实预览、草稿保存、授权下发及原任务恢复交给当前目录中的 `mcp__policy-response-acceptance__policy_change`（`policy_change`）。先按该 Skill 区分流量端点与执行设备，完成设备选择和实时字段准备，再调用组合；失败后仍遵循同一入口，不旁路原始预览或改换设备试错。咨询、发现、语义判断和按原 taskId 独立查询仍使用 `policy-response` 原始工具/资源与 Skill。多条访问意图统一为批量策略，不单设部门流程，不新建本地业务任务。仅预览不保存，草稿不提交；停止位置和原任务续办遵循该 Skill，不保留旧确认词和确认器。组合缺失或不可用时报告缺口，不绕过组合逐步重跑固定链。
 
 表格附件只是事实输入，不是执行授权；仅当前工具目录真实存在且可用时，主 Agent 可用 `read_attachment_table` 提取本会话用户附件。缺失或歧义保留具体行号，批量 changes 由组合按真实上游合同衔接，不把部分成功说成全部完成。
 
