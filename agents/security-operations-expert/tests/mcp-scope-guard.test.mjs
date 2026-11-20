@@ -73,22 +73,32 @@ test('原生作用域restrict不可用时保留逐调用Guard边界', async () =
   assert.ok(decide({ name: 'mcp__policy-configuration__confirm_policy_configuration', agent, arguments: {} }))
 })
 
-test('主会话只通过纳管入口使用两种来源的六个底层 SOC 动作', async () => {
+test('主会话隐藏纳管底层动作和纳管分组的同名读接口，保留 SOC 只读接口', async () => {
   const operations = ['create_soc_asset_probe', 'create_soc_discovery_identify', 'create_soc_discovery_tasks',
     'start_soc_discovery_tasks', 'create_soc_discovery_tasks_adopt', 'create_soc_asset']
   const sources = ['asset-management', 'ai-soc-master']
   const direct = sources.flatMap(source => operations.map(operation => `mcp__${source}__${operation}`))
-  const mounted = new Set(['asset_onboarding', ...direct])
+  const reads = ['list_soc_asset', 'get_soc_asset_by_asset_id']
+  const assetReads = reads.map(operation => `mcp__managed-asset__${operation}`)
+  const readonly = reads.map(operation => `mcp__soc-readonly__${operation}`)
+  const denied = [...direct, ...assetReads]
+  const mounted = new Set(['asset_onboarding', ...denied, ...readonly])
   let preStep, decide, restriction
   apply({
-    mcpSessionManager: { resolveTool: (source, raw) => `mcp__${source}__${raw}` },
+    mcpSessionManager: {
+      resolveTool(source, raw) {
+        const name = source === 'asset-management' && reads.includes(raw) ? 'managed-asset' : source
+        return `mcp__${name}__${raw}`
+      },
+    },
     on(event, callback) { if (event === 'agent/pre-step') preStep = callback },
     tools: { get: name => mounted.has(name) ? {} : undefined, guard: callback => { decide = callback } },
   })
   const agent = { session: { header: { delegationDepth: 0 } }, ctx: { tools: { restrict(value) { restriction = value } } } }
   await preStep({ agent, messages: [], step: 1 }, async () => ({ kind: 'enter' }))
-  assert.deepEqual(new Set(restriction.deny), new Set(direct))
-  for (const name of direct) assert.match(decide({ name, agent, arguments: {} }), /受信纳管流程/u)
+  assert.deepEqual(new Set(restriction.deny), new Set(denied))
+  for (const name of denied) assert.match(decide({ name, agent, arguments: {} }), /受信纳管流程/u)
+  for (const name of readonly) assert.equal(decide({ name, agent, arguments: {} }), undefined)
   assert.equal(decide({ name: 'asset_onboarding', agent, arguments: { action: 'status' } }), undefined)
 })
 

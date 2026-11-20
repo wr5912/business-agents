@@ -75,6 +75,11 @@ test('实际新实例seed可通过manager snapshot，未配置资源的成员不
   assert.equal(hostGroup.serverName, 'host-management')
   assert.equal(hostGroup.url, 'http://172.16.1.140:18120/hep/mcp/groups/host-management/v2')
   assert.equal(hostGroup.tools.mode, 'all')
+  const readonlyGroup = value.servers.find(server => server.id === 'soc-readonly')
+  assert.equal(readonlyGroup?.enabled, true)
+  assert.equal(readonlyGroup.serverName, 'soc-readonly')
+  assert.match(new URL(readonlyGroup.url).pathname, /\/mcp\/groups\/soc-readonly\/v2$/)
+  assert.equal(readonlyGroup.tools.mode, 'all')
   const patch = load(readFileSync(new URL('../dsh/managed/security-operations-expert.patch.yml', import.meta.url), 'utf8'),
     { schema: DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: value => value })) })
   const threat = patch.flatMap(item => item.insert ?? []).find(item => item.id === 'threat-analysis')
@@ -199,9 +204,14 @@ test('主机 OpenAPI 接受无需授权与两个指定工具，仍拒绝未知�
   assert.throws(() => snapshot(configOf([{ ...host, authType: 'invalid' }], [])), /不支持的授权方式/)
 })
 
-test('主机 Swagger 经真实 MCP 分组只开放两工具并保留策略对象数组', async t => {
+test('主机通过独立的 SOC 只读和主机 V2 分组读详情与提交，保留主机 ID 与规则对象', async t => {
   const routes = [], receipts = []
   const names = ['sendHmCmdUsingPOST', 'sendHmPolicyUsingPOST']
+  const assetReads = ['list_soc_asset', 'get_soc_asset_by_asset_id']
+  const hostname = '52540070401F8AEE'
+  const asset = { assetId: 42, hostname, ip: '192.0.2.10', source: 'XX3AG' }
+  const detail = { ...asset, sourceDeviceId: '00071', HostId: 'legacy-host-id' }
+  let origin
   const http = createServer(async (req, res) => {
     if (req.url === '/v2/api-docs') return res.setHeader('content-type', 'application/json').end(JSON.stringify({
       swagger: '2.0', paths: Object.fromEntries(['/ai/sendHmCmd', '/ai/sendHmPolicy', '/ai/other'].map((path, index) => [path, { post: {
@@ -209,32 +219,91 @@ test('主机 Swagger 经真实 MCP 分组只开放两工具并保留策略对象
           type: 'object', properties: { hostId: { type: 'string' }, fwPolicy: { type: 'array', items: { type: 'object' } } },
         } }],
       } }])) }))
+    const url = new URL(req.url, 'http://localhost')
+    if (url.pathname === '/soc/openapi.json') {
+      return res.setHeader('content-type', 'application/json').end(JSON.stringify({
+        openapi: '3.0.3', servers: [{ url: origin }], paths: {
+          '/soc/asset/list': { get: { operationId: assetReads[0], parameters: [
+            { name: 'hostname', in: 'query', schema: { type: 'string' } },
+            { name: 'pageNum', in: 'query', schema: { type: 'integer' } },
+          ] } },
+          '/soc/asset/{assetId}': { get: { operationId: assetReads[1], parameters: [
+            { name: 'assetId', in: 'path', required: true, schema: { type: 'integer' } },
+          ] } },
+        },
+      }))
+    }
+    if (url.pathname.startsWith('/soc/asset/')) {
+      receipts.push({ method: req.method, path: req.url })
+      const page = url.searchParams.get('pageNum')
+      const value = url.pathname === '/soc/asset/list'
+        ? { code: 200, total: 2, rows: [page === '1' ? { ...asset, hostname: 'another-host' } : asset] }
+        : { code: 200, data: detail }
+      return res.setHeader('content-type', 'application/json').end(JSON.stringify(value))
+    }
     const route = routes.find(route => req.url.split('?')[0].startsWith(route.path))
     if (route) return route.handler(req, res)
     let text = ''; for await (const chunk of req) text += chunk
-    receipts.push({ path: req.url, body: JSON.parse(text) })
+    receipts.push({ method: req.method, path: req.url, body: JSON.parse(text) })
     res.setHeader('content-type', 'application/json').end('{"accepted":true}')
   })
   await new Promise(resolve => http.listen(0, '127.0.0.1', resolve))
   t.after(() => { http.closeAllConnections(); return new Promise(resolve => http.close(resolve)) })
-  const origin = `http://127.0.0.1:${http.address().port}`
+  origin = `http://127.0.0.1:${http.address().port}`
   apply({ effect: fn => fn(), provide() {}, webServer: { register: route => routes.push(route) },
     connection: { requestRejection: () => undefined }, on() {} }, configOf([
       { id: 'host', enabled: true, specUrl: origin + '/v2/api-docs', authType: 'none', tools: { mode: 'selected', names } },
-    ], [{ id: 'host-tools', members: [{ serverId: 'host', names: [...names, 'unselected'] }] }]))
-  const client = new Client({ name: 'host-test', version: '1' })
-  t.after(() => client.close())
-  await client.connect(new StreamableHTTPClientTransport(new URL(origin + '/mcp/groups/host-tools/v2'),
-    { requestInit: { headers: { authorization: 'Bearer ' + token } } }))
-  const catalog = await client.listTools()
-  assert.deepEqual(catalog.tools.map(tool => tool.name), names)
-  const body = { hostId: 'test-host', devicePolicy: {}, loginPolicy: {}, fwPolicy: [{ rulename: '阻断vnc', fwcontrol: '1', ruleindex: '1',
+      { id: 'soc', enabled: true, specUrl: origin + '/soc/openapi.json', authType: 'none', tools: { mode: 'all', names: [] } },
+    ], [
+      { id: 'host-management', members: [{ serverId: 'host', names: [...names, 'unselected'] }] },
+      { id: 'soc-readonly', members: [{ serverId: 'soc', names: [assetReads[0]], resourceTemplates: [origin + '/soc/asset/{assetId}'] }] },
+      { id: 'asset-management', members: [{ serverId: 'soc', names: [], resourceTemplates: [
+        origin + '/soc/asset/list{?hostname,pageNum}', origin + '/soc/asset/{assetId}',
+      ] }] },
+    ]))
+  const connect = async id => {
+    const client = new Client({ name: id + '-test', version: '1' })
+    t.after(() => client.close())
+    await client.connect(new StreamableHTTPClientTransport(new URL(origin + '/mcp/groups/' + id + '/v2'),
+      { requestInit: { headers: { authorization: 'Bearer ' + token } } }))
+    return client
+  }
+  const [host, readonly, onboarding] = await Promise.all(['host-management', 'soc-readonly', 'asset-management'].map(connect))
+  assert.deepEqual((await host.listTools()).tools.map(tool => tool.name), names)
+  assert.deepEqual(new Set((await onboarding.listTools()).tools.map(tool => tool.name)), new Set(assetReads))
+  const { tools } = await readonly.listTools()
+  assert.deepEqual(tools.map(tool => tool.name), assetReads)
+  assert.equal(tools[1]._meta['io.deepseek.dsh/mcp-group-tool'].kind, 'template')
+  await assert.rejects(() => host.callTool({ name: assetReads[0], arguments: {} }), /不属于当前 MCP 范围/)
+  const lookup = async (name, args) => {
+    const result = await readonly.callTool({ name, arguments: args })
+    assert.notEqual(result.isError, true)
+    return JSON.parse(result.content.find(item => item.type === 'text').text)
+  }
+  const page1 = await lookup(assetReads[0], { hostname, pageNum: 1 })
+  const page2 = await lookup(assetReads[0], { hostname, pageNum: 2 })
+  const rows = [...page1.rows, ...page2.rows]
+  assert.equal(rows.length, page1.total)
+  assert.deepEqual(rows.filter(row => row.hostname === hostname), [asset])
+  const verified = (await lookup(assetReads[1], { assetId: asset.assetId })).data
+  assert.deepEqual(verified, detail)
+  assert.deepEqual(receipts, [
+    { method: 'GET', path: '/soc/asset/list?hostname=52540070401F8AEE&pageNum=1' },
+    { method: 'GET', path: '/soc/asset/list?hostname=52540070401F8AEE&pageNum=2' },
+    { method: 'GET', path: '/soc/asset/42' },
+  ])
+  const command = { commandId: '12345678-1111-2222-3333-0123456789a7', hostIds: [verified.sourceDeviceId], hostIp: verified.ip, params: {} }
+  const policy = { hostId: verified.sourceDeviceId, hostIp: verified.ip, devicePolicy: {}, loginPolicy: {}, fwPolicy: [{ rulename: '阻断vnc', fwcontrol: '1', ruleindex: '1',
     action: 'Deny', protocol: 'tcp', sourceip: '192.0.2.10', sourceport: '5900', targetip: 'any', targetport: '1-65535', reserved: '0' }] }
-  const result = await client.callTool({ name: names[1], arguments: { body } })
-  assert.notEqual(result.isError, true)
-  assert.deepEqual(receipts, [{ path: '/ai/sendHmPolicy', body }])
-  await assert.rejects(() => client.callTool({ name: 'unselected', arguments: { body } }), /不属于当前 MCP 范围/)
-  assert.equal(receipts.length, 1)
+  for (const [index, body] of [command, policy].entries()) {
+    assert.notEqual((await host.callTool({ name: names[index], arguments: { body } })).isError, true)
+  }
+  assert.deepEqual(receipts.slice(3), [
+    { method: 'POST', path: '/ai/sendHmCmd', body: command },
+    { method: 'POST', path: '/ai/sendHmPolicy', body: policy },
+  ])
+  await assert.rejects(() => host.callTool({ name: 'unselected', arguments: { body: policy } }), /不属于当前 MCP 范围/)
+  assert.equal(receipts.length, 5)
 })
 
 test('Candidate manager 提供真实注册名解析入口；无活跃注册时不猜测名称', () => {

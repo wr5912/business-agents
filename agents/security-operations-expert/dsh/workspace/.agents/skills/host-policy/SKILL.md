@@ -9,7 +9,7 @@ description: 对 SOC 来源为 XX3AG 的资产，使用详情中的 sourceDevice
 
 接手 `routeKey=host.policy` 且目标资产 `source=XX3AG` 的请求。来源以 SOC 只读结果为准。明确的AISOC防火墙ACL/ROUTE或访问策略使用 `policy-configuration`，一次性主机指令使用 `host-command`。
 
-只使用本会话实际已勾选、描述或元数据对应 **POST /ai/sendHmPolicy** 的工具，完整名称及调用包装以其inputSchema为准。工具名可能由OpenAPI operationId生成，不猜前缀；多个服务匹配时先明确服务。工具缺失时说明未配置或未勾选，不依赖旧组合、Mock、查主机或读模板工具。
+只使用本会话实际注册的 `host-management` 分组中对应 **POST /ai/sendHmPolicy** 的工具，完整名称及调用包装以该工具的 inputSchema 为准。缺项时说明该分组未开放的具体操作。
 
 ## 请求合同
 
@@ -35,4 +35,4 @@ HTTP JSON实体使用以下原名及类型，required及内部约束以真实Sch
 
 ## 目标标识
 
-复用路由层按资产名或 IP 核对的唯一记录与 SOC 资产详情。用 `assetId` 查询详情，确认资产来源为 `XX3AG` 后，将详情的 `sourceDeviceId` 无损转成字符串填入 `hostId`，资产 IP 放入 `hostIp`。来源不符、目标不唯一、详情查询失败或 `sourceDeviceId` 缺失时停止组装和下发。
+按工作区 AGENTS.md 的“主机目标与来源”使用 `soc-readonly` 核对资产，并复用同一会话已核实的详情。防火墙规则的流量端点独立于目标主机。

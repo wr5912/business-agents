@@ -55,6 +55,8 @@ parent_direct_tools:
     - mcp__asset-management__start_soc_discovery_tasks
     - mcp__asset-management__create_soc_discovery_tasks_adopt
     - mcp__asset-management__create_soc_asset
+    - mcp__asset-management__list_soc_asset
+    - mcp__asset-management__get_soc_asset_by_asset_id
     - mcp__ai-soc-master__create_soc_asset_probe
     - mcp__ai-soc-master__create_soc_discovery_identify
     - mcp__ai-soc-master__create_soc_discovery_tasks

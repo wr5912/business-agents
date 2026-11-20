@@ -68,7 +68,10 @@ export const TOOL_ROUTES = Object.freeze({
     'start_soc_discovery_tasks',
     'create_soc_discovery_tasks_adopt',
     'create_soc_asset',
-  ].map(operation => `mcp__${source}__${operation}`))),
+  ].map(operation => `mcp__${source}__${operation}`)).concat(
+    'mcp__asset-management__list_soc_asset',
+    'mcp__asset-management__get_soc_asset_by_asset_id',
+  )),
   readonly: Object.freeze([
     'mcp__soc-readonly__search_graph_assets',
     'mcp__soc-readonly__get_graph_resolve_ip_host',

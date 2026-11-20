@@ -50,7 +50,7 @@
 
 ### 资产纳管
 
-询问“资产纳管调用了哪些 MCP 工具”、本实例的工具绑定或反馈找不到工具时，先按资产纳管 Skill 调用 `asset_onboarding` 的只读 `status`。按回执区分业务入口、受管分组和 SOC 动作。工作区文件搜索不能判断运行时注册或分组绑定；排查工具接线不发起扫描或登记。
+询问资产纳管使用的 MCP 工具、纳管分组的绑定或纳管工具缺失时，先按资产纳管 Skill 调用 `asset_onboarding` 的只读 `status`。按回执区分业务入口、受管分组和 SOC 动作。工作区文件搜索不能判断运行时注册或分组绑定；排查工具接线不发起扫描或登记。
 
 使用 `asset-onboarding` Skill，只由主助手调用实际装载的 `asset_onboarding`。用户明确提供IP或IP范围并要求发现时，分开处理连通性、设备识别和批量发现；发现固定关闭自动纳管，保留原任务与发现记录，只查同次结果，不重复扫描。Excel附件通过该入口列出并读取本会话真实上传的 `.xlsx` 原表，模型映射资产信息；此路径不探测。
 
@@ -58,7 +58,7 @@
 
 ### 目标标识解析
 
-主机指令、主机策略变更、AISOC策略配置、应急指令四个能力接受用户直接说资产名。进入能力前由路由层统一解析一次，四个能力复用同一结果：
+主机指令、主机策略变更、AISOC策略配置、应急指令四个能力接受用户直接说资产名。进入能力前由路由层统一解析一次，四个能力复用同一结果。主机指令及主机策略适用下方“主机目标与来源”的工具来源和分页要求：
 
 1. 用 `list_soc_asset` 按 `hostname` 原样查询（保留中文、空格、连字符），必要时再用 `keyword`、`assetType`；不转小写、不拆词。
 2. 命中一条：取该记录的 `assetId`、`ip`、`hostname`、`assetType`、`online`，在正文说明本次目标后进入对应能力。
@@ -67,17 +67,22 @@
 5. 型号名、组织名、agent 名都不是资产名：`pc1` 这类 Wazuh agent 名走 `device-agents` 解析 `agentId`，不当作 hostname 查询。
 6. 解析只提供标识，不替代状态核对、预览、审批与执行授权；同一会话已解析结果直接复用，不重复查询，不跨会话保留。离线资产照样展示并标明 `online=offline`，由各能力自身规则决定能否继续。
 
-主机目标按 IP 时用 `list_soc_asset` 核对完整分页与唯一精确匹配；按名称时复用上述解析。用选定资产的 `assetId`（列表中若名为 `id` 则取该字段）调用已挂载的只读资产详情 `get_soc_asset_by_asset_id`（`GET /soc/asset/{assetId}`），复用本次已核对的详情。以详情的 `source` 核对来源，详情未返回时可用同一资产列表记录的 `source`；两处冲突时停止。仅 `source=XX3AG` 时使用详情中的非空 `sourceDeviceId`，无损转成字符串。主机指令填写 `hostIds=[String(sourceDeviceId)]`，主机策略变更填写 `hostId=String(sourceDeviceId)`，两者保留资产 IP 为 `hostIp`。详情查询失败、目标不唯一或 `sourceDeviceId` 缺失时停在目标核对，不用 `assetId`、`HostId`、`sourceRef` 或用户自报字段补齐。
-
 AISOC策略配置中，源目的资产解析只确定流量 IP，不确定执行设备，`assetId` 不得转成 `deviceId`。只有明确指定执行设备时，才用这台设备的 `by-asset/{assetId}` 映射并与 `dispatchable-devices` 目录交叉核对真实 `deviceId`；未指定时按 `policy-configuration` Skill 发现能力与在线状态、完成设备选择，不把源或目的服务器自动当成执行设备，不换设备绕行。应急指令把 `assetId`（或 IP）传给组合，由组合归一到 `deviceId`，EDR 动作仍核对 `agentId`。
+
+### 主机目标与来源
+
+- 先区分动作和目标。`docs/主机接口字段映射.md` 中的指令 ID 属于动作参数。例如 `12345678-1111-2222-3333-0123456789a7` 表示锁屏。只给该 ID 且当前会话没有已明确的目标时，先问主机名、IP 或 SOC 资产 ID。主机防火墙规则中的源/目的 IP 也不能作为目标主机。
+- 只使用当前会话实际注册、可调用的 `soc-readonly` V2 工具，按该分组的发现结果核对操作和输入 Schema：`list_soc_asset` 对应 `GET /soc/asset/list`，`get_soc_asset_by_asset_id` 对应 `GET /soc/asset/{assetId}`。实际调用名以会话工具清单为准。所需操作未开放或查询失败时，说明 `soc-readonly` 中缺失或失败的具体操作并停止目标核对。不切到 `asset-management`、资产纳管状态、通用 MCP 资源工具或 HTTP。
+- 只有主机名或 IP 时，用列表按原样 `hostname` 或 `ip` 查询，按返回的分页信息读完，并对相应字段做精确比对。分页不完整时不能认定唯一。多个精确匹配用原生选项请用户选择。主机名无精确匹配时可按上述候选规则在同一分组补查，候选须经用户选择。以选定记录的 `assetId`（列表字段可能为 `id`）查详情。用户已明确给出 SOC `assetId` 时可直接查详情。同一会话已核实且目标未变的详情直接复用。
+- 以详情的 `source` 核实来源，缺失时可用同一资产列表记录的 `source`，两处冲突时停止。仅 `source=XX3AG` 时继续，从详情取非空 `sourceDeviceId` 无损转成字符串，保留前导零。指令传 `hostIds=[String(sourceDeviceId)]`，策略传 `hostId=String(sourceDeviceId)`，两者保留已核对的资产 IP 为 `hostIp`。详情失败、目标未确定、来源未核实或 `sourceDeviceId` 缺失均不得生成提交草案或下发。不用 `assetId`、`HostId`、`sourceRef` 或用户自报设备标识补齐。
 
 ### 主机指令
 
-使用 `host-command` Skill，通过实际目录中对应 `POST /ai/sendHmCmd` 的工具直接提交。实体字段为 `commandId`、可选整数 `delay`、字符串数组 `hostIds`、可选 `hostIp`、对象 `params`，以真实Schema为准。先读 `docs/主机接口字段映射.md` 的11项指令表，使用12345678开头的完整ID；不沿用旧87654321映射，不要求主机平台查ID工具。草案为本地参数展示，原生结构化确认后仅提交一次；请求未知时不重发。
+使用 `host-command` Skill，通过当前会话实际注册的 `host-management` 分组中对应 `POST /ai/sendHmCmd` 的工具直接提交。实体字段为 `commandId`、可选整数 `delay`、字符串数组 `hostIds`、可选 `hostIp`、对象 `params`，以真实Schema为准。先读 `docs/主机接口字段映射.md` 的11项指令表，使用12345678开头的完整ID；不沿用旧87654321映射，不要求主机平台查ID工具。草案为本地参数展示，原生结构化确认后仅提交一次；请求未知时不重发。
 
 ### 主机策略变更
 
-使用 `host-policy` Skill，通过实际目录中对应 `POST /ai/sendHmPolicy` 的工具直接提交。实体字段为对象 `devicePolicy`、对象数组 `fwPolicy`、字符串 `hostId`、可选 `hostIp`、对象 `loginPolicy`。先读 `docs/主机接口字段映射.md`：devicePolicy与loginPolicy采用“类型键: 控制值”的Map，USB只读为 `{"usbstor":"3"}`，不拆成类型与控制值两个字段；fwPolicy规则字段按表。内部值取字符串，不能把整个对象转成字符串。三个控制字段每次都传，未修改的devicePolicy/loginPolicy传 `{}`，fwPolicy传 `[]`，不省略、不填入未要求修改的设置，不读取不存在的策略模板。当前值未知时如实说明，不声称已取得差异或已生效。
+使用 `host-policy` Skill，通过当前会话实际注册的 `host-management` 分组中对应 `POST /ai/sendHmPolicy` 的工具直接提交。实体字段为对象 `devicePolicy`、对象数组 `fwPolicy`、字符串 `hostId`、可选 `hostIp`、对象 `loginPolicy`。先读 `docs/主机接口字段映射.md`：devicePolicy与loginPolicy采用“类型键: 控制值”的Map，USB只读为 `{"usbstor":"3"}`，不拆成类型与控制值两个字段；fwPolicy规则字段按表。内部值取字符串，不能把整个对象转成字符串。三个控制字段每次都传，未修改的devicePolicy/loginPolicy传 `{}`，fwPolicy传 `[]`，不省略、不填入未要求修改的设置，不读取不存在的策略模板。当前值未知时如实说明，不声称已取得差异或已生效。
 
 ### AISOC策略配置
 

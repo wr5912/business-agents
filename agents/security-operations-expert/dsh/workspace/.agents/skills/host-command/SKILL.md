@@ -9,7 +9,7 @@ description: 对 SOC 来源为 XX3AG 的资产，使用详情中的 sourceDevice
 
 接手 `routeKey=host.command` 且目标资产 `source=XX3AG` 的请求。来源以 SOC 只读结果为准。明确的EDR/SOC动作、actionKey、执行点、封禁IP或漏洞扫描交给 `emergency-action`。
 
-只使用本会话实际已勾选、描述或元数据对应 **POST /ai/sendHmCmd** 的工具，完整名称及调用包装以其inputSchema为准。工具名可能由OpenAPI operationId生成，不猜前缀或固定名称；多个服务匹配时先明确服务。不存在时说明尚未配置或勾选主机指令工具，不调用旧组合、Mock、查主机接口或底层HTTP。
+只使用本会话实际注册的 `host-management` 分组中对应 **POST /ai/sendHmCmd** 的工具，完整名称及调用包装以该工具的 inputSchema 为准。缺项时说明该分组未开放的具体操作。
 
 ## 请求合同
 
@@ -38,4 +38,4 @@ HTTP JSON实体使用以下原名及类型，required及内部字段约束以真
 
 ## 目标标识
 
-复用路由层按资产名或 IP 核对的唯一记录与 SOC 资产详情。用 `assetId` 查询详情，确认资产来源为 `XX3AG` 后，将详情的 `sourceDeviceId` 无损转成字符串放入 `hostIds`，资产 IP 放入 `hostIp`。来源不符、目标不唯一、详情查询失败或 `sourceDeviceId` 缺失时停止组装和下发。批量逐台核对，单个 `hostIp` 不代表多个目标 IP，不使用 `all` 扩大范围。
+按工作区 AGENTS.md 的“主机目标与来源”使用 `soc-readonly` 核对资产，并复用同一会话已核实的详情。批量逐台核对，单个 `hostIp` 不代表多个目标 IP，不使用 `all` 扩大范围。

@@ -52,7 +52,9 @@
 
 ## ID 与 IP
 
-用 `list_soc_asset` 按目标 IP 查唯一资产并核对完整分页，再用该记录的 `assetId`（部分列表返回 `id`）调用 `get_soc_asset_by_asset_id` 查 SOC 资产详情。以详情的 `source` 为准，缺失时可用同一资产列表记录的来源，两处冲突时停止。仅 `source=XX3AG` 时继续，取资产详情的 `sourceDeviceId` 无损转为字符串，填写指令的 `hostIds` 数组或策略的 `hostId`，保留 `hostIp`。目标不唯一、来源未核实或详情缺少 `sourceDeviceId` 时停在目标核对。
+主机目标核对和字段映射以[工作区的主机目标与来源规则](../AGENTS.md#主机目标与来源)为准。
+
+在目标环境先调试 `soc-readonly` V2 分组，确认 `list_soc_asset` 对应 `GET /soc/asset/list`，`get_soc_asset_by_asset_id` 对应 `GET /soc/asset/{assetId}`。资产详情在发布分组中是可调用工具。对已有实例，检查其当前保存的分组连接、启用状态、鉴权和所选操作，新建会话核对实际可调用工具。资产纳管分组保留自己的同名接口供纳管运行时使用。
 
 ## 交互与回执
 
