@@ -431,14 +431,15 @@ export async function cancelPreviewBatch(identity: any, preview: any) {
   return preview.preview_digest
 }
 /** 读取当前真实用户消息上的插件回执，并在服务端注册表中核验一次性授权。 */
-export function uiReceiptFor(identity: any, expected: string, eventName = 'asset-table:confirm') {
+export function uiReceiptFor(identity: any, expected: string, uiId: string) {
   const registry = (globalThis as any)[Symbol.for('dsh.ui-html.receipts')]
   if (!(registry instanceof Map)) return null
   const event = identity.events.find((item: any) => item.type === 'user/message' && item.data?.id === identity.messageId)
   const token = event?.data?.source?.dshUiReceipt
   if (typeof token !== 'string') return null
   const record = registry.get(token)
-  if (!record || record.consumed === true || record.sessionId !== identity.sessionId || record.digest !== expected || record.eventName !== eventName) return null
+  if (!record || record.consumed === true || record.sessionId !== identity.sessionId || record.digest !== expected
+    || record.eventName !== 'asset-table:confirm' || record.uiId !== uiId) return null
   return { token, record }
 }
 /** 取当前会话最近一次 show_ui 的调用与其回执 HTML（用于真实表单展示证据） */
@@ -458,6 +459,19 @@ export function latestShowUi(identity: any) {
     if (typeof meta?.html === 'string' && meta.html) return { callId, html: meta.html }
   }
   return null
+}
+
+/** 原生卡片必须来自生成本批冻结清单的同一次工具调用。 */
+function nativePreviewCard(events: any[], previewIndex: number) {
+  const result = events[previewIndex]
+  const message = result?.data?.message
+  const meta = message?.meta ?? result?.data?.meta
+  const callId = message?.source?.callId
+  if (typeof callId !== 'string' || !callId || meta?.status !== 'presented' || meta.ui_id !== callId
+    || meta.presentation?.schema !== 'asset-preview/v1' || typeof meta.html !== 'string') return null
+  const call = events.slice(0, previewIndex).findLast(event => event.type === 'tool/call' && event.data?.callId === callId)
+  if (call?.data?.name !== TOOL_NAME) return null
+  return { callId, html: meta.html, call, result }
 }
 
 /** 仅安全读取模板内嵌 JSON（不执行 HTML），返回展示过的数据 */
@@ -530,7 +544,7 @@ export function htmlMatchesPreview(data: any, preview: any) {
     return row.every((cell: any, cellIndex: number) => sameDisplayCell(columns[cellIndex], cell, actual[cellIndex]))
   })
 }
-export function priorPreview(identity: any, expected: string) {
+function confirmedPreview(identity: any, expected: string) {
   const records = history(identity.events)
   const record = records.filter(item => item.value.kind === 'preview').at(-1)
   if (!record || record.value.session_id !== identity.sessionId || record.value.group_id !== GROUP_ID || record.value.preview_digest !== expected || !/^[a-f0-9]{64}$/.test(expected)) throw new Error('没有匹配的本会话最新待导入清单，请先重新预览')
@@ -538,14 +552,20 @@ export function priorPreview(identity: any, expected: string) {
   if (records.some(item => item.index > record.index && item.value.kind === 'cancelled')) throw new Error('本批次已取消，旧确认失效')
   const after = identity.events.slice(record.index + 1).filter((event: any) => event.type === 'user/message' && event.data?.source?.kind === 'user')
   const confirmation = /^确认(?:导入|纳管)$/u
-  const uiReceipt = uiReceiptFor(identity, expected)
+  const card = nativePreviewCard(identity.events, record.index)
+  const uiReceipt = card && uiReceiptFor(identity, expected, card.callId)
   const uiRecord = uiReceipt ? uiConfirmations.get(`${identity.sessionId}:${expected}`) : undefined
   const uiConfirmed = Boolean(uiReceipt && uiRecord
+    && uiRecord.ui_call_id === card?.callId
     && uiRecord.rows_hash === hash(displayRows(record.value.table?.columns ?? [], record.value.table?.rows ?? []))
     && uiRecord.columns_hash === hash(record.value.table?.columns ?? [])
     && uiRecord.rows_count === (record.value.table?.rows?.length ?? -1))
-  if (!after.length || after.at(-1)?.data.id !== identity.messageId || (!confirmation.test(identity.request) && !uiConfirmed)
-    || (!uiConfirmed && after.some((event: any) => !confirmation.test(text(event.data).trim())))) throw new Error('查看完整清单后请单独回复“确认导入/确认纳管”，或在界面中点击确认；其他新消息使旧确认失效')
+  const typedConfirmation = (event: any) => !Object.hasOwn(event.data.source, 'dshUiReceipt') && confirmation.test(text(event.data).trim())
+  const buttonConfirmed = Boolean(card && uiReceipt && htmlMatchesPreview(htmlPreviewData(card.html), record.value)
+    && (confirmation.test(identity.request) || uiConfirmed))
+  if (!after.length || after.at(-1)?.data.id !== identity.messageId
+    || !after.slice(0, -1).every(typedConfirmation)
+    || (!typedConfirmation(after.at(-1)) && !buttonConfirmed)) throw new Error('查看完整清单后请单独回复“确认导入/确认纳管”，或在界面中点击确认；其他新消息使旧确认失效')
   const confirmedIndex = identity.events.indexOf(after.at(-1))
   // 只忽略无语义空白行；非空行的字符、单元格、批次及顺序均保持精确匹配。
   const nonEmptyLines = (value: string) => value.replace(/\r\n?/gu, '\n').split('\n').filter(line => line.trim().length > 0)
@@ -578,26 +598,19 @@ export function priorPreview(identity: any, expected: string) {
   })
   // 正文或真实show_ui全量表单是同一份冻结清单的展示证据，两种用户确认共用。
   const presentationEvents = identity.events.slice(record.index + 1, confirmedIndex)
-  // The program-owned card is persisted on this preview result itself.
-  // Include only its matching call/result, not an earlier batch's display.
-  const inlineResult = identity.events[record.index]
-  const inlineMeta = inlineResult?.data?.message?.meta ?? inlineResult?.data?.meta
-  if (inlineMeta?.presentation?.schema === 'asset-preview/v1') {
-    const inlineCallId = inlineResult?.data?.message?.source?.callId
-    const inlineCall = identity.events.slice(0, record.index).findLast((event: any) => event.type === 'tool/call'
-      && event.data?.name === TOOL_NAME && event.data?.callId === inlineCallId)
-    if (inlineCall) presentationEvents.unshift(inlineCall, inlineResult)
-  }
+  if (card) presentationEvents.unshift(card.call, card.result)
   const shownUi = latestShowUi({ ...identity, events: presentationEvents })
   const htmlVisible = Boolean(shownUi && htmlMatchesPreview(htmlPreviewData(shownUi.html), record.value))
-  if (!visible && !htmlVisible && !uiConfirmed) throw new Error('本清单尚未在确认前完整呈现（正文或界面表单），请先展示清单')
-  return record.value
+  if (!visible && !htmlVisible && !buttonConfirmed) throw new Error('本清单尚未在确认前完整呈现（正文或界面表单），请先展示清单')
+  return { preview: record.value, card, uiReceipt }
+}
+
+export function priorPreview(identity: any, expected: string) {
+  return confirmedPreview(identity, expected).preview
 }
 
 /** 表格编辑不产生聊天；仅在明确确认时读取桥保存的整表快照。 */
-function confirmedDraft(identity: any, preview: any) {
-  const shown = latestShowUi(identity)
-  const receipt = uiReceiptFor(identity, preview.preview_digest)
+function confirmedDraft(identity: any, preview: any, shown: ReturnType<typeof nativePreviewCard>, receipt: any) {
   const drafts = (globalThis as any)[Symbol.for('dsh.ui-html.drafts')]
   const record = receipt?.record?.payload?.draft_rows ? receipt.record : drafts instanceof Map && shown ? drafts.get(shown.callId) : null
   if (!record) {
@@ -1173,8 +1186,8 @@ export function apply(ctx: any) {
       await assertPreviewActive(identity.sessionId, preview.preview_digest)
       if (event.type === 'confirm') {
         // 批次确认不绑定单行；只核本会话最新摘要与桥回执（模型无法伪造 source 回执）。
-        const receipt = uiReceiptFor(identity, preview.preview_digest)
-        const ui = latestShowUi(identity)
+        const ui = nativePreviewCard(identity.events, record.index)
+        const receipt = ui && uiReceiptFor(identity, preview.preview_digest, ui.callId)
         const shown = ui ? htmlPreviewData(ui.html) : null
         const htmlVerified = Boolean(ui && htmlMatchesPreview(shown, preview))
         if (!receipt) throw new Error('缺少当前批次的真实UI确认回执，编辑回执不能授权确认')
@@ -1248,16 +1261,16 @@ export function apply(ctx: any) {
         message: '已取消本次纳管预览；旧批次不可再提交，需重新预览确认' })
     }
     if (args.action !== 'commit') throw new Error('未知资产纳管动作')
-    let preview = priorPreview(identity, args.preview_digest)
+    const confirmation = confirmedPreview(identity, args.preview_digest)
+    let { preview } = confirmation
     await assertPreviewActive(identity.sessionId, preview.preview_digest)
-    const uiReceipt = uiReceiptFor(identity, preview.preview_digest)
+    const { uiReceipt } = confirmation
     await lookup(preview.route === 'adopt' ? SOC_ACTIONS.adopt : SOC_ACTIONS.create, exec)
     const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId])), path = join(directory, `${preview.preview_digest}.json`)
-    await mkdir(directory, { recursive: true, mode: 0o700 })
     let previous
     try { previous = JSON.parse(await readFile(path, 'utf8')) } catch (error: any) { if (error.code !== 'ENOENT') throw error }
     if (previous) return respond({ kind: 'receipt', ...derivedReceipt(previous), replayed: true, hint: '本批次已发送，不重复新增；未知项需核对SOC原记录' })
-    const draft = confirmedDraft(identity, preview)
+    const draft = confirmedDraft(identity, preview, confirmation.card, uiReceipt)
     preview = draft.preview
     // 旧回执优先返回；仅新批次在SOC写入前做整批预检。冲突阻断；缺字段只列序号/IP/字段，不发SOC写请求。
     if (preview.blocked || preview.conflicts?.length) {
@@ -1276,16 +1289,19 @@ export function apply(ctx: any) {
     }
     // 不再逐格重新preview；确认时仍复核SOC基线，避免绕过原去重/冲突门禁。
     const confirmedBaseline: any[] = []
-    if (draft.record) for (const asset of preview.assets) {
+    for (const asset of preview.assets) {
       let data
       try { data = await readAsset(ASSET_LIST, { ip: asset.ip, pageNum: 1, pageSize: 200 }, exec) }
       catch { throw new Error(`SOC基线读取失败，未发送写请求：${asset.ip}；请重新核对`) }
       if (!Array.isArray(data?.rows)) throw new Error(`SOC基线状态未知，未发送写请求：${asset.ip}`)
       if (data.rows.length) throw new Error(`IP ${asset.ip} 已纳管或存在身份冲突，未发送本批写请求；请重新预览核对`)
+      if (data.total !== 0) throw new Error(`SOC基线状态未知，未发送写请求：${asset.ip}`)
       confirmedBaseline.push({ ip: asset.ip, observed_at: new Date().toISOString(), facts: data })
     }
-    const journal: any = { preview_digest: preview.preview_digest, taskId: preview.taskId, scan_overview: frozenScanOverview(preview), summary: preview.summary, state: 'pending', results: [], saved: false,
+    const journal: any = { preview_digest: preview.preview_digest, taskId: preview.taskId, scan_overview: frozenScanOverview(preview), summary: preview.summary, state: 'pending', results: [], saved: false, baseline: confirmedBaseline,
       ...(preview.confirmed_draft_digest ? { confirmed_draft_digest: preview.confirmed_draft_digest, submitted_assets: preview.assets } : {}) }
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    if (mainIdentity(exec).messageId !== identity.messageId) throw new Error('当前会话收到新的用户消息，原确认已失效，未发送SOC写请求')
     await writeFile(path, JSON.stringify(journal), { flag: 'wx', mode: 0o600, flush: true })
     if (uiReceipt) uiReceipt.record.consumed = true
     if (draft.record) { draft.record.consumed = true; draft.record.close?.() }
@@ -1294,12 +1310,6 @@ export function apply(ctx: any) {
     const previousResult = (asset: any, previous: any) => previous.state === 'registered'
       ? { ip: asset.ip, status: 'previously_registered', previous_receipt: previous.result, reason: '返回此前登记回执，未刷新当前SOC状态，本批次不重复登记或覆盖属性' }
       : { ip: asset.ip, status: 'blocked_unknown', previous_preview_digest: previous.preview_digest, reason: '本会话此前有同IP待核写入，不能换清单、来源或接口重发；先核对SOC原记录' }
-    journal.baseline = confirmedBaseline
-    if (!draft.record) for (const asset of preview.assets) {
-      try { const data = await readAsset(ASSET_LIST, { ip: asset.ip, pageNum: 1, pageSize: 200 }, exec); journal.baseline.push({ ip: asset.ip, observed_at: new Date().toISOString(), facts: data }) }
-      catch (error: any) { journal.baseline.push({ ip: asset.ip, state: 'unknown', reason: safeDiagnostic(error.message) }) }
-    }
-    await save()
     if (preview.route === 'adopt') {
       const active: any[] = []
       for (const asset of preview.assets) {

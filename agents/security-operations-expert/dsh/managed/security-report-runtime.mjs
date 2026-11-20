@@ -153,16 +153,19 @@ export function reportValue(value) {
         throw new Error('报告读取失败，未生成下载文件');
     return value;
 }
-export function requireReportRequest(exec, allowCurrentResult) {
-    const agent = exec?.agent, session = agent?.session;
+function reportSession(agent) {
+    const session = agent?.session;
     if (!agent?.id || session?.id !== agent.id || (session.header?.delegationDepth ?? 0) !== 0
         || typeof session.snapshotEvents !== 'function')
         throw new Error('报告仅能由当前真实主会话生成');
-    const events = session.snapshotEvents();
-    const user = events.findLast((event) => event?.type === 'user/message' && event.data?.source?.kind === 'user');
+    return { agent, events: session.snapshotEvents() };
+}
+function requestText(user) {
     const content = user?.data?.content;
-    const text = typeof content === 'string' ? content : Array.isArray(content)
+    return typeof content === 'string' ? content : Array.isArray(content)
         ? content.filter((part) => part?.type === 'text').map((part) => part.text).join('') : '';
+}
+function reportIntent(text, allowCurrentResult) {
     const requested = /(?:生成|导出|下载|保存|提供|交付|输出|给我|给出|出具|发我|发给我|附上)[^，。！？；;,\n]*(?:报告|HTML)|(?:报告|HTML)[\s\S]{0,20}(?:生成|导出|下载|保存|给我|给出|出具|发我|发给我)/iu.test(text);
     const inquiryOnly = /^\s*(?:(?:(?:请问|请(?:介绍|说明|解释))\s*)?(?:如何|怎么|怎样)[\s\S]*(?:报告|HTML)|(?:请问\s*)?(?:本次|这次)?(?:完整|巡检)?(?:报告|HTML)\s*(?:如何|怎么|怎样)[\s\S]*|请(?:介绍|说明|解释)[\s\S]{0,20}(?:报告|HTML)[\s\S]{0,20}(?:步骤|方法|用途|格式|内容))[\s\S]*$/iu.test(text);
     const declined = /(?:不要|禁止|无需|不需要|暂不|先不|别|取消|停止)[\s\S]{0,8}(?:生成|导出|下载|保存|提供|交付|输出|给我|给出|出具|发我|发给我|附上|报告|HTML)/iu.test(text);
@@ -171,21 +174,36 @@ export function requireReportRequest(exec, allowCurrentResult) {
     const declinedCreation = /(?:不要|禁止|无需|不需要|暂不|先不|别|取消|停止)[^，。！？；;,\n]{0,8}(?:生成|重建|重绘)/iu.test(text);
     const declinedTransfer = /(?:不要|禁止|无需|不需要|暂不|先不|别|取消|停止)[^，。！？；;,\n]{0,8}(?:下载|导出|保存|提供|交付|输出|给我|给出|出具|发我|发给我|附上)/iu.test(text);
     const reuseOnly = downloadExisting && declinedCreation && !declinedTransfer;
-    if (!user?.data?.id || inquiryOnly || declinedTransfer || declined && !reuseOnly
-        || !requested && allowCurrentResult?.(agent, events, user, text) !== true) {
+    if (inquiryOnly || declinedTransfer || declined && !reuseOnly || !requested && !allowCurrentResult()) {
         throw new Error('当前请求没有报告生成或下载意图，未写入文件');
     }
+    return reuseOnly;
+}
+export function requireReportRequest(exec, allowCurrentResult) {
+    const { agent, events } = reportSession(exec?.agent);
+    const user = events.findLast(event => event?.type === 'user/message' && event.data?.source?.kind === 'user');
+    if (!user?.data?.id)
+        throw new Error('当前请求没有报告生成或下载意图，未写入文件');
+    const text = requestText(user);
+    const reuseOnly = reportIntent(text, () => allowCurrentResult?.(agent, events, user, text) === true);
     return { agent, events, user, reuseOnly };
 }
-const routineTool = 'mcp__inspection-compositions__inspection_routine';
+const inspectionStarts = new Set(['status', 'baseline', 'vulnerabilities', 'reachability', 'routine', 'deep']
+    .map(kind => `mcp__inspection-compositions__inspection_${kind}`));
 const exportTool = 'export_security_report';
 // 平台组合预算 36 分钟，报告工具额外留出终态读取和附件保存时间。
-const routineWaitMs = 37 * 60_000;
+const inspectionWaitMs = 37 * 60_000;
 const runningStatuses = new Set(['accepted', 'pending', 'queued', 'running', 'in_progress']);
-function inspectionResultRequested(text) {
-    return text.includes('巡检')
+const resumeInspectionRequest = /^\s*(?:请\s*)?继续(?:巡检)?[。！!\s]*$/u;
+function inspectionExecutionRequested(text) {
+    return /巡检|基线|可达性|业务互联|漏洞|(?:设备|在线|离线)状态|^\s*(?:请)?确认/u.test(text)
+        && !/^\s*\[SCHEDULE REMINDER/u.test(text)
+        && !/^\s*(?:请\s*)?(?:取消|停止|暂不|先不|不(?:做|执行|启动|开始|运行))/u.test(text)
         && !/^\s*(?:(?:请问|请)\s*)?(?:(?:只|仅)(?:咨询|问|了解|查看|查询|预览)|如何|怎么|怎样)/u.test(text)
-        && !/巡检\s*(?:如何|怎么|怎样)|(?:不要|不用|无需|不需要|暂不|先不|别|取消|停止|不(?:做|执行|启动|开始|运行))[^，。！？；;,\n]{0,12}巡检/u.test(text);
+        && !/巡检\s*(?:如何|怎么|怎样|有哪些|包括哪些)|(?:不要|不用|无需|不需要|暂不|先不|别|取消|停止|不(?:做|执行|启动|开始|运行))[^，。！？；;,\n]{0,12}巡检/u.test(text);
+}
+function inspectionResultRequested(text) {
+    return text.includes('巡检') && inspectionExecutionRequested(text);
 }
 function currentInspectionEvents(events, user) {
     const start = events.findLast(e => e.type === 'turn/start');
@@ -193,30 +211,89 @@ function currentInspectionEvents(events, user) {
         return [];
     return events.filter(e => e.seq > user.seq && e.data.turn === start.data.turn);
 }
-function routineSource(ctx, agent, turn, step, canonical) {
-    if (step < 2)
-        return undefined;
+const inspectionRequest = (events) => events.findLast(event => event.type === 'user/message' && ['user', 'schedule'].includes(event.data?.source?.kind));
+function scheduledInspectionPrompt(text) {
+    const lines = text.split('\n');
+    if (!/^\[SCHEDULE REMINDER(?: BATCH)?\]$/u.test(lines[0]))
+        return '';
+    const field = (prefix) => lines.find(line => line.startsWith(prefix))?.slice(prefix.length);
+    const batch = field('reminders_json: ');
+    const reminders = batch === undefined ? [{
+            reminder_prompt: JSON.parse(field('reminder_prompt_json: ') ?? 'null'),
+            schedule_id: JSON.parse(field('schedule_id_json: ') ?? 'null'), occurrence_at: field('occurrence_at: '),
+        }] : JSON.parse(batch);
+    if (!Array.isArray(reminders) || reminders.length !== 1)
+        return '';
+    const reminder = reminders[0];
+    return typeof reminder?.schedule_id === 'string' && reminder.schedule_id
+        && Number.isFinite(Date.parse(reminder.occurrence_at)) && typeof reminder.reminder_prompt === 'string'
+        ? reminder.reminder_prompt : '';
+}
+function resumableInspection(events, start, lookup) {
+    const prior = events.filter(event => event.seq < start.seq);
+    const previousStart = prior.findLast(event => event.type === 'turn/start');
+    const previousEnd = prior.findLast(event => event.type === 'turn/end');
+    if (!previousStart || !previousEnd || previousEnd.data.turn !== previousStart.data.turn)
+        return;
+    const previousUser = inspectionRequest(prior);
+    if (!previousUser?.data?.id || previousUser.seq <= previousStart.seq || previousUser.seq >= previousEnd.seq)
+        return;
+    const prompt = previousUser.data.source.kind === 'schedule' ? scheduledInspectionPrompt(requestText(previousUser)) : requestText(previousUser);
+    const previousTurn = prior.filter(event => event.seq > previousUser.seq && event.seq < previousEnd.seq && event.data.turn === previousStart.data.turn);
+    const delivery = previousTurn.findLast(event => event.type === 'tool/call' && event.data.name === exportTool
+        && /^inspection-report-[\da-f-]{36}$/iu.test(event.data.callId));
+    const attempted = delivery ? JSON.parse(delivery.data.arguments) : undefined;
+    const failedDelivery = delivery && previousTurn.some(event => event.type === 'tool/result' && event.seq > delivery.seq
+        && event.data.step === delivery.data.step && event.data.message?.toolCallId === delivery.data.callId
+        && event.data.message?.source?.kind === 'tool' && event.data.message.source.callId === delivery.data.callId
+        && event.data.message.isError === true);
+    const reason = previousEnd.data.reason;
+    if (!failedDelivery && !['max-tokens', 'aborted', 'interrupted'].includes(reason?.kind)
+        && reason?.error?.code !== 'CONTEXT_WINDOW_EXCEEDED')
+        return;
+    if (resumeInspectionRequest.test(prompt) && previousUser.data.source.kind === 'user') {
+        if (attempted?.kind !== 'inspection' || typeof attempted.run_id !== 'string')
+            return;
+        return selectInspectionRuns(prior, attempted.run_id, lookup)[0];
+    }
+    if (!inspectionExecutionRequested(prompt) || reportIntent(prompt, () => true))
+        return;
+    const [run] = selectInspectionRuns(previousTurn, undefined, lookup);
+    return !attempted || attempted.kind === 'inspection' && attempted.run_id === run.run_id ? run : undefined;
+}
+function inspectionSource(ctx, agent, turn, step, canonical) {
     try {
-        const { events, user, reuseOnly } = requireReportRequest({ agent }, (_agent, _events, _user, text) => inspectionResultRequested(text));
-        if (reuseOnly)
-            return undefined;
+        const { events } = reportSession(agent);
+        const user = inspectionRequest(events);
         const start = events.findLast((e) => e.type === 'turn/start');
-        if (start?.data.turn !== turn)
+        if (start?.data.turn !== turn || !user?.data?.id || user.seq <= start.seq)
+            return undefined;
+        const lookup = (name) => ctx.tools.get(name, agent) ? canonical(name) : undefined;
+        const text = requestText(user);
+        if (step === 1) {
+            if (user.data.source.kind !== 'user' || !resumeInspectionRequest.test(text))
+                return undefined;
+            const run = resumableInspection(events, start, lookup);
+            return run && { runId: run.run_id, workflow: run.workflow, sourceId: user.data.id, resumed: true };
+        }
+        const scheduled = user.data.source.kind === 'schedule';
+        const prompt = scheduled ? scheduledInspectionPrompt(text) : text;
+        if (!inspectionExecutionRequested(prompt) || scheduled && !inspectionResultRequested(prompt) || reportIntent(prompt, () => true))
             return undefined;
         const scoped = currentInspectionEvents(events, user);
         const calls = scoped.filter((e) => e.type === 'tool/call');
         if (calls.some((e) => e.data.name === exportTool)
-            || !calls.some((e) => e.data.step === step - 1 && canonical(e.data.name) === routineTool && ctx.tools.get(e.data.name, agent)))
+            || !calls.some((e) => e.data.step === step - 1 && inspectionStarts.has(lookup(e.data.name) ?? '')))
             return undefined;
-        const [run] = selectInspectionRuns(scoped, undefined, canonical);
-        return run?.workflow === 'inspection-routine' ? { runId: run.run_id, sourceId: user.data.id } : undefined;
+        const [run] = selectInspectionRuns(scoped, undefined, lookup);
+        return !scheduled || run.workflow === 'inspection-routine' ? { runId: run.run_id, workflow: run.workflow, sourceId: user.data.id } : undefined;
     }
     catch {
         // 普通会话、无报告意图或来源不完整时保留原生模型路径。
         return undefined;
     }
 }
-async function* routineDeliveryStream(delivery, signal) {
+async function* inspectionDeliveryStream(delivery, signal) {
     signal.throwIfAborted();
     if (delivery.closingText !== undefined) {
         const text = delivery.closingText;
@@ -233,8 +310,8 @@ async function* routineDeliveryStream(delivery, signal) {
     yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: delivery.callId, name: exportTool, arguments: args } };
     yield { type: 'finish', reason: { kind: 'tool-calls' } };
 }
-async function waitRoutineState(delivery, read, signal) {
-    const deadline = Date.now() + routineWaitMs;
+async function waitInspectionState(delivery, read, signal) {
+    const deadline = Date.now() + inspectionWaitMs;
     let consecutiveFailures = 0;
     while (Date.now() < deadline) {
         signal.throwIfAborted();
@@ -251,8 +328,8 @@ async function waitRoutineState(delivery, read, signal) {
         }
         consecutiveFailures = 0;
         const run = reportValue(state.value);
-        if (run.run_id !== delivery.runId || run.composition_id !== 'inspection-routine'
-            || run.workflow !== undefined && run.workflow !== 'inspection-routine')
+        if (run.run_id !== delivery.runId || run.composition_id !== delivery.workflow
+            || run.workflow !== undefined && run.workflow !== delivery.workflow)
             throw new Error('巡检状态与原运行不一致');
         if (!runningStatuses.has(run.status))
             return run;
@@ -263,36 +340,41 @@ async function waitRoutineState(delivery, read, signal) {
 }
 /** 只取原报告或已完成的故障分析；不启动巡检、诊断、探测或处置。 */
 export function apply(ctx) {
-    const routineDeliveries = new Map();
+    const inspectionDeliveries = new Map();
     const ready = new Map();
     ctx.on('agent/pre-step', async ({ agent, turn, step, signal }, next) => {
         const decision = await next();
         ready.delete(agent.id);
-        if (signal.aborted || decision?.kind !== 'enter'
-            || decision.messages.some((message) => ['user', 'schedule', 'subagent-settled'].includes(message.source?.kind))) {
-            routineDeliveries.delete(agent.id);
+        if (signal.aborted || decision?.kind !== 'enter') {
+            inspectionDeliveries.delete(agent.id);
             return decision;
         }
-        const current = routineDeliveries.get(agent.id);
+        const inbound = decision.messages.filter((message) => ['user', 'schedule', 'subagent-settled'].includes(message.source?.kind));
+        if (inbound.length && (step !== 1 || inbound.length !== 1 || inbound[0].source?.kind !== 'user')) {
+            inspectionDeliveries.delete(agent.id);
+            return decision;
+        }
+        const current = inspectionDeliveries.get(agent.id);
         if (current?.turn === turn && current.step + 1 === step && current.emitted) {
             const receipt = agent.session.snapshotEvents().findLast((event) => event.type === 'tool/result'
                 && event.data.turn === turn && event.data.step === current.step && event.data.message?.source?.callId === current.callId
                 && event.data.message?.toolCallId === current.callId);
             const report = receipt?.data.meta ?? receipt?.data.message.meta;
-            const delivered = receipt?.data.message.isError !== true && report?.session_id === agent.id
-                && report.presentation?.schema === 'inspection-chat/v1' && report.presentation.run_id === current.runId
+            const saved = receipt?.data.message.isError !== true && report?.session_id === agent.id
+                && report.source?.kind === 'inspection' && report.source.run_id === current.runId
                 && typeof report.filename === 'string' && typeof report.file_path === 'string';
-            current.closingText = delivered
-                ? `巡检结果已展示，可查看完整明细和原始报告。\n\n[${report.filename}](${report.file_path})`
+            const shown = saved && report.presentation?.schema === 'inspection-chat/v1' && report.presentation.run_id === current.runId;
+            current.closingText = saved
+                ? `${shown ? '巡检结果已展示，可查看完整明细和原始报告。' : '可查看本次巡检的原始报告。'}\n\n[${report.filename}](${report.file_path})`
                 : `${current.failure ?? '原巡检报告交付未成功，已保留原运行。'}\n\n运行标识：${current.runId}`;
             ready.set(agent.id, current);
         }
         else {
-            routineDeliveries.delete(agent.id);
-            const source = routineSource(ctx, agent, turn, step, canonical);
-            if (source) {
+            inspectionDeliveries.delete(agent.id);
+            const source = inspectionSource(ctx, agent, turn, step, canonical);
+            if (source && (!inbound.length || inbound[0].id === source.sourceId)) {
                 const delivery = { ...source, turn, step, callId: `inspection-report-${randomUUID()}` };
-                routineDeliveries.set(agent.id, delivery);
+                inspectionDeliveries.set(agent.id, delivery);
                 ready.set(agent.id, delivery);
             }
         }
@@ -303,14 +385,14 @@ export function apply(ctx) {
         if (!delivery)
             return next();
         ready.delete(request.sessionId);
-        return routineDeliveryStream(delivery, request.signal);
+        return inspectionDeliveryStream(delivery, request.signal);
     });
-    const clearDelivery = (id) => { ready.delete(id); routineDeliveries.delete(id); };
+    const clearDelivery = (id) => { ready.delete(id); inspectionDeliveries.delete(id); };
     ctx.on('session/event', (session, event) => { if (event.type === 'turn/end')
         clearDelivery(session.id); });
     ctx.on('agent/disposed', ({ agent }) => clearDelivery(agent.id));
     let pipeline;
-    const readTool = async (name, args, callId, exec, reader) => {
+    const readTool = async (name, args, callId, exec, reader, relayContexts = true) => {
         if (!pipeline) {
             try {
                 const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline');
@@ -334,8 +416,9 @@ export function apply(ctx) {
             rootCallId: exec.rootCallId, parent: exec.token, agent: exec.agent, toolSet: exec.toolSet, signal: exec.signal });
         const outcome = prepared.kind === 'dispatch' ? await selected.dispatch(prepared.exec) : prepared;
         const result = await selected.complete(prepared.exec, outcome);
-        for (const context of result.additionalContexts ?? [])
-            exec.deferContext(context);
+        if (relayContexts)
+            for (const context of result.additionalContexts ?? [])
+                exec.deferContext(context);
         return result;
     };
     const canonical = (tool) => {
@@ -351,10 +434,10 @@ export function apply(ctx) {
         }
         return tool;
     };
-    registerDeviceStatus(ctx, readTool);
+    registerDeviceStatus(ctx, (name, args, callId, exec) => readTool(name, args, callId, exec, undefined, false));
     ctx.tools.register({
         name: exportTool,
-        timeoutMs: routineWaitMs + 60_000,
+        timeoutMs: inspectionWaitMs + 60_000,
         description: '保存当前会话真实巡检或故障组合的原HTML，可原生预览、下载。fault默认核验本会话最新真实启动的troubleshooting-business-access/diagnose_business_access或troubleshooting-device-offline/diagnose_device_offline；显式run_id可选择本会话真实绑定的原故障Run，不冒称最新。只读原Run及唯一完整HTML，保留原filename/UTF-8字节，不让模型重绘。新流程失败、运行中、未知或读取校验失败均拒绝，不回退旧报告。仅无新流程活动时兼容analysis主助手只读取证正文或已完成故障子结果。再次下载复用真实attachment_id/原file；出现更晚新故障组合来源时不能用旧附件绕过；无新编排时仍可显式复用真实历史附件。不能传HTML、路径、URL或其他会话；生成不等于修复或已下载。',
         parameters: { type: 'object', additionalProperties: false, required: ['kind'], properties: {
                 kind: { type: 'string', enum: ['inspection', 'fault'] },
@@ -387,7 +470,18 @@ export function apply(ctx) {
             },
         },
         async execute(args, exec) {
-            const { agent, events, user, reuseOnly } = requireReportRequest(exec, (agent, events, user, text) => {
+            const pending = inspectionDeliveries.get(exec?.agent?.id);
+            const autoInspection = pending?.emitted && pending.callId === exec.callId
+                && args?.kind === 'inspection' && pending.runId === args.run_id ? pending : undefined;
+            const requireDelivery = () => {
+                const session = reportSession(exec.agent);
+                const start = session.events.findLast(event => event.type === 'turn/start');
+                if (start?.data.turn !== autoInspection?.turn || inspectionRequest(session.events)?.data.id !== autoInspection?.sourceId) {
+                    throw new Error('巡检交付期间会话请求已变化，已保留原运行。');
+                }
+                return { ...session, reuseOnly: false };
+            };
+            const { agent, events, reuseOnly } = autoInspection ? requireDelivery() : requireReportRequest(exec, (agent, events, user, text) => {
                 if (args?.kind === 'fault')
                     return selectTroubleshootingRun(agent.id, events, args.run_id, canonical)?.request_seq === user.seq;
                 if (args?.kind !== 'inspection' || typeof args.run_id !== 'string' || !inspectionResultRequested(text))
@@ -395,9 +489,6 @@ export function apply(ctx) {
                 const [run] = selectInspectionRuns(currentInspectionEvents(events, user), undefined, name => ctx.tools.get(name, agent) ? canonical(name) : undefined);
                 return run?.run_id === args.run_id;
             });
-            const pending = routineDeliveries.get(agent.id);
-            const autoRoutine = pending?.emitted && pending.callId === exec.callId && pending.sourceId === user.data.id
-                && args?.kind === 'inspection' && pending.runId === args.run_id ? pending : undefined;
             if (!record(args) || !['inspection', 'fault'].includes(args.kind)
                 || Object.keys(args).some(key => !['kind', 'run_id', 'selection', 'child_id', 'analysis', 'evidence_call_ids', 'attachment_id'].includes(key))
                 || args.selection !== undefined && (args.kind !== 'inspection' || args.selection !== 'latest_completed'
@@ -416,6 +507,8 @@ export function apply(ctx) {
                 throw new Error('报告类型或来源参数不符合合同');
             exec.signal?.throwIfAborted();
             const saved = selectSavedSecurityReport(agent.id, events, args.kind, args.attachment_id, canonical);
+            if (autoInspection?.resumed && saved?.value.source?.kind === 'inspection' && saved.value.source.run_id === autoInspection.runId)
+                return saved.value;
             if (args.attachment_id !== undefined && !saved)
                 throw new Error('本会话没有该真实已导出报告，不猜测附件或文件路径');
             if (args.attachment_id !== undefined && args.kind === 'fault' && saved.has_new_troubleshooting_source) {
@@ -451,6 +544,11 @@ export function apply(ctx) {
                 const query = binding.bound.get('get_composition_run');
                 if (!query || !ctx.tools.get(query, agent))
                     throw new Error('当前没有同次巡检终态读取入口');
+                const read = (name, input, callId) => {
+                    if (autoInspection)
+                        requireDelivery();
+                    return readTool(name, input, callId, exec, undefined, false);
+                };
                 let selected;
                 let report;
                 let detailArtifact;
@@ -459,24 +557,24 @@ export function apply(ctx) {
                     let polls = 0;
                     const readState = () => {
                         binding.assertCurrent();
-                        const suffix = autoRoutine ? `:${++polls}` : index ? `:${index}` : '';
-                        return readTool(query, { run_id: candidate.run_id }, `${exec.callId}:status${suffix}`, exec);
+                        const suffix = autoInspection ? `:${++polls}` : index ? `:${index}` : '';
+                        return read(query, { run_id: candidate.run_id }, `${exec.callId}:status${suffix}`);
                     };
-                    const state = autoRoutine ? undefined : await readState();
+                    const state = autoInspection ? undefined : await readState();
                     exec.signal?.throwIfAborted();
                     if (state?.isError)
                         throw new Error('原巡检终态读取失败，未导出报告');
-                    const run = autoRoutine ? await waitRoutineState(autoRoutine, readState, exec.signal) : reportValue(state.value);
+                    const run = autoInspection ? await waitInspectionState(autoInspection, readState, exec.signal) : reportValue(state.value);
                     if (run.run_id !== candidate.run_id || run.composition_id !== candidate.workflow
                         || run.workflow !== undefined && run.workflow !== candidate.workflow)
                         throw new Error('巡检结果与本会话原始运行或流程不一致');
                     // result.status是业务完整性；未知/读取失败不能跳过并冒称较旧报告最新。
                     if (run.status !== 'completed') {
-                        if (autoRoutine) {
+                        if (autoInspection) {
                             const status = { failed: '失败', interrupted: '已中断', canceled: '已取消', cancelled: '已取消' }[run.status] ?? '未知';
                             const saved = Number.isSafeInteger(run.nodes_summary?.completed) ? `已保存 ${run.nodes_summary.completed} 个已完成检查节点。` : '';
-                            autoRoutine.failure = `原巡检执行状态为${status}，未交付完整报告。${saved}`;
-                            throw new Error(autoRoutine.failure);
+                            autoInspection.failure = `原巡检执行状态为${status}，未交付完整报告。${saved}`;
+                            throw new Error(autoInspection.failure);
                         }
                         if (args.selection === 'latest_completed' && ['accepted', 'pending', 'queued', 'running', 'in_progress', 'failed', 'canceled', 'cancelled'].includes(run.status)) {
                             skippedInspectionRuns.push({ run_id: candidate.run_id, status: run.status });
@@ -503,7 +601,7 @@ export function apply(ctx) {
                 const actual = binding.bound.get('get_composition_artifact');
                 if (!actual || !ctx.tools.get(actual, agent))
                     throw new Error('当前没有同次巡检报告读取入口');
-                const result = await readTool(actual, { run_id: selected.run_id, artifactId: report.id }, `${exec.callId}:report`, exec);
+                const result = await read(actual, { run_id: selected.run_id, artifactId: report.id }, `${exec.callId}:report`);
                 exec.signal?.throwIfAborted();
                 if (result.isError)
                     throw new Error('原巡检报告读取失败，未重新启动巡检');
@@ -515,7 +613,7 @@ export function apply(ctx) {
                     throw new Error('原报告与同次产物元数据不一致');
                 html = artifact.body;
                 if (detailArtifact) {
-                    const detailResult = await readTool(actual, { run_id: selected.run_id, artifactId: 'details' }, `${exec.callId}:details`, exec);
+                    const detailResult = await read(actual, { run_id: selected.run_id, artifactId: 'details' }, `${exec.callId}:details`);
                     if (detailResult.isError)
                         throw new Error('同次巡检展示明细读取失败，未交付混合来源');
                     const detail = reportValue(detailResult.value);
@@ -527,6 +625,8 @@ export function apply(ctx) {
                     inspectionPresentation = { schema: 'inspection-chat/v1', run_id: selected.run_id, readonly: true, html: renderInspectionChat(data) };
                 }
                 binding.assertCurrent();
+                if (autoInspection)
+                    requireDelivery();
                 const fresh = selectInspectionRuns(agent.session.snapshotEvents(), args.run_id, inspectionCanonical, args.selection);
                 if (JSON.stringify(fresh) !== JSON.stringify(candidates))
                     throw new Error('巡检来源已变化，未保存过时报告。');

@@ -82,6 +82,26 @@ test('实际新实例seed可通过manager snapshot，未配置资源的成员不
 
 })
 
+test('三模块均按发布的 v2 分组接线，纳管底层工具仅供受管入口使用', () => {
+  const { load } = require('js-yaml')
+  const seed = load(readFileSync(new URL('../dsh/managed/web-profile.seed.patch.yml', import.meta.url), 'utf8'))
+  const config = seed.flatMap(item => item.insert ?? []).find(item => item.id === 'mcp-session-manager').config
+
+  for (const id of ['asset-management', 'inspection-compositions', 'troubleshooting-compositions']) {
+    const links = config.servers.filter(server => server.id === id)
+    assert.equal(links.length, 1, `${id} 必须有唯一的发布分组连接`)
+    const [link] = links
+    assert.equal(link.enabled, true)
+    assert.equal(link.serverName, id)
+    assert.ok(new URL(link.url).pathname.endsWith(`/mcp/groups/${id}/v2`))
+    assert.equal(config.groups.some(group => group.id === id), false)
+  }
+
+  assert.equal(config.servers.some(server => server.id === 'ai-soc-master'), false)
+  const assetGroup = config.servers.find(server => server.id === 'asset-management')
+  assert.deepEqual(assetGroup.tools, { mode: 'selected', names: [] })
+})
+
 test('OpenAPI 工具结果在成功和失败时都保留结构化 HTTP 状态', async () => {
   const http = createServer((req, res) => {
     if (req.url === '/created') {

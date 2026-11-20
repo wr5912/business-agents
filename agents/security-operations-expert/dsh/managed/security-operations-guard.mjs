@@ -670,6 +670,26 @@ export function apply(ctx) {
     if (reason !== undefined) ctx.logger?.warn?.(`security guard denied tool=${exec.name} call=${String(exec.callId)} reason=${reason}`)
     return reason
   })
+  const faultStarts = new WeakMap()
+  ctx.on('tools/execute', async (exec, next) => {
+    const tool = canonicalName(exec.name)
+    if (tool !== 'mcp__troubleshooting-compositions__diagnose_business_access'
+      && tool !== 'mcp__troubleshooting-compositions__diagnose_device_offline') return next()
+    const agent = exec.agent
+    const events = agent?.session?.snapshotEvents?.() ?? []
+    const boundary = events.findLast(event => event.type === 'turn/start' || event.type === 'turn/end')
+    const user = events.findLast(event => event.type === 'user/message' && event.data?.source?.kind === 'user')
+    const userId = user?.data?.id
+    if (boundary?.type !== 'turn/start' || typeof userId !== 'string' || !(user.seq > boundary.seq)) return next()
+    const first = faultStarts.get(agent)
+    if (first?.turnSeq === boundary.seq && first.userId === userId) {
+      const message = '本轮排故已发起一次。请沿首个调用的原 Run 查询和交付报告；原 Run 结果未知时不要重发。'
+      return { isError: true, error: { message }, content: [{ type: 'text', text: `Error: ${message}` }],
+        meta: { fault_start: { state: 'blocked_duplicate', first_call_id: first.callId } } }
+    }
+    faultStarts.set(agent, { turnSeq: boundary.seq, userId, callId: exec.callId })
+    return next()
+  })
   // 两类故障回显：本轮结束前校验，违规时注入结构化摘要要求更正；不拦截工具、不改 Run/HTML/证据。
   const echoChecked = new WeakMap()
   ctx.on('agent/turn-stopping', async ({ agent, turn }) => {

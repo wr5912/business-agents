@@ -190,9 +190,19 @@ export function selectTroubleshootingRun(parentId, input, runId, canonicalName =
   if (typeof canonicalName !== 'function') fail('故障组合工具来源解析器无效。')
   const events = ownEvents(input)
   // 活动检测故意不依赖成功配对/JSON解码：裁剪、错误、未返回与新尝试都不能被当成“没有来源”。
-  const attempts = events.filter(event => event.type === 'tool/call'
+  const starts = events.filter(event => event.type === 'tool/call'
     && troubleshootingTools.has(canonicalName(event.data.name)))
-  const pairs = successfulPairs(events, true).filter(pair => troubleshootingTools.has(canonicalName(pair.call.data.name)))
+  const reported = successfulPairs(events, true).filter(pair => troubleshootingTools.has(canonicalName(pair.call.data.name)))
+  // 只忽略受管入口已经拒绝、且能定位到本轮首个调用的重复请求。未知或真正失败的启动仍阻断回退。
+  const rejected = new Set(reported.filter(({ call, receipt, isError }) => {
+    const admission = (receipt.data.meta ?? receipt.data.message.meta)?.fault_start
+    if (!isError || admission?.state !== 'blocked_duplicate') return false
+    const original = starts.find(item => item.seq < call.seq && item.data.turn === call.data.turn && item.data.callId === admission.first_call_id)
+    const user = requestBefore(events, call.seq)?.user
+    return original && user && requestBefore(events, original.seq)?.user === user
+  }).map(pair => pair.call))
+  const attempts = starts.filter(call => !rejected.has(call))
+  const pairs = reported.filter(pair => !rejected.has(pair.call))
   if (events.some(event => uncertainTroubleshootingReceipt(event, events, canonicalName))) {
     fail('发现缺少本会话原始调用或工具身份不明的故障组合回执，来源待核，不能回退旧报告。')
   }

@@ -1216,14 +1216,14 @@ async function cancelPreviewBatch(identity, preview) {
   );
   return preview.preview_digest;
 }
-function uiReceiptFor(identity, expected, eventName = "asset-table:confirm") {
+function uiReceiptFor(identity, expected, uiId) {
   const registry = globalThis[Symbol.for("dsh.ui-html.receipts")];
   if (!(registry instanceof Map)) return null;
   const event = identity.events.find((item) => item.type === "user/message" && item.data?.id === identity.messageId);
   const token = event?.data?.source?.dshUiReceipt;
   if (typeof token !== "string") return null;
   const record2 = registry.get(token);
-  if (!record2 || record2.consumed === true || record2.sessionId !== identity.sessionId || record2.digest !== expected || record2.eventName !== eventName) return null;
+  if (!record2 || record2.consumed === true || record2.sessionId !== identity.sessionId || record2.digest !== expected || record2.eventName !== "asset-table:confirm" || record2.uiId !== uiId) return null;
   return { token, record: record2 };
 }
 function latestShowUi(identity) {
@@ -1242,6 +1242,16 @@ function latestShowUi(identity) {
     if (typeof meta?.html === "string" && meta.html) return { callId, html: meta.html };
   }
   return null;
+}
+function nativePreviewCard(events, previewIndex) {
+  const result = events[previewIndex];
+  const message = result?.data?.message;
+  const meta = message?.meta ?? result?.data?.meta;
+  const callId = message?.source?.callId;
+  if (typeof callId !== "string" || !callId || meta?.status !== "presented" || meta.ui_id !== callId || meta.presentation?.schema !== "asset-preview/v1" || typeof meta.html !== "string") return null;
+  const call = events.slice(0, previewIndex).findLast((event) => event.type === "tool/call" && event.data?.callId === callId);
+  if (call?.data?.name !== TOOL_NAME) return null;
+  return { callId, html: meta.html, call, result };
 }
 function htmlPreviewData(html) {
   const matched = /<script[^>]*id="asset-preview-data"[^>]*>([\s\S]*?)<\/script>/i.exec(html);
@@ -1313,7 +1323,7 @@ function htmlMatchesPreview(data, preview) {
     return row.every((cell2, cellIndex) => sameDisplayCell(columns[cellIndex], cell2, actual[cellIndex]));
   });
 }
-function priorPreview(identity, expected) {
+function confirmedPreview(identity, expected) {
   const records = history(identity.events);
   const record2 = records.filter((item) => item.value.kind === "preview").at(-1);
   if (!record2 || record2.value.session_id !== identity.sessionId || record2.value.group_id !== GROUP_ID || record2.value.preview_digest !== expected || !/^[a-f0-9]{64}$/.test(expected)) throw new Error("\u6CA1\u6709\u5339\u914D\u7684\u672C\u4F1A\u8BDD\u6700\u65B0\u5F85\u5BFC\u5165\u6E05\u5355\uFF0C\u8BF7\u5148\u91CD\u65B0\u9884\u89C8");
@@ -1321,10 +1331,13 @@ function priorPreview(identity, expected) {
   if (records.some((item) => item.index > record2.index && item.value.kind === "cancelled")) throw new Error("\u672C\u6279\u6B21\u5DF2\u53D6\u6D88\uFF0C\u65E7\u786E\u8BA4\u5931\u6548");
   const after = identity.events.slice(record2.index + 1).filter((event) => event.type === "user/message" && event.data?.source?.kind === "user");
   const confirmation = /^确认(?:导入|纳管)$/u;
-  const uiReceipt = uiReceiptFor(identity, expected);
+  const card = nativePreviewCard(identity.events, record2.index);
+  const uiReceipt = card && uiReceiptFor(identity, expected, card.callId);
   const uiRecord = uiReceipt ? uiConfirmations.get(`${identity.sessionId}:${expected}`) : void 0;
-  const uiConfirmed = Boolean(uiReceipt && uiRecord && uiRecord.rows_hash === hash(displayRows(record2.value.table?.columns ?? [], record2.value.table?.rows ?? [])) && uiRecord.columns_hash === hash(record2.value.table?.columns ?? []) && uiRecord.rows_count === (record2.value.table?.rows?.length ?? -1));
-  if (!after.length || after.at(-1)?.data.id !== identity.messageId || !confirmation.test(identity.request) && !uiConfirmed || !uiConfirmed && after.some((event) => !confirmation.test(text(event.data).trim()))) throw new Error("\u67E5\u770B\u5B8C\u6574\u6E05\u5355\u540E\u8BF7\u5355\u72EC\u56DE\u590D\u201C\u786E\u8BA4\u5BFC\u5165/\u786E\u8BA4\u7EB3\u7BA1\u201D\uFF0C\u6216\u5728\u754C\u9762\u4E2D\u70B9\u51FB\u786E\u8BA4\uFF1B\u5176\u4ED6\u65B0\u6D88\u606F\u4F7F\u65E7\u786E\u8BA4\u5931\u6548");
+  const uiConfirmed = Boolean(uiReceipt && uiRecord && uiRecord.ui_call_id === card?.callId && uiRecord.rows_hash === hash(displayRows(record2.value.table?.columns ?? [], record2.value.table?.rows ?? [])) && uiRecord.columns_hash === hash(record2.value.table?.columns ?? []) && uiRecord.rows_count === (record2.value.table?.rows?.length ?? -1));
+  const typedConfirmation = (event) => !Object.hasOwn(event.data.source, "dshUiReceipt") && confirmation.test(text(event.data).trim());
+  const buttonConfirmed = Boolean(card && uiReceipt && htmlMatchesPreview(htmlPreviewData(card.html), record2.value) && (confirmation.test(identity.request) || uiConfirmed));
+  if (!after.length || after.at(-1)?.data.id !== identity.messageId || !after.slice(0, -1).every(typedConfirmation) || !typedConfirmation(after.at(-1)) && !buttonConfirmed) throw new Error("\u67E5\u770B\u5B8C\u6574\u6E05\u5355\u540E\u8BF7\u5355\u72EC\u56DE\u590D\u201C\u786E\u8BA4\u5BFC\u5165/\u786E\u8BA4\u7EB3\u7BA1\u201D\uFF0C\u6216\u5728\u754C\u9762\u4E2D\u70B9\u51FB\u786E\u8BA4\uFF1B\u5176\u4ED6\u65B0\u6D88\u606F\u4F7F\u65E7\u786E\u8BA4\u5931\u6548");
   const confirmedIndex = identity.events.indexOf(after.at(-1));
   const nonEmptyLines = (value) => value.replace(/\r\n?/gu, "\n").split("\n").filter((line) => line.trim().length > 0);
   const expectedLines = typeof record2.value.markdown === "string" ? nonEmptyLines(record2.value.markdown) : [];
@@ -1353,21 +1366,16 @@ function priorPreview(identity, expected) {
     }) && rows.filter((row) => row.some((value) => isIP(value) === 4)).length === record2.value.assets.length;
   });
   const presentationEvents = identity.events.slice(record2.index + 1, confirmedIndex);
-  const inlineResult = identity.events[record2.index];
-  const inlineMeta = inlineResult?.data?.message?.meta ?? inlineResult?.data?.meta;
-  if (inlineMeta?.presentation?.schema === "asset-preview/v1") {
-    const inlineCallId = inlineResult?.data?.message?.source?.callId;
-    const inlineCall = identity.events.slice(0, record2.index).findLast((event) => event.type === "tool/call" && event.data?.name === TOOL_NAME && event.data?.callId === inlineCallId);
-    if (inlineCall) presentationEvents.unshift(inlineCall, inlineResult);
-  }
+  if (card) presentationEvents.unshift(card.call, card.result);
   const shownUi = latestShowUi({ ...identity, events: presentationEvents });
   const htmlVisible = Boolean(shownUi && htmlMatchesPreview(htmlPreviewData(shownUi.html), record2.value));
-  if (!visible && !htmlVisible && !uiConfirmed) throw new Error("\u672C\u6E05\u5355\u5C1A\u672A\u5728\u786E\u8BA4\u524D\u5B8C\u6574\u5448\u73B0\uFF08\u6B63\u6587\u6216\u754C\u9762\u8868\u5355\uFF09\uFF0C\u8BF7\u5148\u5C55\u793A\u6E05\u5355");
-  return record2.value;
+  if (!visible && !htmlVisible && !buttonConfirmed) throw new Error("\u672C\u6E05\u5355\u5C1A\u672A\u5728\u786E\u8BA4\u524D\u5B8C\u6574\u5448\u73B0\uFF08\u6B63\u6587\u6216\u754C\u9762\u8868\u5355\uFF09\uFF0C\u8BF7\u5148\u5C55\u793A\u6E05\u5355");
+  return { preview: record2.value, card, uiReceipt };
 }
-function confirmedDraft(identity, preview) {
-  const shown = latestShowUi(identity);
-  const receipt = uiReceiptFor(identity, preview.preview_digest);
+function priorPreview(identity, expected) {
+  return confirmedPreview(identity, expected).preview;
+}
+function confirmedDraft(identity, preview, shown, receipt) {
   const drafts = globalThis[Symbol.for("dsh.ui-html.drafts")];
   const record2 = receipt?.record?.payload?.draft_rows ? receipt.record : drafts instanceof Map && shown ? drafts.get(shown.callId) : null;
   if (!record2) {
@@ -2064,8 +2072,8 @@ function apply(ctx) {
       }
       await assertPreviewActive(identity.sessionId, preview2.preview_digest);
       if (event.type === "confirm") {
-        const receipt = uiReceiptFor(identity, preview2.preview_digest);
-        const ui = latestShowUi(identity);
+        const ui = nativePreviewCard(identity.events, record2.index);
+        const receipt = ui && uiReceiptFor(identity, preview2.preview_digest, ui.callId);
         const shown = ui ? htmlPreviewData(ui.html) : null;
         const htmlVerified = Boolean(ui && htmlMatchesPreview(shown, preview2));
         if (!receipt) throw new Error("\u7F3A\u5C11\u5F53\u524D\u6279\u6B21\u7684\u771F\u5B9EUI\u786E\u8BA4\u56DE\u6267\uFF0C\u7F16\u8F91\u56DE\u6267\u4E0D\u80FD\u6388\u6743\u786E\u8BA4");
@@ -2168,12 +2176,12 @@ function apply(ctx) {
       });
     }
     if (args.action !== "commit") throw new Error("\u672A\u77E5\u8D44\u4EA7\u7EB3\u7BA1\u52A8\u4F5C");
-    let preview = priorPreview(identity, args.preview_digest);
+    const confirmation = confirmedPreview(identity, args.preview_digest);
+    let { preview } = confirmation;
     await assertPreviewActive(identity.sessionId, preview.preview_digest);
-    const uiReceipt = uiReceiptFor(identity, preview.preview_digest);
+    const { uiReceipt } = confirmation;
     await lookup(preview.route === "adopt" ? SOC_ACTIONS.adopt : SOC_ACTIONS.create, exec);
     const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId])), path = join(directory, `${preview.preview_digest}.json`);
-    await mkdir(directory, { recursive: true, mode: 448 });
     let previous;
     try {
       previous = JSON.parse(await readFile(path, "utf8"));
@@ -2181,7 +2189,7 @@ function apply(ctx) {
       if (error.code !== "ENOENT") throw error;
     }
     if (previous) return respond({ kind: "receipt", ...derivedReceipt(previous), replayed: true, hint: "\u672C\u6279\u6B21\u5DF2\u53D1\u9001\uFF0C\u4E0D\u91CD\u590D\u65B0\u589E\uFF1B\u672A\u77E5\u9879\u9700\u6838\u5BF9SOC\u539F\u8BB0\u5F55" });
-    const draft = confirmedDraft(identity, preview);
+    const draft = confirmedDraft(identity, preview, confirmation.card, uiReceipt);
     preview = draft.preview;
     if (preview.blocked || preview.conflicts?.length) {
       throw new Error(`\u540CIP\u51B2\u7A81\uFF0C\u963B\u65AD\u63D0\u4EA4\uFF1A${preview.conflicts.map((row) => `${row.ip}\uFF08\u5DF2\u6709${row.existing.map((item) => `${item.hostname || "\u540D\u79F0\u672A\u77E5"}/${item.assetType || "\u7C7B\u578B\u672A\u77E5"}`).join("\u3001")}\uFF1B\u5019\u9009${row.candidate.name || "\u540D\u79F0\u672A\u77E5"}/${row.candidate.assetType || "\u7C7B\u578B\u672A\u77E5"}\uFF09`).join("\uFF1B")}\uFF1B\u8BF7\u5148\u6838\u5BF9\u540E\u91CD\u65B0\u9884\u89C8`);
@@ -2198,7 +2206,7 @@ function apply(ctx) {
       throw error;
     }
     const confirmedBaseline = [];
-    if (draft.record) for (const asset of preview.assets) {
+    for (const asset of preview.assets) {
       let data;
       try {
         data = await readAsset(ASSET_LIST, { ip: asset.ip, pageNum: 1, pageSize: 200 }, exec);
@@ -2207,6 +2215,7 @@ function apply(ctx) {
       }
       if (!Array.isArray(data?.rows)) throw new Error(`SOC\u57FA\u7EBF\u72B6\u6001\u672A\u77E5\uFF0C\u672A\u53D1\u9001\u5199\u8BF7\u6C42\uFF1A${asset.ip}`);
       if (data.rows.length) throw new Error(`IP ${asset.ip} \u5DF2\u7EB3\u7BA1\u6216\u5B58\u5728\u8EAB\u4EFD\u51B2\u7A81\uFF0C\u672A\u53D1\u9001\u672C\u6279\u5199\u8BF7\u6C42\uFF1B\u8BF7\u91CD\u65B0\u9884\u89C8\u6838\u5BF9`);
+      if (data.total !== 0) throw new Error(`SOC\u57FA\u7EBF\u72B6\u6001\u672A\u77E5\uFF0C\u672A\u53D1\u9001\u5199\u8BF7\u6C42\uFF1A${asset.ip}`);
       confirmedBaseline.push({ ip: asset.ip, observed_at: (/* @__PURE__ */ new Date()).toISOString(), facts: data });
     }
     const journal = {
@@ -2217,8 +2226,11 @@ function apply(ctx) {
       state: "pending",
       results: [],
       saved: false,
+      baseline: confirmedBaseline,
       ...preview.confirmed_draft_digest ? { confirmed_draft_digest: preview.confirmed_draft_digest, submitted_assets: preview.assets } : {}
     };
+    await mkdir(directory, { recursive: true, mode: 448 });
+    if (mainIdentity(exec).messageId !== identity.messageId) throw new Error("\u5F53\u524D\u4F1A\u8BDD\u6536\u5230\u65B0\u7684\u7528\u6237\u6D88\u606F\uFF0C\u539F\u786E\u8BA4\u5DF2\u5931\u6548\uFF0C\u672A\u53D1\u9001SOC\u5199\u8BF7\u6C42");
     await writeFile(path, JSON.stringify(journal), { flag: "wx", mode: 384, flush: true });
     if (uiReceipt) uiReceipt.record.consumed = true;
     if (draft.record) {
@@ -2228,16 +2240,6 @@ function apply(ctx) {
     uiConfirmations.delete(`${identity.sessionId}:${preview.preview_digest}`);
     const save = async () => writeFile(path, JSON.stringify(journal), { mode: 384, flush: true });
     const previousResult = (asset, previous2) => previous2.state === "registered" ? { ip: asset.ip, status: "previously_registered", previous_receipt: previous2.result, reason: "\u8FD4\u56DE\u6B64\u524D\u767B\u8BB0\u56DE\u6267\uFF0C\u672A\u5237\u65B0\u5F53\u524DSOC\u72B6\u6001\uFF0C\u672C\u6279\u6B21\u4E0D\u91CD\u590D\u767B\u8BB0\u6216\u8986\u76D6\u5C5E\u6027" } : { ip: asset.ip, status: "blocked_unknown", previous_preview_digest: previous2.preview_digest, reason: "\u672C\u4F1A\u8BDD\u6B64\u524D\u6709\u540CIP\u5F85\u6838\u5199\u5165\uFF0C\u4E0D\u80FD\u6362\u6E05\u5355\u3001\u6765\u6E90\u6216\u63A5\u53E3\u91CD\u53D1\uFF1B\u5148\u6838\u5BF9SOC\u539F\u8BB0\u5F55" };
-    journal.baseline = confirmedBaseline;
-    if (!draft.record) for (const asset of preview.assets) {
-      try {
-        const data = await readAsset(ASSET_LIST, { ip: asset.ip, pageNum: 1, pageSize: 200 }, exec);
-        journal.baseline.push({ ip: asset.ip, observed_at: (/* @__PURE__ */ new Date()).toISOString(), facts: data });
-      } catch (error) {
-        journal.baseline.push({ ip: asset.ip, state: "unknown", reason: safeDiagnostic(error.message) });
-      }
-    }
-    await save();
     if (preview.route === "adopt") {
       const active = [];
       for (const asset of preview.assets) {

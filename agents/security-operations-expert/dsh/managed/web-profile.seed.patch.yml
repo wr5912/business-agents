@@ -51,14 +51,14 @@
         tools:
           mode: all
           names: []
-      - id: ai-soc-master
-        serverName: ai-soc-master
-        description: SOC Master 资产发现与纳管动作（asset-management组唯一来源）
+      - id: asset-management
+        serverName: asset-management
+        description: 资产纳管运行时使用的平台发布分组
         enabled: true
-        url: http://172.16.138.228:18120/hep/mcp/servers/ai-soc-master/v2
+        url: http://172.16.138.228:18120/hep/mcp/groups/asset-management/v2
         headers: []
         tools:
-          mode: all
+          mode: selected
           names: []
       - id: inspection-compositions
         serverName: inspection-compositions
@@ -92,22 +92,5 @@
         tools:
           mode: selected
           names: []
-      groups:
-      # 纳管底层来源仅供高层入口核对。
-      - id: asset-management
-        members:
-        - serverId: ai-soc-master
-          names:
-          - create_soc_asset_probe
-          - create_soc_discovery_identify
-          - create_soc_discovery_tasks
-          - start_soc_discovery_tasks
-          - create_soc_discovery_tasks_adopt
-          - create_soc_asset
-          resourceUris: []
-          resourceTemplates:
-          - /soc/discovery/tasks/{taskId}
-          - /soc/discovery/tasks/{taskId}/scope
-          - /soc/asset/{assetId}
-          - /soc/asset/list{?pageNum,pageSize,ip,hostname,keyword,source,layerId,excludeLayerId,online,assetType,vendor,status,techStatus,deptId,sortField,sortOrder,collectionStatus,collectAnomaly,modelIds,includeUnits,assetView,rootOnly,hostAssetId,bizIds,bizAssociation}
+      groups: []
       sharedToken: ''
