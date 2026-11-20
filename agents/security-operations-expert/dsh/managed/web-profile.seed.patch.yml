@@ -24,9 +24,18 @@
           names:
           - policy_change
           - emergency_action
+      - id: host-management
+        serverName: host-management
+        description: 主机指令下发与主机策略更新（平台分组）
+        enabled: true
+        url: http://172.16.1.140:18120/hep/mcp/groups/host-management/v2
+        headers: []
+        tools:
+          mode: all
+          names: []
       - id: soc-readonly
         serverName: soc-readonly
-        description: 只读资产与来源核验；路由层用它取 source/sourceRef
+        description: 只读资产详情、来源及设备标识核验
         enabled: true
         url: http://172.16.138.228:18120/hep/mcp/groups/soc-readonly/v2
         headers: []
@@ -74,17 +83,6 @@
           - get_composition_run
           - get_composition_artifact
           - get_composition_details
-      - id: report-write
-        serverName: report-write
-        description: 仅受信研判运行时保存并回读同次报告，不向模型授权写入
-        enabled: true
-        url: http://172.16.138.228:26000/mcp/persistence
-        headers: []
-        tools:
-          mode: selected
-          names:
-          - save_persistence_result
-          - get_persistence_result
       - id: threat-analysis-runtime
         serverName: threat-analysis-runtime
         description: 威胁事件权威状态与研判资源的只读平台连接

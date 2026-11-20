@@ -70,6 +70,11 @@ test('实际新实例seed可通过manager snapshot，未配置资源的成员不
   assert.equal(platformLink?.enabled, true)
   assert.equal(platformLink?.serverName, 'threat-analysis-runtime')
   assert.match(new URL(platformLink.url).pathname, /\/mcp\/groups\/threat-analysis-runtime(?:\/v\d+)?$/)
+  const hostGroup = value.servers.find(server => server.id === 'host-management')
+  assert.equal(hostGroup?.enabled, true)
+  assert.equal(hostGroup.serverName, 'host-management')
+  assert.equal(hostGroup.url, 'http://172.16.1.140:18120/hep/mcp/groups/host-management/v2')
+  assert.equal(hostGroup.tools.mode, 'all')
   const patch = load(readFileSync(new URL('../dsh/managed/security-operations-expert.patch.yml', import.meta.url), 'utf8'),
     { schema: DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: value => value })) })
   const threat = patch.flatMap(item => item.insert ?? []).find(item => item.id === 'threat-analysis')

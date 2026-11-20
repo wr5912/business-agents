@@ -8,14 +8,16 @@ import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { runtimeRequire } from '../dsh/managed/mcp-manager/runtime.mjs'
 
-test('实际安装入口：AISOC按IP取ID，两个主机POST保留Map和空控制分支，预览不下发',
+test('实际安装入口：SOC按IP查XX3AG详情，两个主机POST携带sourceDeviceId，准备期间不下发',
   { skip: !process.env.STANDALONE_ROOT }, async t => {
   const { Client, StreamableHTTPClientTransport } = runtimeRequire()('@modelcontextprotocol/client')
   const root = process.env.STANDALONE_ROOT
   const { apply } = await import(pathToFileURL(join(root, 'runtime/standalone-plugin.js')))
   const home = await mkdtemp(join(tmpdir(), 'host-standalone-'))
   t.after(() => rm(home, { recursive: true, force: true }))
-  const routes = [], receipts = [], ip = '192.0.2.10', id = 'test-host-01'
+  const routes = [], receipts = [], ip = '192.0.2.10'
+  const assetId = 42, source = 'XX3AG', sourceDeviceId = '00071', legacyHostId = 'legacy-host-id'
+  const socNames = ['list_soc_asset', 'get_soc_asset_by_asset_id']
   const names = ['sendHmCmdUsingPOST', 'sendHmPolicyUsingPOST']
   const http = createServer(async (req, res) => {
     res.setHeader('content-type', 'application/json')
@@ -27,11 +29,18 @@ test('实际安装入口：AISOC按IP取ID，两个主机POST保留Map和空控�
     if (url.pathname === '/soc/openapi.json') return res.end(JSON.stringify({ openapi: '3.0.3', paths: {
       '/soc/asset/list': { get: { operationId: 'list_soc_asset', parameters: ['ip', 'pageNum', 'pageSize'].map(name =>
         ({ name, in: 'query', schema: { type: name === 'ip' ? 'string' : 'integer' } })) } },
+      '/soc/asset/{assetId}': { get: { operationId: 'get_soc_asset_by_asset_id', parameters: [
+        { name: 'assetId', in: 'path', required: true, schema: { type: 'integer' } },
+      ] } },
     } }))
     if (url.pathname === '/soc/asset/list') {
       assert.equal(url.searchParams.get('ip'), ip)
       receipts.push({ method: req.method, path: url.pathname })
-      return res.end(JSON.stringify({ code: 200, total: 1, rows: [{ assetId: id, ip }] }))
+      return res.end(JSON.stringify({ code: 200, total: 1, rows: [{ assetId, ip, source }] }))
+    }
+    if (url.pathname === `/soc/asset/${assetId}`) {
+      receipts.push({ method: req.method, path: url.pathname })
+      return res.end(JSON.stringify({ code: 200, data: { assetId, ip, source, sourceDeviceId, HostId: legacyHostId } }))
     }
     const route = routes.find(route => url.pathname.startsWith(route.path))
     if (route) return route.handler(req, res)
@@ -47,7 +56,10 @@ test('实际安装入口：AISOC按IP取ID，两个主机POST保留Map和空控�
     { id: 'soc', enabled: true, specUrl: origin + '/soc/openapi.json', authType: 'none', tools: { mode: 'all', names: [] } },
     { id: 'host', enabled: true, specUrl: origin + '/v2/api-docs', authType: 'none', tools: { mode: 'selected', names } },
   ]
-  const groups = [{ id: 'host-flow', members: [{ serverId: 'soc', names: ['list_soc_asset'] }, { serverId: 'host', names }] }]
+  const groups = [{ id: 'host-flow', members: [
+    { serverId: 'soc', names: ['list_soc_asset'], resourceTemplates: [origin + '/soc/asset/{assetId}'] },
+    { serverId: 'host', names },
+  ] }]
   await mkdir(join(home, 'standalone'))
   await writeFile(join(home, 'standalone/config.json'), JSON.stringify({ agentId: 'security-operations-expert',
     presetId: 'security-operations-expert', experimentId: 'host-local-test', profilePatch: 'web-profile.seed.patch.yml',
@@ -61,22 +73,34 @@ test('实际安装入口：AISOC按IP取ID，两个主机POST保留Map和空控�
   t.after(() => client.close())
   await client.connect(new StreamableHTTPClientTransport(new URL(origin + '/mcp/groups/host-flow/v2'),
     { requestInit: { headers: { authorization: 'Bearer ' + token } } }))
-  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), ['list_soc_asset', ...names].sort())
+  assert.deepEqual((await client.listTools()).tools.map(tool => tool.name).sort(), [...socNames, ...names].sort())
   const assets = await client.callTool({ name: 'list_soc_asset', arguments: { ip, pageNum: 1, pageSize: 200 } })
   assert.notEqual(assets.isError, true)
   const data = JSON.parse(assets.content.find(item => item.type === 'text').text)
   assert.equal(data.total, data.rows.length)
   const matched = data.rows.filter(row => row.ip === ip)
   assert.equal(matched.length, 1)
-  const hostId = String(matched[0].assetId ?? matched[0].id)
+  const detailResult = await client.callTool({
+    name: 'get_soc_asset_by_asset_id', arguments: { assetId: matched[0].assetId },
+  })
+  assert.notEqual(detailResult.isError, true)
+  const detail = JSON.parse(detailResult.content.find(item => item.type === 'text').text).data
+  assert.equal(detail.source, 'XX3AG')
+  assert.equal(detail.source, matched[0].source)
+  const hostId = String(detail.sourceDeviceId)
   const command = { commandId: '12345678-1111-2222-3333-0123456789a3', hostIds: [hostId], hostIp: ip, params: {} }
   const policy = { hostId, hostIp: ip, devicePolicy: { usbstor: '3' }, loginPolicy: {}, fwPolicy: [] }
-  assert.equal(receipts.length, 1, '读取目录和准备草案不产生POST')
+  assert.deepEqual(receipts, [
+    { method: 'GET', path: '/soc/asset/list' },
+    { method: 'GET', path: `/soc/asset/${assetId}` },
+  ], '资产查询和准备请求只产生只读调用')
   for (const [index, body] of [command, policy].entries()) {
     assert.notEqual((await client.callTool({ name: names[index], arguments: { body } })).isError, true)
     assert.deepEqual(receipts.at(-1), { method: 'POST', path: ['/ai/sendHmCmd', '/ai/sendHmPolicy'][index], body })
   }
-  assert.equal(receipts.length, 3)
+  assert.equal(receipts.length, 4)
+  assert.deepEqual(receipts[2].body.hostIds, [sourceDeviceId])
+  assert.equal(receipts[3].body.hostId, sourceDeviceId)
   const bootstrap = await readFile(join(root, 'runtime/standalone-bootstrap.js'), 'utf8')
   assert.match(bootstrap, /standalone-client\.mjs/, '重启后仍装载当前MCP配置界面')
   assert.match(await readFile(join(root, 'state/home/standalone/runtime.patch.yml'), 'utf8'), /standalone-client\.mjs/)
