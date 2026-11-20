@@ -352,8 +352,9 @@ export function createBridge({ ctx, settings, logger }) {
    * @param {import('node:http').IncomingMessage} req - the request.
    * @returns {string | undefined} a refusal code, or undefined when admitted.
    */
-  function refuse(req) {
-    const trusted = isTrustedProxyPeer(req)
+  function refuse(req, trustedManaged = false) {
+    // managed=true仅由已通过受管API接入校验的闭包传入，绝不读取请求自报值。
+    const trusted = trustedManaged === true || isTrustedProxyPeer(req)
     if (!isLoopbackAddress(req.socket?.remoteAddress) && !trusted) {
       const protocol = req.socket?.encrypted ? 'https' : 'http'
       const origin = `${protocol}://${req.headers.host}`
@@ -425,12 +426,12 @@ export function createBridge({ ctx, settings, logger }) {
    * @param {import('node:http').IncomingMessage} req - request.
    * @param {import('node:http').ServerResponse} res - response.
    */
-  function handleStatus(req, res) {
+  function handleStatus(req, res, trustedManaged = false) {
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       writeJson(res, 405, { ok: false, code: 'method', message: '仅支持 GET' })
       return
     }
-    const refusal = refuse(req)
+    const refusal = refuse(req, trustedManaged)
     if (refusal !== undefined) {
       counters.rejected += 1
       writeJson(res, 403, { ok: false, code: 'forbidden', message: refusal })
@@ -445,7 +446,7 @@ export function createBridge({ ctx, settings, logger }) {
    * @param {import('node:http').IncomingMessage} req - request.
    * @param {import('node:http').ServerResponse} res - response.
    */
-  async function handleEvent(req, res) {
+  async function handleEvent(req, res, trustedManaged = false) {
     if (req.method === 'OPTIONS') {
       // No CORS surface is offered: refuse the preflight so a cross-origin
       // caller can never turn its request into a simple one.
@@ -456,7 +457,7 @@ export function createBridge({ ctx, settings, logger }) {
       writeJson(res, 405, { ok: false, code: 'method', message: '仅支持 POST' })
       return
     }
-    const refusal = refuse(req)
+    const refusal = refuse(req, trustedManaged)
     if (refusal !== undefined) {
       counters.rejected += 1
       writeJson(res, 403, { ok: false, code: 'forbidden', message: refusal })
@@ -516,6 +517,8 @@ export function createBridge({ ctx, settings, logger }) {
   /** @type {(() => void)[]} */
   let routeDisposers = []
   let routesRegistered = false
+  let routeVersion = 0
+  let lifecycle = Promise.resolve()
 
   /**
    * Register or withdraw the two routes with the master switch. Called at
@@ -524,19 +527,39 @@ export function createBridge({ ctx, settings, logger }) {
    * @param {boolean} on - whether the bridge should be reachable.
    */
   function setEnabled(on) {
-    if (on === routesRegistered) return
+    if (on === routesRegistered) return lifecycle
     routesRegistered = on
+    const version = ++routeVersion
     if (on) {
-      routeDisposers = [
-        ctx.webServer.register({ kind: 'exact', path: STATUS_PATH, handler: handleStatus }),
-        ctx.webServer.register({ kind: 'exact', path: BRIDGE_PATH, handler: handleEvent }),
-      ]
-      logger?.info?.(`[dsh-ui-html] 事件桥已注册：POST ${BRIDGE_PATH}，GET ${STATUS_PATH}`)
-      return
+      // volatile-update是emit，不等待Promise；在桥内串行卸载/装载，跳过已过期的开启动作。
+      lifecycle = lifecycle.catch(() => undefined).then(() => {
+        if (!routesRegistered || routeVersion !== version) return
+        routeDisposers = [
+          ctx.webServer.register({ kind: 'exact', path: STATUS_PATH, handler: handleStatus }),
+          ctx.webServer.register({ kind: 'exact', path: BRIDGE_PATH, handler: handleEvent }),
+        ]
+        // 受管API先核对网关上下文；独立运行保留原/plugins及其loopback/显式代理约束。
+        const managed = ctx.inject(['businessRuntime'], scope => {
+          scope.effect(function* () {
+            const runtime = scope.get('businessRuntime')
+            if (typeof runtime.registerApiRoute !== 'function') return
+            // 本适配仅面向当前无需登录的共享实例。admit不代替多用户Session授权，不能扩大到登录实例。
+            const sharedHandler = handler => (req, res) => runtime.requiresAuthentication?.() === false
+              ? handler(req, res, true)
+              : writeJson(res, 403, { ok: false, code: 'forbidden', message: '受管交互API仅支持无需登录的共享实例' })
+            yield runtime.registerApiRoute('/api/dsh-ui-html/status', sharedHandler(handleStatus))
+            yield runtime.registerApiRoute('/api/dsh-ui-html/event', sharedHandler(handleEvent))
+          }, 'dsh-ui-html: managed API routes')
+        })
+        routeDisposers.push(() => managed.dispose())
+        logger?.info?.(`[dsh-ui-html] 事件桥已注册：POST ${BRIDGE_PATH}，GET ${STATUS_PATH}`)
+      })
+      return lifecycle
     }
+    const closing = []
     for (const disposer of routeDisposers.splice(0)) {
       try {
-        disposer()
+        closing.push(disposer())
       } catch (error) {
         logger?.warn?.(`[dsh-ui-html] 释放路由失败: ${error instanceof Error ? error.message : String(error)}`)
       }
@@ -549,13 +572,15 @@ export function createBridge({ ctx, settings, logger }) {
     for (const uiId of registered.keys()) drafts.delete(uiId)
     registered.clear()
     logger?.info?.('[dsh-ui-html] 事件桥已注销')
+    lifecycle = Promise.all([lifecycle.catch(() => undefined), ...closing]).then(() => undefined)
+    return lifecycle
   }
 
   /**
    * Release every pending wait and unregister the routes.
    */
   function dispose() {
-    setEnabled(false)
+    return setEnabled(false)
   }
 
   return { waitForEvent, settle, registerInteractive, describe, stats, setEnabled, dispose }

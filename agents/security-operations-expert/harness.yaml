@@ -1,62 +1,112 @@
-schema_version: "1.0"
+schema_version: '1.0'
 agent:
-  id: "security-operations-expert"
-  name: "网络安全运营专家"
-  language: "zh-CN"
+  id: security-operations-expert
+  name: 网络安全运营专家
+  language: zh-CN
   asset_status: active
-  runtime_family: "dsh"
-  load_mode: "container-only"
-  notes: ""
+  runtime_family: dsh
+  load_mode: container-only
+  notes: ''
 capabilities:
   migrated_for_research:
-    - "threat.analyze"
-    - "threat.analyze-pending-scheduled"
-    - "response.intake"
-    - "response.plan"
-    - "asset.discover"
-    - "asset.import-excel-preview"
-    - "asset.onboard-confirmed"
-    - "fault.read-evidence"
-    # 仅声明 Candidate 接线；实际构建、激活、分组绑定与新会话目录须另行核对。
-    - "fault.diagnosis-run"
-    - "fault.diagnosis-result"
-    - "reports.export-html"
-    - "reports.download-html"
-    - "inspection.capabilities"
-    - "inspection.run"
-    - "inspection.result"
-    - "inspection.report-details"
-    - "inspection.schedule-reminder"
-    - "policy.raw-preview-and-draft"
-    - "policy.batch-changes"
-    - "emergency.raw-actions"
-    - "emergency.query-by-request-id"
+    - threat.analyze
+    - threat.analyze-pending-scheduled
+    - response.intake
+    - response.plan
+    - asset.discover
+    - asset.import-excel-preview
+    - asset.onboard-confirmed
+    - fault.read-evidence
+    - fault.diagnosis-run
+    - fault.diagnosis-result
+    - reports.export-html
+    - reports.download-html
+    - inspection.capabilities
+    - inspection.run
+    - inspection.result
+    - inspection.report-details
+    - inspection.schedule-reminder
+    - policy.raw-preview-and-draft
+    - policy.batch-changes
+    - emergency.raw-actions
+    - emergency.query-by-request-id
   unavailable_in_current_contract:
-    - "inspection.task-create"
-    - "soc.investigate"
-    - "knowledge.search"
-    - "policy.decide"
+    - inspection.task-create
+    - soc.investigate
+    - knowledge.search
+    - policy.decide
 loadable_assets:
-  workspace: "dsh/workspace"
-  preset_root: "dsh/presets"
-  managed_root: "dsh/managed"
-  preset_id: "security-operations-expert"
-  preset_file: "security-operations-expert/agent.cordis.yml"
-  profile_patch: "dsh/managed/security-operations-expert.patch.yml"
-  guard: "security-operations-guard.mjs"
-  profile_manifest: "dsh/managed/web-profile.package.json"
+  workspace: dsh/workspace
+  preset_root: dsh/presets
+  managed_root: dsh/managed
+  preset_id: security-operations-expert
+  preset_file: security-operations-expert/agent.cordis.yml
+  profile_patch: dsh/managed/security-operations-expert.patch.yml
+  guard: security-operations-guard.mjs
+  profile_manifest: dsh/managed/web-profile.package.json
 credential_environment_keys:
-  - "DEEPSEEK_API_KEY"
-  - "SEC_OPS_MCP_TOKEN"
-  - "LOCAL_LLM_BASE_URL"
-  - "LOCAL_LLM_API_KEY"
-  - "XIAOMI_TOKEN_PLAN_CN_API_KEY"
-  - "LOCAL_API_KEY"
+  - DEEPSEEK_API_KEY
+  - SEC_OPS_MCP_TOKEN
+  - LOCAL_LLM_BASE_URL
+  - LOCAL_LLM_API_KEY
+  - XIAOMI_TOKEN_PLAN_CN_API_KEY
+  - LOCAL_API_KEY
 security:
-  authoring_change_activation: "host-reviewed-new-container-and-session"
+  authoring_change_activation: host-reviewed-new-container-and-session
   user_text_is_authority: false
-  mcp_startup_failure: "per-capability-unavailable-on-startup-failure"
+  mcp_startup_failure: per-capability-unavailable-on-startup-failure
   external_service_enforcement_required: true
   model_can_write_managed_plane: false
 provenance:
-  archive_manifest: "../../../history/imports/security-operations-expert-2026-09-15/source-manifest.json"
+  archive_manifest: ../../../history/imports/security-operations-expert-2026-09-15/source-manifest.json
+asset_builds:
+  dsh/managed/asset-onboarding-runtime.ts:
+    schema_version: 1
+    entry_path: dsh/managed/asset-onboarding-runtime.ts
+    output_path: dsh/managed/asset-onboarding-runtime.mjs
+    compiler:
+      typescript: 5.9.3
+      esbuild: 0.25.12
+      platform_lock_sha256: 05206b4b4d8111fd5143da66626158e2ef9c4c3e747215dea92934c4ea5a2901
+      standard_lock_sha256: 13edfd6e0dc7362aa30a862ca345596a56586aa8713f30e54c6b07ea9421d4bd
+    dependencies_sha256: null
+    source_files:
+      - path: dsh/managed/asset-onboarding-presentation.d.mts
+        sha256: b6c46a4fe76f804855df53d352e1ba0dc840acc8deb4743455fa55ac3df0a29a
+      - path: dsh/managed/asset-onboarding-presentation.mjs
+        sha256: a6e8abdbc3a34a91cb20d3f8bfad31f4d1b58968c640416d9396b755ef475cb8
+      - path: dsh/managed/asset-onboarding-runtime.ts
+        sha256: d49bcac67010ab2f64092a0216d6afd335f182a5bc7029c68a2af96693126e85
+      - path: dsh/managed/asset-workbook.d.mts
+        sha256: f175806339ea7125e3b559c363a604293c820c2a4f6b40954ebd29ded9eaaf3f
+      - path: dsh/managed/asset-workbook.mjs
+        sha256: 452cd288ff08be51e6539075d72f1a408362f4bd99c78b6b0e4816f2a2afcdfe
+      - path: dsh/managed/attachment-reader/xlsx-extract.mjs
+        sha256: cc42b0995351cb64566f68a10b8dd517c08e0dd26a9f1e1f9740527f439db3c3
+      - path: dsh/managed/attachment-reader/xlsx-xml.mjs
+        sha256: 1ca7f90ec93e6bd0634cc8d03bc869fff9c077ea19311f25ff071ddf99bc5fb3
+      - path: dsh/managed/attachment-reader/zip-reader.mjs
+        sha256: f8142165ac9dfda80d052151a09de762156dc37178e982c8742439caf4218dff
+      - path: dsh/managed/business-html.mjs
+        sha256: 9f2c1d7cb80b9f04700925667d1a86a4f76abf508519b3e6799faedbc4100dbf
+      - path: dsh/managed/mcp-manager/runtime.d.mts
+        sha256: 8be7c25b2f091a160eb1202d2c7aabb989e747c801069b07a8704a6ed2aca334
+      - path: dsh/managed/mcp-manager/runtime.mjs
+        sha256: 32a1475016b9fa2abbba93ac326e02afcb94b95cda1a2f3852f92034a98d5665
+    source_sha256: ca7b71e645015c6e2229fcbcee15c6fe8fef083bedb95dc944993042a1c73682
+    platform_sources:
+      - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
+        sha256: c3d4718333809081e677a75e0b25809f34bae272e5a5d4c55833f99f5fd8d3d4
+    platform_sources_sha256: d0ef63f70e38c4d5ffdd5812b311a3e3831338f93f48e269bfa8fd253442e27d
+    source_inputs_version: 1
+    runtime_imports:
+      - node:crypto
+      - node:net
+      - node:fs/promises
+      - node:path
+      - node:zlib
+      - node:fs
+      - node:url
+      - node:module
+    build_digest: 490924422bd8347c33f747542e700839f17227cfb495cc448caa00f45ed414d6
+    esm_sha256: a479743c594629335b41bedf4f113f22eeb1ded245a537016b557ffe6394e1e4

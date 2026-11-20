@@ -5,9 +5,9 @@
 - 仓库：https://github.com/eaglezlee/dsh-ui-html
 - 提交：`5ef7d44927e1c505b8d42e7abe066aa055419e6a`（2026-10-09，`dsh-ui-html 0.1.0`），MIT。
 - 包名 `@eaglezlee/dsh-ui-html`，版本 `0.1.0`。
-- 上游 `files` 声明的交付内容为本目录的 `lib/`、`locale/`、`cordis.patch.yml`、`icon.svg`、`README.md`、`LICENSE`；上游 `test/` 与 `.gitignore` 未纳入本部署。源码字节未修改。
+- 上游 `files` 声明的交付内容为本目录的 `lib/`、`locale/`、`cordis.patch.yml`、`icon.svg`、`README.md`、`LICENSE`；上游 `test/` 与 `.gitignore` 未纳入本部署。`lib/` 已含本地运行适配；固定上游信息仅用于来源追溯，当前字节以实际文件和实例装载回执为准。
 
-机器核对清单（相对本目录，SHA-256）：
+固定上游初始清单（相对本目录，SHA-256；不是当前已适配文件的摘要）：
 
 ```text
 lib/index.js 71eb092a0304f9bbf8abc005d40ac02b3b07b5bb06abedbb325beabae869bc29
@@ -25,9 +25,9 @@ README.md 30a9f34599812275d072e48553accc1c7f42d7d6cdb126936114b7cc7410b1a7
 LICENSE 8e66f4e41e5833600fac03dc3c915c44da612c97416281c0ed011d0e8813125c
 ```
 
-## 运行时依赖与解析方式
+## 初始依赖装配记录（历史）
 
-本实例的 Profile 目录 `node_modules` 由平台以只读空白目录覆盖，Profile 安装的包无法进入；宿主半通过绝对路径加载，Node 从本目录向上解析 `node_modules`。因此本目录自带扁平依赖闭包（`node_modules/`，不进入 Git，按平台既有做法本地保留），未修改任何依赖源码。
+初始装配时的 Profile 目录 `node_modules` 由平台以只读空白目录覆盖，Profile 安装的包无法进入；宿主半通过绝对路径加载，Node 从本目录向上解析 `node_modules`。因此本目录自带扁平依赖闭包（`node_modules/`，不进入 Git，按平台既有做法本地保留），未修改任何依赖源码。
 
 依赖闭包按目标运行时 `ai-agent-harness/dsh:b830ec950`（DSH `0.2.1-rc.5`，源码提交 `b830ec950faba0a46dda564be3e2d854afed94f1`）的安装内容生成；生成方式为从 `@deepseek-ai/dsh-llm` 与 `@deepseek-ai/schemastery` 出发，按各包 `dependencies`/`peerDependencies` 递归复制真实目录并去掉嵌套 `node_modules`，保持扁平布局：
 
@@ -59,7 +59,7 @@ node-addon-require-builtin 0.1.9
 - 配置沿用上游 `cordis.patch.yml` 的默认值；不在 Preset 内重复注册，避免同一工具在 Preset 与 Profile 双份注册。
 - 客户端半注册 `tool.call.toolview`，界面实例通过 `window.dsh.emit(name, payload)` 回传；宿主半注册 `show_ui` 工具与 `/plugins/dsh-ui-html/{status,event}` 路由。
 
-## 验证状态
+## 历史验证状态
 
 已核验（2026-11-11，`inspection-027-schedule-acceptance`，来源 `experiment:EXP-security-operations-expert-027-f-r3ba4799b0cb7`）：
 

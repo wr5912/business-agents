@@ -69,7 +69,7 @@ dsh plugin --profile <profile> add github:<owner>/dsh-ui-html
 
 ## 安全模型
 
-不可信 HTML 只在 iframe 内接触页面：沙箱化 iframe（`allow-scripts`，无 `allow-same-origin`）提供不透明源，配合注入的 CSP，交互经由校验 `event.source` 的 `postMessage` 桥传递。策略由宿主半边决定，前端半边只读取一次只读描述（`/plugins/dsh-ui-html/status`）并照其执行；交互事件经 `/plugins/dsh-ui-html/event` 回传；默认不加载任何外部资源。
+不可信 HTML 只在 iframe 内接触页面：沙箱化 iframe（`allow-scripts`，无 `allow-same-origin`）提供不透明源，配合注入的 CSP，交互经由校验 `event.source` 的 `postMessage` 桥传递。策略由宿主半边决定。无需登录的受管共享实例通过现有 `businessRuntime.registerApiRoute` 接入同一实例前缀下的 `/api/dsh-ui-html/{status,event}`，沿用网关上下文与同源校验；需要登录的实例不使用此共享适配。独立运行仍使用 `/plugins/dsh-ui-html/{status,event}` 及原有来源约束。客户端优先读取受管状态，失败可手动只读重连，不自动重发交互或确认；默认不加载任何外部资源。
 
 ## 开发
 

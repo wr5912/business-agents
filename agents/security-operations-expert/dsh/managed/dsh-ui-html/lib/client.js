@@ -38,11 +38,12 @@ window.__ModuleLoader__.load({
       'row.expand': '放大',
       'row.collapse': '缩小',
       'row.inspect': '查看',
+      'row.reconnect': '重新连接交互通道',
       'hint.submitted': '交互已回传，模型会接着处理。',
       'hint.settled': '本次交互已结束，继续修改可直接用自然语言说明。',
       'hint.readonly': '本次界面已结束，仅作展示。',
       'err.bridgeOff': '本部署未开启交互回传，界面只能展示；请用自然语言说明你的选择。',
-      'err.bridgeDown': '交互通道不可用（事件桥未注册或页面已刷新）。',
+      'err.bridgeDown': '无法连接交互通道，请重新连接；未提交任何操作。',
       'err.forbidden': '交互被宿主拒绝（来源校验未通过）。',
       'err.stale': '该界面已提交过，重复事件被忽略。',
       'err.legacy': '这是旧版清单，请重新生成待纳管清单后编辑。',
@@ -68,11 +69,12 @@ window.__ModuleLoader__.load({
       'row.expand': 'Expand',
       'row.collapse': 'Shrink',
       'row.inspect': 'Inspect',
+      'row.reconnect': 'Reconnect interaction channel',
       'hint.submitted': 'Your interaction was sent back; the model continues from it.',
       'hint.settled': 'This interaction is over. To change the interface, describe it in natural language.',
       'hint.readonly': 'This interface is finished and shown read-only.',
       'err.bridgeOff': 'This deployment disabled interaction return; the interface is view-only. Describe your choice in text instead.',
-      'err.bridgeDown': 'Interaction channel unavailable (bridge not registered, or the page was reloaded).',
+      'err.bridgeDown': 'Cannot connect to the interaction channel. Reconnect to retry; no action was submitted.',
       'err.forbidden': 'The host rejected the interaction (origin check failed).',
       'err.stale': 'This interface already submitted; the duplicate was ignored.',
       'err.legacy': 'This is an older asset list. Generate a new list before editing.',
@@ -124,13 +126,15 @@ window.__ModuleLoader__.load({
      *
      * @returns {Promise<{info: object, prefix: string} | null>} description plus the working prefix.
      */
-    function loadBridgeInfo() {
+    function loadBridgeInfo(refresh = false) {
+      if (refresh) bridgeStatePromise = undefined
       if (bridgeStatePromise === undefined) {
         // 根路径可能由网关返回 403，子路径才是业务实际挂载；成功才缓存。
         // 两个候选都瞬时失败时不缓存 null，后续点击/提交仍可重试。
         bridgeStatePromise = (async () => {
           const localPrefix = new URL('plugins/dsh-ui-html', window.location.href).pathname.replace(/\/$/, '')
-          const prefixes = [...new Set([localPrefix, '/plugins/dsh-ui-html'])]
+          const managedPrefix = new URL('api/dsh-ui-html', window.location.href).pathname.replace(/\/$/, '')
+          const prefixes = [...new Set([managedPrefix, '/api/dsh-ui-html', localPrefix, '/plugins/dsh-ui-html'])]
           for (const prefix of prefixes) {
             try {
               const url = `${prefix}/status`
@@ -507,6 +511,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
 
       const [bridge, setBridge] = React.useState(null)
       const [bridgeChecked, setBridgeChecked] = React.useState(false)
+      const [bridgeAttempt, setBridgeAttempt] = React.useState(0)
       const [height, setHeight] = React.useState(MIN_HEIGHT)
       const [expanded, setExpanded] = React.useState(false)
       const [sending, setSending] = React.useState(false)
@@ -520,7 +525,8 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
 
       React.useEffect(() => {
         let alive = true
-        loadBridgeInfo().then((state) => {
+        setBridgeChecked(false)
+        loadBridgeInfo(bridgeAttempt > 0).then((state) => {
           if (!alive) return
           setBridge(state)
           setBridgeChecked(true)
@@ -528,7 +534,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
         return () => {
           alive = false
         }
-      }, [])
+      }, [bridgeAttempt])
 
       const html = typeof args.html === 'string' ? args.html : ''
       const embedded = embeddedPresentation(html)
@@ -752,7 +758,8 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
           ? h('div', { className: 'dsh-ui-html-note' }, t('hint.submitted'))
           : null,
         !settled && bridgeChecked && !bridgeEnabled
-          ? h('div', { className: 'dsh-ui-html-note' }, t('err.bridgeOff'))
+          ? h('div', { className: 'dsh-ui-html-note' }, t(bridge === null ? 'err.bridgeDown' : 'err.bridgeOff'),
+              h('button', { type: 'button', onClick: () => setBridgeAttempt(value => value + 1) }, t('row.reconnect')))
           : null,
         !preparing && !settled && waits && bridgeChecked && !bridgeEnabled
           ? h('div', { className: 'dsh-ui-html-fallback' }, fallbackLines.join('\n'))
@@ -983,6 +990,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
 
       const [bridge, setBridge] = React.useState(null)
       const [bridgeChecked, setBridgeChecked] = React.useState(false)
+      const [bridgeAttempt, setBridgeAttempt] = React.useState(0)
       const [height, setHeight] = React.useState(MIN_HEIGHT)
       const [frameVersion, setFrameVersion] = React.useState(0)
       const [expanded, setExpanded] = React.useState(false)
@@ -1002,7 +1010,8 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
 
       React.useEffect(() => {
         let alive = true
-        loadBridgeInfo().then((state) => {
+        setBridgeChecked(false)
+        loadBridgeInfo(bridgeAttempt > 0).then((state) => {
           if (!alive) return
           setBridge(state)
           setBridgeChecked(true)
@@ -1010,7 +1019,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
         return () => {
           alive = false
         }
-      }, [])
+      }, [bridgeAttempt])
 
       const title = typeof meta?.title === 'string' && meta.title.trim() !== '' ? meta.title.trim() : ''
       const description = typeof meta?.description === 'string' ? meta.description.trim() : ''
@@ -1224,6 +1233,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
               'div',
               { className: 'dsh-ui-html-note' },
               live ? t(bridge === null ? 'err.bridgeDown' : 'err.bridgeOff') : '交互通道不可用；以下为已结束的界面快照。',
+              live ? h('button', { type: 'button', onClick: () => setBridgeAttempt(value => value + 1) }, t('row.reconnect')) : null,
             )
           : null,
         !embedded && !readonly && !live && submitted === null && meta !== null && meta !== undefined && meta.status !== undefined

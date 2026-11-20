@@ -59,7 +59,17 @@
         headers: []
         tools:
           mode: selected
-          names: []
+          names:
+          - create_soc_asset_probe
+          - create_soc_discovery_identify
+          - create_soc_discovery_tasks
+          - start_soc_discovery_tasks
+          - create_soc_discovery_tasks_adopt
+          - create_soc_asset
+          - get_soc_discovery_tasks_by_task_id
+          - get_soc_discovery_tasks_scope
+          - get_soc_asset_by_asset_id
+          - list_soc_asset
       - id: inspection-compositions
         serverName: inspection-compositions
         description: ''

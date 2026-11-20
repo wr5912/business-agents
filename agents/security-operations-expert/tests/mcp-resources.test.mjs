@@ -99,7 +99,13 @@ test('三模块均按发布的 v2 分组接线，纳管底层工具仅供受管�
 
   assert.equal(config.servers.some(server => server.id === 'ai-soc-master'), false)
   const assetGroup = config.servers.find(server => server.id === 'asset-management')
-  assert.deepEqual(assetGroup.tools, { mode: 'selected', names: [] })
+  assert.equal(assetGroup.tools.mode, 'selected')
+  assert.deepEqual(assetGroup.tools.names.toSorted(), [
+    'create_soc_asset', 'create_soc_asset_probe', 'create_soc_discovery_identify',
+    'create_soc_discovery_tasks', 'create_soc_discovery_tasks_adopt', 'get_soc_asset_by_asset_id',
+    'get_soc_discovery_tasks_by_task_id', 'get_soc_discovery_tasks_scope',
+    'list_soc_asset', 'start_soc_discovery_tasks',
+  ])
 })
 
 test('OpenAPI 工具结果在成功和失败时都保留结构化 HTTP 状态', async () => {

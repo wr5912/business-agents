@@ -469,7 +469,7 @@ function nativePreviewCard(events: any[], previewIndex: number) {
   const callId = message?.source?.callId
   if (typeof callId !== 'string' || !callId || meta?.status !== 'presented' || meta.ui_id !== callId
     || meta.presentation?.schema !== 'asset-preview/v1' || typeof meta.html !== 'string') return null
-  const call = events.slice(0, previewIndex).findLast(event => event.type === 'tool/call' && event.data?.callId === callId)
+  const call = events.slice(0, previewIndex).reverse().find(event => event.type === 'tool/call' && event.data?.callId === callId)
   if (call?.data?.name !== TOOL_NAME) return null
   return { callId, html: meta.html, call, result }
 }
@@ -812,9 +812,16 @@ export function createAssetGroupBackend(ctx: any) {
       const result = await dispatch(operation, { taskId: type === 'string' ? String(taskId) : taskId }, exec)
       if (result?.isError) throw toolFailure(result)
       const value = result?.structuredContent
-      // 公开组资源合同保留代理URI，不把上游HTTP URI当组资源回执。
-      const proxy = `mcp-group:/${GROUP_ID}/ai-soc-master/t/${Buffer.from(uri).toString('base64url')}`
-      const entries = value?.contents?.filter((item: any) => [proxy, `${proxy}?taskId=${encodeURIComponent(String(taskId))}`].includes(item.uri) && typeof item.text === 'string')
+      // OpenAPI分组使用去除部署地址的稳定路径身份，同时兼容旧版绝对地址代理。
+      // 两种身份都只从本次已核来源和精确任务模板派生，不从返回正文猜测或放宽绑定。
+      const identities = new Set([uri])
+      const stable = /^https?:\/\/[^/?#]+(\/.*)$/iu.exec(uri)?.[1]
+      if (stable) identities.add(stable)
+      const proxies = new Set([...identities].flatMap(identity => {
+        const proxy = `mcp-group:/${GROUP_ID}/ai-soc-master/t/${Buffer.from(identity).toString('base64url')}`
+        return [proxy, `${proxy}?taskId=${encodeURIComponent(String(taskId))}`]
+      }))
+      const entries = value?.contents?.filter((item: any) => proxies.has(item.uri) && typeof item.text === 'string')
       if (!Array.isArray(entries) || entries.length !== 1) throw new Error('发现任务回执与已绑定资源URI不匹配，不能据展示占位或空数组判完成')
       return unpack({ value: JSON.parse(entries[0].text) })
     },
@@ -928,7 +935,7 @@ function presentedPreviewReply(agent: any, turn: number, step: number, signal: A
   if (step < 2) return undefined
   try {
     const { events, current, sessionId, messageId } = mainIdentity({ agent, signal })
-    const start = events.findLast(event => event.type === 'turn/start')
+    const start = [...events].reverse().find(event => event.type === 'turn/start')
     if (start?.data.turn !== turn) return undefined
     const previous = events.slice(events.indexOf(current) + 1).filter(event => event.data?.turn === turn && event.data.step === step - 1)
     const calls = previous.filter(event => event.type === 'tool/call')

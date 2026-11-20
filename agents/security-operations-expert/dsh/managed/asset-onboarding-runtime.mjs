@@ -1,13 +1,13 @@
-// assets/managed/asset-onboarding-runtime.ts
+// business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
 import { createHash as createHash2 } from "node:crypto";
 import { isIP } from "node:net";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-// assets/managed/asset-workbook.mjs
+// business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
 import { createHash } from "node:crypto";
 
-// assets/managed/attachment-reader/zip-reader.mjs
+// business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/zip-reader.mjs
 import { inflateRawSync } from "node:zlib";
 var LIMITS = Object.freeze({
   maxBytes: 5 * 1024 * 1024,
@@ -133,7 +133,7 @@ function stripMarkup(text2) {
   return stripTags(text2);
 }
 
-// assets/managed/attachment-reader/xlsx-xml.mjs
+// business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-xml.mjs
 function columnToIndex(letters) {
   let value = 0;
   for (const char of letters) {
@@ -186,7 +186,7 @@ function parseSharedStrings(buffer, byName, limits) {
   return strings;
 }
 
-// assets/managed/attachment-reader/xlsx-extract.mjs
+// business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-extract.mjs
 function parseSheet(buffer, entry, sharedStrings, limits, issues, sheetName) {
   const xml = readEntry(buffer, entry, limits).toString("utf8");
   const rows = [];
@@ -284,7 +284,7 @@ function extractWorkbook(buffer, options = {}) {
   return { sheets, issues, features };
 }
 
-// assets/managed/asset-workbook.mjs
+// business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
 var ASSET_WORKBOOK_LIMITS = Object.freeze({
   ...LIMITS,
   maxOutputRows: 200,
@@ -682,7 +682,7 @@ async function readAssetWorkbook(ctx, exec, attachmentId) {
   }
 }
 
-// assets/managed/business-html.mjs
+// business-agents/agents/security-operations-expert/dsh/managed/business-html.mjs
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -717,7 +717,7 @@ function injectJsonData(template, placeholder, data) {
   return template.replace(island, (_match, opening, closing) => opening + json + closing);
 }
 
-// assets/managed/asset-onboarding-presentation.mjs
+// business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-presentation.mjs
 function renderAssetPreview(preview) {
   if (!/^[a-f0-9]{64}$/.test(preview?.preview_digest) || !preview.session_id || !Array.isArray(preview.table?.columns) || !Array.isArray(preview.table?.rows)) {
     throw new Error("\u7F3A\u5C11\u5F53\u524D\u4F1A\u8BDD\u5B8C\u6574\u7684\u51BB\u7ED3\u8D44\u4EA7\u6E05\u5355");
@@ -727,7 +727,7 @@ function renderAssetPreview(preview) {
   return injectJsonData(template, "__ASSET_PREVIEW_DATA__", { preview_digest, session_id, source_file, table, summary });
 }
 
-// assets/managed/mcp-manager/runtime.mjs
+// business-agents/agents/security-operations-expert/dsh/managed/mcp-manager/runtime.mjs
 import { createRequire } from "node:module";
 function runtimeRequire() {
   if (process.env.DSH_MCP_CLIENT_ANCHOR) return createRequire(process.env.DSH_MCP_CLIENT_ANCHOR);
@@ -741,7 +741,7 @@ function runtimeRequire() {
   }
 }
 
-// assets/managed/asset-onboarding-runtime.ts
+// business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
 var name = "asset-onboarding-runtime";
 var inject = ["tools", "mcpSessionManager"];
 var TOOL_NAME = "asset_onboarding";
@@ -1249,7 +1249,7 @@ function nativePreviewCard(events, previewIndex) {
   const meta = message?.meta ?? result?.data?.meta;
   const callId = message?.source?.callId;
   if (typeof callId !== "string" || !callId || meta?.status !== "presented" || meta.ui_id !== callId || meta.presentation?.schema !== "asset-preview/v1" || typeof meta.html !== "string") return null;
-  const call = events.slice(0, previewIndex).findLast((event) => event.type === "tool/call" && event.data?.callId === callId);
+  const call = events.slice(0, previewIndex).reverse().find((event) => event.type === "tool/call" && event.data?.callId === callId);
   if (call?.data?.name !== TOOL_NAME) return null;
   return { callId, html: meta.html, call, result };
 }
@@ -1625,8 +1625,14 @@ function createAssetGroupBackend(ctx) {
       const result = await dispatch(operation, { taskId: type === "string" ? String(taskId) : taskId }, exec);
       if (result?.isError) throw toolFailure(result);
       const value = result?.structuredContent;
-      const proxy = `mcp-group:/${GROUP_ID}/ai-soc-master/t/${Buffer.from(uri).toString("base64url")}`;
-      const entries = value?.contents?.filter((item) => [proxy, `${proxy}?taskId=${encodeURIComponent(String(taskId))}`].includes(item.uri) && typeof item.text === "string");
+      const identities = /* @__PURE__ */ new Set([uri]);
+      const stable = /^https?:\/\/[^/?#]+(\/.*)$/iu.exec(uri)?.[1];
+      if (stable) identities.add(stable);
+      const proxies = new Set([...identities].flatMap((identity2) => {
+        const proxy = `mcp-group:/${GROUP_ID}/ai-soc-master/t/${Buffer.from(identity2).toString("base64url")}`;
+        return [proxy, `${proxy}?taskId=${encodeURIComponent(String(taskId))}`];
+      }));
+      const entries = value?.contents?.filter((item) => proxies.has(item.uri) && typeof item.text === "string");
       if (!Array.isArray(entries) || entries.length !== 1) throw new Error("\u53D1\u73B0\u4EFB\u52A1\u56DE\u6267\u4E0E\u5DF2\u7ED1\u5B9A\u8D44\u6E90URI\u4E0D\u5339\u914D\uFF0C\u4E0D\u80FD\u636E\u5C55\u793A\u5360\u4F4D\u6216\u7A7A\u6570\u7EC4\u5224\u5B8C\u6210");
       return unpack({ value: JSON.parse(entries[0].text) });
     },
@@ -1767,7 +1773,7 @@ function presentedPreviewReply(agent, turn, step, signal) {
   if (step < 2) return void 0;
   try {
     const { events, current, sessionId, messageId } = mainIdentity({ agent, signal });
-    const start = events.findLast((event) => event.type === "turn/start");
+    const start = [...events].reverse().find((event) => event.type === "turn/start");
     if (start?.data.turn !== turn) return void 0;
     const previous = events.slice(events.indexOf(current) + 1).filter((event) => event.data?.turn === turn && event.data.step === step - 1);
     const calls = previous.filter((event) => event.type === "tool/call");
