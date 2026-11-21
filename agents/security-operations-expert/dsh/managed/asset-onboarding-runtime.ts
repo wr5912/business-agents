@@ -979,6 +979,12 @@ export function createAssetGroupBackend(ctx: any) {
     }
     return { tool: rows[0], meta: directory.meta }
   }
+  const discoveryTarget = (directory: any) => {
+    const missing = discoveryTools.filter(operation => !matches(directory, operation).length)
+    if (missing.length) throw bindingError(missingCompositionBinding, { operation: missing[0], missing_operations: missing })
+    for (const operation of discoveryTools) compositionBinding(directory, operation)
+    return directory.meta[GROUP_TARGET].digest
+  }
   const dispatch = async (operation: string, args: any, exec: any) => {
     let binding
     try {
@@ -995,11 +1001,7 @@ export function createAssetGroupBackend(ctx: any) {
   return {
     lookup,
     async discoveryBinding(exec: any) {
-      const directory = await catalog(exec)
-      const missing = discoveryTools.filter(operation => !matches(directory, operation).length)
-      if (missing.length) throw bindingError(missingCompositionBinding, { operation: missing[0], missing_operations: missing })
-      for (const operation of discoveryTools) compositionBinding(directory, operation)
-      return directory.meta[GROUP_TARGET].digest
+      return discoveryTarget(await catalog(exec))
     },
     async composition(operation: string, args: Value, digest: string, exec: any) {
       const binding = compositionBinding(await catalog(exec), operation)
@@ -1042,11 +1044,14 @@ export function createAssetGroupBackend(ctx: any) {
       return unpack({ value: JSON.parse(entries[0].text) })
     },
     status: async (exec: any) => {
-      let directory: any, error: string | null = null, details: Value | null = null
-      try { directory = await catalog(exec) }
-      catch (failure: any) {
+      let directory: any, discovery_composition, error: string | null = null, details: Value | null = null
+      try {
+        directory = await catalog(exec)
+        discovery_composition = { ready: true, tool: DISCOVERY_START, target_digest: discoveryTarget(directory) }
+      } catch (failure: any) {
         error = typeof failure.code === 'string' && /^ASSET_[A-Z_]+$/u.test(failure.code) ? failure.code : 'ASSET_GROUP_DIRECTORY_UNAVAILABLE'
         details = failure.details ?? null
+        discovery_composition = { ready: false, tool: DISCOVERY_START, code: error, details }
       }
       const interfaces = operations.map(operation => {
         const rows = directory ? matches(directory, operation) : []
@@ -1061,7 +1066,7 @@ export function createAssetGroupBackend(ctx: any) {
       const templateReady = readyTemplate(templates, TASK_QUERY)
       const scopeReady = readyTemplate(scopeTemplates, TASK_SCOPE)
       const interfacesLoaded = interfaces.every(item => item.source_verified)
-      const toolingReady = interfacesLoaded && templateReady && scopeReady
+      const toolingReady = discovery_composition.ready && interfacesLoaded && templateReady && scopeReady
       if (directory && !toolingReady) error ??= 'ASSET_GROUP_BINDING_NOT_UNIQUE'
       return { configured: null, configuration_check_supported: false, expected_namespace: GROUP_ID, expected_member: 'ai-soc-master',
         transport: 'group-v2-public-service', group_api_supported: supported(), local_tool_registration_required: false,
@@ -1070,7 +1075,7 @@ export function createAssetGroupBackend(ctx: any) {
         task_query_template_count: directory ? templates.length : null,
         task_scope_template_count: directory ? scopeTemplates.length : null,
         readonly_bindings: [ASSET_LIST, ASSET_DETAIL].map(operation => ({ operation, count: directory ? matches(directory, operation).length : null })),
-        routes: ASSET_ROUTES, binding_error: error, binding_details: details, tooling_ready: toolingReady }
+        routes: ASSET_ROUTES, binding_error: error, binding_details: details, tooling_ready: toolingReady, discovery_composition }
     },
   }
 }
@@ -1418,10 +1423,8 @@ export function apply(ctx: any) {
     }
     if (args.action === 'status') {
       const backend = await status(exec)
-      let discovery_composition
-      try { discovery_composition = { ready: true, tool: DISCOVERY_START, target_digest: await discoveryBinding(exec) } }
-      catch (error: any) { discovery_composition = { ready: false, tool: DISCOVERY_START, code: error.code ?? null, details: error.details ?? null } }
-      return respond({ kind: 'status', tool_name: TOOL_NAME, local_entry_loaded: true, evidence_scope: 'current_session_group_v2_directory_only', backend: { ...backend, discovery_composition },
+      const { discovery_composition } = backend
+      return respond({ kind: 'status', tool_name: TOOL_NAME, local_entry_loaded: true, evidence_scope: 'current_session_group_v2_directory_only', backend,
         business_verification: 'not_performed', registration_performed: false,
         message: discovery_composition.ready ? '资产发现组合目录检查通过。本次仅核对接线，未执行扫描或登记。' : discoveryPreflightMessage(discovery_composition.code ?? undefined) })
     }

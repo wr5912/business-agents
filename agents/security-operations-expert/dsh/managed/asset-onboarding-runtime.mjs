@@ -1763,6 +1763,12 @@ function createAssetGroupBackend(ctx) {
     }
     return { tool: rows[0], meta: directory.meta };
   };
+  const discoveryTarget = (directory) => {
+    const missing = discoveryTools.filter((operation) => !matches(directory, operation).length);
+    if (missing.length) throw bindingError(missingCompositionBinding, { operation: missing[0], missing_operations: missing });
+    for (const operation of discoveryTools) compositionBinding(directory, operation);
+    return directory.meta[GROUP_TARGET].digest;
+  };
   const dispatch = async (operation, args, exec) => {
     let binding;
     try {
@@ -1783,11 +1789,7 @@ function createAssetGroupBackend(ctx) {
   return {
     lookup,
     async discoveryBinding(exec) {
-      const directory = await catalog(exec);
-      const missing = discoveryTools.filter((operation) => !matches(directory, operation).length);
-      if (missing.length) throw bindingError(missingCompositionBinding, { operation: missing[0], missing_operations: missing });
-      for (const operation of discoveryTools) compositionBinding(directory, operation);
-      return directory.meta[GROUP_TARGET].digest;
+      return discoveryTarget(await catalog(exec));
     },
     async composition(operation, args, digest, exec) {
       const binding = compositionBinding(await catalog(exec), operation);
@@ -1828,12 +1830,14 @@ function createAssetGroupBackend(ctx) {
       return unpack({ value: JSON.parse(entries[0].text) });
     },
     status: async (exec) => {
-      let directory, error = null, details = null;
+      let directory, discovery_composition, error = null, details = null;
       try {
         directory = await catalog(exec);
+        discovery_composition = { ready: true, tool: DISCOVERY_START, target_digest: discoveryTarget(directory) };
       } catch (failure) {
         error = typeof failure.code === "string" && /^ASSET_[A-Z_]+$/u.test(failure.code) ? failure.code : "ASSET_GROUP_DIRECTORY_UNAVAILABLE";
         details = failure.details ?? null;
+        discovery_composition = { ready: false, tool: DISCOVERY_START, code: error, details };
       }
       const interfaces = operations.map((operation) => {
         const rows = directory ? matches(directory, operation) : [];
@@ -1854,7 +1858,7 @@ function createAssetGroupBackend(ctx) {
       const templateReady = readyTemplate(templates, TASK_QUERY);
       const scopeReady = readyTemplate(scopeTemplates, TASK_SCOPE);
       const interfacesLoaded = interfaces.every((item) => item.source_verified);
-      const toolingReady = interfacesLoaded && templateReady && scopeReady;
+      const toolingReady = discovery_composition.ready && interfacesLoaded && templateReady && scopeReady;
       if (directory && !toolingReady) error ??= "ASSET_GROUP_BINDING_NOT_UNIQUE";
       return {
         configured: null,
@@ -1874,7 +1878,8 @@ function createAssetGroupBackend(ctx) {
         routes: ASSET_ROUTES,
         binding_error: error,
         binding_details: details,
-        tooling_ready: toolingReady
+        tooling_ready: toolingReady,
+        discovery_composition
       };
     }
   };
@@ -2246,18 +2251,13 @@ function apply(ctx) {
     };
     if (args.action === "status") {
       const backend = await status(exec);
-      let discovery_composition;
-      try {
-        discovery_composition = { ready: true, tool: DISCOVERY_START, target_digest: await discoveryBinding(exec) };
-      } catch (error) {
-        discovery_composition = { ready: false, tool: DISCOVERY_START, code: error.code ?? null, details: error.details ?? null };
-      }
+      const { discovery_composition } = backend;
       return respond({
         kind: "status",
         tool_name: TOOL_NAME,
         local_entry_loaded: true,
         evidence_scope: "current_session_group_v2_directory_only",
-        backend: { ...backend, discovery_composition },
+        backend,
         business_verification: "not_performed",
         registration_performed: false,
         message: discovery_composition.ready ? "\u8D44\u4EA7\u53D1\u73B0\u7EC4\u5408\u76EE\u5F55\u68C0\u67E5\u901A\u8FC7\u3002\u672C\u6B21\u4EC5\u6838\u5BF9\u63A5\u7EBF\uFF0C\u672A\u6267\u884C\u626B\u63CF\u6216\u767B\u8BB0\u3002" : discoveryPreflightMessage(discovery_composition.code ?? void 0)

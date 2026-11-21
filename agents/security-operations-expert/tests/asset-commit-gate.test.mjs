@@ -158,6 +158,57 @@ test('missing published composition fails closed without fallback or model retry
   assert.equal(f.modelCalls, 0)
 })
 
+test('read-only asset status requires the same published bindings as discovery preflight', async () => {
+  const socTools = ['create_soc_asset_probe', 'create_soc_discovery_identify', 'create_soc_discovery_tasks',
+    'start_soc_discovery_tasks', 'create_soc_discovery_tasks_adopt', 'create_soc_asset', 'list_soc_asset', 'get_soc_asset_by_asset_id']
+  const member = (name, serverId, owner = {}) => ({ name,
+    _meta: { 'io.deepseek.dsh/mcp-group-tool': { serverId, sourceName: name, kind: 'tool', ...owner } } })
+  const taskTemplate = (name, suffix) => ({
+    ...member(name, 'ai-soc-master', { kind: 'template', sourceUri: `/soc/discovery/tasks/{taskId}${suffix}` }),
+    inputSchema: { type: 'object', properties: { taskId: { type: 'string' } }, required: ['taskId'] },
+  })
+  const socDirectory = [...socTools.map(name => member(name, 'ai-soc-master')),
+    taskTemplate('get_soc_discovery_tasks_by_task_id', ''), taskTemplate('get_soc_discovery_tasks_scope', '/scope')]
+  const operation = 'get_composition_run'
+  const foreign = [operation, 'other-server']
+  const missing = bindings => ({ code: 'ASSET_GROUP_BINDING_MISSING', operation: bindings[0][0], missing_operations: bindings.map(([name]) => name) })
+  const cases = [
+    { bindings: [], diagnostic: missing(publishedBindings) },
+    { bindings: publishedBindings.slice(0, 1), diagnostic: missing(publishedBindings.slice(1)) },
+    { bindings: [...publishedBindings, foreign], diagnostic: { code: 'ASSET_GROUP_BINDING_NOT_UNIQUE', operation } },
+    { bindings: [publishedBindings[0], foreign, publishedBindings[2]], diagnostic: { code: 'ASSET_GROUP_BINDING_SOURCE_MISMATCH', operation } },
+    { bindings: publishedBindings, diagnostic: null },
+  ]
+  const id = `session-${randomUUID()}`, targetDigest = 'b'.repeat(64)
+  const events = [{ type: 'turn/start' }, { type: 'user/message', data: { id: randomUUID(), source: { kind: 'user' }, content: '检查资产纳管状态' } }]
+  const agent = { id, session: { id, header: { id, version: 4, createdAt: 0, isSeeded: false }, snapshotEvents: () => events } }
+  for (const { bindings, diagnostic } of cases) {
+    let tool, directoryReads = 0
+    runtime.apply({ on() {}, tools: { guard() {}, register: def => { tool = def } }, mcpSessionManager: {
+      async listGroupTools(group, version) {
+        assert.equal(group, 'asset-management')
+        assert.equal(version, 2)
+        directoryReads++
+        return { tools: [...socDirectory, ...bindings.map(([name, serverId]) => member(name, serverId))],
+          _meta: { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: targetDigest } } }
+      },
+      async callGroupTool() { assert.fail('Status must only inspect the directory') },
+    } })
+    const result = await tool.execute({ action: 'status' }, { agent, signal: new AbortController().signal, callId: randomUUID() })
+    const { backend } = result
+    const { code = null, ...details } = diagnostic ?? {}
+    assert.equal(backend.interfaces_loaded, true)
+    assert.equal(backend.tooling_ready, diagnostic === null)
+    assert.equal(backend.binding_error, code)
+    assert.deepEqual(backend.discovery_composition, diagnostic
+      ? { ready: false, tool: 'discover_assets', code, details }
+      : { ready: true, tool: 'discover_assets', target_digest: targetDigest })
+    assert.deepEqual(backend.binding_details, diagnostic ? details : null)
+    assert.equal(result.business_verification, 'not_performed')
+    assert.equal(directoryReads, 1)
+  }
+})
+
 test('a start-only directory reports all missing read bindings without submitting a discovery', async () => {
   const f = await compositionFixture({ bindings: publishedBindings.slice(0, 1) })
   const { value } = await f.step(1, [f.user])
