@@ -68,7 +68,7 @@ asset_builds:
       typescript: 5.9.3
       esbuild: 0.25.12
       platform_lock_sha256: 05206b4b4d8111fd5143da66626158e2ef9c4c3e747215dea92934c4ea5a2901
-      standard_lock_sha256: 143b439b6a33a6db5091b73c76a3d6fde59432ac10e49e52aab44e3be88713cf
+      standard_lock_sha256: 1d354daec354933570e3ea66bc0e6a017debeb05a822b7c543ffb4d79ff2afb0
     dependencies_sha256: null
     source_files:
       - path: dsh/managed/asset-onboarding-presentation.d.mts
@@ -76,7 +76,7 @@ asset_builds:
       - path: dsh/managed/asset-onboarding-presentation.mjs
         sha256: a6e8abdbc3a34a91cb20d3f8bfad31f4d1b58968c640416d9396b755ef475cb8
       - path: dsh/managed/asset-onboarding-runtime.ts
-        sha256: e7d97ba4136965bfdd58f26cf13de570ce8e51171d7eb791deb4c2863681d7bf
+        sha256: 2fe1cd26cb069e7b5908732fe1024aa1b5c1b2668b1787ab857ed8cc2530f9fe
       - path: dsh/managed/asset-workbook.d.mts
         sha256: f175806339ea7125e3b559c363a604293c820c2a4f6b40954ebd29ded9eaaf3f
       - path: dsh/managed/asset-workbook.mjs
@@ -93,7 +93,7 @@ asset_builds:
         sha256: 8be7c25b2f091a160eb1202d2c7aabb989e747c801069b07a8704a6ed2aca334
       - path: dsh/managed/runtime-require.mjs
         sha256: 32a1475016b9fa2abbba93ac326e02afcb94b95cda1a2f3852f92034a98d5665
-    source_sha256: 48b40b27938a082e88a2ede606432673c0581fe3cbf61b95a7eb829942421199
+    source_sha256: 03a5a9d2fa878694ddb3f409f099e7704966af25309fdb823e6c145064cceaf4
     platform_sources:
       - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
         sha256: c3d4718333809081e677a75e0b25809f34bae272e5a5d4c55833f99f5fd8d3d4
@@ -109,5 +109,5 @@ asset_builds:
       - node:fs
       - node:url
       - node:module
-    build_digest: 4ddc9afd413812dbf6de9a6f84144e26885f6851136a8638437edd5eeffc03dc
-    esm_sha256: 2e28054893f0e542bc0e9bdd6633c99784b5cfddc9efab0233dd17c46953a127
+    build_digest: 565c6089f95a747e7645a1efdb26939391e8c105f2202f1d8e82765b7bc321b4
+    esm_sha256: dede5bdc7c3126109244182cc80c9001c067d33045d5fd165681257263e04747

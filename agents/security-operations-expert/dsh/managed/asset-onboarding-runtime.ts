@@ -836,8 +836,15 @@ const ASSET_ROUTES = {
   commit_excel_or_single: [SOC_ACTIONS.create],
   commit_verification: [ASSET_LIST, ASSET_DETAIL],
 }
-const discoveryBindingErrors = new Set(['ASSET_GROUP_API_UNAVAILABLE', 'ASSET_GROUP_DIRECTORY_UNAVAILABLE', 'ASSET_GROUP_CATALOG_INVALID', 'ASSET_GROUP_BINDING_NOT_UNIQUE', 'ASSET_TASK_TEMPLATE_INVALID'])
+const missingCompositionBinding = 'ASSET_GROUP_BINDING_MISSING'
+const discoveryBindingErrors = new Set([
+  'ASSET_GROUP_API_UNAVAILABLE', 'ASSET_GROUP_DIRECTORY_UNAVAILABLE', 'ASSET_GROUP_CATALOG_INVALID',
+  missingCompositionBinding, 'ASSET_GROUP_BINDING_NOT_UNIQUE', 'ASSET_GROUP_BINDING_SOURCE_MISMATCH',
+])
 const discoveryServiceMessage = '资产发现服务暂未就绪，扫描未启动。请联系维护人员检查本实例的 SOC 连接和资产纳管分组。'
+const discoveryPreflightMessage = (code?: string) => code === missingCompositionBinding
+  ? '资产纳管分组缺少资产发现所需工具。本次未启动扫描，也未登记资产。请联系维护人员检查分组配置。'
+  : discoveryServiceMessage
 const bindingError = (code: string, details?: Value) => Object.assign(new Error(`资产组接线未就绪：${code}；未发送SOC业务请求，不表示设备离线或SOC无数据`), { code, details })
 
 function nativeDiscoveryValue(reply: any) {
@@ -961,12 +968,14 @@ export function createAssetGroupBackend(ctx: any) {
     if ([TASK_QUERY, TASK_SCOPE].includes(operation)) taskContract(rows[0], operation)
     return { tool: rows[0], meta: directory.meta }
   }
-  const compositionBinding = async (operation: string, exec: any) => {
-    const directory = await catalog(exec), rows = matches(directory, operation)
-    const owner = rows[0]?._meta?.[GROUP_OWNER]
-    if (!discoveryTools.includes(operation) || rows.length !== 1 || owner?.serverId !== 'platform-compositions'
-      || owner.sourceName !== operation || owner.kind !== 'tool') {
-      throw bindingError('ASSET_GROUP_BINDING_NOT_UNIQUE', { operation })
+  const compositionBinding = (directory: any, operation: string) => {
+    if (!discoveryTools.includes(operation)) throw bindingError('ASSET_OPERATION_OUT_OF_SCOPE', { operation })
+    const rows = matches(directory, operation)
+    if (!rows.length) throw bindingError(missingCompositionBinding, { operation, missing_operations: [operation] })
+    if (rows.length !== 1) throw bindingError('ASSET_GROUP_BINDING_NOT_UNIQUE', { operation })
+    const owner = rows[0]._meta?.[GROUP_OWNER]
+    if (owner?.serverId !== 'platform-compositions' || owner.sourceName !== operation || owner.kind !== 'tool') {
+      throw bindingError('ASSET_GROUP_BINDING_SOURCE_MISMATCH', { operation })
     }
     return { tool: rows[0], meta: directory.meta }
   }
@@ -986,11 +995,14 @@ export function createAssetGroupBackend(ctx: any) {
   return {
     lookup,
     async discoveryBinding(exec: any) {
-      const bindings = await Promise.all(discoveryTools.map(operation => compositionBinding(operation, exec)))
-      return bindings[0].meta[GROUP_TARGET].digest
+      const directory = await catalog(exec)
+      const missing = discoveryTools.filter(operation => !matches(directory, operation).length)
+      if (missing.length) throw bindingError(missingCompositionBinding, { operation: missing[0], missing_operations: missing })
+      for (const operation of discoveryTools) compositionBinding(directory, operation)
+      return directory.meta[GROUP_TARGET].digest
     },
     async composition(operation: string, args: Value, digest: string, exec: any) {
-      const binding = await compositionBinding(operation, exec)
+      const binding = compositionBinding(await catalog(exec), operation)
       if (binding.meta[GROUP_TARGET].digest !== digest) throw Error('资产发现分组目标已变化，保留原运行供核对')
       identity(exec)
       return nativeDiscoveryValue(await ctx.mcpSessionManager.callGroupTool(GROUP_ID, 2, binding.tool.name, args, binding.meta, exec))
@@ -1411,7 +1423,7 @@ export function apply(ctx: any) {
       catch (error: any) { discovery_composition = { ready: false, tool: DISCOVERY_START, code: error.code ?? null, details: error.details ?? null } }
       return respond({ kind: 'status', tool_name: TOOL_NAME, local_entry_loaded: true, evidence_scope: 'current_session_group_v2_directory_only', backend: { ...backend, discovery_composition },
         business_verification: 'not_performed', registration_performed: false,
-        message: discovery_composition.ready ? '资产发现组合目录检查通过。本次仅核对接线，未执行扫描或登记。' : discoveryServiceMessage })
+        message: discovery_composition.ready ? '资产发现组合目录检查通过。本次仅核对接线，未执行扫描或登记。' : discoveryPreflightMessage(discovery_composition.code ?? undefined) })
     }
     if (args.action === 'read_excel' && typeof args.attachment_id !== 'string') throw new Error('请先列出真实附件，再传入要解析的attachment_id')
     if (['attachments', 'read_excel'].includes(args.action)) return respond({ ...await readAssetWorkbook(ctx, exec, args.action === 'read_excel' ? args.attachment_id : undefined), backend_connection_checked: false, group_id_is_connection_proof: false })
@@ -1478,7 +1490,7 @@ export function apply(ctx: any) {
       catch (error: any) {
         if (!discoveryBindingErrors.has(error.code)) throw error
         return respond({ ...state, state: 'not_submitted', submission: 'not_sent', phase: 'group_preflight',
-          user_message: discoveryServiceMessage, diagnostic: { code: error.code, ...error.details } })
+          user_message: discoveryPreflightMessage(error.code), diagnostic: { code: error.code, ...error.details } })
       }
       const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]))
       await mkdir(directory, { recursive: true, mode: 0o700 })

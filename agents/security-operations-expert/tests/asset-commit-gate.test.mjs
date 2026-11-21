@@ -9,9 +9,11 @@ import { isolateAssetState } from './asset-test-state.mjs'
 const receiptKey = Symbol.for('dsh.ui-html.receipts')
 const state = await isolateAssetState()
 const runtime = await import(process.env.ASSET_RUNTIME_PATH || '../dsh/managed/asset-onboarding-runtime.mjs')
+const publishedBindings = ['discover_assets', 'get_composition_run', 'get_composition_artifact']
+  .map(tool => [tool, 'platform-compositions'])
 
 async function compositionFixture({ single = false, request = single ? '帮我发现并纳管192.0.2.1的设备。' : '对192.0.2.1-192.0.2.3进行资产扫描和纳管，排除192.0.2.3',
-  available = true, alterArtifact, startReplyLost = false, firstReadFails = false, taskId = '2123781331989164033' } = {}) {
+  bindings = publishedBindings, alterArtifact, startReplyLost = false, firstReadFails = false, registration = false, taskId = '2123781331989164033' } = {}) {
   const sid = `session-${randomUUID()}`, runId = `run-${randomUUID()}`
   const previewTaskId = '2123781279279345665', findingId = '2123781331989164061'
   const scope = single ? { ranges: '192.0.2.1' } : { ranges: '192.0.2.1-192.0.2.3', excluded_ranges: '192.0.2.3' }
@@ -26,18 +28,22 @@ async function compositionFixture({ single = false, request = single ? '帮我�
     ...(single ? { excluded_ranges: '', facts: { ip: scope.ranges, connectivity: { reachable: true }, identification: { hostname: 'fixture-host' } } }
       : { taskId, previewTaskId, facts: { task: { id: taskId, status: 'done', total: 2, doneCount: 2, pendingCount: 1, adoptedCount: 0, unreachableCount: 1,
       coverageJson: { includedRanges: scope.ranges, excludedRanges: scope.excluded_ranges, previewTaskId, autoAdopt: false } },
-      findings: [{ findingId, taskId, ip: '192.0.2.1', suggestName: 'fixture-host', suggestAssetType: 'host', alive: 1, identifyStatus: 'done' }] } }) }
+      findings: [{ findingId, taskId, ip: '192.0.2.1', suggestName: 'fixture-host', suggestAssetType: 'host', deployForm: 'physical', alive: 1, identifyStatus: 'done' }] } }) }
   const body = JSON.stringify(alterArtifact?.(terminal) ?? terminal)
   const artifact = { id: 'discovery', filename: 'asset-discovery.json', contentType: 'application/json', bytes: Buffer.byteLength(body) }
   const response = status => ({ ok: true, result: { run_id: runId, composition_id: 'asset-discovery', status,
     ...(status === 'completed' && { artifacts: [artifact] }) } })
+  const reply = data => ({ structuredContent: { contents: [{ text: JSON.stringify({ code: 200, data }) }] } })
+  const socTools = ['list_soc_asset', ...(registration ? ['create_soc_discovery_tasks_adopt', 'get_soc_asset_by_asset_id'] : [])]
+  const assetId = '321'
+  let registeredAsset
   let tool, modelCalls = 0, turn = 1, runReads = 0
   runtime.apply({ on: (name, fn) => hooks.set(name, fn), tools: { guard() {}, register: def => { tool = def } },
     mcpSessionManager: {
       async listGroupTools(group, version) {
         assert.equal(group, 'asset-management'); assert.equal(version, 2)
-        return { tools: [...(available ? ['discover_assets', 'get_composition_run', 'get_composition_artifact'].map(name => member(name, 'platform-compositions')) : []),
-          member('list_soc_asset', 'ai-soc-master')], _meta: { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: 'b'.repeat(64) } } }
+        return { tools: [...bindings.map(([name, serverId]) => member(name, serverId)), ...socTools.map(name => member(name, 'ai-soc-master'))],
+          _meta: { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: 'b'.repeat(64) } } }
       },
       async callGroupTool(group, version, name, args) {
         assert.equal(group, 'asset-management'); assert.equal(version, 2); calls.push({ name, args })
@@ -50,8 +56,20 @@ async function compositionFixture({ single = false, request = single ? '帮我�
           return { structuredContent: response('completed') }
         }
         if (name === 'get_composition_artifact') return { structuredContent: { ok: true, result: { ...artifact, body } } }
-        assert.equal(name, 'list_soc_asset', 'Discovery preview must perform zero SOC writes')
-        return { structuredContent: { contents: [{ text: JSON.stringify({ code: 200, data: { rows: [], total: 0 } }) }] } }
+        if (name === 'list_soc_asset') return reply({ rows: [], total: 0 })
+        if (registration && name === 'create_soc_discovery_tasks_adopt') {
+          assert.equal(args.taskId, taskId)
+          assert.equal(args.body.length, 1)
+          assert.equal(args.body[0].findingId, findingId)
+          registeredAsset = { ...args.body[0], assetId }
+          return { structuredContent: { code: 200, data: { adopted: 1, failed: 0, results: [{ findingId, assetId }] } } }
+        }
+        if (registration && name === 'get_soc_asset_by_asset_id') {
+          assert.equal(String(args.assetId), assetId)
+          assert.ok(registeredAsset)
+          return reply(registeredAsset)
+        }
+        assert.fail(`Unexpected SOC call ${name}`)
       },
     },
   })
@@ -71,6 +89,9 @@ async function compositionFixture({ single = false, request = single ? '帮我�
     return { value, args }
   }
   return { sid, user, scope, calls, runId, taskId, findingId, step, get modelCalls() { return modelCalls },
+    showPreview(markdown) {
+      events.push({ type: 'assistant/message', data: { content: [{ type: 'text', text: markdown }] } })
+    },
     nextTurn(text) {
       events.push({ type: 'turn/end', data: { turn } }, { type: 'turn/start', data: { turn: ++turn } })
       return step(1, [message(text)])
@@ -94,6 +115,23 @@ test('published asset-management preserves a 260-digit task ID from discovery th
   assert.equal(f.modelCalls, 0)
 })
 
+test('a complete discovery directory supports confirmed adoption and readback with an isolated SOC', async () => {
+  const f = await compositionFixture({ registration: true })
+  await f.step(1, [f.user])
+  await f.step(2)
+  const { value: preview } = await f.step(3)
+  assert.equal(preview.route, 'adopt')
+  assert.equal(preview.saved, false)
+  assert.deepEqual(f.calls.map(call => call.name), ['discover_assets', 'get_composition_run', 'get_composition_artifact', 'list_soc_asset'])
+  f.showPreview(preview.markdown)
+  const { value: receipt } = await f.nextTurn('确认纳管')
+  assert.equal(receipt.state, 'completed', JSON.stringify(receipt.results))
+  assert.equal(receipt.readback_verified, true)
+  assert.equal(receipt.results[0].registration_effect, 'newly_observed')
+  assert.deepEqual(f.calls.slice(4).map(call => call.name), ['list_soc_asset', 'create_soc_discovery_tasks_adopt', 'get_soc_asset_by_asset_id'])
+  assert.equal(f.modelCalls, 0)
+})
+
 test('queued scan distinguishes zero processed from the planned target count', () => {
   const queued = runtime.scanOverviewMarkdown({ state: 'pending', authorized_ranges: '192.0.2.1-192.0.2.135',
     facts: { started: { task: { status: 'running', phase: 'queued', total: 135, doneCount: 0 } } } })
@@ -110,12 +148,43 @@ test('queued scan distinguishes zero processed from the planned target count', (
 })
 
 test('missing published composition fails closed without fallback or model retry', async () => {
-  const f = await compositionFixture({ available: false })
+  const f = await compositionFixture({ bindings: [] })
   const { value } = await f.step(1, [f.user])
   assert.equal(value.state, 'not_submitted')
+  assert.equal(value.submission, 'not_sent')
+  assert.deepEqual(value.diagnostic.missing_operations, publishedBindings.map(([tool]) => tool))
   await f.step(2)
   assert.deepEqual(f.calls, [])
   assert.equal(f.modelCalls, 0)
+})
+
+test('a start-only directory reports all missing read bindings without submitting a discovery', async () => {
+  const f = await compositionFixture({ bindings: publishedBindings.slice(0, 1) })
+  const { value } = await f.step(1, [f.user])
+  assert.equal(value.phase, 'group_preflight')
+  assert.equal(value.submission, 'not_sent')
+  assert.deepEqual(value.diagnostic, { code: 'ASSET_GROUP_BINDING_MISSING', operation: 'get_composition_run',
+    missing_operations: ['get_composition_run', 'get_composition_artifact'] })
+  const finish = await f.step(2)
+  assert.ok(finish.blocks.some(block => block.type === 'text' && block.text.includes('资产纳管分组缺少资产发现所需工具')))
+  assert.deepEqual(f.calls, [])
+  assert.equal(f.modelCalls, 0)
+})
+
+test('duplicate and foreign discovery bindings fail with distinct diagnostics', async () => {
+  const foreign = ['get_composition_run', 'other-server']
+  for (const [bindings, code] of [
+    [[...publishedBindings, foreign], 'ASSET_GROUP_BINDING_NOT_UNIQUE'],
+    [[publishedBindings[0], foreign, publishedBindings[2]], 'ASSET_GROUP_BINDING_SOURCE_MISMATCH'],
+  ]) {
+    const f = await compositionFixture({ bindings })
+    const { value } = await f.step(1, [f.user])
+    assert.equal(value.phase, 'group_preflight')
+    assert.equal(value.submission, 'not_sent')
+    assert.deepEqual(value.diagnostic, { code, operation: 'get_composition_run' })
+    assert.deepEqual(f.calls, [])
+    assert.equal(f.modelCalls, 0)
+  }
 })
 
 test('a mismatched native discovery artifact cannot render an adoption preview', async () => {

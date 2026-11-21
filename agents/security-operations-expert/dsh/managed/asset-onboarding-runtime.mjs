@@ -1624,8 +1624,17 @@ var ASSET_ROUTES = {
   commit_excel_or_single: [SOC_ACTIONS.create],
   commit_verification: [ASSET_LIST, ASSET_DETAIL]
 };
-var discoveryBindingErrors = /* @__PURE__ */ new Set(["ASSET_GROUP_API_UNAVAILABLE", "ASSET_GROUP_DIRECTORY_UNAVAILABLE", "ASSET_GROUP_CATALOG_INVALID", "ASSET_GROUP_BINDING_NOT_UNIQUE", "ASSET_TASK_TEMPLATE_INVALID"]);
+var missingCompositionBinding = "ASSET_GROUP_BINDING_MISSING";
+var discoveryBindingErrors = /* @__PURE__ */ new Set([
+  "ASSET_GROUP_API_UNAVAILABLE",
+  "ASSET_GROUP_DIRECTORY_UNAVAILABLE",
+  "ASSET_GROUP_CATALOG_INVALID",
+  missingCompositionBinding,
+  "ASSET_GROUP_BINDING_NOT_UNIQUE",
+  "ASSET_GROUP_BINDING_SOURCE_MISMATCH"
+]);
 var discoveryServiceMessage = "\u8D44\u4EA7\u53D1\u73B0\u670D\u52A1\u6682\u672A\u5C31\u7EEA\uFF0C\u626B\u63CF\u672A\u542F\u52A8\u3002\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458\u68C0\u67E5\u672C\u5B9E\u4F8B\u7684 SOC \u8FDE\u63A5\u548C\u8D44\u4EA7\u7EB3\u7BA1\u5206\u7EC4\u3002";
+var discoveryPreflightMessage = (code) => code === missingCompositionBinding ? "\u8D44\u4EA7\u7EB3\u7BA1\u5206\u7EC4\u7F3A\u5C11\u8D44\u4EA7\u53D1\u73B0\u6240\u9700\u5DE5\u5177\u3002\u672C\u6B21\u672A\u542F\u52A8\u626B\u63CF\uFF0C\u4E5F\u672A\u767B\u8BB0\u8D44\u4EA7\u3002\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458\u68C0\u67E5\u5206\u7EC4\u914D\u7F6E\u3002" : discoveryServiceMessage;
 var bindingError = (code, details) => Object.assign(new Error(`\u8D44\u4EA7\u7EC4\u63A5\u7EBF\u672A\u5C31\u7EEA\uFF1A${code}\uFF1B\u672A\u53D1\u9001SOC\u4E1A\u52A1\u8BF7\u6C42\uFF0C\u4E0D\u8868\u793A\u8BBE\u5907\u79BB\u7EBF\u6216SOC\u65E0\u6570\u636E`), { code, details });
 function nativeDiscoveryValue(reply) {
   if (reply?.isError) throw toolFailure(reply);
@@ -1743,11 +1752,14 @@ function createAssetGroupBackend(ctx) {
     if ([TASK_QUERY, TASK_SCOPE].includes(operation)) taskContract(rows[0], operation);
     return { tool: rows[0], meta: directory.meta };
   };
-  const compositionBinding = async (operation, exec) => {
-    const directory = await catalog(exec), rows = matches(directory, operation);
-    const owner = rows[0]?._meta?.[GROUP_OWNER];
-    if (!discoveryTools.includes(operation) || rows.length !== 1 || owner?.serverId !== "platform-compositions" || owner.sourceName !== operation || owner.kind !== "tool") {
-      throw bindingError("ASSET_GROUP_BINDING_NOT_UNIQUE", { operation });
+  const compositionBinding = (directory, operation) => {
+    if (!discoveryTools.includes(operation)) throw bindingError("ASSET_OPERATION_OUT_OF_SCOPE", { operation });
+    const rows = matches(directory, operation);
+    if (!rows.length) throw bindingError(missingCompositionBinding, { operation, missing_operations: [operation] });
+    if (rows.length !== 1) throw bindingError("ASSET_GROUP_BINDING_NOT_UNIQUE", { operation });
+    const owner = rows[0]._meta?.[GROUP_OWNER];
+    if (owner?.serverId !== "platform-compositions" || owner.sourceName !== operation || owner.kind !== "tool") {
+      throw bindingError("ASSET_GROUP_BINDING_SOURCE_MISMATCH", { operation });
     }
     return { tool: rows[0], meta: directory.meta };
   };
@@ -1771,11 +1783,14 @@ function createAssetGroupBackend(ctx) {
   return {
     lookup,
     async discoveryBinding(exec) {
-      const bindings = await Promise.all(discoveryTools.map((operation) => compositionBinding(operation, exec)));
-      return bindings[0].meta[GROUP_TARGET].digest;
+      const directory = await catalog(exec);
+      const missing = discoveryTools.filter((operation) => !matches(directory, operation).length);
+      if (missing.length) throw bindingError(missingCompositionBinding, { operation: missing[0], missing_operations: missing });
+      for (const operation of discoveryTools) compositionBinding(directory, operation);
+      return directory.meta[GROUP_TARGET].digest;
     },
     async composition(operation, args, digest, exec) {
-      const binding = await compositionBinding(operation, exec);
+      const binding = compositionBinding(await catalog(exec), operation);
       if (binding.meta[GROUP_TARGET].digest !== digest) throw Error("\u8D44\u4EA7\u53D1\u73B0\u5206\u7EC4\u76EE\u6807\u5DF2\u53D8\u5316\uFF0C\u4FDD\u7559\u539F\u8FD0\u884C\u4F9B\u6838\u5BF9");
       identity(exec);
       return nativeDiscoveryValue(await ctx.mcpSessionManager.callGroupTool(GROUP_ID, 2, binding.tool.name, args, binding.meta, exec));
@@ -2245,7 +2260,7 @@ function apply(ctx) {
         backend: { ...backend, discovery_composition },
         business_verification: "not_performed",
         registration_performed: false,
-        message: discovery_composition.ready ? "\u8D44\u4EA7\u53D1\u73B0\u7EC4\u5408\u76EE\u5F55\u68C0\u67E5\u901A\u8FC7\u3002\u672C\u6B21\u4EC5\u6838\u5BF9\u63A5\u7EBF\uFF0C\u672A\u6267\u884C\u626B\u63CF\u6216\u767B\u8BB0\u3002" : discoveryServiceMessage
+        message: discovery_composition.ready ? "\u8D44\u4EA7\u53D1\u73B0\u7EC4\u5408\u76EE\u5F55\u68C0\u67E5\u901A\u8FC7\u3002\u672C\u6B21\u4EC5\u6838\u5BF9\u63A5\u7EBF\uFF0C\u672A\u6267\u884C\u626B\u63CF\u6216\u767B\u8BB0\u3002" : discoveryPreflightMessage(discovery_composition.code ?? void 0)
       });
     }
     if (args.action === "read_excel" && typeof args.attachment_id !== "string") throw new Error("\u8BF7\u5148\u5217\u51FA\u771F\u5B9E\u9644\u4EF6\uFF0C\u518D\u4F20\u5165\u8981\u89E3\u6790\u7684attachment_id");
@@ -2353,7 +2368,7 @@ function apply(ctx) {
           state: "not_submitted",
           submission: "not_sent",
           phase: "group_preflight",
-          user_message: discoveryServiceMessage,
+          user_message: discoveryPreflightMessage(error.code),
           diagnostic: { code: error.code, ...error.details }
         });
       }
