@@ -9,7 +9,7 @@ description: 对 SOC 来源为 XX3AG 的资产，使用详情中的 sourceSoftwa
 
 接手 `routeKey=host.command` 且目标资产 `source=XX3AG` 的请求。来源以 SOC 只读结果为准。明确的EDR/SOC动作、actionKey、执行点、封禁IP或漏洞扫描交给 `emergency-action`。
 
-只使用本会话实际注册的 `host-management` 分组中对应 **POST /ai/sendHmCmd** 的工具，完整名称及调用包装以该工具的 inputSchema 为准。缺项时说明该分组未开放的具体操作。接口认证由 MCP 连接配置处理，不向用户索取令牌，不把凭据写进草案或业务参数。鉴权失败只说明“未下发：接口鉴权失败”，不改用空令牌或其他路径重试。
+下发时只使用本会话实际注册的 `host-management` 分组中对应 **POST /ai/sendHmCmd** 的工具，完整名称及调用包装以该工具的 inputSchema 为准。缺项时说明该分组未开放的具体操作。接口认证由 MCP 连接配置处理，不向用户索取令牌，不把凭据写进草案或业务参数。鉴权失败只说明“未下发：接口鉴权失败”，不改用空令牌或其他路径重试。
 
 ## 请求合同
 
@@ -38,4 +38,4 @@ HTTP JSON实体使用以下原名及类型，required及内部字段约束以真
 
 ## 目标标识
 
-按工作区 AGENTS.md 的“主机目标与来源”使用 `soc-readonly` 核对资产，并复用同一会话已核实的详情。批量逐台核对，单个 `hostIp` 不代表多个目标 IP，不使用 `all` 扩大范围。
+按工作区 AGENTS.md 的“主机目标与来源”选择只读入口并核对资产，复用同一会话已核实且目标未变的详情。批量逐台核对，单个 `hostIp` 不代表多个目标 IP，不使用 `all` 扩大范围。
