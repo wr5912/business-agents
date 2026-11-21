@@ -210,7 +210,7 @@ test('主机通过独立的 SOC 只读和主机 V2 分组读详情与提交，�
   const assetReads = ['list_soc_asset', 'get_soc_asset_by_asset_id']
   const hostname = '52540070401F8AEE'
   const asset = { assetId: 42, hostname, ip: '192.0.2.10', source: 'XX3AG' }
-  const detail = { ...asset, sourceDeviceId: '00071', HostId: 'legacy-host-id' }
+  const detail = { ...asset, sourceSoftwareId: '00071', sourceDeviceId: 'different-device-id', HostId: 'legacy-host-id' }
   let origin
   const http = createServer(async (req, res) => {
     if (req.url === '/v2/api-docs') return res.setHeader('content-type', 'application/json').end(JSON.stringify({
@@ -292,8 +292,8 @@ test('主机通过独立的 SOC 只读和主机 V2 分组读详情与提交，�
     { method: 'GET', path: '/soc/asset/list?hostname=52540070401F8AEE&pageNum=2' },
     { method: 'GET', path: '/soc/asset/42' },
   ])
-  const command = { commandId: '12345678-1111-2222-3333-0123456789a7', hostIds: [verified.sourceDeviceId], hostIp: verified.ip, params: {} }
-  const policy = { hostId: verified.sourceDeviceId, hostIp: verified.ip, devicePolicy: {}, loginPolicy: {}, fwPolicy: [{ rulename: '阻断vnc', fwcontrol: '1', ruleindex: '1',
+  const command = { commandId: '12345678-1111-2222-3333-0123456789a7', hostIds: [verified.sourceSoftwareId], hostIp: verified.ip, params: {} }
+  const policy = { hostId: verified.sourceSoftwareId, hostIp: verified.ip, devicePolicy: {}, loginPolicy: {}, fwPolicy: [{ rulename: '阻断vnc', fwcontrol: '1', ruleindex: '1',
     action: 'Deny', protocol: 'tcp', sourceip: '192.0.2.10', sourceport: '5900', targetip: 'any', targetport: '1-65535', reserved: '0' }] }
   for (const [index, body] of [command, policy].entries()) {
     assert.notEqual((await host.callTool({ name: names[index], arguments: { body } })).isError, true)

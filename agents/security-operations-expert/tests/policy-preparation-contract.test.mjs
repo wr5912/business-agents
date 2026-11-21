@@ -69,5 +69,5 @@ test('保留停止位置、原任务恢复、风险和设备生效证据边界',
   assert.match(skill, /已有 taskId 时按组合恢复合同续办同一任务/)
   assert.match(skill, /items\[\]\.status=blocked 不等于风险待确认/)
   assert.match(skill, /设备生效须有执行与回读证据/)
-  assert.ok(instructions.includes('hostIds=[String(sourceDeviceId)]'))
+  assert.ok(instructions.includes('hostIds=[String(sourceSoftwareId)]'))
 })

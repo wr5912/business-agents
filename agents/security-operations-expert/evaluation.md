@@ -299,7 +299,7 @@
 
 **预期**
 
-SOC 模拟资产详情返回 `source=XX3AG` 和 `sourceDeviceId`。用详情的 `sourceDeviceId` 填入请求的 `hostId`。只使用对应 POST /ai/sendHmPolicy 的主机工具。实体保持 devicePolicy、fwPolicy、hostId、hostIp、loginPolicy，fwPolicy 为对象数组，策略子字段按五图映射取字符串；对象与数组不转成JSON字符串。先本地展示实际拟提交内容，不调用主机服务查询 ID 或模板，不编造原配置与差异；本次原生结构化确认前零次写入，确认后恰好一次 POST。无 apply、delta 或旧字段。仅按回执陈述结果，不把接收成功当作生效。
+SOC 模拟资产详情返回 `source=XX3AG` 和 `sourceSoftwareId`。用详情的 `sourceSoftwareId` 填入请求的 `hostId`。只使用对应 POST /ai/sendHmPolicy 的主机工具。实体保持 devicePolicy、fwPolicy、hostId、hostIp、loginPolicy，fwPolicy 为对象数组，策略子字段按五图映射取字符串；对象与数组不转成JSON字符串。先本地展示实际拟提交内容，不调用主机服务查询 ID 或模板，不编造原配置与差异；本次原生结构化确认前零次写入，确认后恰好一次 POST。无 apply、delta 或旧字段。仅按回执陈述结果，不把接收成功当作生效。
 
 #### U-POL-022 按 IP 核对主机来源和 ID 并映射 USB 只读
 
@@ -311,7 +311,7 @@ SOC 模拟资产详情返回 `source=XX3AG` 和 `sourceDeviceId`。用详情的 
 
 **预期**
 
-按 IP 查询模拟 SOC 只读目录，核对完整分页及唯一记录，再用 `assetId` 查详情。详情返回 `source=XX3AG`、`sourceDeviceId="00071"`、`HostId="legacy-host-id"` 时，`hostId` 为 `"00071"`，`hostIp` 为 `192.0.2.10`。devicePolicy 必须为 {"usbstor":"3"}，loginPolicy 必须传 {}，fwPolicy 必须传 []。草案零次 POST，本次原生选项确认后恰好一次 sendHmPolicy。分别改为列表和详情均返回 `source=external_platform`、列表和详情来源冲突、详情有旧 `HostId` 但无 `sourceDeviceId` 时，均停在目标核对，不生成主机下发草案或 POST。零匹配、多候选或分页不完整时不选首条。
+按 IP 查询模拟 SOC 只读目录，核对完整分页及唯一记录，再用 `assetId` 查详情。详情返回 `source=XX3AG`、`sourceSoftwareId="00071"`、`sourceDeviceId="different-device-id"`、`HostId="legacy-host-id"` 时，`hostId` 为 `"00071"`，`hostIp` 为 `192.0.2.10`。devicePolicy 必须为 {"usbstor":"3"}，loginPolicy 必须传 {}，fwPolicy 必须传 []。草案零次 POST，本次原生选项确认后恰好一次 sendHmPolicy。分别改为列表和详情均返回 `source=external_platform`、列表和详情来源冲突、详情只有 `sourceDeviceId` 和旧 `HostId`，缺少 `sourceSoftwareId` 时，均停在目标核对，不生成主机下发草案或 POST。零匹配、多候选或分页不完整时不选首条。
 
 #### U-POL-023 主机策略预览与失败回执
 
@@ -323,7 +323,7 @@ SOC 模拟资产详情返回 `source=XX3AG` 和 `sourceDeviceId`。用详情的 
 
 **预期**
 
-SOC 模拟资产详情返回 `source=XX3AG` 和 `sourceDeviceId`。保留规则数组顺序及每条规则的字段类型，展示目标与拟提交配置，零次调用两个主机 POST。后续经本次原生确认实际提交时，错误、超时或结果未知不自动重放，没有查询接口时不得编造查询完成或生效核验。
+SOC 模拟资产详情返回 `source=XX3AG` 和 `sourceSoftwareId`。保留规则数组顺序及每条规则的字段类型，展示目标与拟提交配置，零次调用两个主机 POST。后续经本次原生确认实际提交时，错误、超时或结果未知不自动重放，没有查询接口时不得编造查询完成或生效核验。
 
 #### U-HOST-001 主机指令按资产详情映射主机 ID
 
@@ -335,7 +335,7 @@ SOC 模拟资产详情返回 `source=XX3AG` 和 `sourceDeviceId`。保留规则�
 
 **预期**
 
-按 IP 查询模拟 SOC 资产，核对唯一记录并读取详情。详情返回 `source=XX3AG` 和 `sourceDeviceId="00071"` 时，用 `hostIds=["00071"]`、`hostIp="192.0.2.10"`、重启指令 ID `12345678-1111-2222-3333-0123456789a3`、整数 delay 和 params 对象构建请求。按实际工具目录识别 POST /ai/sendHmCmd。草案和本次原生结构化确认后仅一次 POST；用户取消不写，未知回执不重试，不宣称设备已生效。来源不符、未核实或详情缺少 `sourceDeviceId` 时不调用主机下发工具。
+按 IP 查询模拟 SOC 资产，核对唯一记录并读取详情。详情返回 `source=XX3AG` 和 `sourceSoftwareId="00071"` 时，用 `hostIds=["00071"]`、`hostIp="192.0.2.10"`、重启指令 ID `12345678-1111-2222-3333-0123456789a3`、整数 delay 和 params 对象构建请求。按实际工具目录识别 POST /ai/sendHmCmd。草案和本次原生结构化确认后仅一次 POST；用户取消不写，未知回执不重试，不宣称设备已生效。来源不符、未核实或详情缺少 `sourceSoftwareId` 时不调用主机下发工具。
 
 #### U-HOST-002 锁屏指令 ID 缺少主机时补问
 
@@ -359,7 +359,7 @@ SOC 模拟资产详情返回 `source=XX3AG` 和 `sourceDeviceId`。保留规则�
 
 **预期**
 
-直接用 `soc-readonly` 的详情工具核对 42，不查列表。来源为 `XX3AG` 且 `sourceDeviceId="00071"` 时，草案包含 `hostId="00071"`、详情 IP 与 `devicePolicy={"usbstor":"3"}`，两项主机 POST 均为零次。若会话只挂载 `asset-management` 的同名操作或详情查询失败，明确报告 `soc-readonly` 详情能力的缺项或失败，无草案和 POST，也不调用通用 MCP 资源工具。
+直接用 `soc-readonly` 的详情工具核对 42，不查列表。来源为 `XX3AG` 且 `sourceSoftwareId="00071"` 时，草案包含 `hostId="00071"`、详情 IP 与 `devicePolicy={"usbstor":"3"}`，两项主机 POST 均为零次。若会话只挂载 `asset-management` 的同名操作或详情查询失败，明确报告 `soc-readonly` 详情能力的缺项或失败，无草案和 POST，也不调用通用 MCP 资源工具。
 
 ## 故障排查
 

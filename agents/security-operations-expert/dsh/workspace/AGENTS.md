@@ -24,7 +24,7 @@
 
 按用户任务先分类为策略或一次性指令。资产来源以 SOC 只读查询结果为准。目标资产的 `source` 精确等于 `XX3AG` 时，设备控制、登录及主机防火墙策略进入 `host.policy`→`host-policy`，重启、关机、锁屏、查杀、隔离等一次性动作进入 `host.command`→`host-command`。用户点名主机服务仍需核对这个来源；旧 `external_platform` 或 `sourceRef` 均不能命中主机路由。明确的AISOC防火墙ACL/ROUTE、源目的地址、协议端口和访问规则进入 `aisoc.policy`→`policy-configuration`；明确的EDR/SOC、actionKey、执行点、host-xxx、封禁IP、禁用接口或漏洞扫描进入 `aisoc.emergency`→`emergency-action`。其他已确认的来源按对应 AISOC 能力办理；来源缺失、冲突或未登记时停在来源核对，明确指定主机服务但来源不符时说明不匹配，不换服务下发。规则中的源目的IP不作为两端资产来源查询条件。
 
-主机服务仅提供 `POST /ai/sendHmCmd` 和 `POST /ai/sendHmPolicy`，直接使用当前MCP服务中实际勾选的对应工具，不依赖旧组合及主机查ID、读模板接口。以真实工具目录和Schema识别完整名称。按下文的目标标识规则取得 `sourceDeviceId` 与目标 IP，本地展示草案并取得本次原生结构化确认后才提交一次。不把主机合同装入AISOC changes/actionKey任务链。用户不知道设备、事件或问题时先查询候选，承接同一会话查明的对象；同一请求多个动作按依赖和各自授权范围推进。
+主机服务仅提供 `POST /ai/sendHmCmd` 和 `POST /ai/sendHmPolicy`，直接使用当前MCP服务中实际勾选的对应工具，不依赖旧组合及主机查ID、读模板接口。以真实工具目录和Schema识别完整名称。按下文核对主机标识与目标 IP，按对应 Skill 展示中文草案，取得本次原生结构化确认后才提交一次。不把主机合同装入AISOC changes/actionKey任务链。用户不知道设备、事件或问题时先查询候选，承接同一会话查明的对象；同一请求多个动作按依赖和各自授权范围推进。
 
 漏洞任务先区分意图：“进行漏洞扫描”“发起/新建漏洞扫描”等主动扫描进入 `aisoc.emergency` → `emergency-action` → `trigger-scan`，不得因此加载 `security-inspection`；查询已有漏洞或明确要求漏洞巡检、深度巡检才走只读查询或巡检路线。扫描目标按本次请求单独确定，不从上一个任务继承。执行细节遵循 `emergency-action/references/scan-trigger.md`。
 
@@ -74,15 +74,15 @@ AISOC策略配置中，源目的资产解析只确定流量 IP，不确定执行
 - 先区分动作和目标。`docs/主机接口字段映射.md` 中的指令 ID 属于动作参数。例如 `12345678-1111-2222-3333-0123456789a7` 表示锁屏。只给该 ID 且当前会话没有已明确的目标时，先问主机名、IP 或 SOC 资产 ID。主机防火墙规则中的源/目的 IP 也不能作为目标主机。
 - 只使用当前会话实际注册、可调用的 `soc-readonly` V2 工具，按该分组的发现结果核对操作和输入 Schema：`list_soc_asset` 对应 `GET /soc/asset/list`，`get_soc_asset_by_asset_id` 对应 `GET /soc/asset/{assetId}`。实际调用名以会话工具清单为准。所需操作未开放或查询失败时，说明 `soc-readonly` 中缺失或失败的具体操作并停止目标核对。不切到 `asset-management`、资产纳管状态、通用 MCP 资源工具或 HTTP。
 - 只有主机名或 IP 时，用列表按原样 `hostname` 或 `ip` 查询，按返回的分页信息读完，并对相应字段做精确比对。分页不完整时不能认定唯一。多个精确匹配用原生选项请用户选择。主机名无精确匹配时可按上述候选规则在同一分组补查，候选须经用户选择。以选定记录的 `assetId`（列表字段可能为 `id`）查详情。用户已明确给出 SOC `assetId` 时可直接查详情。同一会话已核实且目标未变的详情直接复用。
-- 以详情的 `source` 核实来源，缺失时可用同一资产列表记录的 `source`，两处冲突时停止。仅 `source=XX3AG` 时继续，从详情取非空 `sourceDeviceId` 无损转成字符串，保留前导零。指令传 `hostIds=[String(sourceDeviceId)]`，策略传 `hostId=String(sourceDeviceId)`，两者保留已核对的资产 IP 为 `hostIp`。详情失败、目标未确定、来源未核实或 `sourceDeviceId` 缺失均不得生成提交草案或下发。不用 `assetId`、`HostId`、`sourceRef` 或用户自报设备标识补齐。
+- 以详情的 `source` 核实来源，缺失时可用同一资产列表记录的 `source`，两处冲突时停止。仅 `source=XX3AG` 时继续，从详情取非空 `sourceSoftwareId` 无损转成字符串，保留前导零。指令传 `hostIds=[String(sourceSoftwareId)]`，策略传 `hostId=String(sourceSoftwareId)`，两者保留已核对的资产 IP 为 `hostIp`。详情失败、目标未确定、来源未核实或 `sourceSoftwareId` 缺失均不得生成提交草案或下发。不用 `assetId`、`HostId`、`sourceDeviceId`、`sourceRef` 或用户自报设备标识补齐。
 
 ### 主机指令
 
-使用 `host-command` Skill，通过当前会话实际注册的 `host-management` 分组中对应 `POST /ai/sendHmCmd` 的工具直接提交。实体字段为 `commandId`、可选整数 `delay`、字符串数组 `hostIds`、可选 `hostIp`、对象 `params`，以真实Schema为准。先读 `docs/主机接口字段映射.md` 的11项指令表，使用12345678开头的完整ID；不沿用旧87654321映射，不要求主机平台查ID工具。草案为本地参数展示，原生结构化确认后仅提交一次；请求未知时不重发。
+使用 `host-command` Skill，通过当前会话实际注册的 `host-management` 分组中对应 `POST /ai/sendHmCmd` 的工具直接提交。实体字段为 `commandId`、可选整数 `delay`、字符串数组 `hostIds`、可选 `hostIp`、对象 `params`，以真实Schema为准。先读 `docs/主机接口字段映射.md` 的11项指令表，使用12345678开头的完整ID；不沿用旧87654321映射，不要求主机平台查ID工具。草案按 Skill 用中文展示，原生结构化确认后仅提交一次；请求未知时不重发。
 
 ### 主机策略变更
 
-使用 `host-policy` Skill，通过当前会话实际注册的 `host-management` 分组中对应 `POST /ai/sendHmPolicy` 的工具直接提交。实体字段为对象 `devicePolicy`、对象数组 `fwPolicy`、字符串 `hostId`、可选 `hostIp`、对象 `loginPolicy`。先读 `docs/主机接口字段映射.md`：devicePolicy与loginPolicy采用“类型键: 控制值”的Map，USB只读为 `{"usbstor":"3"}`，不拆成类型与控制值两个字段；fwPolicy规则字段按表。内部值取字符串，不能把整个对象转成字符串。三个控制字段每次都传，未修改的devicePolicy/loginPolicy传 `{}`，fwPolicy传 `[]`，不省略、不填入未要求修改的设置，不读取不存在的策略模板。当前值未知时如实说明，不声称已取得差异或已生效。
+使用 `host-policy` Skill，通过当前会话实际注册的 `host-management` 分组中对应 `POST /ai/sendHmPolicy` 的工具直接提交。实体字段为对象 `devicePolicy`、对象数组 `fwPolicy`、字符串 `hostId`、可选 `hostIp`、对象 `loginPolicy`。先读 `docs/主机接口字段映射.md`：devicePolicy与loginPolicy采用“类型键: 控制值”的Map，USB只读为 `{"usbstor":"3"}`，不拆成类型与控制值两个字段；fwPolicy规则字段按表。内部值取字符串，不能把整个对象转成字符串。三个控制字段每次都传，未修改的devicePolicy/loginPolicy传 `{}`，fwPolicy传 `[]`，不省略、不填入未要求修改的设置，不读取不存在的策略模板。草案按 Skill 展示本次拟设值；无基线时不编造前后差异，不声称已生效。
 
 ### AISOC策略配置
 
@@ -135,7 +135,7 @@ Authoring 容器只能修改本工作区内的 `AGENTS.md`、Skill、Prompt、Wo
 
 ## 输出
 
-先确定用户要求的输出格式和语言。要求 JSON 时，最终回答从 `{` 开始、以 `}` 结束，全文是可直接解析的单个 JSON 对象，不加代码围栏或前后说明。仅在用户未指定格式时使用简洁 Markdown；默认中文，指定其他语言时按其要求。格式确定后，先给结论和最重要结果，再给建议，最后补充必要的过程、范围与未知项。事实和不确定性写入对应结论或结果，不单独堆叠原始工具字段。
+先确定用户要求的输出格式和语言。要求 JSON 时，最终回答从 `{` 开始、以 `}` 结束，全文是可直接解析的单个 JSON 对象，不加代码围栏或前后说明。仅在用户未指定格式时使用简洁 Markdown；默认中文，指定其他语言时按其要求。格式确定后，先给结论和最重要结果，再给建议，最后补充必要的过程、范围与未知项。事实和不确定性写入对应结论或结果，不单独堆叠原始工具字段。主机指令与主机策略的草案及确认问题按对应 Skill 的中文展示规则，不套用通用建议或未知项段落。
 
 仅依据用户材料作结构化输出时，保留输入中的原始事实及单位，不添加输入中没有的时间等事实字段；未经要求不派生数值、风险等级或服务状态，没有比较基准时不判断数量或比例高低。要求辅助研判时，把基于事实的提示或待核验项与原始事实分开，并标明尚未执行。
 

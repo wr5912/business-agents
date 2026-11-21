@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url'
 import test from 'node:test'
 import { runtimeRequire } from '../dsh/managed/mcp-manager/runtime.mjs'
 
-test('实际安装入口：SOC按IP查XX3AG详情，两个主机POST携带sourceDeviceId，准备期间不下发',
+test('实际安装入口：SOC按IP查XX3AG详情，两个主机POST携带sourceSoftwareId，准备期间不下发',
   { skip: !process.env.STANDALONE_ROOT }, async t => {
   const { Client, StreamableHTTPClientTransport } = runtimeRequire()('@modelcontextprotocol/client')
   const root = process.env.STANDALONE_ROOT
@@ -16,7 +16,7 @@ test('实际安装入口：SOC按IP查XX3AG详情，两个主机POST携带source
   const home = await mkdtemp(join(tmpdir(), 'host-standalone-'))
   t.after(() => rm(home, { recursive: true, force: true }))
   const routes = [], receipts = [], ip = '192.0.2.10'
-  const assetId = 42, source = 'XX3AG', sourceDeviceId = '00071', legacyHostId = 'legacy-host-id'
+  const assetId = 42, source = 'XX3AG', sourceSoftwareId = '00071', legacyHostId = 'legacy-host-id'
   const socNames = ['list_soc_asset', 'get_soc_asset_by_asset_id']
   const names = ['sendHmCmdUsingPOST', 'sendHmPolicyUsingPOST']
   const http = createServer(async (req, res) => {
@@ -40,7 +40,7 @@ test('实际安装入口：SOC按IP查XX3AG详情，两个主机POST携带source
     }
     if (url.pathname === `/soc/asset/${assetId}`) {
       receipts.push({ method: req.method, path: url.pathname })
-      return res.end(JSON.stringify({ code: 200, data: { assetId, ip, source, sourceDeviceId, HostId: legacyHostId } }))
+      return res.end(JSON.stringify({ code: 200, data: { assetId, ip, source, sourceSoftwareId, sourceDeviceId: 'different-device-id', HostId: legacyHostId } }))
     }
     const route = routes.find(route => url.pathname.startsWith(route.path))
     if (route) return route.handler(req, res)
@@ -87,7 +87,7 @@ test('实际安装入口：SOC按IP查XX3AG详情，两个主机POST携带source
   const detail = JSON.parse(detailResult.content.find(item => item.type === 'text').text).data
   assert.equal(detail.source, 'XX3AG')
   assert.equal(detail.source, matched[0].source)
-  const hostId = String(detail.sourceDeviceId)
+  const hostId = String(detail.sourceSoftwareId)
   const command = { commandId: '12345678-1111-2222-3333-0123456789a3', hostIds: [hostId], hostIp: ip, params: {} }
   const policy = { hostId, hostIp: ip, devicePolicy: { usbstor: '3' }, loginPolicy: {}, fwPolicy: [] }
   assert.deepEqual(receipts, [
@@ -99,8 +99,8 @@ test('实际安装入口：SOC按IP查XX3AG详情，两个主机POST携带source
     assert.deepEqual(receipts.at(-1), { method: 'POST', path: ['/ai/sendHmCmd', '/ai/sendHmPolicy'][index], body })
   }
   assert.equal(receipts.length, 4)
-  assert.deepEqual(receipts[2].body.hostIds, [sourceDeviceId])
-  assert.equal(receipts[3].body.hostId, sourceDeviceId)
+  assert.deepEqual(receipts[2].body.hostIds, [sourceSoftwareId])
+  assert.equal(receipts[3].body.hostId, sourceSoftwareId)
   const bootstrap = await readFile(join(root, 'runtime/standalone-bootstrap.js'), 'utf8')
   assert.match(bootstrap, /standalone-client\.mjs/, '重启后仍装载当前MCP配置界面')
   assert.match(await readFile(join(root, 'state/home/standalone/runtime.patch.yml'), 'utf8'), /standalone-client\.mjs/)

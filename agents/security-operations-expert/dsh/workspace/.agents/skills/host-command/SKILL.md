@@ -1,6 +1,6 @@
 ---
 name: host-command
-description: 对 SOC 来源为 XX3AG 的资产，使用详情中的 sourceDeviceId 和已确认的指令映射办理主机指令下发，使用对应 POST /ai/sendHmCmd 的工具。
+description: 对 SOC 来源为 XX3AG 的资产，使用详情中的 sourceSoftwareId 和已确认的指令映射办理主机指令下发，使用对应 POST /ai/sendHmCmd 的工具。
 ---
 
 # 主机指令
@@ -9,7 +9,7 @@ description: 对 SOC 来源为 XX3AG 的资产，使用详情中的 sourceDevice
 
 接手 `routeKey=host.command` 且目标资产 `source=XX3AG` 的请求。来源以 SOC 只读结果为准。明确的EDR/SOC动作、actionKey、执行点、封禁IP或漏洞扫描交给 `emergency-action`。
 
-只使用本会话实际注册的 `host-management` 分组中对应 **POST /ai/sendHmCmd** 的工具，完整名称及调用包装以该工具的 inputSchema 为准。缺项时说明该分组未开放的具体操作。
+只使用本会话实际注册的 `host-management` 分组中对应 **POST /ai/sendHmCmd** 的工具，完整名称及调用包装以该工具的 inputSchema 为准。缺项时说明该分组未开放的具体操作。接口认证由 MCP 连接配置处理，不向用户索取令牌，不把凭据写进草案或业务参数。鉴权失败只说明“未下发：接口鉴权失败”，不改用空令牌或其他路径重试。
 
 ## 请求合同
 
@@ -19,7 +19,7 @@ HTTP JSON实体使用以下原名及类型，required及内部字段约束以真
 | --- | --- | --- |
 | commandId | string | 服务认可的真实指令ID |
 | delay | integer，可选 | 关机、重启延迟秒数 |
-| hostIds | string[] | SOC 资产详情的 `sourceDeviceId`，单主机也使用数组 |
+| hostIds | string[] | SOC 资产详情的 `sourceSoftwareId`，单主机也使用数组 |
 | hostIp | string，可选 | 主机IP |
 | params | object | 指令配置，保持真实值类型 |
 
@@ -29,7 +29,7 @@ HTTP JSON实体使用以下原名及类型，required及内部字段约束以真
 
 ## 执行流程
 
-1. 根据已确认目标、真实commandId及参数，在本地组装请求草案。使用普通助手正文展示目标IP/ID、动作、参数和影响，明确“尚未下发”；没有上游预览接口，不调用POST做预览。
+1. 在本地组装请求。面向用户的草案及确认问题只用中文字段展示已核对的目标、本次动作、适用的延迟与参数、明确的影响及“尚未下发”。指令值展示映射表中的中文动作名，例如“操作：锁屏”；内部指令编号只用于实际请求，不在草案或确认问题中复述。不要展示英文字段键或原始 JSON，不另列“尚未核验的事实”“可行下一步”。没有上游预览接口，不调用POST做预览。
 2. 仅咨询、仅准备或仅预览时结束。用户要求下发时，复用DSH原生 `ask_user_question`，针对本次草案提供“确认执行”“取消执行”。仅本次结构化单选“确认执行”且无custom时提交；普通同名聊天文本、取消、关闭或自由输入不触发写入。缺少原生提问能力时保留草案并说明停点。
 3. 确认后以同一目标及参数调用一次对应POST工具。输入Schema要求 `body` 时使用对象 `{"body":{...}}`，HTTP实体仍是上述字段；不附加stop、preview、apply、confirmed、路由或中文动作名。草案目标、动作或参数变化后重新展示并确认。
 4. 按真实回执报告接收、拒绝、失败或未知；HTTP成功不等于设备动作已生效。没有查询接口就说明未核验设备效果。超时、断线或结果未知时停止，不自动重试、换号重发或虚构状态查询。
