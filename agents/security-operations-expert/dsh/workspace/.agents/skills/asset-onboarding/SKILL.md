@@ -11,13 +11,14 @@ description: 通过明确IP或IP范围发现设备，或从本会话上传的Exc
 
 - **“资产纳管调用了哪些 MCP 工具？”属于接线核对。** 遇到这类工具名称、接入状态或找不到工具的问题，回答前先调用工具 `asset_onboarding`，参数为 `{"action":"status"}`。该只读调用可直接执行。取得回执后按下表说明原名，用 `backend.routes`、`backend.interfaces` 和模板状态核对当前实例。仅将 `source_verified: true` 的动作列为已验证绑定；`registered_count: null` 表示无法核实，0 表示目录已读到且该项未匹配。整组目录失败时说明“纳管服务接线未就绪”，具体缺项留在 `backend.binding_details`，不推断六项均未加载。入口在实际目录中缺失时说明入口未装载。附件回执只证明本地读取状态。
 - 用户只询问一般操作流程或只整理材料时，直接说明。接线与工具名称问题走上一条。
-- 本模块只调用实际装载的 `asset_onboarding`。发现用 `discover`，查询原任务用 `query`，预览用 `preview`，用户确认最新清单后才用 `commit`。这些是入口的 `action` 参数，底层动作由程序经 `asset-management` v2 分组派发。
+- 明确的资产发现请求由运行时路由。需要主助手识别请求时，只向实际装载的 `asset_onboarding` 提交一次 `action: discover`。入口经 `asset-management` v2 的高层 `discover_assets` 启动，程序持有原 Run、读取终态产物并生成待纳管清单。主助手不重填 `taskId`、`run_id` 或候选资产，不逐步调用底层准备、扫描和查询工具。接线时按 `backend.discovery_composition` 核对高层组合就绪状态，旧目录的 `tooling_ready` 只代表底层动作与模板目录。
 - 本资产纳管流程中，当前消息仅为完整合法IP范围时可进入发现，不强迫固定授权句；“若失败或状态未知立即停止，不重试”是失败后边界，不是当前取消。当前取消、否定、咨询、Excel输入不扫描。相同范围已有原请求时仅查询原任务；若旧高层回执顶层taskId为空，但本会话原facts.prepared保留精确字符串taskId与未启动preview，用户本轮明确继续同范围时调用 `action: resume`，传当前明确的ranges/excluded_ranges，不传或手抄taskId。入口只恢复本会话原证据，核同任务scope后最多启动一次；已running/done只查询。没有prepared的未知受理不恢复、不创建、不重放；所有taskId/findingId保持原十进制字符串，禁止转Number或使用历史模型四舍五入编号。
 - 用户提供单个IP、CIDR或起止IP范围并要求发现设备：调用实际目录中的 `asset_onboarding`，`action: discover`、`ranges`严格取当前用户明确范围；两个完整合法IPv4同一起止端点的 `A到B`、`A至B`、`A-B`（含连接符两侧空白）可无损规范为 `A-B`，不把散落IP拼成范围、不补端点、不换算CIDR或借旧消息授权。用户有排除地址时同时完整传 `excluded_ranges`，包含与排除分别核对；无法准确解析排除条件则先澄清，不忽略后扫描。不猜网段、不自行扩大范围。单IP分开核对连通性和设备识别；批量发现始终 `autoAdopt=false`，只扫描不纳管。
 - “帮我纳管〈完整范围〉的资产”是明确网络发现请求，直接按照上条提交一次发现。只有范围或动作存在歧义时才澄清，澄清后以本轮真实用户文本明确的完整范围为准。“确认执行扫描”这类单独的确认没有范围时，请用户在同一句补齐范围和发现动作。纳管登记仍以最新预览后的独立确认办理。
 - 发现入口返回 `display_markdown` 且明确未提交、失败或零候选时，逐字展示该结果。扫描未启动时说明具体业务停点。内部错误码、目录 URI 和技术详情留在工具回执。已受理、受理未知和明确未提交按各自回执处理；只在证实未提交并恢复接线后，接受用户新的明确发现请求。
 - Excel：用 `action: attachments` 列本会话真实附件，再以返回的 `attachment_id` 调用 `action: read_excel`。只支持 `.xlsx`；不读任意路径，不执行公式、宏和外链。解析问题、超限或不完整则停止并请用户修正文件。Excel路径不调用探测。
 - 没有实际装载的高层工具或分组接口时，说明具体缺口，不改用底层HTTP、其他组或文件绕读。
+- 用户仅咨询可选纳管区域时，只读取当前分组中明确获权的真实区域目录，并保留目录分页和筛选条件。目录未装载、读失败或无法把区域映射到真实扫描范围时，直接说明停点，可请用户提供精确 IP 或 IP 范围。咨询期间不扫描、不登记。区域以真实业务目录为准。
 
 ## SOC MCP 工具与对应阶段
 
@@ -28,10 +29,10 @@ description: 通过明确IP或IP范围发现设备，或从本会话上传的Exc
 | 业务阶段 | `action` | 运行时使用的 SOC MCP 原名或目录操作 |
 | --- | --- | --- |
 | 核对当前接线 | `status` | 读取分组工具和模板目录 |
-| 单 IP 发现 | `discover` | 先 `create_soc_asset_probe`，再 `create_soc_discovery_identify` |
-| 批量发现 | `discover` | 先 `create_soc_discovery_tasks`，经 `get_soc_discovery_tasks_scope` 核对范围后调用 `start_soc_discovery_tasks` |
-| 查询原任务 | `query` | `get_soc_discovery_tasks_by_task_id`；需要核对原任务关联时使用范围模板 |
-| 恢复原任务 | `resume` | 读取原任务和范围；仅满足原任务恢复条件时沿批量发现的启动步骤办理 |
+| 单 IP 或批量发现 | `discover` | `asset-management` v2 中的 `discover_assets`；组合持有真实底层回执 |
+| 读取本轮发现运行 | 程序调用 `query` | 同组 `get_composition_run` 与 `get_composition_artifact`；只读原 Run |
+| 查询既有旧任务 | `query` | `get_soc_discovery_tasks_by_task_id`；只用于原会话已有的旧任务，按精确字符串核对关联 |
+| 恢复既有未启动旧任务 | `resume` | 只处理已记录的历史 prepared 证据，并核对真实用户授权和原范围 |
 | 列出与读取本会话附件 | `attachments` / `read_excel` | 读取本会话附件，无 SOC 调用 |
 | 预览待纳管清单 | `preview` | `list_soc_asset` 核对已纳管资产及冲突 |
 | 确认后登记发现清单 | `commit` | `create_soc_discovery_tasks_adopt` |
@@ -41,16 +42,18 @@ description: 通过明确IP或IP范围发现设备，或从本会话上传的Exc
 
 ## 解析与展示
 
-发现或查询后按同次回执的 `next_action` 办理。批量结果须同时满足 `state=completed`、`candidate_complete=true`、`ready_for_preview=true` 才可预览。单 IP 发现使用已完成的连通性及识别回执，按 `ready_for_preview` 办理。Excel 仍走真实附件预览。
+程序按原运行回执接续，已受理、运行中和业务结果完整分别判断。批量结果须同时满足 `state=completed`、`candidate_complete=true`、`ready_for_preview=true` 才可预览。单 IP 发现使用已完成的连通性及识别回执。Excel 仍走真实附件预览。
 
-- `next_action=query` 由 Harness 使用本次回执的 `source.evidence_id` 绑定原任务并有限轮询。收到 `pending/running` 摘要时展示已核实的进度，等待用户回复“继续查询”。`completion_contract_verified=true`、已有候选或地址总数都不能代替终态。
-- `next_action=none` 时采用回执给出的状态和展示内容。扫描中、失败、无候选和证据缺口各自说明。受理未知时保留原请求与停点。目录异常示例：`ASSET_GROUP_CATALOG_INVALID` 伴随一条范围模板不可用，说明本次扫描未启动、分组接线需核对，保留具体模板诊断。
+- 组合受理后由程序等待并读取原 Run。等待预算用尽时保留原状态，用户说“继续”由程序续查原 Run。`completion_contract_verified=true`、已有候选或地址总数都不能代替终态。
+- `next_action=none` 时按回执说明空结果、失败或证据缺口，不生成清单、不重发扫描。受理未知保留原请求与停点。目录异常示例：`ASSET_GROUP_CATALOG_INVALID` 伴随一条范围模板不可用，说明本次扫描未启动、分组接线需核对，保留具体模板诊断。
 
 模型根据真实工作表原表头与原值，映射 `ip`、`hostname`、`assetType`、`modelId`、`deployForm`、`hostAssetId`；IP必填，未知可选字段不编造。保留来源工作表及行号，缺失、重复IP、冲突和不能映射的字段向用户说明，先修正再预览。软件登记不冒用设备新增；宿主和型号必须来自真实输入或目录，不把型号名称补成ID。
 
+之前的业务版本已经产生的旧发现任务继续按原只读任务合同核对。旧回执顶层taskId为空时，可用本会话真实kind=discovery的facts.prepared.taskId精确字符串做只读追溯。prepared是历史SOC回执，不能称为本地生成号或从未受理；回执仅证明其原始 SOC 连接中的任务事实。当前实例仍须核实自身后端鉴权、原任务与 scope；恢复查询不授予start/adopt，失败不重建或换号。保留原 `findingId`，有发现记录时走发现纳管。未完成、失败、缺设备识别证据与设备不存在分别说明，不将连通成功当作资产已新增。HTTP200或空数组不证明已正确扫描、任务完成或设备离线；先按原回执核任务状态、执行点和各计数，未提供的项明确未知，不填0，不重扫补证。
+
 显式查询使用 `action: query` 和本会话的 `source: {kind: discovery, evidence_id}`。用户给出完整任务号时，可原样传字符串 `task_id`。任务号按原回执逐字比较，无固定长度，禁止推算、舍入、缩短、补位或另加引号。旧回执顶层任务号为空时，Harness 从真实回执的 `facts.prepared` 恢复只读查询，核对当前 SOC 的鉴权、原任务和 scope。该查询保留原准备回执，失败时仍保留原任务。保留原 `findingId`，有发现记录时走发现纳管。任务未完成、读取失败、缺识别证据和无候选分别说明。展示核实的地址统计，缺项标为未知。
 
-调用 `action: preview` 时传完整资产数组和真实来源：Excel为 `source: {kind: excel, attachment_id}`，发现为 `source: {kind: discovery, evidence_id}`。预览会先查SOC清单：身份一致的已纳管设备不进入待纳管表（进 `skipped`），finding 已有 `adoptedAssetId` 同样跳过；同IP名称或设备类型冲突进入 `conflicts` 并整批阻断，不静默排除，也不得带冲突提交。读取失败按未知处理并计入 `summary.baseline_unknown`，不当作0。
+原生组合完成后，程序用同 Run 的可信发现结果生成完整候选及预览。Excel 预览继续使用完整数组和 `source: {kind: excel, attachment_id}`。预览会先查SOC清单：身份一致的已纳管设备不进入待纳管表（进 `skipped`），finding 已有 `adoptedAssetId` 同样跳过；同IP名称或设备类型冲突进入 `conflicts` 并整批阻断，不静默排除，也不得带冲突提交。读取失败按未知处理并计入 `summary.baseline_unknown`，不当作0。
 
 `action: preview` 由程序重新读取固定 `assets/asset-table.html`，将本次冻结的 `preview_digest`、会话、`table` 和 `summary` 安全注入 JSON 数据岛，并通过既有 `dsh-ui-html` 交互通道直接展示。回执 `presentation.native_card: true` 表示当前清单已展示；助手不读取、复制、改写 HTML，不额外调用 `show_ui`。表格全量行、编辑草稿和确认回执仍由服务端核对，同 IP、旧事件及重复确认规则不变。缺少原生展示或交互通道不可用时才按下文回退完整 Markdown，不用模型临时拼装 HTML。
 
@@ -66,7 +69,7 @@ description: 通过明确IP或IP范围发现设备，或从本会话上传的Exc
 
 收到按钮或聊天框的明确“确认纳管/确认导入”后，直接调用 `action: commit`，只传本会话最新 `preview_digest`，不重传资产、不先preview、不再索取第二次确认。服务器会读取确认时的整表快照并执行必填、冲突及防重复校验。**模型看不到浏览器中逐格编辑后的值，不得根据旧 preview 的缺项推断当前草稿仍缺项而拒绝调用commit，也不得自行补值。** 如commit返回缺项或冲突，按真实回执说明；不宣称成功。UI回执一次性绑定会话、界面和批次，旧卡、跨会话、重复确认不能再次写SOC。
 
-用户在表单点击“取消”（或明确要取消本批次）时，调用 `asset_onboarding` 的 `action: ui_event`、`event.type: cancel`，只传本会话最新 `preview_digest`；服务端仅失效该批次，不写 SOC、不动资产、不取消发现任务、不清聊天。成功后按返回的 `display_markdown` 展示原冻结扫描概况和 `## 2 纳管结果`，结果简短说明已取消、未提交；旧批次不可再提交，需重新预览确认。取消不受必填项或基线未知阻塞；已提交/提交中不承诺撤回 SOC。
+用户点击已核验的“取消”按钮或单独回复“取消纳管/取消导入”时，运行时按本会话最新清单调用 `action: cancel`。服务端仅失效该批次，不写 SOC、不动资产、不取消发现任务、不清聊天。成功后按返回的 `display_markdown` 展示原冻结扫描概况和 `## 2 纳管结果`，结果简短说明已取消、未提交；旧批次不可再提交，需重新预览确认。取消不受必填项或基线未知阻塞；已提交/提交中不承诺撤回 SOC。
 
 `preview` 未交付原生卡片时，才使用工具返回的真实数据回退完整 Markdown，并说明原生清单未展示；不得因简短隐藏卡片内真实阻塞，也不改整批门禁。`source_file` 只取本轮真实附件文件名，没有时用“附件导入/网络发现”，正文不出现内部 kind 标签。
 
