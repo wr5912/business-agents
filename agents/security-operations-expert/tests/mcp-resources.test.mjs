@@ -107,7 +107,8 @@ test('三模块均按发布的 v2 分组接线，纳管底层工具仅供受管�
   assert.equal(assetGroup.tools.mode, 'selected')
   assert.deepEqual(assetGroup.tools.names.toSorted(), [
     'create_soc_asset', 'create_soc_asset_probe', 'create_soc_discovery_identify',
-    'create_soc_discovery_tasks', 'create_soc_discovery_tasks_adopt', 'get_soc_asset_by_asset_id',
+    'create_soc_discovery_tasks', 'create_soc_discovery_tasks_adopt',
+    'discover_assets', 'get_composition_artifact', 'get_composition_run', 'get_soc_asset_by_asset_id',
     'get_soc_discovery_tasks_by_task_id', 'get_soc_discovery_tasks_scope',
     'list_soc_asset', 'start_soc_discovery_tasks',
   ])

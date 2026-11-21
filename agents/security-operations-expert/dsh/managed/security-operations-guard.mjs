@@ -70,6 +70,9 @@ export const TOOL_ROUTES = Object.freeze({
     'create_soc_discovery_tasks_adopt',
     'create_soc_asset',
   ].map(operation => `mcp__${source}__${operation}`)).concat(
+    'mcp__asset-management__discover_assets',
+    'mcp__asset-management__get_composition_run',
+    'mcp__asset-management__get_composition_artifact',
     'mcp__asset-management__list_soc_asset',
     'mcp__asset-management__get_soc_asset_by_asset_id',
   )),
@@ -602,7 +605,7 @@ export function createSecurityOperationsGuard(options = {}) {
       if (depth !== 0) return '简单事实查询由主 Agent 直接办理'
       return undefined
     }
-    if (TOOL_ROUTES.assetOnboardingSoc.includes(tool)) return '底层SOC资产接口只允许受信纳管流程使用，模型不能绕过清单和确认'
+    if (TOOL_ROUTES.assetOnboardingSoc.includes(tool)) return '资产管理分组接口只允许受信纳管流程使用，模型不能绕过清单和确认'
     if (TOOL_ROUTES.assetOnboarding.includes(tool)) {
       if (depth !== 0) return '资产纳管只允许主 Agent 调用'
       return undefined
