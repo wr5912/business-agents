@@ -1520,8 +1520,9 @@ export function apply(ctx: any) {
     if (args.action === 'query' && args.task_id === undefined && args.source === undefined) {
       const original = originalNativeDiscovery(identity)
       if (!original) throw Error('当前轮没有可续查的本会话原资产发现运行')
-      const { native_run_id: runId, native_group_digest: digest } = original
-      const state = { ...original, native_phase: 'query', native_user_message_id: identity.messageId,
+      const { user_message: _previousMessage, ...receipt } = original
+      const { native_run_id: runId, native_group_digest: digest } = receipt
+      const state = { ...receipt, native_phase: 'query', native_user_message_id: identity.messageId,
         ready_for_preview: false, candidate_complete: false, evidence_complete: false }
       try {
         const deadline = Date.now() + 75_000
@@ -1548,8 +1549,7 @@ export function apply(ctx: any) {
           JSON.stringify({ session_id: identity.sessionId, taskId, evidence_id: evidenceId, facts }), { mode: 0o600, flush: true })
         const compact = taskId ? compactDiscovery(facts) : { facts: { ip: facts.ip } }
         const record = { ...state, ...compact, ...verified, taskId, native_run_status: run.status, evidence_id: evidenceId,
-          raw_evidence: { digest: hash(facts), storage: 'session_managed_cache', evidence_id: evidenceId },
-          user_message: undefined }
+          raw_evidence: { digest: hash(facts), storage: 'session_managed_cache', evidence_id: evidenceId } }
         if (!nativePreviewAssets({ facts, taskId }).length) return respond({ ...record, candidate_summary: [],
           native_no_candidates: true, user_message: '当前回执没有可纳管的候选，未登记资产。' })
         return respond(record)

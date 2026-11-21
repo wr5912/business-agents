@@ -2409,9 +2409,10 @@ function apply(ctx) {
     if (args.action === "query" && args.task_id === void 0 && args.source === void 0) {
       const original = originalNativeDiscovery(identity);
       if (!original) throw Error("\u5F53\u524D\u8F6E\u6CA1\u6709\u53EF\u7EED\u67E5\u7684\u672C\u4F1A\u8BDD\u539F\u8D44\u4EA7\u53D1\u73B0\u8FD0\u884C");
-      const { native_run_id: runId, native_group_digest: digest } = original;
+      const { user_message: _previousMessage, ...receipt } = original;
+      const { native_run_id: runId, native_group_digest: digest } = receipt;
       const state = {
-        ...original,
+        ...receipt,
         native_phase: "query",
         native_user_message_id: identity.messageId,
         ready_for_preview: false,
@@ -2459,8 +2460,7 @@ function apply(ctx) {
           taskId,
           native_run_status: run.status,
           evidence_id: evidenceId,
-          raw_evidence: { digest: hash(facts), storage: "session_managed_cache", evidence_id: evidenceId },
-          user_message: void 0
+          raw_evidence: { digest: hash(facts), storage: "session_managed_cache", evidence_id: evidenceId }
         };
         if (!nativePreviewAssets({ facts, taskId }).length) return respond({
           ...record2,

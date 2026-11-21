@@ -14,7 +14,7 @@ await isolateAssetState()
 const {apply, inject, GROUP_ID, latestShowUi, htmlMatchesPreview, priorPreview, normalizeTaskId} =
   await import(process.env.ASSET_RUNTIME_PATH || '../dsh/managed/asset-onboarding-runtime.mjs')
 
-async function fixture(t, {denied = false, showError = false, discovery, taskContract = {type: 'string'}, query, start, replay} = {}) {
+async function fixture(t, {denied = false, showError = false, discovery, taskContract = {type: 'string'}, query, start, replay, composition} = {}) {
   const sid = replay?.header.id ?? 'session-asset-native-' + randomUUID(), evidence = 'b'.repeat(64)
   const taskId = '2121777727133233154', findingId = '123'
   const counts = {total: 1, doneCount: 1, pendingCount: 1, unreachableCount: 0, adoptedCount: 0}
@@ -49,7 +49,9 @@ async function fixture(t, {denied = false, showError = false, discovery, taskCon
         _meta: {'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'start_soc_discovery_tasks', kind: 'tool'}},
       }] : []), {name: 'list_soc_asset', _meta: {
         'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'list_soc_asset', kind: 'tool'},
-      }}], _meta: {'io.deepseek.dsh/mcp-group-target': {version: 2, digest: 'a'.repeat(64)}}} },
+      }}, ...Object.keys(composition ?? {}).map(name => ({name, _meta: {
+        'io.deepseek.dsh/mcp-group-tool': {serverId: 'platform-compositions', sourceName: name, kind: 'tool'},
+      }}))], _meta: {'io.deepseek.dsh/mcp-group-target': {version: 2, digest: 'a'.repeat(64)}}} },
       async callGroupTool(_group, _version, name, args, _meta, exec) {
         if (query && name.startsWith('get_soc_discovery_tasks')) {
           const scope = name.endsWith('_scope'), path = `/soc/discovery/tasks/{taskId}${scope ? '/scope' : ''}`
@@ -59,8 +61,12 @@ async function fixture(t, {denied = false, showError = false, discovery, taskCon
           return {structuredContent: {contents: [{uri, text: JSON.stringify({code: 200, data})}]}}
         }
         if (start && name === 'start_soc_discovery_tasks') return {structuredContent: {code: 200, data: await start(args)}}
-        reads.push(name); assert.equal(name, 'list_soc_asset', 'Preview must never write to SOC')
-        return {structuredContent: {code: 200, data: {rows: [], total: 0}}}
+        reads.push(name)
+        if (composition && Object.hasOwn(composition, name)) {
+          return {structuredContent: {ok: true, result: composition[name](args)}}
+        }
+        assert.equal(name, 'list_soc_asset', 'Preview must never write to SOC')
+        return {structuredContent: {contents: [{text: JSON.stringify({code: 200, data: {rows: [], total: 0}})}]}}
       },
     })
     inner.on('tools/execute', (exec, next) => {
@@ -231,6 +237,85 @@ const accepted = (id, facts = {}) => ({kind: 'discovery', state: 'accepted', tas
   ranges: queryRange, excluded_ranges: '', next_action: 'query', facts})
 const queryArgs = task_id => ({action: 'query', task_id})
 const valueOf = async (f, args) => (await f.execute(args)).results[0].result
+
+test('原发现运行经原生 SDK 续查，有候选进入预览，零候选正常结束', async t => {
+  for (const eligible of [true, false]) await t.test(eligible ? '有候选' : '零候选', async t => {
+    const runId = 'run-' + randomUUID(), previewTaskId = '2121777727133233153'
+    const message = {id: 'request', source: {kind: 'user'},
+      content: [{type: 'text', text: `对${queryRange}执行资产发现和纳管`}]}
+    const sid = 'session-asset-native-' + randomUUID()
+    const receipt = {schema_version: 'asset-onboarding/v1', session_id: sid, group_id: GROUP_ID,
+      kind: 'discovery', state: 'accepted', autoAdopt: false, saved: false, ranges: queryRange, excluded_ranges: '',
+      native_run_id: runId, native_group_digest: 'a'.repeat(64), native_phase: 'start', native_user_message_id: message.id,
+      user_message: '原运行已受理，请等待结果。'}
+    const events = [{type: 'turn/start', data: {turn: 1}}, {type: 'user/message', data: message},
+      {type: 'tool/call', data: {name: 'asset_onboarding', callId: 'discover'}},
+      {type: 'tool/result', data: {message: {source: {kind: 'tool', callId: 'discover'},
+        content: [{type: 'text', text: JSON.stringify(receipt)}]}}},
+      {type: 'tool/call', data: {name: 'asset_onboarding', callId: 'failed-query'}},
+      {type: 'tool/result', data: {message: {source: {kind: 'tool', callId: 'failed-query'}, isError: true,
+        content: [{type: 'text', text: 'value is not lossless JSON'}]}}}]
+    const facts = taskSnapshot(queryTask, false, {ready: true})
+    Object.assign(facts.task, {pendingCount: Number(eligible), unreachableCount: Number(!eligible),
+      coverageJson: {includedRanges: queryRange, excludedRanges: '', previewTaskId, autoAdopt: false}})
+    facts.findings[0].alive = Number(eligible)
+    const filename = 'discovery.json', contentType = 'application/json'
+    const body = JSON.stringify({schema_version: 'asset-discovery/v1', run_id: runId,
+      ranges: queryRange, excluded_ranges: '', autoAdopt: false, taskId: queryTask, previewTaskId,
+      facts, completion: {status: 'completed', complete: true}})
+    const f = await fixture(t, {
+      replay: {header: {id: sid, version: 4, createdAt: 0, isSeeded: false, delegationDepth: 0}, events},
+      composition: {
+        get_composition_run(args) {
+          assert.deepEqual(args, {run_id: runId})
+          return {run_id: runId, composition_id: 'asset-discovery', status: 'completed',
+            artifacts: [{id: 'discovery', filename, contentType, bytes: Buffer.byteLength(body)}]}
+        },
+        get_composition_artifact(args) {
+          assert.deepEqual(args, {run_id: runId, artifactId: 'discovery'})
+          return {filename, contentType, body}
+        },
+      },
+    })
+    await f.enterStep({turn: 2, step: 1, messages: [f.appendUser('继续')]})
+    const {block: query} = (await f.stream()).find(chunk => chunk.block?.type === 'tool-call')
+    assert.deepEqual(JSON.parse(query.arguments), {action: 'query'})
+    const {result} = (await f.execute(JSON.parse(query.arguments), query.id)).results[0]
+    assert.equal(result.isError, false, JSON.stringify(result))
+    const {value} = result
+    assert.equal(value.native_run_id, runId)
+    assert.equal(value.state, 'completed')
+    assert.equal(value.ready_for_preview, eligible)
+    assert.equal(value.saved, false)
+    f.recordResult(value, {id: query.id})
+    await f.enterStep({turn: 2, step: 2})
+    const reply = await f.stream()
+    const reads = ['get_composition_run', 'get_composition_artifact']
+    if (eligible) {
+      assert.equal(Object.hasOwn(value, 'user_message'), false)
+      assert.equal(value.next_action, 'preview')
+      const {block: preview} = reply.find(chunk => chunk.block?.type === 'tool-call')
+      const args = JSON.parse(preview.arguments)
+      assert.deepEqual(args, {action: 'preview', source: {kind: 'discovery', evidence_id: value.evidence_id}})
+      const {result} = (await f.execute(args, preview.id)).results[0]
+      assert.equal(result.isError, false, JSON.stringify(result))
+      assert.equal(result.value.presentation.status, 'presented')
+      assert.equal(result.value.summary.pending, 1)
+      assert.equal(result.value.summary.baseline_unknown, 0)
+      assert.equal(result.value.assets[0].findingId, facts.findings[0].findingId)
+      assert.equal(result.value.saved, false)
+      assert.equal(f.calls.length, 1)
+      reads.push('list_soc_asset')
+    } else {
+      assert.equal(value.next_action, 'none')
+      assert.match(value.user_message, /没有可纳管的候选/)
+      assert.ok(reply.every(chunk => chunk.block?.type !== 'tool-call'))
+      assert.equal(f.calls.length, 0)
+    }
+    assert.deepEqual(f.reads, reads)
+    assert.equal(f.modelCalls, 0)
+  })
+})
 
 test('资产任务接受无固定长度的规范十进制文本及历史安全整数', async t => {
   const prefix = '7123781331989164033'
