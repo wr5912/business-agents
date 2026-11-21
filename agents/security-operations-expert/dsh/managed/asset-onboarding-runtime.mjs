@@ -1,14 +1,14 @@
-// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
+// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
+// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
 import { createHash } from "node:crypto";
 
-// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/zip-reader.mjs
+// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/zip-reader.mjs
 import { inflateRawSync } from "node:zlib";
 var LIMITS = Object.freeze({
   maxBytes: 5 * 1024 * 1024,
@@ -134,7 +134,7 @@ function stripMarkup(text2) {
   return stripTags(text2);
 }
 
-// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-xml.mjs
+// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-xml.mjs
 function columnToIndex(letters) {
   let value = 0;
   for (const char of letters) {
@@ -187,7 +187,7 @@ function parseSharedStrings(buffer, byName, limits) {
   return strings;
 }
 
-// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-extract.mjs
+// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-extract.mjs
 function parseSheet(buffer, entry, sharedStrings, limits, issues, sheetName) {
   const xml = readEntry(buffer, entry, limits).toString("utf8");
   const rows = [];
@@ -285,7 +285,7 @@ function extractWorkbook(buffer, options = {}) {
   return { sheets, issues, features };
 }
 
-// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
+// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
 var ASSET_WORKBOOK_LIMITS = Object.freeze({
   ...LIMITS,
   maxOutputRows: 200,
@@ -683,7 +683,7 @@ async function readAssetWorkbook(ctx, exec, attachmentId) {
   }
 }
 
-// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/business-html.mjs
+// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/business-html.mjs
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -718,7 +718,7 @@ function injectJsonData(template, placeholder, data) {
   return template.replace(island, (_match, opening, closing) => opening + json + closing);
 }
 
-// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-presentation.mjs
+// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-presentation.mjs
 function renderAssetPreview(preview) {
   if (!/^[a-f0-9]{64}$/.test(preview?.preview_digest) || !preview.session_id || !Array.isArray(preview.table?.columns) || !Array.isArray(preview.table?.rows)) {
     throw new Error("\u7F3A\u5C11\u5F53\u524D\u4F1A\u8BDD\u5B8C\u6574\u7684\u51BB\u7ED3\u8D44\u4EA7\u6E05\u5355");
@@ -728,7 +728,7 @@ function renderAssetPreview(preview) {
   return injectJsonData(template, "__ASSET_PREVIEW_DATA__", { preview_digest, session_id, source_file, table, summary });
 }
 
-// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/mcp-manager/runtime.mjs
+// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/runtime-require.mjs
 import { createRequire } from "node:module";
 function runtimeRequire() {
   if (process.env.DSH_MCP_CLIENT_ANCHOR) return createRequire(process.env.DSH_MCP_CLIENT_ANCHOR);
@@ -742,7 +742,7 @@ function runtimeRequire() {
   }
 }
 
-// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
+// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
 var name = "asset-onboarding-runtime";
 var inject = ["tools", "mcpSessionManager"];
 var TOOL_NAME = "asset_onboarding";

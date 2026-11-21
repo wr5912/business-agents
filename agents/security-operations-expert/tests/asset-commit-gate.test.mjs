@@ -1,30 +1,14 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
-import { syncBuiltinESMExports } from 'node:module'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test, { after, before, mock } from 'node:test'
+import test from 'node:test'
 import { renderAssetPreview } from '../dsh/managed/asset-onboarding-presentation.mjs'
+import { isolateAssetState } from './asset-test-state.mjs'
 
-const stateRoot = '/var/lib/dsh/asset-onboarding'
 const receiptKey = Symbol.for('dsh.ui-html.receipts')
-const state = await fs.mkdtemp(join(tmpdir(), 'asset-commit-gate-'))
-let runtime
-before(async () => {
-  for (const name of ['mkdir', 'readFile', 'writeFile']) {
-    const original = fs[name]
-    mock.method(fs, name, (path, ...args) => original(
-      typeof path === 'string' && path.startsWith(stateRoot + '/') ? state + path.slice(stateRoot.length) : path, ...args))
-  }
-  syncBuiltinESMExports()
-  runtime = await import(process.env.ASSET_RUNTIME_PATH || '../dsh/managed/asset-onboarding-runtime.ts')
-})
-after(async () => {
-  mock.restoreAll()
-  syncBuiltinESMExports()
-  await fs.rm(state, { recursive: true, force: true })
-})
+const state = await isolateAssetState()
+const runtime = await import(process.env.ASSET_RUNTIME_PATH || '../dsh/managed/asset-onboarding-runtime.mjs')
 
 async function fixture(t, { baseline, adopt = false, nativeCard = false, assetCount = 1 } = {}) {
   const sid = `session-${randomUUID()}`

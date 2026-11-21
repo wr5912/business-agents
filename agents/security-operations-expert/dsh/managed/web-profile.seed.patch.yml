@@ -1,7 +1,7 @@
 # 新实例的初始连接；地址、鉴权及资源范围在 MCP 配置管理中保存。
 - insert:
   - id: mcp-session-manager
-    name: file:///opt/dsh-managed/mcp-manager/index.mjs
+    name: file:///opt/dsh-standalone/mcp-client-manager.js
     config:
       servers:
       - id: policy-response

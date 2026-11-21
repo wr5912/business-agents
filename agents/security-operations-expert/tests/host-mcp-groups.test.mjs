@@ -1,28 +1,12 @@
 // 用平台共享 MCP 管理入口发布实际分组，所有后端接口都由本地测试提供。
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { mkdtemp, rm, symlink } from 'node:fs/promises'
-import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
-import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
 import test from 'node:test'
-import { runtimeRequire } from '../dsh/managed/mcp-manager/runtime.mjs'
+import { platform, platformIntegration, platformRequire } from './platform-mcp-fixture.mjs'
 
-const programRoot = process.env.HARNESS_PROGRAM_ROOT
-test('平台 MCP 分组按 IP 定位 XX3AG 资产，以 sourceSoftwareId 执行主机命令和策略',
-  { skip: !programRoot && '需设置 HARNESS_PROGRAM_ROOT 并安装平台依赖' }, async t => {
-  const { Client, StreamableHTTPClientTransport } = runtimeRequire()('@modelcontextprotocol/client')
-  const pluginRoot = join(programRoot, 'platform/plugin')
-  const { build } = createRequire(join(pluginRoot, 'package.json'))('esbuild')
-  const { managerSources } = await import(pathToFileURL(join(pluginRoot, 'build.mjs')))
-  const directory = await mkdtemp(join(tmpdir(), 'host-mcp-groups-'))
-  t.after(() => rm(directory, { recursive: true, force: true }))
-  await symlink(join(pluginRoot, 'node_modules'), join(directory, 'node_modules'), 'dir')
-  const managerFile = join(directory, 'manager.mjs')
-  await build({ stdin: { contents: "export * from 'harness-mcp-manager-server'", resolveDir: pluginRoot, loader: 'ts' },
-    outfile: managerFile, bundle: true, platform: 'node', format: 'esm', packages: 'external', plugins: [managerSources] })
-  const { apply } = await import(pathToFileURL(managerFile))
+test('平台 MCP 分组按 IP 定位 XX3AG 资产，以 sourceSoftwareId 执行主机命令和策略', platformIntegration, async t => {
+  const { Client, StreamableHTTPClientTransport } = platformRequire('@modelcontextprotocol/client')
+  const { apply } = platform
   const routes = [], receipts = [], ip = '192.0.2.10'
   const assetId = 42, source = 'XX3AG', sourceSoftwareId = '00071', legacyHostId = 'legacy-host-id'
   const socNames = ['list_soc_asset', 'get_soc_asset_by_asset_id']

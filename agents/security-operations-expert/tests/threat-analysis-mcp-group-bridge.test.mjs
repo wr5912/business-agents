@@ -1,31 +1,13 @@
-import { runtimeRequire } from '../dsh/managed/mcp-manager/runtime.mjs'
 import assert from 'node:assert/strict'
-import test, { after } from 'node:test'
+import test from 'node:test'
 import { createServer } from 'node:http'
-import { createRequire } from 'node:module'
 import { execFile } from 'node:child_process'
 import { promisify } from 'node:util'
-import { mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
-// 使用启动器挂载的共享源码与构建适配，不使用 Candidate 中停用的历史副本。
-const programRoot = process.env.HARNESS_PROGRAM_ROOT
-const platformIntegration = { skip: !programRoot && '需设置 HARNESS_PROGRAM_ROOT 并安装平台依赖' }
-let applyMcpManager
-if (programRoot) {
-  const pluginRoot = join(programRoot, 'platform/plugin')
-  const programRequire = createRequire(join(pluginRoot, 'package.json'))
-  const { build } = programRequire('esbuild')
-  const managerDirectory = await mkdtemp(join(tmpdir(), 'threat-mcp-manager-'))
-  after(() => rm(managerDirectory, { recursive: true, force: true }))
-  await symlink(join(pluginRoot, 'node_modules'), join(managerDirectory, 'node_modules'), 'dir')
-  const { managerSources } = await import(pathToFileURL(join(pluginRoot, 'build.mjs')))
-  const managerFile = join(managerDirectory, 'manager.mjs')
-  await build({ stdin: { contents: "export * from 'harness-mcp-manager-server'", resolveDir: pluginRoot, loader: 'ts' },
-    outfile: managerFile, bundle: true, platform: 'node', format: 'esm', packages: 'external', plugins: [managerSources] })
-  ;({ apply: applyMcpManager } = await import(pathToFileURL(managerFile)))
-}
+import { platform, platformIntegration, platformRequire } from './platform-mcp-fixture.mjs'
+const applyMcpManager = platform?.apply
 
 import {
   LOGICAL_MAPPINGS,
@@ -304,7 +286,7 @@ test('受信平台分组地址和 Session 签名 fetch 绑定，Python 配置不
 })
 
 test('真实 SDK 从多级基址分组连通并将取消传到 SOC 上游一次', platformIntegration, async () => {
-  const require = runtimeRequire()
+  const require = platformRequire
   const { McpServer, createMcpHandler } = require('@modelcontextprotocol/server')
   const { toNodeHandler } = require('@modelcontextprotocol/node')
   let observedSignal, calls = 0, resolveStarted, resolveCanceled
@@ -373,7 +355,7 @@ test('真实 SDK 从多级基址分组连通并将取消传到 SOC 上游一次'
 })
 
 test('真实管理分组按稳定服务及选择冻结目标；地址和凭据刷新可用，成员变化拒绝旧调用', platformIntegration, async () => {
-  const require = runtimeRequire()
+  const require = platformRequire
   const { McpServer, createMcpHandler } = require('@modelcontextprotocol/server')
   const { Client, StreamableHTTPClientTransport } = require('@modelcontextprotocol/client')
   const { toNodeHandler } = require('@modelcontextprotocol/node')

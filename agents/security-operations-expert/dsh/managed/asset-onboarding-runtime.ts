@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { readAssetWorkbook, requireAssetRootAgent } from './asset-workbook.mjs'
 import { renderAssetPreview } from './asset-onboarding-presentation.mjs'
-import { runtimeRequire } from './mcp-manager/runtime.mjs'
+import { runtimeRequire } from './runtime-require.mjs'
 
 type Value = Record<string, any>
 export const name = 'asset-onboarding-runtime'

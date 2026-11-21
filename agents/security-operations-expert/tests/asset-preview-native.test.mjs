@@ -8,8 +8,11 @@ import {SystemPrompt} from '@deepseek-ai/dsh-system-prompt'
 import {ToolRuntime} from '@deepseek-ai/dsh-tools'
 import {apply as applyNative} from '@deepseek-ai/dsh-tool-executor-native'
 import {createScope} from '@deepseek-ai/dsh-scope'
+import {isolateAssetState} from './asset-test-state.mjs'
+
+await isolateAssetState()
 const {apply, inject, GROUP_ID, latestShowUi, htmlMatchesPreview, priorPreview, normalizeTaskId} =
-  await import(process.env.ASSET_RUNTIME_PATH || '../dsh/managed/asset-onboarding-runtime.ts')
+  await import(process.env.ASSET_RUNTIME_PATH || '../dsh/managed/asset-onboarding-runtime.mjs')
 
 async function fixture(t, {denied = false, showError = false, discovery, taskContract = {type: 'string'}, query, start, replay} = {}) {
   const sid = replay?.header.id ?? 'session-asset-native-' + randomUUID(), evidence = 'b'.repeat(64)
