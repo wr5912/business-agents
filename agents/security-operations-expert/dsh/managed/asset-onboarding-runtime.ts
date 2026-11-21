@@ -1032,12 +1032,16 @@ function displayMarkdown(value: any) {
 }
 
 const bareContinuation = (value: any) => /^(?:继续|继续查询)[。！!]?$/u.test(text(value).trim())
+const selectedTaskId = (value: any) =>
+  /^(?:查询(?:原)?任务(?:号|\s*ID)?\s*[：:]?\s*)?([1-9][0-9]*)[。！!]?$/iu.exec(text(value).trim())?.[1]
+const readOnlyContinuation = (value: any) => bareContinuation(value) || selectedTaskId(value) !== undefined
 
 function previousDiscovery(agent: any, message: any) {
   const events: any[] = agent.session.snapshotEvents()
   const current = events.findIndex(event => event.type === 'user/message' && event.data.id === message.id)
+  // 原生 pre-step 的 messages 可先于当前 user/message 持久化。
   const preceding = current < 0 ? events : events.slice(0, current)
-  const fromEnd = [...preceding].reverse().findIndex(event => event.type === 'user/message' && event.data.source?.kind === 'user' && !bareContinuation(event.data))
+  const fromEnd = [...preceding].reverse().findIndex(event => event.type === 'user/message' && event.data.source?.kind === 'user' && !readOnlyContinuation(event.data))
   const previous = fromEnd < 0 ? -1 : preceding.length - fromEnd - 1
   if (previous < 0) return undefined
   const last = history(preceding).filter(({ value, index }) => index > previous && value.session_id === agent.id && value.group_id === GROUP_ID).at(-1)
@@ -1048,13 +1052,17 @@ function previousDiscovery(agent: any, message: any) {
     const taskId = originalTask(value)
     if (index > previous && taskId && (value.evidence_id || value.source?.evidence_id)) candidates.set(taskId, value)
   }
-  if (candidates.size === 1) {
-    const [value] = candidates.values()
-    return { source: { kind: 'discovery', evidence_id: value.evidence_id ?? value.source.evidence_id }, action: 'query' }
-  }
-  if (candidates.size > 1) return ['本会话有多个发现任务，请指定要查询的完整任务号。', ...[...candidates].map(([taskId, value]) =>
+  if (!candidates.size) return undefined
+  const requested = selectedTaskId(message)
+  if (requested && !candidates.has(requested)) return '当前发现记录中没有这个完整任务号，请核对原回执后再查询。'
+  const lastSelection = preceding.slice(previous + 1).reverse().find(event =>
+    event.type === 'user/message' && event.data.source?.kind === 'user' && selectedTaskId(event.data))
+  const taskId = requested ?? selectedTaskId(lastSelection?.data)
+  const value = taskId ? candidates.get(taskId) : candidates.size === 1 ? candidates.values().next().value : undefined
+  if (value) return { source: { kind: 'discovery', evidence_id: value.evidence_id ?? value.source.evidence_id }, action: 'query' }
+  if (candidates.size === 1) return '请核对本次发现的完整任务号后再查询。'
+  return ['本会话有多个发现任务，请指定要查询的完整任务号。', ...[...candidates].map(([taskId, value]) =>
     `- \`${taskId}\` · ${cell(value.ranges ?? value.authorized_ranges ?? value.scan_overview?.ranges)}`)].join('\n')
-  return undefined
 }
 
 function discoveryStep(agent: any, turn: number, step: number, signal: AbortSignal) {
@@ -1068,7 +1076,7 @@ function discoveryStep(agent: any, turn: number, step: number, signal: AbortSign
     return { action: 'query', source: { kind: 'discovery', evidence_id: value.evidence_id } }
   }
   if (value?.kind === 'discovery-result' && value.checked_at
-    && (value.ready_for_preview !== true || bareContinuation(current.data))) return value.display_markdown
+    && (value.ready_for_preview !== true || readOnlyContinuation(current.data))) return value.display_markdown
   return undefined
 }
 
@@ -1122,7 +1130,7 @@ export function apply(ctx: any) {
     try {
       requireAssetRootAgent({ agent, signal })
       const reply = users.length
-        ? users.length === 1 && bareContinuation(users[0]) ? previousDiscovery(agent, users[0]) : undefined
+        ? users.length === 1 && readOnlyContinuation(users[0]) ? previousDiscovery(agent, users[0]) : undefined
         : discoveryStep(agent, turn, step, signal) ?? presentedPreviewReply(agent, turn, step, signal)
       if (reply !== undefined) stepReplies.set(agent.id, reply)
     } catch { /* 只有核实绑定的会话和轮次才进入固定路径。 */ }

@@ -386,6 +386,51 @@ test('受理后的下一步自动绑证据，任务冲突和范围错配停止�
   assert.equal(badScope.reads.length, 2)
 })
 
+test('按完整长任务号消解歧义，后续仍只读同一原任务', async t => {
+  const prefix = '2'.repeat(259)
+  const [first, second, unknown] = ['1', '2', '3'].map(suffix => prefix + suffix)
+  const evidence = 'a'.repeat(64)
+  const f = await fixture(t, {discovery: accepted(first), query: (id, scope) => taskSnapshot(id, scope, {ready: true})})
+  f.recordResult({...accepted(second), schema_version: 'asset-onboarding/v1', session_id: f.sid, group_id: GROUP_ID,
+    evidence_id: evidence}, {turn: 1, step: 2})
+
+  const enterBeforeMessageRecorded = async (input, turn) => {
+    const message = f.appendUser(input, turn)
+    const event = f.events.pop()
+    await f.enterStep({turn, step: 1, messages: [message]})
+    f.events.push(event)
+  }
+
+  await enterBeforeMessageRecorded('继续查询', 2)
+  const choices = (await f.stream())[1].text
+  assert.ok(choices.includes(first) && choices.includes(second))
+
+  await enterBeforeMessageRecorded(unknown, 3)
+  assert.match((await f.stream())[1].text, /没有这个完整任务号/)
+  assert.deepEqual(f.reads, [])
+
+  let selectedEvidence = evidence
+  for (const [turn, input] of [[4, `查询原任务号：${second}`], [5, '继续']]) {
+    await enterBeforeMessageRecorded(input, turn)
+    const {block} = (await f.stream()).find(chunk => chunk.block?.type === 'tool-call')
+    const args = JSON.parse(block.arguments)
+    assert.deepEqual(args, {action: 'query', source: {kind: 'discovery', evidence_id: selectedEvidence}})
+    const result = (await f.execute(args, block.id)).results[0].result
+    assert.equal(result.isError, false)
+    assert.equal(result.value.taskId, second)
+    assert.equal(result.value.ready_for_preview, true)
+    selectedEvidence = result.value.evidence_id
+    f.recordResult(result.value, {turn, id: block.id})
+    await f.enterStep({turn, step: 2})
+    assert.match((await f.stream())[1].text, /可回复“查看待纳管清单”进入预览/)
+  }
+  assert.equal(f.modelCalls, 0)
+  assert.deepEqual(f.reads, [
+    {scope: false, id: second}, {scope: true, id: second}, {scope: false, id: second}, {scope: true, id: second},
+  ])
+  assert.equal(f.calls.length, 0)
+})
+
 test('历史 prepared 只读恢复，上游契约拒绝保留长任务号', async t => {
   const longId = queryTask + '1'.repeat(241)
   const historical = {...accepted(null, {prepared: {taskId: longId, autoAdopt: false,

@@ -1,14 +1,14 @@
-// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
+// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
 import { createHash as createHash2, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
+// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
 import { createHash } from "node:crypto";
 
-// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/zip-reader.mjs
+// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/zip-reader.mjs
 import { inflateRawSync } from "node:zlib";
 var LIMITS = Object.freeze({
   maxBytes: 5 * 1024 * 1024,
@@ -134,7 +134,7 @@ function stripMarkup(text2) {
   return stripTags(text2);
 }
 
-// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-xml.mjs
+// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-xml.mjs
 function columnToIndex(letters) {
   let value = 0;
   for (const char of letters) {
@@ -187,7 +187,7 @@ function parseSharedStrings(buffer, byName, limits) {
   return strings;
 }
 
-// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-extract.mjs
+// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-extract.mjs
 function parseSheet(buffer, entry, sharedStrings, limits, issues, sheetName) {
   const xml = readEntry(buffer, entry, limits).toString("utf8");
   const rows = [];
@@ -285,7 +285,7 @@ function extractWorkbook(buffer, options = {}) {
   return { sheets, issues, features };
 }
 
-// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
+// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
 var ASSET_WORKBOOK_LIMITS = Object.freeze({
   ...LIMITS,
   maxOutputRows: 200,
@@ -683,7 +683,7 @@ async function readAssetWorkbook(ctx, exec, attachmentId) {
   }
 }
 
-// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/business-html.mjs
+// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/business-html.mjs
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -718,7 +718,7 @@ function injectJsonData(template, placeholder, data) {
   return template.replace(island, (_match, opening, closing) => opening + json + closing);
 }
 
-// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-presentation.mjs
+// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-presentation.mjs
 function renderAssetPreview(preview) {
   if (!/^[a-f0-9]{64}$/.test(preview?.preview_digest) || !preview.session_id || !Array.isArray(preview.table?.columns) || !Array.isArray(preview.table?.rows)) {
     throw new Error("\u7F3A\u5C11\u5F53\u524D\u4F1A\u8BDD\u5B8C\u6574\u7684\u51BB\u7ED3\u8D44\u4EA7\u6E05\u5355");
@@ -728,7 +728,7 @@ function renderAssetPreview(preview) {
   return injectJsonData(template, "__ASSET_PREVIEW_DATA__", { preview_digest, session_id, source_file, table, summary });
 }
 
-// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/runtime-require.mjs
+// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/runtime-require.mjs
 import { createRequire } from "node:module";
 function runtimeRequire() {
   if (process.env.DSH_MCP_CLIENT_ANCHOR) return createRequire(process.env.DSH_MCP_CLIENT_ANCHOR);
@@ -742,7 +742,7 @@ function runtimeRequire() {
   }
 }
 
-// ../../../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
+// ../manager-workspace/business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
 var name = "asset-onboarding-runtime";
 var inject = ["tools", "mcpSessionManager"];
 var TOOL_NAME = "asset_onboarding";
@@ -1854,26 +1854,31 @@ function displayMarkdown(value) {
 ${result}` : ""}`;
 }
 var bareContinuation = (value) => /^(?:继续|继续查询)[。！!]?$/u.test(text(value).trim());
+var selectedTaskId = (value) => /^(?:查询(?:原)?任务(?:号|\s*ID)?\s*[：:]?\s*)?([1-9][0-9]*)[。！!]?$/iu.exec(text(value).trim())?.[1];
+var readOnlyContinuation = (value) => bareContinuation(value) || selectedTaskId(value) !== void 0;
 function previousDiscovery(agent, message) {
   const events = agent.session.snapshotEvents();
   const current = events.findIndex((event) => event.type === "user/message" && event.data.id === message.id);
   const preceding = current < 0 ? events : events.slice(0, current);
-  const fromEnd = [...preceding].reverse().findIndex((event) => event.type === "user/message" && event.data.source?.kind === "user" && !bareContinuation(event.data));
+  const fromEnd = [...preceding].reverse().findIndex((event) => event.type === "user/message" && event.data.source?.kind === "user" && !readOnlyContinuation(event.data));
   const previous = fromEnd < 0 ? -1 : preceding.length - fromEnd - 1;
   if (previous < 0) return void 0;
-  const last = history(preceding).filter(({ value, index }) => index > previous && value.session_id === agent.id && value.group_id === GROUP_ID).at(-1);
+  const last = history(preceding).filter(({ value: value2, index }) => index > previous && value2.session_id === agent.id && value2.group_id === GROUP_ID).at(-1);
   if (!last || !["discovery", "discovery-result"].includes(last.value.kind) || preceding.slice(last.index + 1).some((event) => event.type === "tool/call" && event.data.name !== TOOL_NAME)) return void 0;
   const candidates = /* @__PURE__ */ new Map();
-  for (const { value, index } of discoveryRecords(preceding, agent.id)) {
-    const taskId = originalTask(value);
-    if (index > previous && taskId && (value.evidence_id || value.source?.evidence_id)) candidates.set(taskId, value);
+  for (const { value: value2, index } of discoveryRecords(preceding, agent.id)) {
+    const taskId2 = originalTask(value2);
+    if (index > previous && taskId2 && (value2.evidence_id || value2.source?.evidence_id)) candidates.set(taskId2, value2);
   }
-  if (candidates.size === 1) {
-    const [value] = candidates.values();
-    return { source: { kind: "discovery", evidence_id: value.evidence_id ?? value.source.evidence_id }, action: "query" };
-  }
-  if (candidates.size > 1) return ["\u672C\u4F1A\u8BDD\u6709\u591A\u4E2A\u53D1\u73B0\u4EFB\u52A1\uFF0C\u8BF7\u6307\u5B9A\u8981\u67E5\u8BE2\u7684\u5B8C\u6574\u4EFB\u52A1\u53F7\u3002", ...[...candidates].map(([taskId, value]) => `- \`${taskId}\` \xB7 ${cell(value.ranges ?? value.authorized_ranges ?? value.scan_overview?.ranges)}`)].join("\n");
-  return void 0;
+  if (!candidates.size) return void 0;
+  const requested = selectedTaskId(message);
+  if (requested && !candidates.has(requested)) return "\u5F53\u524D\u53D1\u73B0\u8BB0\u5F55\u4E2D\u6CA1\u6709\u8FD9\u4E2A\u5B8C\u6574\u4EFB\u52A1\u53F7\uFF0C\u8BF7\u6838\u5BF9\u539F\u56DE\u6267\u540E\u518D\u67E5\u8BE2\u3002";
+  const lastSelection = preceding.slice(previous + 1).reverse().find((event) => event.type === "user/message" && event.data.source?.kind === "user" && selectedTaskId(event.data));
+  const taskId = requested ?? selectedTaskId(lastSelection?.data);
+  const value = taskId ? candidates.get(taskId) : candidates.size === 1 ? candidates.values().next().value : void 0;
+  if (value) return { source: { kind: "discovery", evidence_id: value.evidence_id ?? value.source.evidence_id }, action: "query" };
+  if (candidates.size === 1) return "\u8BF7\u6838\u5BF9\u672C\u6B21\u53D1\u73B0\u7684\u5B8C\u6574\u4EFB\u52A1\u53F7\u540E\u518D\u67E5\u8BE2\u3002";
+  return ["\u672C\u4F1A\u8BDD\u6709\u591A\u4E2A\u53D1\u73B0\u4EFB\u52A1\uFF0C\u8BF7\u6307\u5B9A\u8981\u67E5\u8BE2\u7684\u5B8C\u6574\u4EFB\u52A1\u53F7\u3002", ...[...candidates].map(([taskId2, value2]) => `- \`${taskId2}\` \xB7 ${cell(value2.ranges ?? value2.authorized_ranges ?? value2.scan_overview?.ranges)}`)].join("\n");
 }
 function discoveryStep(agent, turn, step, signal) {
   if (step < 2) return void 0;
@@ -1885,7 +1890,7 @@ function discoveryStep(agent, turn, step, signal) {
   if (value?.kind === "discovery" && value.state === "accepted" && value.next_action === "query" && originalTask(value) && value.evidence_id) {
     return { action: "query", source: { kind: "discovery", evidence_id: value.evidence_id } };
   }
-  if (value?.kind === "discovery-result" && value.checked_at && (value.ready_for_preview !== true || bareContinuation(current.data))) return value.display_markdown;
+  if (value?.kind === "discovery-result" && value.checked_at && (value.ready_for_preview !== true || readOnlyContinuation(current.data))) return value.display_markdown;
   return void 0;
 }
 function presentedPreviewReply(agent, turn, step, signal) {
@@ -1930,7 +1935,7 @@ function apply(ctx) {
     const users = decision.messages.filter((message) => message.source?.kind === "user");
     try {
       requireAssetRootAgent({ agent, signal });
-      const reply = users.length ? users.length === 1 && bareContinuation(users[0]) ? previousDiscovery(agent, users[0]) : void 0 : discoveryStep(agent, turn, step, signal) ?? presentedPreviewReply(agent, turn, step, signal);
+      const reply = users.length ? users.length === 1 && readOnlyContinuation(users[0]) ? previousDiscovery(agent, users[0]) : void 0 : discoveryStep(agent, turn, step, signal) ?? presentedPreviewReply(agent, turn, step, signal);
       if (reply !== void 0) stepReplies.set(agent.id, reply);
     } catch {
     }
