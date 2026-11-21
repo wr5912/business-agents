@@ -147,6 +147,15 @@
     - id: inspection-report-card
       name: /opt/dsh-managed/inspection-report-card/index.mjs
 
+    - id: dsh-think-zh
+      name: /opt/dsh-managed/dsh-think-zh/lib/index.js
+      inject: [systemPrompt]
+      disabled: false
+      config:
+        thinkingLanguage: zh
+        injectPrompt: true
+        injectPerTurn: false
+
     - id: voice-mode
       name: /opt/dsh-managed/dsh-voice-hub/lib/index.js
       config:
