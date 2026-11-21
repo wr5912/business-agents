@@ -47,8 +47,11 @@ parent_direct_tools:
     - inspect_device_status
   asset-onboarding:
     - asset_onboarding
-  # 供受信高层流程解析；模型直接调用这些底层工具始终被拒绝。
+  # 供受信纳管运行时解析；模型只能通过 asset_onboarding 调用流程。
   asset-onboarding-trusted-soc:
+    - mcp__asset-management__discover_assets
+    - mcp__asset-management__get_composition_run
+    - mcp__asset-management__get_composition_artifact
     - mcp__asset-management__create_soc_asset_probe
     - mcp__asset-management__create_soc_discovery_identify
     - mcp__asset-management__create_soc_discovery_tasks

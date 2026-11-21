@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { runtimeRequire } from '../dsh/managed/mcp-manager/runtime.mjs'
+import { runtimeRequire } from '../dsh/managed/runtime-require.mjs'
 import * as preparation from '../dsh/managed/inspection-preparation-runtime.mjs'
 import { createSecurityOperationsGuard } from '../dsh/managed/security-operations-guard.mjs'
 

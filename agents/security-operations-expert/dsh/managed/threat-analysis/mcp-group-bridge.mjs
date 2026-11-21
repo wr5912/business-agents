@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { createServer } from 'node:http';
 import { setTimeout as delay } from 'node:timers/promises';
-import { runtimeRequire as resolveRuntimeRequire } from '../mcp-manager/runtime.mjs';
+import { runtimeRequire as resolveRuntimeRequire } from '../runtime-require.mjs';
 const MAX_BODY = 4 * 1024 * 1024;
 const DEFAULT_REQUEST_TIMEOUT_MS = 120_000;
 const OPENAPI_RESPONSE_META_KEY = 'io.deepseek.dsh/openapi-response';

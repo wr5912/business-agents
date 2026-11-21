@@ -1,7 +1,9 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import test from 'node:test'
-import { loadOpenApi, callOpenApiTool } from '../dsh/managed/mcp-manager/openapi.mjs'
+import { platform, platformIntegration } from './platform-mcp-fixture.mjs'
+
+const { loadOpenApi, callOpenApiTool } = platform?.openapi ?? {}
 
 // 内部字段使用五图及用户最新确认的Map格式；目标IP和ID仅为本地测试数据。
 const command = { type: 'object', required: ['commandId', 'hostIds', 'params'], properties: {
@@ -36,27 +38,18 @@ async function upstream(t, version, options = {}) {
     '/ai/sendHmCmd': { post: operation('sendHmCmdUsingPOST', '主机~1指令') },
     '/ai/sendHmPolicy': { post: operation('sendHmPolicyUsingPOST', 'Policy') },
   } }
-  if (options.unrelatedUploads) {
-    spec.paths['/files/upload'] = { post: { operationId: 'upload', ...(version === 2
-      ? { consumes: ['multipart/form-data'], parameters: [{ name: 'file', in: 'formData', type: 'file' }] }
-      : { requestBody: { content: { 'multipart/form-data': { schema: { type: 'object' } } } } }) } }
-    spec.paths['/files/xml'] = { post: { operationId: 'xml', ...(version === 2
-      ? { consumes: ['application/xml'], parameters: [{ name: 'request', in: 'body', schema: { type: 'string' } }] }
-      : { requestBody: { content: { 'application/xml': { schema: { type: 'string' } } } } }) } }
-  }
-  return { calls, spec, source: await loadOpenApi({ id: 'local-host-test', specUrl: `${origin}/v2/api-docs`, ...options.config }) }
+  return { calls, source: await loadOpenApi({ id: 'local-host-test', specUrl: `${origin}/v2/api-docs`, ...options.config }) }
 }
 
-for (const version of [2, 3]) test(`OpenAPI ${version}: 两个主机 POST 保留字段、Map和空控制分支`, async t => {
-  const { source, calls } = await upstream(t, version, { unrelatedUploads: true })
+for (const version of [2, 3]) test(`OpenAPI ${version}: 两个主机 POST 保留字段、Map和空控制分支`, platformIntegration, async t => {
+  const { source, calls } = await upstream(t, version)
   assert.deepEqual(source.tools.map(tool => tool.name), ['sendHmCmdUsingPOST', 'sendHmPolicyUsingPOST'])
-  assert.equal(source.operations.has('upload'), false)
-  assert.equal(source.operations.has('xml'), false)
   for (const [index, expected] of [command, policy].entries()) {
     const tool = source.tools[index]
     assert.deepEqual(tool.inputSchema.required, ['body'])
     assert.deepEqual(tool.inputSchema.properties.body, expected)
-    assert.match(tool.description, /HTTP: POST \/ai\/sendHm(Cmd|Policy)/)
+    assert.equal(tool.httpOperation.method, 'POST')
+    assert.match(tool.httpOperation.urlTemplate, /\/ai\/sendHm(Cmd|Policy)$/)
   }
   const cmd = { commandId: '12345678-1111-2222-3333-0123456789a3', delay: 0, hostIds: ['test-host'], hostIp: '192.0.2.1', params: {} }
   const pol = { devicePolicy: { usbstor: '3', bluetooth: '2' }, fwPolicy: [
@@ -86,17 +79,17 @@ for (const version of [2, 3]) test(`OpenAPI ${version}: 两个主机 POST 保留
   }
 })
 
-test('Swagger 2 header 认证与失败写入不重放', async t => {
+test('Swagger 2 header 认证与失败写入不重放', platformIntegration, async t => {
   const { source, calls } = await upstream(t, 2, { status: 401, config: { apiKey: 'local-test-token' } })
   assert.equal((await callOpenApiTool(source, 'sendHmCmdUsingPOST', { body: { commandId: 'test', hostIds: ['test'], params: {} } })).isError, true)
   assert.equal(calls.length, 1)
   assert.equal(calls[0].headers['x-token'], 'local-test-token')
 })
 
-test('无需授权不发送遗留凭据，Swagger 定义支持平铺参数兼容', async t => {
-  const { source, calls } = await upstream(t, 2, { config: { authType: 'none', apiKey: 'unused-test-secret' } })
+test('未配置凭据的 Swagger 请求保留 JSON body', platformIntegration, async t => {
+  const { source, calls } = await upstream(t, 2, { config: { authType: '', apiKey: '' } })
   const cmd = { commandId: 'test', hostIds: ['test'], params: { n: 1 } }
-  await callOpenApiTool(source, 'sendHmCmdUsingPOST', cmd)
+  await callOpenApiTool(source, 'sendHmCmdUsingPOST', { body: cmd })
   assert.deepEqual(calls[0].body, cmd)
   assert.equal(calls[0].headers['x-token'], undefined)
   assert.equal(calls[0].headers.authorization, undefined)

@@ -54,7 +54,7 @@
 
 主机目标核对和字段映射以[工作区的主机目标与来源规则](../AGENTS.md#主机目标与来源)为准。
 
-在目标环境先调试 `soc-readonly` V2 分组，确认 `list_soc_asset` 对应 `GET /soc/asset/list`，`get_soc_asset_by_asset_id` 对应 `GET /soc/asset/{assetId}`。资产详情在发布分组中是可调用工具。对已有实例，检查其当前保存的分组连接、启用状态、鉴权和所选操作，新建会话核对实际可调用工具。资产纳管分组保留自己的同名接口供纳管运行时使用。
+在目标环境先调试 `soc-readonly` V2 分组；验收备用入口时，也核对 `host-management` V2 中来自同一 SOC 来源的这两项只读操作。`list_soc_asset` 对应 `GET /soc/asset/list`，`get_soc_asset_by_asset_id` 对应 `GET /soc/asset/{assetId}`，两项都应出现在可调用工具目录。对已有实例，检查实际保存的分组连接、启用状态、鉴权和所选操作，新建会话做只读核对。资产纳管分组的同名接口不作为备用。
 
 ## 交互与回执
 

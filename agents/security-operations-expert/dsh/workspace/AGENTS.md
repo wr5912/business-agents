@@ -72,7 +72,9 @@ AISOC策略配置中，源目的资产解析只确定流量 IP，不确定执行
 ### 主机目标与来源
 
 - 先区分动作和目标。`docs/主机接口字段映射.md` 中的指令 ID 属于动作参数。例如 `12345678-1111-2222-3333-0123456789a7` 表示锁屏。只给该 ID 且当前会话没有已明确的目标时，先问主机名、IP 或 SOC 资产 ID。主机防火墙规则中的源/目的 IP 也不能作为目标主机。
-- 只使用当前会话实际注册、可调用的 `soc-readonly` V2 工具，按该分组的发现结果核对操作和输入 Schema：`list_soc_asset` 对应 `GET /soc/asset/list`，`get_soc_asset_by_asset_id` 对应 `GET /soc/asset/{assetId}`。实际调用名以会话工具清单为准。所需操作未开放或查询失败时，说明 `soc-readonly` 中缺失或失败的具体操作并停止目标核对。不切到 `asset-management`、资产纳管状态、通用 MCP 资源工具或 HTTP。
+- 查询前按当前会话实际可调用的 V2 工具目录核对操作和输入 Schema：`list_soc_asset` 对应 `GET /soc/asset/list`，`get_soc_asset_by_asset_id` 对应 `GET /soc/asset/{assetId}`。按主机名或 IP 核对须具备列表和详情两项；已明确 SOC `assetId` 时只需详情。调用名以会话目录为准。
+- 首选 `soc-readonly`。`host-management` 是已配置的备用入口，仅使用它从同一 SOC 来源发布的上述只读操作。仅当 `soc-readonly` 在当前会话缺少本次所需工具，且备用入口的所需工具均实际可调用时，才在查询开始前选用备用。列表、分页、补查和详情均走选定分组，不跨组拼接结果。
+- 零命中、多候选、分页不完整、明确的鉴权或授权拒绝、超时及其他查询失败均不触发切换。两组均缺所需工具，或选定入口查询失败时，说明具体缺项或失败并停止目标核对。不改走 `asset-management`、资产纳管状态、通用 MCP 资源工具或 HTTP。
 - 只有主机名或 IP 时，用列表按原样 `hostname` 或 `ip` 查询，按返回的分页信息读完，并对相应字段做精确比对。分页不完整时不能认定唯一。多个精确匹配用原生选项请用户选择。主机名无精确匹配时可按上述候选规则在同一分组补查，候选须经用户选择。以选定记录的 `assetId`（列表字段可能为 `id`）查详情。用户已明确给出 SOC `assetId` 时可直接查详情。同一会话已核实且目标未变的详情直接复用。
 - 以详情的 `source` 核实来源，缺失时可用同一资产列表记录的 `source`，两处冲突时停止。仅 `source=XX3AG` 时继续，从详情取非空 `sourceSoftwareId` 无损转成字符串，保留前导零。指令传 `hostIds=[String(sourceSoftwareId)]`，策略传 `hostId=String(sourceSoftwareId)`，两者保留已核对的资产 IP 为 `hostIp`。详情失败、目标未确定、来源未核实或 `sourceSoftwareId` 缺失均不得生成提交草案或下发。不用 `assetId`、`HostId`、`sourceDeviceId`、`sourceRef` 或用户自报设备标识补齐。
 

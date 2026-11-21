@@ -1,35 +1,19 @@
 import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
-import { syncBuiltinESMExports } from 'node:module'
-import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import test, { after, before, mock } from 'node:test'
+import test from 'node:test'
 import { renderAssetPreview } from '../dsh/managed/asset-onboarding-presentation.mjs'
+import { isolateAssetState } from './asset-test-state.mjs'
 
-const stateRoot = '/var/lib/dsh/asset-onboarding'
 const receiptKey = Symbol.for('dsh.ui-html.receipts')
-const state = await fs.mkdtemp(join(tmpdir(), 'asset-commit-gate-'))
-let runtime
-before(async () => {
-  for (const name of ['mkdir', 'readFile', 'writeFile']) {
-    const original = fs[name]
-    mock.method(fs, name, (path, ...args) => original(
-      typeof path === 'string' && path.startsWith(stateRoot + '/') ? state + path.slice(stateRoot.length) : path, ...args))
-  }
-  syncBuiltinESMExports()
-  runtime = await import(process.env.ASSET_RUNTIME_PATH || '../dsh/managed/asset-onboarding-runtime.ts')
-})
-after(async () => {
-  mock.restoreAll()
-  syncBuiltinESMExports()
-  await fs.rm(state, { recursive: true, force: true })
-})
+const state = await isolateAssetState()
+const runtime = await import(process.env.ASSET_RUNTIME_PATH || '../dsh/managed/asset-onboarding-runtime.mjs')
 
 async function compositionFixture({ single = false, request = single ? '帮我发现并纳管192.0.2.1的设备。' : '对192.0.2.1-192.0.2.3进行资产扫描和纳管，排除192.0.2.3',
-  available = true, alterArtifact, startReplyLost = false, firstReadFails = false } = {}) {
+  available = true, alterArtifact, startReplyLost = false, firstReadFails = false, taskId = '2123781331989164033' } = {}) {
   const sid = `session-${randomUUID()}`, runId = `run-${randomUUID()}`
-  const taskId = '2123781331989164033', previewTaskId = '2123781279279345665', findingId = '2123781331989164061'
+  const previewTaskId = '2123781279279345665', findingId = '2123781331989164061'
   const scope = single ? { ranges: '192.0.2.1' } : { ranges: '192.0.2.1-192.0.2.3', excluded_ranges: '192.0.2.3' }
   const message = text => ({ id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] })
   const user = message(request)
@@ -93,8 +77,8 @@ async function compositionFixture({ single = false, request = single ? '帮我�
     } }
 }
 
-test('explicit range runs one published asset-management composition, then queries and previews without model calls', async () => {
-  const f = await compositionFixture()
+test('published asset-management preserves a 260-digit task ID from discovery through preview with zero model calls', async () => {
+  const f = await compositionFixture({ taskId: '2123781331989164033' + '7'.repeat(241) })
   const start = await f.step(1, [f.user])
   assert.equal(start.value.native_run_id, f.runId)
   const completed = await f.step(2)

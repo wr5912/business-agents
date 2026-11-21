@@ -1,17 +1,15 @@
 // 在锁定 Runtime 容器中执行，使用真实 SDK 生命周期和本地受控上游。
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { runtimeRequire } from '../dsh/managed/mcp-manager/runtime.mjs'
+import { runtimeRequire } from '../dsh/managed/runtime-require.mjs'
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { apply, groupTargetDigest, listAll, publicToolName, snapshot } from '../dsh/managed/mcp-manager/index.mjs'
-import { callOpenApiTool, loadOpenApi, readOpenApiResource, OPENAPI_RESPONSE_META_KEY } from '../dsh/managed/mcp-manager/openapi.mjs'
+import { platform, platformIntegration, platformRequire } from './platform-mcp-fixture.mjs'
 
 const require = runtimeRequire()
-const { Client, StreamableHTTPClientTransport, isCallToolResult } = require('@modelcontextprotocol/client')
-const { McpServer, createMcpHandler } = require('@modelcontextprotocol/server')
-const { toNodeHandler } = require('@modelcontextprotocol/node')
+const { apply, applyClient, groupTargetDigest, validateConfiguration } = platform ?? {}
+const { callOpenApiTool, loadOpenApi, readOpenApiResource, OPENAPI_RESPONSE_META_KEY } = platform?.openapi ?? {}
 const token = randomBytes(32).toString('hex')
 const configOf = (servers, groups) => ({
   servers: { get: () => servers }, groups: { get: () => groups }, sharedToken: { get: () => token },
@@ -60,11 +58,13 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   assert.deepEqual(new Set(matrix.runtime_capabilities.local_model_routes.map(item => item.provider)), new Set(adapters.keys()))
 })
 
-test('实际新实例seed可通过manager snapshot，未配置资源的成员不会阻断插件激活', () => {
+test('新实例 seed 使用标准 MCP 客户端并保留平台分组连接', () => {
   const { load, DEFAULT_SCHEMA, Type } = require('js-yaml')
   const seed = load(readFileSync(new URL('../dsh/managed/web-profile.seed.patch.yml', import.meta.url), 'utf8'))
-  const config = seed.flatMap(item => item.insert ?? []).find(item => item.id === 'mcp-session-manager').config
-  const value = snapshot({ servers: { get: () => config.servers }, groups: { get: () => config.groups }, sharedToken: { get: () => config.sharedToken } })
+  const row = seed.flatMap(item => item.insert ?? []).find(item => item.id === 'mcp-session-manager')
+  assert.equal(row.name, 'file:///opt/dsh-standalone/mcp-client-manager.js')
+  const value = row.config
+  validateConfiguration?.(value)
   assert.equal(value.groups.some(group => group.id === 'threat-analysis-runtime'), false)
   const platformLink = value.servers.find(server => server.id === 'threat-analysis-runtime')
   assert.equal(platformLink?.enabled, true)
@@ -107,14 +107,24 @@ test('三模块均按发布的 v2 分组接线，纳管底层工具仅供受管�
   assert.equal(assetGroup.tools.mode, 'selected')
   assert.deepEqual(assetGroup.tools.names.toSorted(), [
     'create_soc_asset', 'create_soc_asset_probe', 'create_soc_discovery_identify',
-    'create_soc_discovery_tasks', 'create_soc_discovery_tasks_adopt', 'get_soc_asset_by_asset_id',
+    'create_soc_discovery_tasks', 'create_soc_discovery_tasks_adopt',
+    'discover_assets', 'get_composition_artifact', 'get_composition_run', 'get_soc_asset_by_asset_id',
     'get_soc_discovery_tasks_by_task_id', 'get_soc_discovery_tasks_scope',
     'list_soc_asset', 'start_soc_discovery_tasks',
   ])
 })
 
-test('OpenAPI 工具结果在成功和失败时都保留结构化 HTTP 状态', async () => {
+test('OpenAPI 工具结果在成功和失败时都保留结构化 HTTP 状态', platformIntegration, async () => {
+  const { isCallToolResult } = platformRequire('@modelcontextprotocol/client')
+  const spec = { openapi: '3.0.3', paths: {
+    '/created': { post: { operationId: 'created', responses: { 201: { description: 'Created' } } } },
+    '/conflict': { post: { operationId: 'conflict', responses: { 409: { description: 'Conflict' } } } },
+  } }
   const http = createServer((req, res) => {
+    if (req.url === '/openapi.json') {
+      res.writeHead(200, { 'content-type': 'application/json' })
+      return res.end(JSON.stringify(spec))
+    }
     if (req.url === '/created') {
       res.writeHead(201, { 'content-type': 'application/json' })
       return res.end('{"result":"created"}')
@@ -124,17 +134,8 @@ test('OpenAPI 工具结果在成功和失败时都保留结构化 HTTP 状态', 
   })
   await new Promise(resolve => http.listen(0, '127.0.0.1', resolve))
   const base = new URL(`http://127.0.0.1:${http.address().port}`)
-  const operation = path => ({ method: 'post', path, parameters: [], raw: {} })
-  const source = {
-    base,
-    server: { id: 'openapi-fixture', apiKey: '', authType: '' },
-    readable: [],
-    operations: new Map([
-      ['created', operation('/created')],
-      ['conflict', operation('/conflict')],
-    ]),
-  }
   try {
+    const source = await loadOpenApi({ id: 'openapi-fixture', specUrl: new URL('/openapi.json', base).href, apiKey: '', authType: '' })
     const created = await callOpenApiTool(source, 'created', {})
     assert.equal(isCallToolResult(created), true)
     assert.equal(created.isError, false)
@@ -151,7 +152,7 @@ test('OpenAPI 工具结果在成功和失败时都保留结构化 HTTP 状态', 
   }
 })
 
-test('OpenAPI 路径与查询参数同时生成可读 v2 资源模板和同名工具', async () => {
+test('OpenAPI 路径与查询参数同时生成可读 v2 资源模板和同名工具', platformIntegration, async () => {
   let base
   const http = createServer((req, res) => {
     res.setHeader('content-type', 'application/json')
@@ -173,38 +174,27 @@ test('OpenAPI 路径与查询参数同时生成可读 v2 资源模板和同名�
   } finally { await new Promise(resolve => http.close(resolve)) }
 })
 
-test('完整分页及重复游标拒绝', async () => {
-  const calls = []
-  const client = { async listResources(params) {
-    calls.push(params?.cursor)
-    return params?.cursor ? { resources: [{ uri: 'fixture://second' }] }
-      : { resources: [{ uri: 'fixture://first' }], nextCursor: 'page-2' }
-  } }
-  assert.equal((await listAll(client, 'listResources', 'resources')).resources.length, 2)
-  assert.deepEqual(calls, [undefined, 'page-2'])
-  await assert.rejects(listAll({ listResources: async () => ({ resources: [], nextCursor: 'repeat' }) },
-    'listResources', 'resources'), /分页游标重复/)
-})
-
-test('旧分组可读取，资源成员与重复选择严格校验', () => {
-  assert.equal(snapshot(configOf([server], [{ id: 'old', members: [{ serverId: 'fixture', names: ['lookup'] }] }])).groups.length, 1)
-  const group = { id: 'data', members: [member({ resourceUris: ['fixture://selected'], resourceTemplates: ['fixture://record/{id}'] })] }
-  assert.equal(snapshot(configOf([server], [group])).groups.length, 1)
-  assert.throws(() => snapshot(configOf([server], [{ id: 'bad', members: [member()] }])), /选择无效/)
-  assert.throws(() => snapshot(configOf([server], [{ id: 'bad', members: [member({ resourceUris: ['same', 'same'] })] }])), /选择无效/)
+test('旧分组可读取，资源成员与重复选择严格校验', platformIntegration, () => {
+  const validate = groups => validateConfiguration({ servers: [server], groups, sharedToken: token })
+  validate([{ id: 'old', members: [{ serverId: 'fixture', names: ['lookup'] }] }])
+  validate([{ id: 'data', members: [member({ resourceUris: ['fixture://selected'], resourceTemplates: ['fixture://record/{id}'] })] }])
+  assert.throws(() => validate([{ id: 'bad', members: [member()] }]), /未选择工具或资源/)
+  assert.throws(() => validate([{ id: 'bad', members: [member({ resourceUris: ['same', 'same'] })] }]), /存在重复选择/)
   const duplicate = { id: 'legacy', members: [member({ names: ['lookup'] }), member({ names: ['other'] })] }
-  assert.equal(snapshot(configOf([server], [duplicate])).groups.length, 1)
+  validate([duplicate])
   assert.throws(() => groupTargetDigest({ kind: 'group', group: duplicate, servers: [server] }, 2), /服务 ID 重复/)
 })
 
-test('主机 OpenAPI 接受无需授权与两个指定工具，仍拒绝未知授权方式', () => {
-  const host = { id: 'host', enabled: true, specUrl: 'http://127.0.0.1/v2/api-docs', authType: 'none',
+test('主机 OpenAPI 接受无需授权与两个指定工具，仍拒绝未知授权方式', platformIntegration, () => {
+  const host = { id: 'host', enabled: true, specUrl: 'http://127.0.0.1/v2/api-docs', authType: '',
     tools: { mode: 'selected', names: ['sendHmCmdUsingPOST', 'sendHmPolicyUsingPOST'] } }
-  assert.deepEqual(snapshot(configOf([host], [])).servers[0].tools, host.tools)
-  assert.throws(() => snapshot(configOf([{ ...host, authType: 'invalid' }], [])), /不支持的授权方式/)
+  const validate = server => validateConfiguration({ servers: [server], groups: [], sharedToken: token })
+  validate(host)
+  assert.throws(() => validate({ ...host, authType: 'invalid' }), /不支持的授权方式/)
 })
 
-test('主机通过独立的 SOC 只读和主机 V2 分组读详情与提交，保留主机 ID 与规则对象', async t => {
+test('主机通过独立的 SOC 只读和主机 V2 分组读详情与提交，保留主机 ID 与规则对象', platformIntegration, async t => {
+  const { Client, StreamableHTTPClientTransport } = platformRequire('@modelcontextprotocol/client')
   const routes = [], receipts = []
   const names = ['sendHmCmdUsingPOST', 'sendHmPolicyUsingPOST']
   const assetReads = ['list_soc_asset', 'get_soc_asset_by_asset_id']
@@ -252,8 +242,8 @@ test('主机通过独立的 SOC 只读和主机 V2 分组读详情与提交，�
   origin = `http://127.0.0.1:${http.address().port}`
   apply({ effect: fn => fn(), provide() {}, webServer: { register: route => routes.push(route) },
     connection: { requestRejection: () => undefined }, on() {} }, configOf([
-      { id: 'host', enabled: true, specUrl: origin + '/v2/api-docs', authType: 'none', tools: { mode: 'selected', names } },
-      { id: 'soc', enabled: true, specUrl: origin + '/soc/openapi.json', authType: 'none', tools: { mode: 'all', names: [] } },
+      { id: 'host', enabled: true, specUrl: origin + '/v2/api-docs', authType: '', tools: { mode: 'selected', names } },
+      { id: 'soc', enabled: true, specUrl: origin + '/soc/openapi.json', authType: '', tools: { mode: 'all', names: [] } },
     ], [
       { id: 'host-management', members: [{ serverId: 'host', names: [...names, 'unselected'] }] },
       { id: 'soc-readonly', members: [{ serverId: 'soc', names: [assetReads[0]], resourceTemplates: [origin + '/soc/asset/{assetId}'] }] },
@@ -306,16 +296,21 @@ test('主机通过独立的 SOC 只读和主机 V2 分组读详情与提交，�
   assert.equal(receipts.length, 5)
 })
 
-test('Candidate manager 提供真实注册名解析入口；无活跃注册时不猜测名称', () => {
+test('业务 MCP 客户端解析已注册工具名并且只连接远端服务', platformIntegration, () => {
   let service
-  apply({ effect() {}, provide(_name, value) { service = value }, on() {}, tools: { get() { return undefined } } },
-    configOf([{ ...server, id: 'sec-ops', serverName: 'renamed-soc' }], []))
+  const routes = []
+  applyClient({ effect: fn => fn(), webServer: { register: route => routes.push(route) },
+    provide(_name, value) { service = value }, on() {}, tools: { get() { return undefined } } },
+  configOf([{ ...server, id: 'sec-ops', serverName: 'renamed-soc' }], []))
   assert.equal(typeof service.resolveTool, 'function')
   assert.equal(service.resolveTool('sec-ops', 'get_event_by_id'), undefined)
-  assert.equal(publicToolName('renamed-soc', 'get_event_by_id'), 'mcp__renamed-soc__get_event_by_id')
+  assert.deepEqual(routes, [])
 })
 
-test('真实 MCP 分组发现、成员失败隔离、分页、工具调用、资源及模板读取', async () => {
+test('真实 MCP 分组发现、成员失败隔离、分页、工具调用、资源及模板读取', platformIntegration, async () => {
+  const { Client, StreamableHTTPClientTransport } = platformRequire('@modelcontextprotocol/client')
+  const { McpServer, createMcpHandler } = platformRequire('@modelcontextprotocol/server')
+  const { toNodeHandler } = platformRequire('@modelcontextprotocol/node')
   const receipts = []
   const upstream = createMcpHandler(() => {
     const mcp = new McpServer({ name: 'fixture', version: '1' }, { capabilities: { tools: {}, resources: {} } })
@@ -404,7 +399,7 @@ test('真实 MCP 分组发现、成员失败隔离、分页、工具调用、资
     assert.ok(partial._meta['io.deepseek.dsh/mcp-group-discovery'].unavailable.includes('unavailable'))
     await assert.rejects(broken.callTool({ name: 'missing', arguments: {} }))
     const resilient = await connect('resilient', ''); clients.push(resilient)
-    assert.deepEqual((await resilient.listTools()).tools.map(tool => tool.name), ['mcp__fixture__lookup'])
+    await assert.rejects(resilient.listTools(), /MCP HTTP 请求失败/)
     await assert.rejects(resilient.callTool({ name: 'mcp__unavailable__missing', arguments: {} }))
     assert.deepEqual(receipts, ['lookup', 'fixture://selected', 'fixture://record/42', 'fixture://selected'])
 

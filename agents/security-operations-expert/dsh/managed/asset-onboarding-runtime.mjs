@@ -728,7 +728,7 @@ function renderAssetPreview(preview) {
   return injectJsonData(template, "__ASSET_PREVIEW_DATA__", { preview_digest, session_id, source_file, table, summary });
 }
 
-// agents/security-operations-expert/dsh/managed/mcp-manager/runtime.mjs
+// agents/security-operations-expert/dsh/managed/runtime-require.mjs
 import { createRequire } from "node:module";
 function runtimeRequire() {
   if (process.env.DSH_MCP_CLIENT_ANCHOR) return createRequire(process.env.DSH_MCP_CLIENT_ANCHOR);
@@ -769,6 +769,27 @@ var object = (value) => value !== null && typeof value === "object" && !Array.is
 var positive = (value) => Number.isSafeInteger(value) && value > 0;
 var validSocId = (value) => positive(value) || typeof value === "string" && /^[1-9]\d{0,18}$/u.test(value);
 var sameSocId = (left, right) => validSocId(left) && validSocId(right) && String(left) === String(right);
+var taskIdPattern = "^[1-9][0-9]*$";
+var decimalTaskId = new RegExp(taskIdPattern, "u");
+var normalizeTaskId = (value) => typeof value === "string" && decimalTaskId.test(value) ? value : positive(value) ? String(value) : null;
+var sameTaskId = (left, right) => {
+  const id = normalizeTaskId(left);
+  return id !== null && id === normalizeTaskId(right);
+};
+var preparedTaskId = (value) => normalizeTaskId(value?.taskId ?? value?.id ?? value?.task?.taskId ?? value?.task?.id);
+var taskArgumentSchema = (property) => property?.oneOf?.find((item) => item.type === "string") ?? property;
+function taskArgument(value, property) {
+  const taskId = normalizeTaskId(value);
+  if (!taskId) throw bindingError("ASSET_TASK_ID_INVALID");
+  const schema = taskArgumentSchema(property);
+  if (!schema) return taskId;
+  if (schema.type === "string" && !(taskId.length < schema.minLength || taskId.length > schema.maxLength) && (schema.pattern === void 0 || new RegExp(schema.pattern, "u").test(taskId))) return taskId;
+  if (["integer", "number"].includes(schema.type) && taskId.length <= String(Number.MAX_SAFE_INTEGER).length) {
+    const number = Number(taskId);
+    if (positive(number) && String(number) === taskId) return number;
+  }
+  throw Object.assign(bindingError("ASSET_TASK_ID_CONTRACT_MISMATCH"), { notSent: true });
+}
 function executionLink(record2) {
   const started = record2?.facts?.started, task = started?.task;
   if (!task) return null;
@@ -780,11 +801,11 @@ function executionLink(record2) {
       return null;
     }
   }
-  const previewId = record2.previewTaskId ?? record2.facts?.prepared?.taskId ?? record2.facts?.prepared?.id;
-  const executionId = started.taskId;
+  const previewId = normalizeTaskId(record2.previewTaskId) ?? preparedTaskId(record2.facts?.prepared);
+  const executionId = normalizeTaskId(started.taskId);
   const ranges = coverage?.includedRanges ?? coverage?.ranges;
   try {
-    if (!validSocId(executionId) || !sameSocId(task.id, executionId) || !sameSocId(coverage?.previewTaskId, previewId) || coverage.autoAdopt !== false || normalizeRange(ranges).ranges !== normalizeRange(record2.ranges).ranges || (coverage.excludedRanges ? normalizeRange(coverage.excludedRanges).ranges : "") !== (record2.excluded_ranges ?? "")) return null;
+    if (!executionId || !previewId || !sameTaskId(task.taskId ?? task.id, executionId) || !sameTaskId(coverage?.previewTaskId, previewId) || coverage.autoAdopt !== false || normalizeRange(ranges).ranges !== normalizeRange(record2.ranges).ranges || (coverage.excludedRanges ? normalizeRange(coverage.excludedRanges).ranges : "") !== (record2.excluded_ranges ?? "")) return null;
   } catch {
     return null;
   }
@@ -792,12 +813,12 @@ function executionLink(record2) {
 }
 function discoveryCompletion(facts, taskId) {
   const task = facts?.task ?? facts;
-  const identity = sameSocId(task?.taskId ?? task?.id, taskId);
+  const identity = sameTaskId(task?.taskId ?? task?.id, taskId);
   const status = task?.status;
   const counts = Object.fromEntries(["total", "doneCount", "adoptedCount", "pendingCount", "unreachableCount"].map((key) => [key, Number.isSafeInteger(task?.[key]) && task[key] >= 0 ? task[key] : null]));
   const findings = facts?.findings;
   const ids = Array.isArray(findings) ? findings.map((row) => row?.findingId ?? row?.id) : [];
-  const complete = identity && status === "done" && Object.values(counts).every((value) => value !== null) && counts.doneCount === counts.total && Array.isArray(findings) && ids.every(validSocId) && new Set(ids.map(String)).size === ids.length && findings.every((row) => isIP(row?.ip) === 4 && (row.taskId === void 0 || sameSocId(row.taskId, taskId)));
+  const complete = identity && status === "done" && Object.values(counts).every((value) => value !== null) && counts.doneCount === counts.total && Array.isArray(findings) && ids.every(validSocId) && new Set(ids.map(String)).size === ids.length && findings.every((row) => isIP(row?.ip) === 4 && (row.taskId === void 0 || sameTaskId(row.taskId, taskId)));
   const eligible = Array.isArray(findings) ? findings.filter((row) => !row.adoptedAssetId && !row.identityConflict && row.conflict !== 1 && row.alive === 1 && typeof row.identifyStatus === "string" && !["pending", "identifying"].includes(row.identifyStatus)) : [];
   return {
     eligible_findings: eligible,
@@ -869,7 +890,7 @@ function compactDiscovery(facts) {
       evidence_summary: candidateEvidenceSummary(row.evidenceJson)
     })),
     candidate_summary_note: "\u5168\u90E8\u672C\u56DE\u6267alive\u5019\u9009\uFF1B\u8BC1\u636E\u4E3A\u6709\u754C\u6458\u8981\uFF0C\u4E0D\u66FF\u4EE3\u539F\u5B57\u6BB5\u3002\u5B8C\u6574\u4E8B\u5B9E\u4EC5\u4FDD\u5B58\u5728\u4F1A\u8BDD\u53D7\u7BA1cache\uFF0C\u9884\u89C8\u4ECD\u56DE\u8BFB\u540Cexecution\u539F\u59CB\u8BC1\u636E\u6838\u5BF9findingId/IP\u3002",
-    facts: { task: Object.fromEntries(["id", "taskId", "status", "stage", "executionStage", "total", "doneCount", "discoveredCount", "adoptedCount", "pendingCount", "unreachableCount"].filter((key) => task?.[key] !== void 0).map((key) => [key, task[key]])) },
+    facts: { task: Object.fromEntries(["id", "taskId", "status", "stage", "executionStage", "total", "doneCount", "discoveredCount", "adoptedCount", "pendingCount", "respondedCount", "unreachableCount"].filter((key) => task?.[key] !== void 0).map((key) => [key, ["id", "taskId"].includes(key) ? normalizeTaskId(task[key]) : task[key]])) },
     discovery_summary: {
       raw_findings: findings.length,
       alive: alive.length,
@@ -1022,11 +1043,12 @@ function normalizeAssets(rows) {
   });
 }
 var SocFailure = class extends Error {
-  businessFailure;
   constructor(code, message) {
     super(message);
+    this.code = code;
     this.businessFailure = /^4\d\d$/.test(String(code));
   }
+  businessFailure;
 };
 var validAssetId = (value) => positive(value) || typeof value === "string" && /^[1-9]\d*$/.test(value);
 var DEPLOY_FORM_OPTIONS = [
@@ -1190,6 +1212,47 @@ function history(events) {
     }
   }
   return records;
+}
+var discoveryRecords = (events, sessionId) => history(events).filter(({ value }) => value.session_id === sessionId && value.group_id === GROUP_ID && ["discovery", "discovery-result"].includes(value.kind));
+function originalTask(value) {
+  if (value.kind === "discovery-result") return normalizeTaskId(value.taskId);
+  const link = executionLink(value);
+  if (value.facts?.started?.task && !link) return null;
+  return link?.taskId ?? normalizeTaskId(value.taskId) ?? preparedTaskId(value.facts?.prepared);
+}
+function selectOriginalTask(records, args) {
+  if (args.task_id !== void 0 === (args.source !== void 0)) throw new Error("\u67E5\u8BE2\u8BF7\u63D0\u4F9B\u539F\u53D1\u73B0\u8BC1\u636E\u6216\u672C\u4F1A\u8BDD\u539F\u4EFB\u52A1\u53F7\uFF0C\u4E8C\u9009\u4E00");
+  const evidenceId = args.source?.evidence_id;
+  if (args.source && (args.source.kind !== "discovery" || typeof evidenceId !== "string" || !evidenceId)) throw new Error("\u67E5\u8BE2\u9700\u8981\u672C\u4F1A\u8BDD\u7684\u53D1\u73B0\u8BC1\u636E");
+  const selected = args.source ? records.filter(({ value }) => value.evidence_id === evidenceId).at(-1) : records.filter(({ value }) => sameTaskId(originalTask(value), args.task_id)).at(-1);
+  const taskId = selected && originalTask(selected.value);
+  if (!taskId) throw new Error("\u53EA\u80FD\u67E5\u8BE2\u672C\u4F1A\u8BDD\u5DF2\u53D7\u7406\u7684\u53D1\u73B0\u4EFB\u52A1");
+  const originals = records.filter(({ value }) => value.kind === "discovery" && sameTaskId(originalTask(value), taskId));
+  const origin = selected.value.kind === "discovery" ? selected.value : originals.filter(({ value }) => value.evidence_id === selected.value.source?.evidence_id).at(-1)?.value ?? originals.at(-1)?.value;
+  return { taskId, origin, selected: selected.value };
+}
+var deadlineError = () => Object.assign(new Error("\u8BFB\u53D6\u539F\u4EFB\u52A1\u8D85\u8FC7\u65F6\u95F4\u9884\u7B97"), { code: "ASSET_QUERY_TIMEOUT" });
+async function withinSignal(work, signal) {
+  signal.throwIfAborted();
+  let onAbort = () => {
+  };
+  const cancelled = new Promise((_, reject) => {
+    onAbort = () => reject(signal.reason);
+    signal.addEventListener("abort", onAbort, { once: true });
+  });
+  try {
+    return await Promise.race([cancelled, work()]);
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
+}
+function matchesDiscoveryScope(scope, taskId, ranges, excluded) {
+  return sameTaskId(scope?.taskId, taskId) && scope.autoAdopt === false && typeof ranges === "string" && normalizeRange(scope.includedRanges).ranges === normalizeRange(ranges).ranges && (scope.excludedRanges ? normalizeRange(scope.excludedRanges).ranges : "") === excluded;
+}
+function retryableQuery(error) {
+  const status = String(error.diagnostic?.http_status ?? error.code ?? "");
+  const code = error.diagnostic?.code ?? error.code;
+  return [408, 429, 500, 502, 503, 504].includes(Number(status)) || ["ASSET_QUERY_TIMEOUT", "ETIMEDOUT", "ECONNRESET", "UND_ERR_CONNECT_TIMEOUT", "UND_ERR_HEADERS_TIMEOUT", "UND_ERR_BODY_TIMEOUT", "UND_ERR_SOCKET"].includes(code) || error.name === "TimeoutError";
 }
 async function cancelledBatch(sessionId, digest) {
   try {
@@ -1423,7 +1486,9 @@ function previewAssets(identity, args, managed) {
     const alreadyAdopted = Array.isArray(source.facts?.findings) && source.facts.findings.find((row) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId))?.adoptedAssetId;
     if (source.taskId && source.facts?.task && !alreadyAdopted && !discoveryCompletion(source.facts, source.taskId).eligible_findings.some((row) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId))) throw new Error("\u6240\u9009\u5019\u9009\u5DF2\u7EB3\u7BA1\u3001\u4E0D\u53EF\u8FBE\u3001\u8BC6\u522B\u672A\u5B8C\u6210\u6216\u5B58\u5728\u51B2\u7A81\uFF0C\u7981\u6B62\u767B\u8BB0");
   }
-  const route = source.taskId ? "adopt" : "manual";
+  const taskId = normalizeTaskId(source.taskId);
+  if (source.taskId != null && !taskId) throw new Error("\u53D1\u73B0\u56DE\u6267\u4EFB\u52A1\u53F7\u65E0\u6CD5\u65E0\u635F\u6838\u5B9E");
+  const route = taskId ? "adopt" : "manual";
   const findings = Array.isArray(source.facts?.findings) ? source.facts.findings : [];
   const pending = [], skipped = [], conflicts = [];
   let baselineUnknown = 0;
@@ -1473,7 +1538,7 @@ function previewAssets(identity, args, managed) {
   const summary = {
     source: args.source,
     ranges: frozenScanOverview(source).ranges,
-    taskId: source.taskId ?? null,
+    taskId,
     candidates: candidates.length,
     already_managed: skipped.length,
     pending: pending.length,
@@ -1485,7 +1550,7 @@ function previewAssets(identity, args, managed) {
     baseline_unknown: baselineUnknown
   };
   const blocked = conflicts.length > 0;
-  const preview_digest = hash([GROUP_ID, identity.sessionId, identity.messageId, pending, args.source, route, source.taskId ?? null]);
+  const preview_digest = hash([GROUP_ID, identity.sessionId, identity.messageId, pending, args.source, route, taskId]);
   const rows = pending.map((asset, index) => {
     const key = !asset.hostname || !asset.deployForm || !asset.assetType ? "incomplete" : "submittable";
     const finding = findings.find((row) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId));
@@ -1524,7 +1589,7 @@ function previewAssets(identity, args, managed) {
     assets: pending,
     source: args.source,
     route,
-    taskId: source.taskId ?? null,
+    taskId,
     scan_overview: frozenScanOverview(source),
     summary,
     rows,
@@ -1598,7 +1663,7 @@ function nativeDiscoveryEvidence(value, run) {
     return { kind: "discovery", facts, state: "completed", evidence_complete: true, taskId: null };
   }
   const { taskId, previewTaskId } = artifact;
-  const decimalId = (id) => typeof id === "string" && validSocId(id);
+  const decimalId = (id) => typeof id === "string" && normalizeTaskId(id) !== null;
   if (!decimalId(taskId) || !decimalId(previewTaskId) || !decimalId(facts.task?.taskId ?? facts.task?.id) || !executionLink({ ...run, previewTaskId, facts: { started: { taskId, task: facts.task } } }) || !Array.isArray(facts.findings) || facts.findings.some((row) => !decimalId(row?.findingId ?? row?.id) || row.taskId !== void 0 && row.taskId !== taskId || !ipInDiscoveryScope(row.ip, run.ranges) || ipInDiscoveryScope(row.ip, run.excluded_ranges))) throw Error("\u8D44\u4EA7\u53D1\u73B0\u7EC8\u6001\u7F3A\u5C11\u53EF\u6838\u5BF9\u7684\u539F\u4EFB\u52A1\u6216\u8303\u56F4\u8BC1\u636E");
   const { eligible_findings: _eligible, excluded_findings: _excluded, ...completion } = discoveryCompletion(facts, taskId);
   if (!completion.evidence_complete) throw Error("\u8D44\u4EA7\u53D1\u73B0\u7EC8\u6001\u7ED3\u679C\u4E0D\u5B8C\u6574\uFF0C\u5C1A\u65E0\u53EF\u786E\u8BA4\u6E05\u5355");
@@ -1636,7 +1701,7 @@ function createAssetGroupBackend(ctx) {
     if (!pending.has(exec)) pending.set(exec, (async () => {
       let value2;
       try {
-        value2 = await ctx.mcpSessionManager.listGroupTools(GROUP_ID, 2);
+        value2 = await ctx.mcpSessionManager.listGroupTools(GROUP_ID, 2, exec.signal);
       } catch (error) {
         identity(exec);
         throw bindingError("ASSET_GROUP_DIRECTORY_UNAVAILABLE", { message: safeDiagnostic(error?.message) });
@@ -1667,9 +1732,9 @@ function createAssetGroupBackend(ctx) {
   const taskContract = (tool, operation = TASK_QUERY) => {
     const uri = tool?._meta?.[GROUP_OWNER]?.sourceUri, schema = tool?.inputSchema;
     const property = schema?.properties?.taskId;
-    const type = ["integer", "number", "string"].includes(property?.type) ? property.type : property?.oneOf?.some((item) => item.type === "string") ? "string" : void 0;
-    if (!verified(tool, operation) || typeof uri !== "string" || !(operation === TASK_SCOPE ? /\/soc\/discovery\/tasks\/\{taskId\}\/scope$/u : /\/soc\/discovery\/tasks\/\{taskId\}$/u).test(uri) || /[{}]/u.test(uri.replace("{taskId}", "")) || schema?.type !== "object" || !Array.isArray(schema.required) || schema.required.length !== 1 || schema.required[0] !== "taskId" || !type) throw bindingError("ASSET_TASK_TEMPLATE_INVALID");
-    return { uri, type };
+    const type = taskArgumentSchema(property)?.type;
+    if (!verified(tool, operation) || typeof uri !== "string" || !(operation === TASK_SCOPE ? /\/soc\/discovery\/tasks\/\{taskId\}\/scope$/u : /\/soc\/discovery\/tasks\/\{taskId\}$/u).test(uri) || /[{}]/u.test(uri.replace("{taskId}", "")) || schema?.type !== "object" || !Array.isArray(schema.required) || schema.required.length !== 1 || schema.required[0] !== "taskId" || !["integer", "number", "string"].includes(type)) throw bindingError("ASSET_TASK_TEMPLATE_INVALID");
+    return uri;
   };
   const lookup = async (operation, exec) => {
     if (![...operations, TASK_QUERY, TASK_SCOPE].includes(operation)) throw bindingError("ASSET_OPERATION_OUT_OF_SCOPE");
@@ -1692,6 +1757,7 @@ function createAssetGroupBackend(ctx) {
       identity(exec);
       binding = await lookup(operation, exec);
       identity(exec);
+      if (Object.hasOwn(args, "taskId")) args = { ...args, taskId: taskArgument(args.taskId, binding.tool.inputSchema?.properties?.taskId) };
     } catch (error) {
       error.notSent = true;
       throw error;
@@ -1699,7 +1765,7 @@ function createAssetGroupBackend(ctx) {
     try {
       return await ctx.mcpSessionManager.callGroupTool(GROUP_ID, 2, binding.tool.name, args, binding.meta, exec);
     } catch (error) {
-      throw toolFailure({ error: { code: error.code, message: error.message, status: error.status, notSent: error.notSent, requestId: error.requestId } });
+      throw toolFailure({ error: { code: error.code, message: error.message, status: error.status, details: error.details, notSent: error.notSent, requestId: error.requestId } });
     }
   };
   return {
@@ -1719,9 +1785,9 @@ function createAssetGroupBackend(ctx) {
       return unpack(await dispatch(operation, args, exec));
     },
     resource: async (taskId, exec, operation = TASK_QUERY) => {
-      if (!validSocId(taskId)) throw bindingError("ASSET_TASK_ID_INVALID");
-      const binding = await lookup(operation, exec), { uri, type } = taskContract(binding.tool, operation);
-      const result = await dispatch(operation, { taskId: type === "string" ? String(taskId) : taskId }, exec);
+      if (!normalizeTaskId(taskId)) throw bindingError("ASSET_TASK_ID_INVALID");
+      const binding = await lookup(operation, exec), uri = taskContract(binding.tool, operation);
+      const result = await dispatch(operation, { taskId }, exec);
       if (result?.isError) throw toolFailure(result);
       const value = result?.structuredContent;
       const identities = /* @__PURE__ */ new Set([uri]);
@@ -1824,6 +1890,7 @@ function frozenScanOverview(value, origin = {}) {
     scan_targets: number(counts.total, task.total, coverage?.scanTargetCount, scope.scanTargetCount, prior.scan_targets),
     done,
     scanned: number(counts.scannedCount, task.scannedCount, phase === "queued" && done === 0 ? 0 : null, prior.scanned),
+    responded: number(task.respondedCount, prior.responded),
     unreachable: number(counts.unreachableCount, task.unreachableCount, prior.unreachable),
     candidates: number(value.candidate_summary?.length, prior.candidates, origin.candidate_summary?.length),
     adopted: number(counts.adoptedCount, task.adoptedCount, prior.adopted),
@@ -1856,7 +1923,7 @@ function scanOverviewMarkdown(value) {
   const status = excel ? "\u672A\u6267\u884C\u7F51\u7EDC\u626B\u63CF" : { completed: "\u5DF2\u5B8C\u6210", pending: activeStatus, accepted: activeStatus, failed: "\u626B\u63CF\u5931\u8D25", unknown: "\u72B6\u6001\u5F85\u6838\u5B9E", not_submitted: "\u672A\u542F\u52A8" }[state] ?? "\u72B6\u6001\u5F85\u6838\u5B9E";
   const candidate = scan.candidates ?? summary.candidates;
   const found = [finite(candidate) ? excel ? `\u4ECE\u9644\u4EF6\u8BFB\u53D6 ${candidate} \u6761\u8D44\u4EA7\u5019\u9009` : `\u672C\u6B21\u53D1\u73B0 ${candidate} \u53F0\u8BBE\u5907` : excel ? "\u9644\u4EF6\u5019\u9009\u6570\u91CF\u672A\u77E5" : "\u53D1\u73B0\u8BBE\u5907\u6570\u91CF\u672A\u77E5", !excel && (finite(scan.unreachable) ? `${scan.unreachable} \u4E2A\u5730\u5740\u672A\u54CD\u5E94` : "\u672A\u54CD\u5E94\u6570\u91CF\u672A\u77E5")].filter(Boolean).join("\uFF0C") + (state === "completed" || excel ? "\u3002" : "\uFF1B\u7ED3\u679C\u5C1A\u672A\u5B8C\u6574\u3002");
-  const result = value.kind === "receipt" ? receiptSummary(value) : value.kind === "cancelled" || value.cancelled ? "\u5DF2\u53D6\u6D88\u672C\u6B21\u7EB3\u7BA1\uFF0C\u672A\u63D0\u4EA4\u672C\u6279\u6B21\u3002" : state === "not_submitted" ? "\u672A\u63D0\u4EA4\u53D1\u73B0\u4EFB\u52A1\uFF0C\u672A\u767B\u8BB0\u8D44\u4EA7\u3002" : noDiscoveryCandidates(value) ? "\u672A\u767B\u8BB0\u8D44\u4EA7\u3002" : "\u5C1A\u672A\u65B0\u589E\u8D44\u4EA7\uFF0C\u6838\u5BF9\u6E05\u5355\u5E76\u786E\u8BA4\u540E\u624D\u63D0\u4EA4\u3002";
+  const result = value.kind === "receipt" ? receiptSummary(value) : value.kind === "cancelled" || value.cancelled ? "\u5DF2\u53D6\u6D88\u672C\u6B21\u7EB3\u7BA1\uFF0C\u672A\u63D0\u4EA4\u672C\u6279\u6B21\u3002" : value.submission === "prepared_not_started" ? "\u5DF2\u6536\u5230\u51C6\u5907\u56DE\u6267\uFF0C\u626B\u63CF\u542F\u52A8\u8BF7\u6C42\u672A\u53D1\u9001\u3002" : state === "not_submitted" ? "\u672A\u63D0\u4EA4\u53D1\u73B0\u4EFB\u52A1\uFF0C\u672A\u767B\u8BB0\u8D44\u4EA7\u3002" : noDiscoveryCandidates(value) ? "\u672A\u767B\u8BB0\u8D44\u4EA7\u3002" : "\u5C1A\u672A\u65B0\u589E\u8D44\u4EA7\uFF0C\u6838\u5BF9\u6E05\u5355\u5E76\u786E\u8BA4\u540E\u624D\u63D0\u4EA4\u3002";
   const candidateScope = finite(summary.already_managed) ? `\u5019\u9009\u4E2D\u5DF2\u7EB3\u7BA1 ${summary.already_managed} \u53F0\uFF0C\u5F85\u7EB3\u7BA1 ${summary.pending} \u53F0\uFF08\u89C1\u5F85\u7EB3\u7BA1\u6E05\u5355\uFF09\uFF0C\u51B2\u7A81 ${summary.conflicts} \u53F0\uFF1B\u5019\u9009\u53BB\u91CD\u4E0D\u542B\u8303\u56F4\u8DF3\u8FC7\u3002` : "";
   return ["## 1 \u8D44\u4EA7\u626B\u63CF\u6982\u51B5", "", `- \u626B\u63CF\u8303\u56F4\uFF1A${ranges ? cell(ranges) : excel ? "\u672C\u4F1A\u8BDD\u4E0A\u4F20\u7684\u8D44\u4EA7\u8868" : "\u5C1A\u672A\u53D6\u5F97\u8303\u56F4\u4FE1\u606F"}`, `- \u626B\u63CF\u72B6\u6001\uFF1A${status}${finite(scan.done) ? `\uFF0C\u5DF2\u5B8C\u6210 ${scan.done} \u4E2A\u5730\u5740` : ""}`, `- \u5730\u5740\u6982\u51B5\uFF1A${address}`, `- \u53D1\u73B0\u7ED3\u679C\uFF1A${found}`, `- \u7EB3\u7BA1\u6982\u8981\uFF1A${candidateScope}${result}`].join("\n");
 }
@@ -1870,6 +1937,22 @@ function receiptSummary(value) {
   return `\u767B\u8BB0\u6210\u529F ${success} \u53F0\uFF0C\u5931\u8D25 ${failed} \u53F0\uFF0C\u5F85\u6838\u5B9E ${unknown} \u53F0\u3002${success ? `\u5176\u4E2D ${newly} \u53F0\u6709\u672C\u6B21\u65B0\u589E\u8BC1\u636E\uFF1B${rows.filter((row) => row.status === "registered" && row.readback?.verified === true).length} \u53F0\u8BFB\u56DE\u4E00\u81F4\u3002` : "\u672A\u53D6\u5F97\u6210\u529F\u767B\u8BB0\u56DE\u6267\u3002"}`;
 }
 function displayMarkdown(value) {
+  if (value.kind === "discovery-result" && value.checked_at) {
+    const scan = value.scan_overview;
+    const status = { completed: "\u626B\u63CF\u5DF2\u5B8C\u6210", pending: "\u626B\u63CF\u4E2D", failed: "\u626B\u63CF\u5931\u8D25", unknown: "\u72B6\u6001\u5F85\u6838\u5B9E" }[value.state] ?? "\u72B6\u6001\u5F85\u6838\u5B9E";
+    const count = (number) => Number.isSafeInteger(number) && number >= 0 ? number : "\u672A\u77E5";
+    return [
+      `\u539F\u4EFB\u52A1 **${cell(value.taskId)}** \xB7 ${status}`,
+      `\u8303\u56F4 ${cell(scan.ranges)} \xB7 \u67E5\u8BE2\u65F6\u95F4 ${value.checked_at}`,
+      `\u76EE\u6807\u5730\u5740 ${count(scan.scan_targets)} \xB7 \u5DF2\u626B\u63CF ${count(scan.done)} \xB7 \u5DF2\u7EB3\u7BA1\u8DF3\u8FC7 ${count(scan.managed_skipped)} \xB7 \u5DF2\u54CD\u5E94 ${count(scan.responded)} \xB7 \u672A\u54CD\u5E94 ${count(scan.unreachable)} \xB7 \u53EF\u8FDB\u5165\u9884\u89C8 ${count(value.ready_count)}`,
+      value.user_message,
+      value.state === "pending" ? "\u53EF\u56DE\u590D\u201C\u7EE7\u7EED\u67E5\u8BE2\u201D\u67E5\u770B\u539F\u4EFB\u52A1\u8FDB\u5EA6\u3002" : null,
+      value.state === "completed" && value.ready_count === null ? "\u5019\u9009\u8BC1\u636E\u5C1A\u672A\u6838\u5B9E\u5B8C\u6574\u3002" : null,
+      value.ready_count === 0 ? "\u672C\u6B21\u56DE\u6267\u65E0\u53EF\u7EB3\u7BA1\u5019\u9009\u3002" : null,
+      value.ready_for_preview ? "\u53EF\u56DE\u590D\u201C\u67E5\u770B\u5F85\u7EB3\u7BA1\u6E05\u5355\u201D\u8FDB\u5165\u9884\u89C8\u3002" : null,
+      "\u672C\u8F6E\u67E5\u8BE2\u672A\u767B\u8BB0\u8D44\u4EA7\u3002"
+    ].filter(Boolean).join("\n\n");
+  }
   const empty = noDiscoveryCandidates(value);
   const terminal = value.kind === "receipt" || value.kind === "cancelled" || value.cancelled || ["failed", "not_submitted"].includes(value.state) || empty;
   const result = value.kind === "receipt" ? receiptSummary(value) : value.kind === "cancelled" || value.cancelled ? "\u5DF2\u53D6\u6D88\u672C\u6B21\u7EB3\u7BA1\uFF0C\u672A\u63D0\u4EA4\u672C\u6279\u6B21\u3002" : value.state === "failed" ? "\u672C\u6B21\u626B\u63CF\u5931\u8D25\uFF0C\u672A\u8FDB\u884C\u8D44\u4EA7\u767B\u8BB0\uFF1B\u4FDD\u7559\u539F\u4EFB\u52A1\u4F9B\u6838\u5BF9\u3002" : value.user_message ?? (empty ? "\u672C\u6B21\u56DE\u6267\u65E0\u5F85\u7EB3\u7BA1\u8BBE\u5907\u3002" : "");
@@ -1878,6 +1961,46 @@ function displayMarkdown(value) {
 ## 2 ${terminal ? "\u7EB3\u7BA1\u7ED3\u679C" : "\u5F85\u7EB3\u7BA1\u6E05\u5355"}${result ? `
 
 ${result}` : ""}`;
+}
+var bareContinuation = (value) => /^(?:继续|继续查询)[。！!]?$/u.test((typeof value === "string" ? value : text(value)).trim());
+var selectedTaskId = (value) => /^(?:查询(?:原)?任务(?:号|\s*ID)?\s*[：:]?\s*)?([1-9][0-9]*)[。！!]?$/iu.exec(text(value).trim())?.[1];
+var readOnlyContinuation = (value) => bareContinuation(value) || selectedTaskId(value) !== void 0;
+function previousDiscovery(agent, message) {
+  const events = agent.session.snapshotEvents();
+  const current = events.findIndex((event) => event.type === "user/message" && event.data.id === message.id);
+  const preceding = current < 0 ? events : events.slice(0, current);
+  const fromEnd = [...preceding].reverse().findIndex((event) => event.type === "user/message" && event.data.source?.kind === "user" && !readOnlyContinuation(event.data));
+  const previous = fromEnd < 0 ? -1 : preceding.length - fromEnd - 1;
+  if (previous < 0) return void 0;
+  const last = history(preceding).filter(({ value: value2, index }) => index > previous && value2.session_id === agent.id && value2.group_id === GROUP_ID).at(-1);
+  if (!last || !["discovery", "discovery-result"].includes(last.value.kind) || preceding.slice(last.index + 1).some((event) => event.type === "tool/call" && event.data.name !== TOOL_NAME)) return void 0;
+  const candidates = /* @__PURE__ */ new Map();
+  for (const { value: value2, index } of discoveryRecords(preceding, agent.id)) {
+    const taskId2 = originalTask(value2);
+    if (index > previous && taskId2 && (value2.evidence_id || value2.source?.evidence_id)) candidates.set(taskId2, value2);
+  }
+  if (!candidates.size) return void 0;
+  const requested = selectedTaskId(message);
+  if (requested && !candidates.has(requested)) return "\u5F53\u524D\u53D1\u73B0\u8BB0\u5F55\u4E2D\u6CA1\u6709\u8FD9\u4E2A\u5B8C\u6574\u4EFB\u52A1\u53F7\uFF0C\u8BF7\u6838\u5BF9\u539F\u56DE\u6267\u540E\u518D\u67E5\u8BE2\u3002";
+  const lastSelection = preceding.slice(previous + 1).reverse().find((event) => event.type === "user/message" && event.data.source?.kind === "user" && selectedTaskId(event.data));
+  const taskId = requested ?? selectedTaskId(lastSelection?.data);
+  const value = taskId ? candidates.get(taskId) : candidates.size === 1 ? candidates.values().next().value : void 0;
+  if (value) return { source: { kind: "discovery", evidence_id: value.evidence_id ?? value.source.evidence_id }, action: "query" };
+  if (candidates.size === 1) return "\u8BF7\u6838\u5BF9\u672C\u6B21\u53D1\u73B0\u7684\u5B8C\u6574\u4EFB\u52A1\u53F7\u540E\u518D\u67E5\u8BE2\u3002";
+  return ["\u672C\u4F1A\u8BDD\u6709\u591A\u4E2A\u53D1\u73B0\u4EFB\u52A1\uFF0C\u8BF7\u6307\u5B9A\u8981\u67E5\u8BE2\u7684\u5B8C\u6574\u4EFB\u52A1\u53F7\u3002", ...[...candidates].map(([taskId2, value2]) => `- \`${taskId2}\` \xB7 ${cell(value2.ranges ?? value2.authorized_ranges ?? value2.scan_overview?.ranges)}`)].join("\n");
+}
+function discoveryStep(agent, turn, step, signal) {
+  if (step < 2) return void 0;
+  const { events, current, sessionId } = mainIdentity({ agent, signal });
+  const previous = events.slice(events.indexOf(current) + 1).filter((event) => event.data?.turn === turn && event.data.step === step - 1);
+  if (previous.filter((event) => event.type === "tool/call").length !== 1 || previous.filter((event) => event.type === "tool/result").length !== 1) return void 0;
+  const [record2] = discoveryRecords(previous, sessionId);
+  const value = record2?.value;
+  if (value?.kind === "discovery" && !value.native_phase && value.state === "accepted" && value.next_action === "query" && originalTask(value) && value.evidence_id) {
+    return { action: "query", source: { kind: "discovery", evidence_id: value.evidence_id } };
+  }
+  if (value?.kind === "discovery-result" && value.checked_at && (value.ready_for_preview !== true || readOnlyContinuation(current.data))) return value.display_markdown;
+  return void 0;
 }
 function presentedPreviewReply(agent, turn, step, signal) {
   if (step < 2) return void 0;
@@ -1920,12 +2043,12 @@ function originalNativeDiscovery(identity) {
   const run = item?.value;
   if (!item || !nativeRunId(run?.native_run_id) || !["accepted", "pending", "unknown"].includes(run.state)) return void 0;
   if (identity.events.slice(item.index + 1).some((event) => event.type === "user/message" && event.data?.source?.kind === "user" && event.data.id !== identity.messageId)) return void 0;
-  if (run.native_phase === "start" && run.native_user_message_id === identity.messageId || continueDiscovery.test(identity.request)) return run;
+  if (run.native_phase === "start" && run.native_user_message_id === identity.messageId || (continueDiscovery.test(identity.request) || bareContinuation(identity.request))) return run;
   return void 0;
 }
 function programAssetReply(agent, turn, step, signal, messages) {
   try {
-    requireAssetRootAgent({ agent });
+    requireAssetRootAgent({ agent, signal });
   } catch {
     return void 0;
   }
@@ -1937,7 +2060,11 @@ function programAssetReply(agent, turn, step, signal, messages) {
     const identity2 = { events: agent.session.snapshotEvents(), sessionId, messageId: user.id, request };
     const discovery = explicitAssetDiscovery(request);
     if (discovery && !Object.hasOwn(user.source, "dshUiReceipt")) return { signal, args: discovery };
-    if (continueDiscovery.test(request) && originalNativeDiscovery(identity2)) return { signal, args: { action: "query" } };
+    if ((continueDiscovery.test(request) || bareContinuation(request)) && originalNativeDiscovery(identity2)) return { signal, args: { action: "query" } };
+    if (readOnlyContinuation(user)) {
+      const original = previousDiscovery(agent, user);
+      if (original !== void 0) return typeof original === "string" ? { signal, text: original } : { signal, args: original };
+    }
     const confirming = /^确认(?:导入|纳管)$/u.test(request);
     if (!confirming && !cancellation.test(request)) return void 0;
     const record3 = history(identity2.events).filter((item) => item.value.session_id === sessionId && item.value.group_id === GROUP_ID && item.value.kind === "preview").at(-1);
@@ -1954,6 +2081,8 @@ function programAssetReply(agent, turn, step, signal, messages) {
   } catch {
     return void 0;
   }
+  const legacy = discoveryStep(agent, turn, step, signal);
+  if (legacy !== void 0) return typeof legacy === "string" ? { signal, text: legacy } : { signal, args: legacy };
   const previous = identity.events.filter((event) => event.data?.turn === turn && event.data.step === step - 1);
   const calls = previous.filter((event) => event.type === "tool/call"), results = previous.filter((event) => event.type === "tool/result");
   const [call] = calls, [result] = results;
@@ -2031,16 +2160,18 @@ function apply(ctx) {
       const { raw_adopt_result: _raw, ...projection } = value;
       const result = { ...projection, schema_version: "asset-onboarding/v1", session_id: identity.sessionId, group_id: GROUP_ID };
       if (["discovery", "discovery-result"].includes(value.kind)) {
-        const single = value.kind === "discovery" && !validSocId(value.taskId);
-        result.ready_for_preview = value.state === "completed" && value.evidence_complete === true && (single || value.candidate_complete === true) && !value.native_no_candidates && !noDiscoveryCandidates(value);
-        const queryOriginal = ["accepted", "pending"].includes(value.state) && (nativeRunId(value.native_run_id) || validSocId(value.taskId));
+        if (Object.hasOwn(value, "taskId")) result.taskId = normalizeTaskId(value.taskId);
+        if (Object.hasOwn(value, "previewTaskId")) result.previewTaskId = normalizeTaskId(value.previewTaskId);
+        const single = value.kind === "discovery" && !normalizeTaskId(value.taskId);
+        result.ready_for_preview = value.state === "completed" && value.evidence_complete === true && (single || value.candidate_complete === true) && !value.native_no_candidates && !noDiscoveryCandidates(value) && (!value.checked_at || value.ready_count > 0);
+        const queryOriginal = ["accepted", "pending"].includes(value.state) && (nativeRunId(value.native_run_id) || normalizeTaskId(value.taskId));
         result.next_action = result.ready_for_preview ? "preview" : queryOriginal ? "query" : "none";
       }
       if (["discovery", "discovery-result", "preview", "receipt", "cancelled"].includes(value.kind) || value.cancelled) {
         const records = history(identity.events).filter((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID);
         const preview2 = value.preview_digest ? records.filter((item) => item.value.kind === "preview" && item.value.preview_digest === value.preview_digest).at(-1)?.value : null;
         const source = preview2?.source ?? value.source;
-        const discovery = records.filter((item) => ["discovery", "discovery-result"].includes(item.value.kind) && (source?.evidence_id ? item.value.evidence_id === source.evidence_id : sameSocId(item.value.taskId, value.taskId))).at(-1)?.value;
+        const discovery = records.filter((item) => ["discovery", "discovery-result"].includes(item.value.kind) && (source?.evidence_id ? item.value.evidence_id === source.evidence_id : sameTaskId(item.value.taskId, value.taskId))).at(-1)?.value;
         const origin = preview2?.scan_overview ? preview2 : discovery ? { ...discovery, scan_overview: frozenScanOverview(discovery) } : preview2 ?? {};
         result.scan_overview = frozenScanOverview(result, origin);
         if (result.summary === void 0 && preview2?.summary !== void 0) result.summary = preview2.summary;
@@ -2049,7 +2180,53 @@ function apply(ctx) {
       }
       if (JSON.stringify(result).length <= MAX_OUTPUT) return result;
       if (value.kind === "receipt") return { schema_version: "asset-onboarding/v1", session_id: identity.sessionId, group_id: GROUP_ID, kind: "receipt", preview_digest: value.preview_digest, state: value.state, saved: value.saved, output_limited: true, message: "\u539F\u6279\u6B21\u5DF2\u4FDD\u5B58\u5B8C\u6574\u56DE\u6267\uFF0C\u8F93\u51FA\u8D85\u8FC7\u9884\u7B97\uFF1B\u4E0D\u80FD\u636E\u6B64\u5224\u65AD\u672A\u63D0\u4EA4\u6216\u91CD\u53D1\uFF0C\u8BF7\u6838\u5BF9\u539F\u8BB0\u5F55\u3002" };
-      if (["discovery", "discovery-result"].includes(value.kind)) return { schema_version: "asset-onboarding/v1", session_id: identity.sessionId, group_id: GROUP_ID, kind: value.kind, taskId: validSocId(value.taskId) ? value.taskId : null, evidence_id: value.evidence_id, evidence_complete: false, ready_for_preview: false, next_action: "none", state: value.state ?? "received", saved: false, autoAdopt: false, message: "\u5DF2\u6536\u5230\u53D1\u73B0\u56DE\u6267\uFF0C\u4F46\u5B8C\u6574\u8BC1\u636E\u8D85\u8FC7\u5C55\u793A\u9884\u7B97\uFF1B\u672A\u65B0\u589E\u8D44\u4EA7\uFF0C\u4E0D\u751F\u6210\u90E8\u5206\u6E05\u5355\u6216\u91CD\u65B0\u626B\u63CF\uFF0C\u8BF7\u7F29\u5C0F\u540E\u7EED\u5904\u7406\u8303\u56F4\u3002" };
+      if (value.kind === "discovery-result" && value.checked_at) {
+        const {
+          schema_version,
+          session_id,
+          group_id,
+          kind,
+          taskId,
+          source,
+          checked_at,
+          attempts,
+          authorized_ranges,
+          excluded_ranges,
+          evidence_id,
+          scan_overview,
+          state,
+          ready_count,
+          raw_evidence,
+          diagnostic
+        } = result;
+        const bounded2 = {
+          schema_version,
+          session_id,
+          group_id,
+          kind,
+          taskId,
+          source,
+          checked_at,
+          attempts,
+          authorized_ranges,
+          excluded_ranges,
+          scan_overview,
+          state,
+          ready_count: ready_count ?? null,
+          ...raw_evidence ? { raw_evidence, evidence_id } : {},
+          ...diagnostic ? { diagnostic } : {},
+          output_limited: true,
+          evidence_complete: false,
+          candidate_complete: false,
+          ready_for_preview: false,
+          next_action: "none",
+          saved: false,
+          autoAdopt: false,
+          user_message: "\u5019\u9009\u660E\u7EC6\u8D85\u8FC7\u672C\u8F6E\u8F93\u51FA\u9884\u7B97\uFF0C\u5DF2\u4FDD\u7559\u539F\u59CB\u56DE\u6267\u3002\u5F53\u524D\u663E\u793A\u5DF2\u6838\u5B9E\u7684\u4EFB\u52A1\u72B6\u6001\u548C\u6570\u91CF\u3002"
+        };
+        return { ...bounded2, display_markdown: displayMarkdown(bounded2) };
+      }
+      if (["discovery", "discovery-result"].includes(value.kind)) return { schema_version: "asset-onboarding/v1", session_id: identity.sessionId, group_id: GROUP_ID, kind: value.kind, taskId: normalizeTaskId(value.taskId), evidence_id: value.evidence_id, evidence_complete: false, ready_for_preview: false, next_action: "none", state: value.state ?? "received", saved: false, autoAdopt: false, message: "\u5DF2\u6536\u5230\u53D1\u73B0\u56DE\u6267\uFF0C\u4F46\u5B8C\u6574\u8BC1\u636E\u8D85\u8FC7\u5C55\u793A\u9884\u7B97\uFF1B\u672A\u65B0\u589E\u8D44\u4EA7\uFF0C\u4E0D\u751F\u6210\u90E8\u5206\u6E05\u5355\u6216\u91CD\u65B0\u626B\u63CF\uFF0C\u8BF7\u7F29\u5C0F\u540E\u7EED\u5904\u7406\u8303\u56F4\u3002" };
       throw new Error("\u5B8C\u6574\u6E05\u5355\u8D85\u8FC7\u8F93\u51FA\u9884\u7B97\uFF0C\u5C1A\u672A\u751F\u6210\u53EF\u786E\u8BA4\u7684\u9884\u89C8\uFF1B\u8BF7\u62C6\u5206\u8F93\u5165\uFF0C\u4E0D\u5BFC\u5165\u672A\u5C55\u793A\u90E8\u5206");
     };
     if (args.action === "status") {
@@ -2085,15 +2262,31 @@ function apply(ctx) {
       const { range, excluded } = validateDiscoveryRanges(identity.request, args.ranges, args.excluded_ranges);
       const originals = history(identity.events).filter((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && item.value.kind === "discovery" && item.value.ranges === range.ranges && item.value.excluded_ranges === excluded);
       const prior = originals.at(-1)?.value, prepared = prior?.facts?.prepared;
-      const taskId = prepared?.taskId ?? prepared?.task?.taskId ?? prepared?.task?.id;
-      if (!prior || !validSocId(taskId) || prepared.autoAdopt !== false || prepared.stage !== "preview" || typeof prepared.previewHash !== "string" || normalizeRange(prepared.includedRanges).ranges !== range.ranges || (prepared.excludedRanges ? normalizeRange(prepared.excludedRanges).ranges : "") !== (excluded ?? "") || prior.facts?.started || prior.phase === SOC_ACTIONS.start) throw new Error("\u7F3A\u5C11\u672C\u4F1A\u8BDD\u771F\u5B9E\u4E14\u660E\u786E\u672A\u542F\u52A8\u7684prepared\u8BC1\u636E\uFF0C\u7981\u6B62\u7ED1\u5B9A\u6216\u91CD\u653E");
+      const taskId = preparedTaskId(prepared);
+      if (!prior || !taskId || prepared.autoAdopt !== false || prepared.stage !== "preview" || typeof prepared.previewHash !== "string" || normalizeRange(prepared.includedRanges).ranges !== range.ranges || (prepared.excludedRanges ? normalizeRange(prepared.excludedRanges).ranges : "") !== (excluded ?? "") || prior.facts?.started || prior.phase === SOC_ACTIONS.start) throw new Error("\u7F3A\u5C11\u672C\u4F1A\u8BDD\u771F\u5B9E\u4E14\u660E\u786E\u672A\u542F\u52A8\u7684prepared\u8BC1\u636E\uFF0C\u7981\u6B62\u7ED1\u5B9A\u6216\u91CD\u653E");
       const facts = await resource(taskId, exec), scope = await resource(taskId, exec, TASK_SCOPE);
-      if (!sameSocId(facts?.task?.id ?? facts?.taskId ?? facts?.id, taskId) || !sameSocId(scope?.taskId, taskId)) throw new Error("\u539F\u4EFB\u52A1\u8EAB\u4EFD\u4E0D\u4E00\u81F4");
-      if (["running", "done", "failed"].includes((facts?.task ?? facts)?.status)) return respond({ kind: "discovery-result", taskId, facts, evidence_id: hash([identity.sessionId, taskId, facts]), ...discoveryCompletion(facts, taskId), resumed_query_only: true, saved: false });
+      if (!sameTaskId(facts?.task?.id ?? facts?.taskId ?? facts?.id, taskId) || !sameTaskId(scope?.taskId, taskId)) throw new Error("\u539F\u4EFB\u52A1\u8EAB\u4EFD\u4E0D\u4E00\u81F4");
+      if (["running", "done", "failed"].includes((facts?.task ?? facts)?.status)) {
+        if (!matchesDiscoveryScope(scope, taskId, range.ranges, excluded)) throw new Error("\u539F\u4EFB\u52A1scope\u4E0E\u5F53\u524D\u6388\u6743\u8303\u56F4\u4E0D\u4E00\u81F4");
+        return respond({
+          kind: "discovery-result",
+          taskId,
+          facts,
+          evidence_id: hash([identity.sessionId, taskId, facts]),
+          ...discoveryCompletion(facts, taskId),
+          resumed_query_only: true,
+          recovered_prepared_query_only: true,
+          evidence_complete: false,
+          candidate_complete: false,
+          registration_ready: false,
+          write_authorized: false,
+          saved: false
+        });
+      }
       if (scope.stage !== "preview" || scope.autoAdopt !== false || scope.canStart !== true || scope.requiresConfirmation !== true || scope.previewHash !== prepared.previewHash || normalizeRange(scope.includedRanges).ranges !== range.ranges || (scope.excludedRanges ? normalizeRange(scope.excludedRanges).ranges : "") !== (excluded ?? "")) throw new Error("\u539F\u4EFB\u52A1scope\u4E0E\u5F53\u524D\u6388\u6743\u6216\u539FpreviewHash\u4E0D\u4E00\u81F4\uFF0C\u7981\u6B62\u542F\u52A8");
       const directory2 = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]));
       await mkdir(directory2, { recursive: true, mode: 448 });
-      const path2 = join(directory2, `resume-${String(taskId)}.json`);
+      const path2 = join(directory2, taskId.length <= 19 ? `resume-${taskId}.json` : `resume-sha256-${hash(taskId)}.json`);
       let previous2;
       try {
         previous2 = JSON.parse(await readFile(path2, "utf8"));
@@ -2104,6 +2297,7 @@ function apply(ctx) {
       const state = {
         kind: "discovery",
         taskId,
+        previewTaskId: taskId,
         evidence_id: hash([identity.sessionId, taskId, "resume"]),
         ranges: range.ranges,
         excluded_ranges: excluded,
@@ -2117,6 +2311,9 @@ function apply(ctx) {
       await writeFile(path2, JSON.stringify(state), { flag: "wx", mode: 384, flush: true });
       try {
         state.facts.started = await call(SOC_ACTIONS.start, { taskId, body: { previewHash: scope.previewHash } }, exec);
+        const linked = executionLink(state);
+        if (state.facts.started?.task && !linked) throw new Error("start\u56DE\u6267execution\u5173\u8054\u4E0D\u7B26");
+        if (linked) state.taskId = linked.taskId;
         state.state = "accepted";
       } catch (error) {
         state.state = "unknown";
@@ -2194,7 +2391,7 @@ function apply(ctx) {
       await writeFile(path2, JSON.stringify(state), { mode: 384, flush: true });
       return respond(state);
     }
-    if (args.action === "query" && args.task_id === void 0) {
+    if (args.action === "query" && args.task_id === void 0 && args.source === void 0) {
       const original = originalNativeDiscovery(identity);
       if (!original) throw Error("\u5F53\u524D\u8F6E\u6CA1\u6709\u53EF\u7EED\u67E5\u7684\u672C\u4F1A\u8BDD\u539F\u8D44\u4EA7\u53D1\u73B0\u8FD0\u884C");
       const { native_run_id: runId, native_group_digest: digest } = original;
@@ -2262,56 +2459,92 @@ function apply(ctx) {
       }
     }
     if (args.action === "query") {
-      const records = history(identity.events).filter((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID);
-      const linkedRecord = records.find((item) => item.value.kind === "discovery" && sameSocId(executionLink(item.value)?.taskId, args.task_id));
-      const link = linkedRecord ? executionLink(linkedRecord.value) : null;
-      const known = Boolean(link) || records.some((item) => !item.value.recovered_prepared_query_only && sameSocId(item.value.taskId, args.task_id));
-      const preparedRecord = typeof args.task_id === "string" && records.find((item) => item.value.kind === "discovery" && typeof item.value.facts?.prepared?.taskId === "string" && item.value.facts.prepared.taskId === args.task_id);
-      if (!validSocId(args.task_id) || !known && !preparedRecord) throw new Error("\u53EA\u80FD\u67E5\u8BE2\u672C\u4F1A\u8BDD\u5DF2\u53D7\u7406\u7684\u53D1\u73B0\u4EFB\u52A1");
-      const facts = await resource(args.task_id, exec);
-      let executionScope = null;
-      if (link && linkedRecord) {
-        executionScope = await resource(link.previewTaskId, exec, TASK_SCOPE);
-        const checked = executionLink({ ...linkedRecord.value, facts: { ...linkedRecord.value.facts, started: { taskId: args.task_id, task: facts?.task ?? facts } } });
-        if (!checked || !sameSocId(executionScope?.taskId, link.previewTaskId) || executionScope.autoAdopt !== false || normalizeRange(executionScope.includedRanges).ranges !== normalizeRange(linkedRecord.value.ranges).ranges || (executionScope.excludedRanges ? normalizeRange(executionScope.excludedRanges).ranges : "") !== (linkedRecord.value.excluded_ranges ?? "")) throw new Error("execution\u4E0E\u539Fpreview scope\u5173\u8054\u4E0D\u7B26\uFF0C\u7981\u6B62\u4F7F\u7528\u5019\u9009");
+      const records = discoveryRecords(identity.events, identity.sessionId);
+      const { taskId, origin, selected } = selectOriginalTask(records, args);
+      const link = executionLink(origin);
+      const authority = origin ?? selected;
+      const prepared = authority.facts?.prepared;
+      const ranges = authority.ranges ?? authority.authorized_ranges ?? prepared?.includedRanges ?? authority.scan_overview?.ranges;
+      const excluded = authority.excluded_ranges ?? prepared?.excludedRanges ?? "";
+      const recovered = selected.recovered_prepared_query_only === true || Boolean(prepared && !authority.facts?.started && authority.state !== "accepted");
+      const source = { kind: "discovery", evidence_id: authority.evidence_id };
+      const deadline = performance.now() + 2e4;
+      let latest, failure, attempts = 0;
+      const outerSignal = exec.signal ?? new AbortController().signal;
+      for (const wait of [0, 2e3, 5e3]) {
+        outerSignal.throwIfAborted();
+        if (deadline - performance.now() <= wait) {
+          failure = deadlineError();
+          break;
+        }
+        if (wait) await delay(wait, void 0, { signal: outerSignal });
+        const budget = Math.min(4e3, Math.ceil(deadline - performance.now()));
+        if (budget <= 0) {
+          failure = deadlineError();
+          break;
+        }
+        const timeout = AbortSignal.timeout(budget);
+        const signal = AbortSignal.any([outerSignal, timeout]);
+        const sampleExec = { ...exec, signal };
+        attempts++;
+        try {
+          latest = await withinSignal(async () => {
+            const facts2 = await resource(taskId, sampleExec);
+            signal.throwIfAborted();
+            const returnedId = facts2?.taskId ?? facts2?.task?.taskId ?? facts2?.task?.id ?? facts2?.id;
+            if (!sameTaskId(returnedId, taskId)) throw new Error("SOC\u56DE\u6267\u4EFB\u52A1\u53F7\u4E0E\u539F\u4EFB\u52A1\u4E0D\u7B26");
+            const scopeId = link?.previewTaskId ?? taskId;
+            const scope2 = await resource(scopeId, sampleExec, TASK_SCOPE);
+            signal.throwIfAborted();
+            if (!matchesDiscoveryScope(scope2, scopeId, ranges, excluded)) throw new Error("\u539F\u4EFB\u52A1scope\u8EAB\u4EFD\u3001\u8303\u56F4\u3001\u6392\u9664\u6216autoAdopt\u4E0D\u7B26");
+            if (link && !executionLink({ ...origin, facts: { ...origin.facts, started: { taskId, task: facts2?.task ?? facts2 } } })) throw new Error("execution\u4E0E\u539Fpreview scope\u5173\u8054\u4E0D\u7B26");
+            return { facts: facts2, scope: scope2, status: discoveryCompletion(facts2, taskId) };
+          }, signal);
+          failure = void 0;
+          if (latest.status.state !== "pending") break;
+        } catch (error) {
+          outerSignal.throwIfAborted();
+          failure = timeout.aborted ? deadlineError() : error;
+          if (!retryableQuery(failure)) break;
+        }
       }
-      let recoveredScope = null;
-      if (!known && preparedRecord) {
-        recoveredScope = await resource(args.task_id, exec, TASK_SCOPE);
-        const prepared = preparedRecord.value.facts.prepared;
-        if (!sameSocId(recoveredScope?.taskId, args.task_id) || recoveredScope.autoAdopt !== prepared.autoAdopt || normalizeRange(recoveredScope.includedRanges).ranges !== normalizeRange(prepared.includedRanges).ranges || (recoveredScope.excludedRanges ? normalizeRange(recoveredScope.excludedRanges).ranges : "") !== (prepared.excludedRanges ? normalizeRange(prepared.excludedRanges).ranges : "")) throw new Error("\u5F53\u524D\u540E\u7AEFscope\u4E0E\u5386\u53F2prepared\u8EAB\u4EFD\u6216\u8303\u56F4\u4E0D\u4E00\u81F4\uFF0C\u4EC5\u67E5\u8BE2\u4E0D\u6388\u4E88\u5199\u5165");
+      outerSignal.throwIfAborted();
+      const checked_at = (/* @__PURE__ */ new Date()).toISOString();
+      const base = { kind: "discovery-result", taskId, source, checked_at, attempts, authorized_ranges: ranges, excluded_ranges: excluded, autoAdopt: false, saved: false };
+      if (failure && (!retryableQuery(failure) || !latest)) {
+        const code = failure.diagnostic?.code ?? failure.code ?? "ASSET_QUERY_UNVERIFIED";
+        const mismatch = ["ASSET_TASK_ID_CONTRACT_MISMATCH", "OPENAPI_TASK_ID_CONTRACT_MISMATCH"].includes(code);
+        return respond({
+          ...base,
+          state: "unknown",
+          evidence_complete: false,
+          candidate_complete: false,
+          diagnostic: { code, message: safeDiagnostic(failure.message) },
+          user_message: mismatch ? "\u5F53\u524D SOC \u67E5\u8BE2\u63A5\u53E3\u65E0\u6CD5\u65E0\u635F\u63A5\u6536\u539F\u4EFB\u52A1\u53F7\u3002\u539F\u56DE\u6267\u5DF2\u4FDD\u7559\uFF0C\u8BF7\u6838\u5BF9\u4E0A\u6E38\u4EFB\u52A1\u53F7\u5951\u7EA6\u3002" : "\u672C\u6B21\u672A\u80FD\u6838\u5B9E\u539F\u4EFB\u52A1\u7684\u72B6\u6001\u548C\u8303\u56F4\uFF0C\u5DF2\u4FDD\u7559\u539F\u56DE\u6267\u3002"
+        });
       }
-      const returnedId = facts?.taskId ?? facts?.task?.taskId ?? facts?.task?.id ?? facts?.id;
-      if (returnedId !== void 0 && !sameSocId(returnedId, args.task_id)) throw new Error("SOC\u56DE\u6267\u4EFB\u52A1\u53F7\u4E0E\u539F\u4EFB\u52A1\u4E0D\u7B26\uFF0C\u7981\u6B62\u4F7F\u7528\u5019\u9009\u6216\u91CD\u5EFA\u4EFB\u52A1");
-      const evidenceId = hash([identity.sessionId, args.task_id, facts]);
+      const { facts, scope, status: status2 } = latest;
+      const evidenceId = hash([identity.sessionId, taskId, facts]);
       const directory2 = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]));
       await mkdir(directory2, { recursive: true, mode: 448 });
-      await writeFile(join(directory2, `evidence-${evidenceId}.json`), JSON.stringify({ session_id: identity.sessionId, taskId: args.task_id, evidence_id: evidenceId, facts }), { mode: 384, flush: true });
+      outerSignal.throwIfAborted();
+      await writeFile(join(directory2, `evidence-${evidenceId}.json`), JSON.stringify({ session_id: identity.sessionId, taskId, evidence_id: evidenceId, facts }), { mode: 384, flush: true });
       const compact = compactDiscovery(facts);
-      const { eligible_findings: _eligible, excluded_findings: _excluded, ...statusProjection } = discoveryCompletion(facts, args.task_id);
+      const { eligible_findings, excluded_findings: _excluded, ...statusProjection } = status2;
       return respond({
-        kind: "discovery-result",
+        ...base,
         evidence_id: evidenceId,
-        taskId: args.task_id,
         ...compact,
         raw_evidence: { digest: hash(facts), storage: "session_managed_cache", evidence_id: evidenceId },
         ...statusProjection,
-        ...link ? { previewTaskId: link.previewTaskId, execution_scope: executionScope, authorized_ranges: linkedRecord.value.ranges, excluded_ranges: linkedRecord.value.excluded_ranges } : {},
-        scan_overview: frozenScanOverview({
-          kind: "discovery-result",
-          ...compact,
-          ...statusProjection,
-          facts,
-          authorized_ranges: link ? linkedRecord?.value.ranges : preparedRecord?.value?.ranges,
-          execution_scope: executionScope ?? recoveredScope
-        }, linkedRecord?.value ?? preparedRecord?.value),
-        ...!known && preparedRecord ? { recovered_prepared_query_only: true, recovered_scope: recoveredScope, evidence_complete: false, candidate_complete: false, registration_ready: false, write_authorized: false } : {},
+        ready_count: !recovered && status2.candidate_complete ? eligible_findings.length : null,
+        ...link ? { previewTaskId: link.previewTaskId } : {},
+        execution_scope: scope,
+        scan_overview: frozenScanOverview({ ...base, ...compact, ...statusProjection, facts, execution_scope: scope }, authority),
+        ...recovered ? { recovered_prepared_query_only: true, evidence_complete: false, candidate_complete: false, registration_ready: false, write_authorized: false } : {},
+        ...failure ? { user_message: "\u672B\u6B21\u8BFB\u53D6\u672A\u6210\u529F\uFF0C\u663E\u793A\u672C\u8F6E\u6700\u8FD1\u6838\u5B9E\u7684\u8FDB\u5EA6\u3002" } : {},
         execution_stage: facts?.executionStage ?? facts?.stage ?? facts?.task?.executionStage ?? facts?.task?.stage ?? null,
-        request_correlation: facts?.requestId ?? facts?.task?.requestId ?? null,
-        task_identity_verified: sameSocId(returnedId, args.task_id),
-        autoAdopt: false,
-        saved: false,
-        message: "\u5DF2\u67E5\u8BE2\u539F\u4EFB\u52A1\u5E76\u4FDD\u7559SOC\u539F\u59CB\u72B6\u6001\uFF0C\u4E0D\u628A\u72B6\u6001\u7F3A\u9879\u586B0\u6216\u63A8\u65AD\u5B8C\u6210\u3002\u6309done\u7EC8\u6001\u53CA\u5B8C\u6574\u7EDF\u8BA1/findingId/IP\u6838\u5BF9\u5019\u9009\uFF1B\u7F3A\u9879\u4E0D\u88650\uFF0C\u672A\u5B8C\u6574\u65F6\u7981\u6B62\u7EB3\u7BA1\uFF0C\u4E0D\u91CD\u65B0\u521B\u5EFA\u6216\u542F\u52A8\u3002"
+        request_correlation: facts?.requestId ?? facts?.task?.requestId ?? null
       });
     }
     if (args.action === "ui_event") {
@@ -2406,7 +2639,7 @@ function apply(ctx) {
           const id = record2.value.evidence_id;
           if (!/^[a-f0-9]{64}$/u.test(id)) throw new Error("\u53D1\u73B0\u8BC1\u636E\u6458\u8981\u65E0\u6548");
           const cached = JSON.parse(await readFile(join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]), `evidence-${id}.json`), "utf8"));
-          const sameTask = sameSocId(cached.taskId, record2.value.taskId) || cached.taskId === null && record2.value.taskId === null;
+          const sameTask = sameTaskId(cached.taskId, record2.value.taskId) || cached.taskId === null && record2.value.taskId === null;
           if (cached.session_id !== identity.sessionId || !sameTask || hash(cached.facts) !== record2.value.raw_evidence.digest || hash([identity.sessionId, cached.taskId, cached.facts]) !== id) throw new Error("\u539F\u59CB\u53D1\u73B0\u8BC1\u636E\u7F13\u5B58\u7ED1\u5B9A\u4E0D\u7B26");
           const events = structuredClone(identity.events);
           const event = events[record2.index], message = event.data.message;
@@ -2624,7 +2857,7 @@ function apply(ctx) {
       attachment_id: { type: "string", pattern: "^sha256:[a-f0-9]{64}$" },
       ranges: { type: "string" },
       excluded_ranges: { type: "string", description: "\u7528\u6237\u660E\u786E\u6392\u9664\u7684IP\u6216\u8303\u56F4\uFF0C\u4E0D\u80FD\u7701\u7565\u6392\u9664\u7EA6\u675F" },
-      task_id: { oneOf: [{ type: "string", pattern: "^[1-9][0-9]{0,18}$" }, { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }] },
+      task_id: { description: "\u672C\u4F1A\u8BDD\u539F\u4EFB\u52A1\u53F7\uFF0C\u4F7F\u7528\u5341\u8FDB\u5236\u5B57\u7B26\u4E32\uFF1B\u4E0Esource.evidence_id\u4E8C\u9009\u4E00", oneOf: [{ type: "string", pattern: taskIdPattern }, { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }] },
       source: { type: "object", additionalProperties: false, required: ["kind"], properties: { kind: { type: "string", enum: ["excel", "discovery"] }, attachment_id: { type: "string" }, evidence_id: { type: "string" } } },
       assets: { type: "array", minItems: 1, maxItems: MAX_ASSETS, items: { type: "object", additionalProperties: false, required: ["ip"], properties: { ip: { type: "string" }, hostname: { type: "string" }, assetType: { type: "string" }, os: { type: "string" }, modelId: { type: "integer" }, deployForm: { type: "string" }, hostAssetId: { type: "integer" }, findingId: { oneOf: [{ type: "string", pattern: "^[1-9][0-9]{0,18}$" }, { type: "integer", minimum: 1, maximum: Number.MAX_SAFE_INTEGER }] } } } },
       preview_digest: { type: "string", pattern: "^[a-f0-9]{64}$" },
@@ -2719,6 +2952,7 @@ export {
   normalizeAssets,
   normalizeDeployForm,
   normalizeRange,
+  normalizeTaskId,
   previewAssets,
   priorPreview,
   readAssetIdParam,

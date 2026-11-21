@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
-import { runtimeRequire } from './mcp-manager/runtime.mjs';
+import { runtimeRequire } from './runtime-require.mjs';
 import { selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs';
 import { renderInspectionChat } from './inspection-report-card/presentation.mjs';
 import { registerDeviceStatus } from './device-status-runtime.mjs';

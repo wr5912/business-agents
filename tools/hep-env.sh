@@ -28,6 +28,7 @@ if [[ -z "$hep_env_program" ]]; then
   fi
 fi
 if [[ -n "$hep_env_program" && -f "$hep_env_program/platform/tool-env.sh" ]]; then
+  export HARNESS_PROGRAM_ROOT="$hep_env_program"
   source "$hep_env_program/platform/tool-env.sh" || return 2
   export HEP_ENV_ROOT="$hep_env_root"
   return 0
