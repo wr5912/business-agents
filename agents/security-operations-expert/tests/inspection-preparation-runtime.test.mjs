@@ -11,7 +11,7 @@ const { ToolRuntime } = require('@deepseek-ai/dsh-tools')
 const { apply: applyNative } = require('@deepseek-ai/dsh-tool-executor-native')
 const { createScope } = require('@deepseek-ai/dsh-scope')
 const marker = Symbol.for('security-operations.inspection.runtime')
-const tools = ['inspection_routine', 'inspection_deep', 'get_composition_run']
+const tools = ['inspection_routine', 'inspection_deep', 'inspection_reachability', 'get_composition_run']
 const toolName = raw => `mcp__inspection-compositions__${raw}`
 
 async function fixture(t, { nativeGroup = false, foreignOwner = false, unavailable = false } = {}) {
@@ -38,9 +38,10 @@ async function fixture(t, { nativeGroup = false, foreignOwner = false, unavailab
   } })
   const plugin = await ctx.plugin(preparation)
   t.after(async () => { await plugin.dispose(); for (const scope of scopes) await scope.dispose(); await services.dispose(); await ctx.fiber.dispose() })
-  function agent(id, depth = 0) {
+  function agent(id, depth = 0, request = '', earlier = []) {
     const value = { id, session: { id, header: { delegationDepth: depth }, snapshotEvents: () => [
-      { type: 'user/message', data: { id: 'same-user-request', source: { kind: 'user' } } },
+      ...earlier.map((text, index) => ({ type: 'user/message', data: { id: `past-${index}`, source: { kind: 'user' }, content: [{ type: 'text', text }] } })),
+      { type: 'user/message', data: { id: 'same-user-request', source: { kind: 'user' }, content: [{ type: 'text', text: request }] } },
     ] } }
     const scope = createScope(ctx, value); value.ctx = scope.ctx; scopes.push(scope)
     return value
@@ -59,6 +60,33 @@ async function fixture(t, { nativeGroup = false, foreignOwner = false, unavailab
   }
   return { ctx, plugin, agent, prepare, execute, changeGroup: () => { groupDigest = 'changed-group' } }
 }
+
+test('consultation or preview cannot start an inspection but same-Run queries still work', async t => {
+  const f = await fixture(t)
+  for (const request of ['常规巡检都检查哪些内容？先不要执行。', '范围用全部已纳管设备。请回显范围和周期，先不要创建。', '取消本次巡检']) {
+    const agent = f.agent(request, 0, request)
+    await f.prepare(agent)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'start')).isError, true)
+    assert.equal((await f.execute(agent, 'get_composition_run', 'read')).isError, false)
+  }
+  const cancelled = f.agent('cancelled', 0, '确认执行', ['取消本次巡检'])
+  await f.prepare(cancelled)
+  assert.equal((await f.execute(cancelled, 'inspection_routine', 'start')).isError, true)
+})
+
+test('business allow/isolation and traversal requests use reachability only', async t => {
+  const f = await fixture(t)
+  for (const request of ['按已经配置的业务访问规则，检查当前纳管范围内该通的是否通、该隔离的是否隔离，给我报告；不要改规则。仅只读已有 SOC 数据，不主动探测、不扫描、不修改配置。',
+    '按全部适用规则做一次业务互联可达性巡检。仅只读已有 SOC 数据，不主动探测、不扫描、不修改配置。']) {
+    const agent = f.agent(request, 0, request)
+    await f.prepare(agent)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'wrong')).isError, true)
+    assert.equal((await f.execute(agent, 'inspection_reachability', 'right')).isError, false)
+  }
+  const routine = f.agent('routine', 0, '执行一次常规巡检，其中用现有启用规则检查业务互联。')
+  await f.prepare(routine)
+  assert.equal((await f.execute(routine, 'inspection_routine', 'routine')).isError, false)
+})
 
 test('native agent scope prepares routine/deep before guard admission and binds repeated calls to the same request', async t => {
   const f = await fixture(t), agent = f.agent('inspection-primary')

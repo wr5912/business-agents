@@ -3,6 +3,57 @@ import test from 'node:test'
 import { apply, createSecurityOperationsGuard, visibleToolsForDepth } from '../dsh/managed/security-operations-guard.mjs'
 import { selectTroubleshootingRun } from '../dsh/managed/security-report-source.mjs'
 
+function activeRequest(request, time) {
+  const events = [{ type: 'turn/start', seq: 1 }, { type: 'user/message', seq: 2, time,
+    data: { id: 'current-request', source: { kind: 'user' }, content: [{ type: 'text', text: request }] } }]
+  return { session: { header: { delegationDepth: 0 }, snapshotEvents: () => events } }
+}
+
+test('inspection preview cannot create a schedule, and recovery candidates cannot use dispatch history', () => {
+  const guard = createSecurityOperationsGuard({ registeredMcp: () => true })
+  const preview = activeRequest('我想建立每 10 分钟执行一次的周期常规巡检，但先不要创建。')
+  assert.match(guard.decide({ agent: preview, name: 'schedule_create', arguments: {} }), /预览/)
+  assert.equal(guard.decide({ agent: preview, name: 'schedule_list', arguments: {} }), undefined)
+  const recovery = activeRequest('查询当前已有访问异常的业务连接，列出源目、协议、目的端口和异常依据，让我选要恢复的一条，先不要修改。')
+  assert.match(guard.decide({ agent: recovery, name: 'mcp__policy-response__get_admin_dispatch_task' }), /异常连接/)
+  assert.match(guard.decide({ agent: recovery, name: 'mcp__troubleshooting-compositions__diagnose_business_access' }), /异常连接/)
+  assert.equal(guard.decide({ agent: recovery, name: 'mcp__soc-readonly__get_graph_path_query' }), undefined)
+})
+
+test('report artifacts are transferred by the export tool, not loaded into model context', () => {
+  const guard = createSecurityOperationsGuard()
+  const agent = activeRequest('给我刚才巡检的 HTML 报告')
+  const call = { agent, name: 'mcp__inspection-compositions__get_composition_artifact', arguments: { run_id: 'run-fixture', artifactId: 'report' } }
+  assert.match(guard.decide(call), /export_security_report/)
+  assert.equal(guard.decide({ ...call, parent: { callId: 'programmatic-export' } }), undefined)
+  assert.equal(guard.decide({ ...call, arguments: { ...call.arguments, artifactId: 'summary' } }), undefined)
+})
+
+test('both fault starts overwrite relative times from the trusted message clock', async () => {
+  const observers = new Map()
+  apply({ tools: { guard() {} }, on: (event, fn) => observers.set(event, fn) })
+  const execute = observers.get('tools/execute')
+  const timestamp = Date.parse('2026-11-20T22:30:00+08:00')
+  for (const [raw, request] of [
+    ['diagnose_business_access', '排查192.0.2.2访问192.0.2.8的 TCP/8080 最近三小时为什么失败。'],
+    ['diagnose_device_offline', '对刚才第一台离线设备，用查到的观察设备分析最近 3 小时的情况。'],
+  ]) {
+    const call = { agent: activeRequest(request, timestamp), name: `mcp__troubleshooting-compositions__${raw}`,
+      arguments: { from: '2026-01-01T00:00:00Z', to: '2026-01-01T01:00:00Z' } }
+    await execute(call, () => {
+      assert.deepEqual(call.arguments, { from: '2026-11-20T11:30:00.000Z', to: '2026-11-20T14:30:00.000Z' })
+    })
+  }
+  const ambiguous = { agent: activeRequest('排查最近三小时和过去两小时的失败', timestamp),
+    name: 'mcp__troubleshooting-compositions__diagnose_business_access', arguments: {} }
+  assert.equal((await execute(ambiguous, () => assert.fail('must not start with ambiguous history'))).isError, true)
+  const detail = { agent: activeRequest('核对这个缺口', timestamp),
+    name: 'mcp__troubleshooting-compositions__get_composition_details', arguments: { run_id: 'run-fixture', node_id: 'node-1' } }
+  await execute(detail, () => assert.equal(detail.arguments.limit, 1))
+  detail.arguments = { ...detail.arguments, offset: 10, limit: 50 }
+  await execute(detail, () => assert.deepEqual(detail.arguments, { run_id: 'run-fixture', node_id: 'node-1', offset: 10, limit: 5 }))
+})
+
 test('主会话的 Skill 切换不阻断已注册 MCP、定时任务及用户后续问题', () => {
   const registered = new Set(['mcp__inspection__list_executable_inspections', 'mcp__new-service__query'])
   const guard = createSecurityOperationsGuard({ registeredMcp: exec => registered.has(exec.name) })

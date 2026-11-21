@@ -1,13 +1,14 @@
-// business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
-import { createHash as createHash2 } from "node:crypto";
+// agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
+import { createHash as createHash2, randomUUID } from "node:crypto";
 import { isIP } from "node:net";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 
-// business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
+// agents/security-operations-expert/dsh/managed/asset-workbook.mjs
 import { createHash } from "node:crypto";
 
-// business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/zip-reader.mjs
+// agents/security-operations-expert/dsh/managed/attachment-reader/zip-reader.mjs
 import { inflateRawSync } from "node:zlib";
 var LIMITS = Object.freeze({
   maxBytes: 5 * 1024 * 1024,
@@ -133,7 +134,7 @@ function stripMarkup(text2) {
   return stripTags(text2);
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-xml.mjs
+// agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-xml.mjs
 function columnToIndex(letters) {
   let value = 0;
   for (const char of letters) {
@@ -186,7 +187,7 @@ function parseSharedStrings(buffer, byName, limits) {
   return strings;
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-extract.mjs
+// agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-extract.mjs
 function parseSheet(buffer, entry, sharedStrings, limits, issues, sheetName) {
   const xml = readEntry(buffer, entry, limits).toString("utf8");
   const rows = [];
@@ -284,7 +285,7 @@ function extractWorkbook(buffer, options = {}) {
   return { sheets, issues, features };
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
+// agents/security-operations-expert/dsh/managed/asset-workbook.mjs
 var ASSET_WORKBOOK_LIMITS = Object.freeze({
   ...LIMITS,
   maxOutputRows: 200,
@@ -682,7 +683,7 @@ async function readAssetWorkbook(ctx, exec, attachmentId) {
   }
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/business-html.mjs
+// agents/security-operations-expert/dsh/managed/business-html.mjs
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -717,7 +718,7 @@ function injectJsonData(template, placeholder, data) {
   return template.replace(island, (_match, opening, closing) => opening + json + closing);
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-presentation.mjs
+// agents/security-operations-expert/dsh/managed/asset-onboarding-presentation.mjs
 function renderAssetPreview(preview) {
   if (!/^[a-f0-9]{64}$/.test(preview?.preview_digest) || !preview.session_id || !Array.isArray(preview.table?.columns) || !Array.isArray(preview.table?.rows)) {
     throw new Error("\u7F3A\u5C11\u5F53\u524D\u4F1A\u8BDD\u5B8C\u6574\u7684\u51BB\u7ED3\u8D44\u4EA7\u6E05\u5355");
@@ -727,7 +728,7 @@ function renderAssetPreview(preview) {
   return injectJsonData(template, "__ASSET_PREVIEW_DATA__", { preview_digest, session_id, source_file, table, summary });
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/mcp-manager/runtime.mjs
+// agents/security-operations-expert/dsh/managed/mcp-manager/runtime.mjs
 import { createRequire } from "node:module";
 function runtimeRequire() {
   if (process.env.DSH_MCP_CLIENT_ANCHOR) return createRequire(process.env.DSH_MCP_CLIENT_ANCHOR);
@@ -741,7 +742,7 @@ function runtimeRequire() {
   }
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
+// agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
 var name = "asset-onboarding-runtime";
 var inject = ["tools", "mcpSessionManager"];
 var TOOL_NAME = "asset_onboarding";
@@ -1216,15 +1217,26 @@ async function cancelPreviewBatch(identity, preview) {
   );
   return preview.preview_digest;
 }
-function uiReceiptFor(identity, expected, uiId) {
+function uiReceiptFor(identity, expected, uiId, eventName = "asset-table:confirm") {
   const registry = globalThis[Symbol.for("dsh.ui-html.receipts")];
   if (!(registry instanceof Map)) return null;
   const event = identity.events.find((item) => item.type === "user/message" && item.data?.id === identity.messageId);
   const token = event?.data?.source?.dshUiReceipt;
   if (typeof token !== "string") return null;
   const record2 = registry.get(token);
-  if (!record2 || record2.consumed === true || record2.sessionId !== identity.sessionId || record2.digest !== expected || record2.eventName !== "asset-table:confirm" || record2.uiId !== uiId) return null;
+  if (!record2 || record2.consumed === true || record2.sessionId !== identity.sessionId || record2.digest !== expected || record2.eventName !== eventName || record2.uiId !== uiId) return null;
   return { token, record: record2 };
+}
+var cancellation = /^(?:请\s*)?取消(?:导入|(?:(?:本次|本批)\s*)?(?:资产)?纳管(?:预览)?|预览)[。！!]*$/u;
+function cancellationReceipt(identity, preview) {
+  const eventIndex = identity.events.findIndex((item) => item.type === "user/message" && item.data?.id === identity.messageId);
+  const current = identity.events[eventIndex]?.data;
+  if (eventIndex <= preview.index || current?.source?.kind !== "user") throw new Error("\u53D6\u6D88\u9700\u8981\u6700\u65B0\u6E05\u5355\u4E4B\u540E\u7684\u771F\u5B9E\u7528\u6237\u64CD\u4F5C");
+  if (!Object.hasOwn(current.source, "dshUiReceipt") && cancellation.test(text(current).trim())) return void 0;
+  const card = nativePreviewCard(identity.events, preview.index);
+  const receipt = card && uiReceiptFor(identity, preview.value.preview_digest, card.callId, "asset-table:cancel");
+  if (!receipt) throw new Error("\u53D6\u6D88\u56DE\u6267\u4E0E\u5F53\u524D\u6E05\u5355\u4E0D\u5339\u914D\uFF0C\u8BF7\u6838\u5BF9\u6700\u65B0\u6E05\u5355\u540E\u518D\u64CD\u4F5C");
+  return receipt.record;
 }
 function latestShowUi(identity) {
   const events = identity.events;
@@ -1528,6 +1540,14 @@ function previewAssets(identity, args, managed) {
 }
 var GROUP_TARGET = "io.deepseek.dsh/mcp-group-target";
 var GROUP_OWNER = "io.deepseek.dsh/mcp-group-tool";
+var DISCOVERY_COMPOSITION = "asset-discovery";
+var DISCOVERY_START = "discover_assets";
+var DISCOVERY_RUN = "get_composition_run";
+var DISCOVERY_ARTIFACT = "get_composition_artifact";
+var discoveryTools = [DISCOVERY_START, DISCOVERY_RUN, DISCOVERY_ARTIFACT];
+var runningDiscovery = /* @__PURE__ */ new Set(["accepted", "running"]);
+var discoveryStatuses = /* @__PURE__ */ new Set([...runningDiscovery, "completed", "failed", "interrupted"]);
+var nativeRunId = (value) => typeof value === "string" && /^run-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(value);
 var TASK_QUERY = "get_soc_discovery_tasks_by_task_id";
 var TASK_SCOPE = "get_soc_discovery_tasks_scope";
 var ASSET_ROUTES = {
@@ -1542,6 +1562,67 @@ var ASSET_ROUTES = {
 var discoveryBindingErrors = /* @__PURE__ */ new Set(["ASSET_GROUP_API_UNAVAILABLE", "ASSET_GROUP_DIRECTORY_UNAVAILABLE", "ASSET_GROUP_CATALOG_INVALID", "ASSET_GROUP_BINDING_NOT_UNIQUE", "ASSET_TASK_TEMPLATE_INVALID"]);
 var discoveryServiceMessage = "\u8D44\u4EA7\u53D1\u73B0\u670D\u52A1\u6682\u672A\u5C31\u7EEA\uFF0C\u626B\u63CF\u672A\u542F\u52A8\u3002\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458\u68C0\u67E5\u672C\u5B9E\u4F8B\u7684 SOC \u8FDE\u63A5\u548C\u8D44\u4EA7\u7EB3\u7BA1\u5206\u7EC4\u3002";
 var bindingError = (code, details) => Object.assign(new Error(`\u8D44\u4EA7\u7EC4\u63A5\u7EBF\u672A\u5C31\u7EEA\uFF1A${code}\uFF1B\u672A\u53D1\u9001SOC\u4E1A\u52A1\u8BF7\u6C42\uFF0C\u4E0D\u8868\u793A\u8BBE\u5907\u79BB\u7EBF\u6216SOC\u65E0\u6570\u636E`), { code, details });
+function nativeDiscoveryValue(reply) {
+  if (reply?.isError) throw toolFailure(reply);
+  const data = reply?.structuredContent ?? reply?.value ?? (Array.isArray(reply?.content) ? JSON.parse(reply.content.filter((part) => part.type === "text").map((part) => part.text).join("")) : void 0);
+  if (data?.ok !== true || !object(data.result)) throw Error("\u8D44\u4EA7\u53D1\u73B0\u7EC4\u5408\u672A\u8FD4\u56DE\u53EF\u6838\u9A8C\u56DE\u6267");
+  return data.result;
+}
+function nativeDiscoveryState(value, expected) {
+  if (!nativeRunId(value?.run_id) || expected !== void 0 && value.run_id !== expected || value.composition_id !== DISCOVERY_COMPOSITION || !discoveryStatuses.has(value.status)) {
+    throw Error("\u8D44\u4EA7\u53D1\u73B0\u72B6\u6001\u4E0E\u539F\u7EC4\u5408\u8FD0\u884C\u4E0D\u4E00\u81F4");
+  }
+  return value;
+}
+function ipInDiscoveryScope(ip, ranges) {
+  if (!canonicalIpv4(ip) || !ranges) return false;
+  const number = (value) => value.split(".").reduce((result, part) => result * 256 + Number(part), 0);
+  const address = number(ip);
+  return ranges.split(",").some((range) => {
+    const [from, to] = range.split("-");
+    if (to !== void 0) return address >= number(from) && address <= number(to);
+    const [network, bits] = from.split("/");
+    const base = number(network), size = bits === void 0 ? 1 : 2 ** (32 - Number(bits));
+    return address >= base && address < base + size;
+  });
+}
+function nativeDiscoveryEvidence(value, run) {
+  if (!/^application\/json(?:\s*;|$)/iu.test(value.contentType ?? "") || typeof value.body !== "string" || value.run_id !== void 0 && value.run_id !== run.native_run_id || value.artifact_id !== void 0 && value.artifact_id !== "discovery") throw Error("\u8D44\u4EA7\u53D1\u73B0\u4EA7\u7269\u6765\u6E90\u4E0D\u4E00\u81F4");
+  const artifact = JSON.parse(value.body), { facts } = artifact;
+  if (artifact.schema_version !== "asset-discovery/v1" || artifact.run_id !== run.native_run_id || normalizeRange(artifact.ranges).ranges !== run.ranges || (artifact.excluded_ranges ? normalizeRange(artifact.excluded_ranges).ranges : "") !== run.excluded_ranges || artifact.autoAdopt !== false || !object(facts)) throw Error("\u8D44\u4EA7\u53D1\u73B0\u4EA7\u7269\u7684\u8FD0\u884C\u3001\u8303\u56F4\u6216\u767B\u8BB0\u8FB9\u754C\u4E0D\u4E00\u81F4");
+  if (artifact.completion?.complete !== true || artifact.completion.status !== "completed") {
+    throw Error("\u8D44\u4EA7\u53D1\u73B0\u4EA7\u7269\u672A\u8BC1\u660E\u4E1A\u52A1\u7ED3\u679C\u5B8C\u6574\uFF0C\u5C1A\u65E0\u53EF\u786E\u8BA4\u6E05\u5355");
+  }
+  if (artifact.taskId === void 0 && artifact.previewTaskId === void 0 && isIP(run.ranges) === 4 && !run.excluded_ranges) {
+    if (facts.ip !== run.ranges || !object(facts.connectivity) || !Object.keys(facts.connectivity).length || !object(facts.identification) || !Object.keys(facts.identification).length) throw Error("\u5355IP\u53D1\u73B0\u4EA7\u7269\u7F3A\u5C11\u540C\u4E00\u8BBE\u5907\u7684\u8FDE\u901A\u53CA\u8BC6\u522B\u8BC1\u636E");
+    return { kind: "discovery", facts, state: "completed", evidence_complete: true, taskId: null };
+  }
+  const { taskId, previewTaskId } = artifact;
+  const decimalId = (id) => typeof id === "string" && validSocId(id);
+  if (!decimalId(taskId) || !decimalId(previewTaskId) || !decimalId(facts.task?.taskId ?? facts.task?.id) || !executionLink({ ...run, previewTaskId, facts: { started: { taskId, task: facts.task } } }) || !Array.isArray(facts.findings) || facts.findings.some((row) => !decimalId(row?.findingId ?? row?.id) || row.taskId !== void 0 && row.taskId !== taskId || !ipInDiscoveryScope(row.ip, run.ranges) || ipInDiscoveryScope(row.ip, run.excluded_ranges))) throw Error("\u8D44\u4EA7\u53D1\u73B0\u7EC8\u6001\u7F3A\u5C11\u53EF\u6838\u5BF9\u7684\u539F\u4EFB\u52A1\u6216\u8303\u56F4\u8BC1\u636E");
+  const { eligible_findings: _eligible, excluded_findings: _excluded, ...completion } = discoveryCompletion(facts, taskId);
+  if (!completion.evidence_complete) throw Error("\u8D44\u4EA7\u53D1\u73B0\u7EC8\u6001\u7ED3\u679C\u4E0D\u5B8C\u6574\uFF0C\u5C1A\u65E0\u53EF\u786E\u8BA4\u6E05\u5355");
+  return { kind: "discovery-result", ...completion, taskId, previewTaskId, facts };
+}
+function nativePreviewAssets(source) {
+  if (source.taskId) return discoveryCompletion(source.facts, source.taskId).eligible_findings.map((row) => ({
+    ip: row.ip,
+    findingId: row.findingId ?? row.id,
+    hostname: row.suggestName,
+    assetType: row.suggestAssetType,
+    os: row.osName,
+    deployForm: row.deployForm
+  }));
+  const { ip, identification, connectivity } = source.facts;
+  if (connectivity.reachable === false || connectivity.alive === 0 || identification.reachable === false) return [];
+  return [{
+    ip,
+    hostname: identification.suggestName ?? identification.hostname,
+    assetType: identification.suggestAssetType ?? identification.assetType,
+    os: identification.osName,
+    deployForm: identification.deployForm
+  }];
+}
 function createAssetGroupBackend(ctx) {
   const pending = /* @__PURE__ */ new WeakMap();
   const identity = (exec) => {
@@ -1597,6 +1678,14 @@ function createAssetGroupBackend(ctx) {
     if ([TASK_QUERY, TASK_SCOPE].includes(operation)) taskContract(rows[0], operation);
     return { tool: rows[0], meta: directory.meta };
   };
+  const compositionBinding = async (operation, exec) => {
+    const directory = await catalog(exec), rows = matches(directory, operation);
+    const owner = rows[0]?._meta?.[GROUP_OWNER];
+    if (!discoveryTools.includes(operation) || rows.length !== 1 || owner?.serverId !== "platform-compositions" || owner.sourceName !== operation || owner.kind !== "tool") {
+      throw bindingError("ASSET_GROUP_BINDING_NOT_UNIQUE", { operation });
+    }
+    return { tool: rows[0], meta: directory.meta };
+  };
   const dispatch = async (operation, args, exec) => {
     let binding;
     try {
@@ -1615,6 +1704,16 @@ function createAssetGroupBackend(ctx) {
   };
   return {
     lookup,
+    async discoveryBinding(exec) {
+      const bindings = await Promise.all(discoveryTools.map((operation) => compositionBinding(operation, exec)));
+      return bindings[0].meta[GROUP_TARGET].digest;
+    },
+    async composition(operation, args, digest, exec) {
+      const binding = await compositionBinding(operation, exec);
+      if (binding.meta[GROUP_TARGET].digest !== digest) throw Error("\u8D44\u4EA7\u53D1\u73B0\u5206\u7EC4\u76EE\u6807\u5DF2\u53D8\u5316\uFF0C\u4FDD\u7559\u539F\u8FD0\u884C\u4F9B\u6838\u5BF9");
+      identity(exec);
+      return nativeDiscoveryValue(await ctx.mcpSessionManager.callGroupTool(GROUP_ID, 2, binding.tool.name, args, binding.meta, exec));
+    },
     call: async (operation, args, exec) => {
       if (!operations.includes(operation)) throw bindingError("ASSET_OPERATION_OUT_OF_SCOPE");
       return unpack(await dispatch(operation, args, exec));
@@ -1714,12 +1813,17 @@ function frozenScanOverview(value, origin = {}) {
   const number = (...values) => values.find((n) => Number.isSafeInteger(n) && n >= 0) ?? null;
   const ranges = value.authorized_ranges ?? value.ranges ?? value.summary?.ranges ?? coverage?.includedRanges ?? scope.includedRanges ?? prior.ranges ?? origin.authorized_ranges ?? origin.ranges ?? null;
   const counts = value.counts ?? {};
+  const state = ["preview", "receipt", "cancelled", "ui_event"].includes(value.kind) ? prior.state ?? origin.state ?? "unknown" : value.state ?? prior.state ?? "unknown";
+  const phase = task.phase === "queued" || task.status === "queued" ? "queued" : task.status === "running" ? "running" : task.status ? task.status : prior.phase ?? null;
+  const done = number(counts.doneCount, task.doneCount, prior.done);
   return {
     ranges,
-    state: ["preview", "receipt", "cancelled", "ui_event"].includes(value.kind) ? prior.state ?? origin.state ?? "unknown" : value.state ?? prior.state ?? "unknown",
+    state,
+    phase,
     managed_skipped: number(value.discovery_summary?.managedSkipped, coverage?.managedSkipped, scope.managedSkipped, prior.managed_skipped),
     scan_targets: number(counts.total, task.total, coverage?.scanTargetCount, scope.scanTargetCount, prior.scan_targets),
-    done: number(counts.doneCount, task.doneCount, prior.done),
+    done,
+    scanned: number(counts.scannedCount, task.scannedCount, phase === "queued" && done === 0 ? 0 : null, prior.scanned),
     unreachable: number(counts.unreachableCount, task.unreachableCount, prior.unreachable),
     candidates: number(value.candidate_summary?.length, prior.candidates, origin.candidate_summary?.length),
     adopted: number(counts.adoptedCount, task.adoptedCount, prior.adopted),
@@ -1741,9 +1845,15 @@ function scanOverviewMarkdown(value) {
     }
   })() : null;
   const excel = scan.source_kind === "excel";
-  const address = excel ? "\u9644\u4EF6\u5BFC\u5165\u672A\u6267\u884C\u7F51\u7EDC\u626B\u63CF\u3002" : [finite(scopeCount) ? `\u8303\u56F4\u5185 ${scopeCount} \u4E2A\u5730\u5740` : "\u8303\u56F4\u5730\u5740\u603B\u6570\u672A\u77E5", finite(scan.managed_skipped) ? `\u5DF2\u8DF3\u8FC7 ${scan.managed_skipped} \u4E2A\u5DF2\u7EB3\u7BA1\u5730\u5740` : "\u8DF3\u8FC7\u6570\u91CF\u672A\u77E5", finite(scan.scan_targets) ? `\u672C\u6B21\u5B9E\u9645\u626B\u63CF ${scan.scan_targets} \u4E2A\u5730\u5740` : "\u5B9E\u9645\u626B\u63CF\u6570\u91CF\u672A\u77E5"].join("\uFF0C") + "\u3002";
+  const address = excel ? "\u9644\u4EF6\u5BFC\u5165\u672A\u6267\u884C\u7F51\u7EDC\u626B\u63CF\u3002" : [
+    finite(scopeCount) ? `\u8303\u56F4\u5185 ${scopeCount} \u4E2A\u5730\u5740` : "\u8303\u56F4\u5730\u5740\u603B\u6570\u672A\u77E5",
+    finite(scan.managed_skipped) ? `\u5DF2\u8DF3\u8FC7 ${scan.managed_skipped} \u4E2A\u5DF2\u7EB3\u7BA1\u5730\u5740` : "\u8DF3\u8FC7\u6570\u91CF\u672A\u77E5",
+    finite(scan.scan_targets) ? `\u8BA1\u5212\u626B\u63CF ${scan.scan_targets} \u4E2A\u5730\u5740` : null,
+    finite(scan.scanned) ? `\u672C\u6B21\u5B9E\u9645\u626B\u63CF ${scan.scanned} \u4E2A\u5730\u5740` : "\u5B9E\u9645\u626B\u63CF\u6570\u91CF\u672A\u77E5"
+  ].filter(Boolean).join("\uFF0C") + "\u3002";
   const state = value.scan_state ?? scan.state;
-  const status = excel ? "\u672A\u6267\u884C\u7F51\u7EDC\u626B\u63CF" : { completed: "\u5DF2\u5B8C\u6210", pending: "\u626B\u63CF\u4E2D", accepted: "\u626B\u63CF\u4E2D", failed: "\u626B\u63CF\u5931\u8D25", unknown: "\u72B6\u6001\u5F85\u6838\u5B9E", not_submitted: "\u672A\u542F\u52A8" }[state] ?? "\u72B6\u6001\u5F85\u6838\u5B9E";
+  const activeStatus = scan.phase === "queued" ? "\u5DF2\u6392\u961F" : scan.phase === "running" ? "\u626B\u63CF\u4E2D" : "\u5DF2\u53D7\u7406\uFF0C\u7B49\u5F85\u8FDB\u5EA6";
+  const status = excel ? "\u672A\u6267\u884C\u7F51\u7EDC\u626B\u63CF" : { completed: "\u5DF2\u5B8C\u6210", pending: activeStatus, accepted: activeStatus, failed: "\u626B\u63CF\u5931\u8D25", unknown: "\u72B6\u6001\u5F85\u6838\u5B9E", not_submitted: "\u672A\u542F\u52A8" }[state] ?? "\u72B6\u6001\u5F85\u6838\u5B9E";
   const candidate = scan.candidates ?? summary.candidates;
   const found = [finite(candidate) ? excel ? `\u4ECE\u9644\u4EF6\u8BFB\u53D6 ${candidate} \u6761\u8D44\u4EA7\u5019\u9009` : `\u672C\u6B21\u53D1\u73B0 ${candidate} \u53F0\u8BBE\u5907` : excel ? "\u9644\u4EF6\u5019\u9009\u6570\u91CF\u672A\u77E5" : "\u53D1\u73B0\u8BBE\u5907\u6570\u91CF\u672A\u77E5", !excel && (finite(scan.unreachable) ? `${scan.unreachable} \u4E2A\u5730\u5740\u672A\u54CD\u5E94` : "\u672A\u54CD\u5E94\u6570\u91CF\u672A\u77E5")].filter(Boolean).join("\uFF0C") + (state === "completed" || excel ? "\u3002" : "\uFF1B\u7ED3\u679C\u5C1A\u672A\u5B8C\u6574\u3002");
   const result = value.kind === "receipt" ? receiptSummary(value) : value.kind === "cancelled" || value.cancelled ? "\u5DF2\u53D6\u6D88\u672C\u6B21\u7EB3\u7BA1\uFF0C\u672A\u63D0\u4EA4\u672C\u6279\u6B21\u3002" : state === "not_submitted" ? "\u672A\u63D0\u4EA4\u53D1\u73B0\u4EFB\u52A1\uFF0C\u672A\u767B\u8BB0\u8D44\u4EA7\u3002" : noDiscoveryCandidates(value) ? "\u672A\u767B\u8BB0\u8D44\u4EA7\u3002" : "\u5C1A\u672A\u65B0\u589E\u8D44\u4EA7\uFF0C\u6838\u5BF9\u6E05\u5355\u5E76\u786E\u8BA4\u540E\u624D\u63D0\u4EA4\u3002";
@@ -1791,6 +1901,81 @@ function presentedPreviewReply(agent, turn, step, signal) {
     return void 0;
   }
 }
+function explicitAssetDiscovery(request) {
+  const list = String.raw`${RANGE_TOKEN}(?:\s*[,，、]\s*${RANGE_TOKEN})*`;
+  const normalized = normalizeRangeText(request);
+  const match = new RegExp(String.raw`^(?:请\s*)?(?:帮我\s*)?(?:对\s*)?(?<ranges>${list})\s*(?:进行|执行|做)?\s*(?:一次)?(?:资产(?:发现|扫描)(?:(?:和|并|后)纳管)?|(?:发现|扫描)(?:和|并)纳管)(?:[，,]\s*排除\s*(?<excluded>${list}))?[。！!]*$`, "u").exec(normalized) ?? new RegExp(String.raw`^(?:请\s*)?(?:帮我\s*)?(?:资产发现|资产扫描|(?:发现|扫描)(?:和|并)纳管|纳管)\s*(?<ranges>${list})(?:\s*的(?:设备|资产))?(?:[，,]\s*排除\s*(?<excluded>${list}))?[。！!]*$`, "u").exec(normalized);
+  if (!match?.groups) return void 0;
+  try {
+    validateDiscoveryIntent(request);
+    const { range, excluded } = validateDiscoveryRanges(request, match.groups.ranges, match.groups.excluded);
+    return { action: "discover", ranges: range.ranges, ...excluded && { excluded_ranges: excluded } };
+  } catch {
+    return void 0;
+  }
+}
+var continueDiscovery = /^继续(?:查询(?:原)?(?:资产)?发现(?:任务|运行)?)?$/u;
+function originalNativeDiscovery(identity) {
+  const item = history(identity.events).filter((record2) => record2.value.session_id === identity.sessionId && record2.value.group_id === GROUP_ID && ["discovery", "discovery-result"].includes(record2.value.kind)).at(-1);
+  const run = item?.value;
+  if (!item || !nativeRunId(run?.native_run_id) || !["accepted", "pending", "unknown"].includes(run.state)) return void 0;
+  if (identity.events.slice(item.index + 1).some((event) => event.type === "user/message" && event.data?.source?.kind === "user" && event.data.id !== identity.messageId)) return void 0;
+  if (run.native_phase === "start" && run.native_user_message_id === identity.messageId || continueDiscovery.test(identity.request)) return run;
+  return void 0;
+}
+function programAssetReply(agent, turn, step, signal, messages) {
+  try {
+    requireAssetRootAgent({ agent });
+  } catch {
+    return void 0;
+  }
+  if (messages.some((message) => ["schedule", "subagent-settled"].includes(message.source?.kind))) return void 0;
+  const userMessages = messages.filter((message) => message.source?.kind === "user");
+  if (userMessages.length) {
+    if (userMessages.length !== 1 || !userMessages[0].id) return void 0;
+    const user = userMessages[0], request = text(user).trim(), sessionId = agent.session?.id;
+    const identity2 = { events: agent.session.snapshotEvents(), sessionId, messageId: user.id, request };
+    const discovery = explicitAssetDiscovery(request);
+    if (discovery && !Object.hasOwn(user.source, "dshUiReceipt")) return { signal, args: discovery };
+    if (continueDiscovery.test(request) && originalNativeDiscovery(identity2)) return { signal, args: { action: "query" } };
+    const confirming = /^确认(?:导入|纳管)$/u.test(request);
+    if (!confirming && !cancellation.test(request)) return void 0;
+    const record3 = history(identity2.events).filter((item) => item.value.session_id === sessionId && item.value.group_id === GROUP_ID && item.value.kind === "preview").at(-1);
+    if (!record3) return void 0;
+    const digest = record3.value.preview_digest;
+    if (confirming) return { signal, args: { action: "commit", preview_digest: digest } };
+    return { signal, args: { action: "cancel", preview_digest: digest } };
+  }
+  const preview = presentedPreviewReply(agent, turn, step, signal);
+  if (preview !== void 0) return { signal, text: preview };
+  let identity;
+  try {
+    identity = mainIdentity({ agent, signal });
+  } catch {
+    return void 0;
+  }
+  const previous = identity.events.filter((event) => event.data?.turn === turn && event.data.step === step - 1);
+  const calls = previous.filter((event) => event.type === "tool/call"), results = previous.filter((event) => event.type === "tool/result");
+  const [call] = calls, [result] = results;
+  if (calls.length !== 1 || results.length !== 1 || call.data.name !== TOOL_NAME) return void 0;
+  const record2 = history(previous).at(-1)?.value;
+  const programmed = typeof call.data.callId === "string" && call.data.callId.startsWith("asset-program-");
+  if (!record2) {
+    if (programmed && result.data.message?.source?.callId === call.data.callId) {
+      return { signal, text: `\u7EB3\u7BA1\u64CD\u4F5C\u672A\u53D6\u5F97\u53EF\u7528\u56DE\u6267\u3002${safeDiagnostic(text(result.data.message))}` };
+    }
+    return void 0;
+  }
+  if (record2.session_id !== identity.sessionId || record2.group_id !== GROUP_ID) return void 0;
+  if (record2.native_phase === "start" && originalNativeDiscovery(identity)) {
+    return { signal, text: record2.user_message, args: { action: "query" } };
+  }
+  if (record2.native_phase === "query" && record2.ready_for_preview && record2.native_user_message_id === identity.messageId) {
+    return { signal, args: { action: "preview", source: { kind: "discovery", evidence_id: record2.evidence_id } } };
+  }
+  if (record2.native_phase || programmed) return { signal, text: record2.kind === "preview" ? "\u539F\u4EFB\u52A1\u8BC1\u636E\u5DF2\u4FDD\u5B58\uFF0C\u5F53\u524D\u6E05\u5355\u754C\u9762\u672A\u4EA4\u4ED8\uFF0C\u672A\u767B\u8BB0\u8D44\u4EA7\u3002" : record2.display_markdown ?? record2.user_message ?? "\u7EB3\u7BA1\u64CD\u4F5C\u5DF2\u7ED3\u675F\uFF0C\u8BF7\u6838\u5BF9\u539F\u56DE\u6267\u3002" };
+  return void 0;
+}
 async function assertPreviewActive(sessionId, digest) {
   if (await cancelledBatch(sessionId, digest)) throw new Error("\u672C\u6279\u6B21\u5DF2\u53D6\u6D88\uFF0C\u65E7\u786E\u8BA4\u5931\u6548\uFF1B\u8BF7\u91CD\u65B0\u9884\u89C8");
   try {
@@ -1807,21 +1992,30 @@ function apply(ctx) {
   ctx.on?.("agent/pre-step", async ({ agent, turn, step, signal }, next) => {
     const decision = await next();
     previewReplies.delete(agent.id);
-    if (signal.aborted || decision?.kind !== "enter" || decision.messages.some((message) => ["user", "schedule", "subagent-settled"].includes(message.source?.kind))) return decision;
-    const markdown = presentedPreviewReply(agent, turn, step, signal);
-    if (markdown !== void 0) previewReplies.set(agent.id, markdown);
+    if (signal.aborted || decision?.kind !== "enter") return decision;
+    const reply = programAssetReply(agent, turn, step, signal, decision.messages);
+    if (reply) previewReplies.set(agent.id, reply);
     return decision;
   });
   ctx.on?.("llm/stream", (request, next) => {
-    const markdown = previewReplies.get(request.sessionId);
-    if (markdown === void 0) return next();
+    const reply = previewReplies.get(request.sessionId);
+    if (!reply || reply.signal !== request.signal) return next();
     previewReplies.delete(request.sessionId);
     return (async function* () {
       request.signal.throwIfAborted();
-      yield { type: "block-start", index: 0, blockType: "text" };
-      yield { type: "text-delta", index: 0, text: markdown };
-      yield { type: "block-end", index: 0, block: { type: "text", text: markdown } };
-      yield { type: "finish", reason: { kind: "stop" } };
+      const offset = reply.text ? 1 : 0;
+      if (reply.text) {
+        yield { type: "block-start", index: 0, blockType: "text" };
+        yield { type: "text-delta", index: 0, text: reply.text };
+        yield { type: "block-end", index: 0, block: { type: "text", text: reply.text } };
+      }
+      if (reply.args) {
+        const id = `asset-program-${randomUUID()}`, args = JSON.stringify(reply.args);
+        yield { type: "block-start", index: offset, blockType: "tool-call" };
+        yield { type: "tool-call-delta", index: offset, id, name: TOOL_NAME, argumentsDelta: args };
+        yield { type: "block-end", index: offset, block: { type: "tool-call", id, name: TOOL_NAME, arguments: args } };
+      }
+      yield { type: "finish", reason: { kind: reply.args ? "tool-calls" : "stop" } };
     })();
   });
   ctx.on?.("session/event", (session, event) => {
@@ -1830,7 +2024,7 @@ function apply(ctx) {
   ctx.on?.("agent/disposed", ({ agent }) => previewReplies.delete(agent.id));
   let pipeline;
   ctx.tools.guard((exec) => exec.name.startsWith(`mcp__${GROUP_ID}__`) || exec.name === "read_mcp_resource" && exec.arguments?.server === GROUP_ID ? "\u8BF7\u4F7F\u7528\u8D44\u4EA7\u7EB3\u7BA1\u9AD8\u5C42\u5165\u53E3\uFF1B\u5E95\u5C42\u63A5\u53E3\u4E0D\u80FD\u7ED5\u8FC7\u6E05\u5355\u4E0E\u771F\u5B9E\u7528\u6237\u786E\u8BA4" : void 0);
-  const { lookup, call, resource, status, readAsset } = createAssetGroupBackend(ctx);
+  const { lookup, call, resource, status, readAsset, discoveryBinding, composition } = createAssetGroupBackend(ctx);
   const perform = async (args, exec) => {
     const identity = mainIdentity(exec);
     const respond = (value) => {
@@ -1838,8 +2032,8 @@ function apply(ctx) {
       const result = { ...projection, schema_version: "asset-onboarding/v1", session_id: identity.sessionId, group_id: GROUP_ID };
       if (["discovery", "discovery-result"].includes(value.kind)) {
         const single = value.kind === "discovery" && !validSocId(value.taskId);
-        result.ready_for_preview = value.state === "completed" && value.evidence_complete === true && (single || value.candidate_complete === true) && !noDiscoveryCandidates(value);
-        const queryOriginal = ["accepted", "pending"].includes(value.state) && validSocId(value.taskId);
+        result.ready_for_preview = value.state === "completed" && value.evidence_complete === true && (single || value.candidate_complete === true) && !value.native_no_candidates && !noDiscoveryCandidates(value);
+        const queryOriginal = ["accepted", "pending"].includes(value.state) && (nativeRunId(value.native_run_id) || validSocId(value.taskId));
         result.next_action = result.ready_for_preview ? "preview" : queryOriginal ? "query" : "none";
       }
       if (["discovery", "discovery-result", "preview", "receipt", "cancelled"].includes(value.kind) || value.cancelled) {
@@ -1860,20 +2054,27 @@ function apply(ctx) {
     };
     if (args.action === "status") {
       const backend = await status(exec);
+      let discovery_composition;
+      try {
+        discovery_composition = { ready: true, tool: DISCOVERY_START, target_digest: await discoveryBinding(exec) };
+      } catch (error) {
+        discovery_composition = { ready: false, tool: DISCOVERY_START, code: error.code ?? null, details: error.details ?? null };
+      }
       return respond({
         kind: "status",
         tool_name: TOOL_NAME,
         local_entry_loaded: true,
         evidence_scope: "current_session_group_v2_directory_only",
-        backend,
+        backend: { ...backend, discovery_composition },
         business_verification: "not_performed",
         registration_performed: false,
-        message: backend.tooling_ready ? "\u8D44\u4EA7\u53D1\u73B0\u670D\u52A1\u76EE\u5F55\u68C0\u67E5\u901A\u8FC7\u3002\u672C\u6B21\u4EC5\u6838\u5BF9\u63A5\u7EBF\uFF0C\u672A\u6267\u884C\u626B\u63CF\u6216\u767B\u8BB0\u3002" : discoveryServiceMessage
+        message: discovery_composition.ready ? "\u8D44\u4EA7\u53D1\u73B0\u7EC4\u5408\u76EE\u5F55\u68C0\u67E5\u901A\u8FC7\u3002\u672C\u6B21\u4EC5\u6838\u5BF9\u63A5\u7EBF\uFF0C\u672A\u6267\u884C\u626B\u63CF\u6216\u767B\u8BB0\u3002" : discoveryServiceMessage
       });
     }
     if (args.action === "read_excel" && typeof args.attachment_id !== "string") throw new Error("\u8BF7\u5148\u5217\u51FA\u771F\u5B9E\u9644\u4EF6\uFF0C\u518D\u4F20\u5165\u8981\u89E3\u6790\u7684attachment_id");
     if (["attachments", "read_excel"].includes(args.action)) return respond({ ...await readAssetWorkbook(ctx, exec, args.action === "read_excel" ? args.attachment_id : void 0), backend_connection_checked: false, group_id_is_connection_proof: false });
     if (args.action === "receipt") {
+      if (typeof args.preview_digest !== "string" || !/^[a-f0-9]{64}$/u.test(args.preview_digest)) throw Error("\u7F3A\u5C11\u53EF\u6838\u9A8C\u7684\u7EB3\u7BA1\u6279\u6B21\u6458\u8981");
       if (!history(identity.events).some((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && item.value.preview_digest === args.preview_digest)) throw new Error("\u53EA\u80FD\u8BFB\u53D6\u672C\u4F1A\u8BDD\u771F\u5B9E\u6279\u6B21\u7684\u539F\u56DE\u6267");
       const path2 = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]), `${args.preview_digest}.json`);
       return respond({ kind: "receipt", ...derivedReceipt(JSON.parse(await readFile(path2, "utf8"))), replayed: true });
@@ -1928,24 +2129,33 @@ function apply(ctx) {
     if (args.action === "discover") {
       validateDiscoveryIntent(identity.request);
       const { range, excluded } = validateDiscoveryRanges(identity.request, args.ranges, args.excluded_ranges);
-      const prior = history(identity.events).filter((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && item.value.kind === "discovery" && item.value.ranges === range.ranges && item.value.excluded_ranges === excluded && !(item.value.phase === "group_preflight" && item.value.submission === "not_sent")).at(-1);
-      if (prior) return respond({ ...prior.value, replayed: true, hint: "\u540C\u4E00\u8303\u56F4\u5DF2\u6709\u539F\u8BF7\u6C42\uFF1B\u6709taskId\u4EC5\u67E5\u8BE2\u539F\u4EFB\u52A1\uFF0C\u65E0taskId\u987B\u4EBA\u5DE5\u6838\u5BF9\u672A\u77E5\u53D7\u7406\uFF0C\u4E0D\u91CD\u65B0\u521B\u5EFA\u6216\u542F\u52A8" });
-      const single = !excluded && range.count === 1 && isIP(range.ranges) === 4;
-      const required = single ? ASSET_ROUTES.discover_single : [...ASSET_ROUTES.discover_range, TASK_QUERY];
+      const original = history(identity.events).filter((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && ["discovery", "discovery-result"].includes(item.value.kind) && item.value.ranges === range.ranges && item.value.excluded_ranges === excluded && item.value.submission !== "not_sent").at(-1)?.value;
+      if (original) return respond({
+        ...original,
+        replayed: true,
+        native_phase: "original",
+        user_message: "\u540C\u4E00\u8303\u56F4\u5DF2\u6709\u539F\u8BF7\u6C42\uFF0C\u5DF2\u4FDD\u7559\u539F\u4EFB\u52A1\uFF0C\u6CA1\u6709\u91CD\u65B0\u542F\u52A8\u3002"
+      });
+      const state = {
+        kind: "discovery",
+        ranges: range.ranges,
+        excluded_ranges: excluded,
+        evidence_complete: false,
+        autoAdopt: false,
+        saved: false,
+        state: "unknown",
+        native_phase: "start",
+        native_user_message_id: identity.messageId
+      };
       try {
-        for (const operation of required) await lookup(operation, exec);
+        state.native_group_digest = await discoveryBinding(exec);
       } catch (error) {
         if (!discoveryBindingErrors.has(error.code)) throw error;
         return respond({
-          kind: "discovery",
-          ranges: range.ranges,
-          excluded_ranges: excluded,
+          ...state,
           state: "not_submitted",
           submission: "not_sent",
           phase: "group_preflight",
-          taskId: null,
-          autoAdopt: false,
-          saved: false,
           user_message: discoveryServiceMessage,
           diagnostic: { code: error.code, ...error.details }
         });
@@ -1959,49 +2169,97 @@ function apply(ctx) {
       } catch (error) {
         if (error.code !== "ENOENT") throw error;
       }
-      if (existing) return respond({ ...existing, replayed: true, hint: "\u672C\u8F6E\u5DF2\u53D1\u9001\u53D1\u73B0\u8BF7\u6C42\uFF0C\u4E0D\u91CD\u590D\u521B\u5EFA\u6216\u626B\u63CF\uFF1B\u6709taskId\u4EC5\u67E5\u8BE2\u539F\u4EFB\u52A1" });
-      const state = { kind: "discovery", evidence_id: hash([identity.sessionId, identity.messageId, range.ranges, excluded]), ranges: range.ranges, excluded_ranges: excluded, autoAdopt: false, saved: false, state: "pending" };
-      let phase = single ? SOC_ACTIONS.probe : SOC_ACTIONS.prepare;
-      await writeFile(path2, JSON.stringify(state), { flag: "wx", mode: 384 });
+      if (existing) return respond({
+        ...existing,
+        replayed: true,
+        native_phase: "original",
+        user_message: "\u672C\u4F1A\u8BDD\u5DF2\u6709\u539F\u53D1\u73B0\u8BF7\u6C42\u3002\u53EF\u6838\u5BF9\u539F\u56DE\u6267\uFF0C\u672A\u91CD\u65B0\u521B\u5EFA\u6216\u542F\u52A8\u3002"
+      });
+      await writeFile(path2, JSON.stringify(state), { flag: "wx", mode: 384, flush: true });
       try {
-        if (single) {
-          state.facts = { ip: range.ranges };
-          state.facts.connectivity = await call(SOC_ACTIONS.probe, { ip: range.ranges, mode: "hybrid" }, exec);
-          if (state.facts.connectivity === null) throw new Error("SOC\u7F3A\u5C11\u8FDE\u901A\u6027\u68C0\u67E5\u7ED3\u679C");
-          await writeFile(path2, JSON.stringify(state), { mode: 384 });
-          phase = SOC_ACTIONS.identify;
-          state.facts.identification = await call(SOC_ACTIONS.identify, { ip: range.ranges }, exec);
-          if (state.facts.identification === null) throw new Error("SOC\u7F3A\u5C11\u8BBE\u5907\u8BC6\u522B\u7ED3\u679C");
-          state.state = "completed";
-        } else {
-          const prepared = await call(SOC_ACTIONS.prepare, { includedRanges: range.ranges, ...excluded ? { excludedRanges: excluded } : {}, autoAdopt: false }, exec);
-          const taskId = prepared?.taskId ?? prepared?.id ?? prepared?.task?.taskId ?? prepared?.task?.id;
-          state.taskId = validSocId(taskId) ? taskId : null;
-          const scope = validSocId(state.taskId) ? await resource(state.taskId, exec, TASK_SCOPE) : null;
-          if (!scope || !sameSocId(scope.taskId, state.taskId) || scope.stage !== "preview" || scope.autoAdopt !== false || scope.canStart !== true || scope.requiresConfirmation !== true || normalizeRange(scope.includedRanges).ranges !== range.ranges || (scope.excludedRanges ? normalizeRange(scope.excludedRanges).ranges : "") !== (excluded ?? "")) throw new Error("\u4EFB\u52A1scope\u8EAB\u4EFD\u3001\u8303\u56F4\u3001\u6392\u9664\u6216autoAdopt\u4E0D\u7B26\u5408\u672C\u8F6E\u6388\u6743\uFF0C\u672A\u542F\u52A8");
-          const previewHash = scope.previewHash;
-          state.facts = { prepared, scope };
-          if (!validSocId(state.taskId) || typeof previewHash !== "string" || !previewHash) throw new Error("SOC\u7F3A\u5C11\u53EF\u6838\u5B9EtaskId\u548CpreviewHash\uFF0C\u672A\u542F\u52A8\u626B\u63CF\u4E14\u4E0D\u80FD\u731C\u6D4B\u6807\u8BC6\u91CD\u53D1");
-          await writeFile(path2, JSON.stringify(state), { mode: 384 });
-          phase = SOC_ACTIONS.start;
-          state.previewTaskId = state.taskId;
-          state.facts.started = await call(SOC_ACTIONS.start, { taskId: state.previewTaskId, body: { previewHash } }, exec);
-          const linked = executionLink(state);
-          if (state.facts.started?.task && !linked) throw new Error("start\u56DE\u6267execution\u5173\u8054\u4E0D\u7B26\uFF0C\u7981\u6B62\u91CD\u53D1");
-          if (linked) state.taskId = linked.taskId;
-          state.state = "accepted";
-        }
-        state.evidence_complete = single;
+        const input = { ranges: range.ranges, ...excluded && { excluded_ranges: excluded } };
+        const run = nativeDiscoveryState(await composition(DISCOVERY_START, input, state.native_group_digest, exec));
+        Object.assign(state, {
+          native_run_id: run.run_id,
+          native_run_status: run.status,
+          state: ["interrupted", "failed"].includes(run.status) ? "failed" : "accepted",
+          submission: "accepted",
+          user_message: `\u8D44\u4EA7\u53D1\u73B0\u7EC4\u5408\u5DF2\u53D7\u7406\uFF0C\u8FD0\u884C\u6807\u8BC6 ${run.run_id}\u3002`
+        });
       } catch (error) {
-        state.state = error.notSent ? "not_submitted" : error.businessFailure ? "failed" : "unknown";
-        state.reason = `${phase}\uFF1A${safeDiagnostic(error.message)}`;
-        state.diagnostic = error.diagnostic ?? null;
+        state.state = error.notSent ? "not_submitted" : "unknown";
         state.submission = error.notSent ? "not_sent" : "acceptance_unknown";
-        state.phase = phase;
-        state.evidence_complete = false;
+        state.user_message = `\u8D44\u4EA7\u53D1\u73B0\u542F\u52A8\u56DE\u6267\u4E0D\u53EF\u6838\u5BF9\uFF0C\u672A\u91CD\u53D1\u3002${safeDiagnostic(error.message)}`;
       }
-      await writeFile(path2, JSON.stringify(state), { mode: 384 });
+      await writeFile(path2, JSON.stringify(state), { mode: 384, flush: true });
       return respond(state);
+    }
+    if (args.action === "query" && args.task_id === void 0) {
+      const original = originalNativeDiscovery(identity);
+      if (!original) throw Error("\u5F53\u524D\u8F6E\u6CA1\u6709\u53EF\u7EED\u67E5\u7684\u672C\u4F1A\u8BDD\u539F\u8D44\u4EA7\u53D1\u73B0\u8FD0\u884C");
+      const { native_run_id: runId, native_group_digest: digest } = original;
+      const state = {
+        ...original,
+        native_phase: "query",
+        native_user_message_id: identity.messageId,
+        ready_for_preview: false,
+        candidate_complete: false,
+        evidence_complete: false
+      };
+      try {
+        const deadline = Date.now() + 75e3;
+        let run = nativeDiscoveryState(await composition(DISCOVERY_RUN, { run_id: runId }, digest, exec), runId);
+        while (runningDiscovery.has(run.status) && Date.now() < deadline) {
+          await delay(Math.min(3e3, Math.max(0, deadline - Date.now())), void 0, { signal: exec.signal });
+          run = nativeDiscoveryState(await composition(DISCOVERY_RUN, { run_id: runId }, digest, exec), runId);
+        }
+        if (runningDiscovery.has(run.status)) return respond({
+          ...state,
+          state: "pending",
+          native_run_status: run.status,
+          user_message: `\u539F\u53D1\u73B0\u8FD0\u884C ${runId} \u5C1A\u5728\u6267\u884C\uFF0C\u53EF\u56DE\u590D\u201C\u7EE7\u7EED\u201D\u67E5\u8BE2\u539F\u8FD0\u884C\u3002`
+        });
+        if (run.status !== "completed") return respond({
+          ...state,
+          state: "failed",
+          native_run_status: run.status,
+          user_message: `\u539F\u53D1\u73B0\u8FD0\u884C ${runId} \u672A\u6210\u529F\u7ED3\u675F\uFF0C\u672A\u751F\u6210\u5F85\u7EB3\u7BA1\u6E05\u5355\u3002`
+        });
+        const reports = Array.isArray(run.artifacts) ? run.artifacts.filter((entry) => entry?.id === "discovery") : [];
+        const [published] = reports;
+        if (reports.length !== 1 || typeof published.filename !== "string" || !positive(published.bytes)) throw Error("\u539F\u8FD0\u884C\u672A\u53D1\u5E03\u552F\u4E00\u7684\u53EF\u6838\u5BF9\u53D1\u73B0\u4EA7\u7269");
+        const artifact = await composition(DISCOVERY_ARTIFACT, { run_id: runId, artifactId: "discovery" }, digest, exec);
+        if (artifact.filename !== published.filename || artifact.contentType !== published.contentType || typeof artifact.body !== "string" || Buffer.byteLength(artifact.body) !== published.bytes) throw Error("\u53D1\u73B0\u4EA7\u7269\u4E0E\u539F\u8FD0\u884C\u53D1\u5E03\u5143\u6570\u636E\u4E0D\u4E00\u81F4");
+        const { facts, taskId, ...verified } = nativeDiscoveryEvidence(artifact, original);
+        const evidenceId = hash([identity.sessionId, taskId, facts]);
+        const directory2 = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]));
+        await mkdir(directory2, { recursive: true, mode: 448 });
+        await writeFile(
+          join(directory2, `evidence-${evidenceId}.json`),
+          JSON.stringify({ session_id: identity.sessionId, taskId, evidence_id: evidenceId, facts }),
+          { mode: 384, flush: true }
+        );
+        const compact = taskId ? compactDiscovery(facts) : { facts: { ip: facts.ip } };
+        const record2 = {
+          ...state,
+          ...compact,
+          ...verified,
+          taskId,
+          native_run_status: run.status,
+          evidence_id: evidenceId,
+          raw_evidence: { digest: hash(facts), storage: "session_managed_cache", evidence_id: evidenceId },
+          user_message: void 0
+        };
+        if (!nativePreviewAssets({ facts, taskId }).length) return respond({
+          ...record2,
+          candidate_summary: [],
+          native_no_candidates: true,
+          user_message: "\u5F53\u524D\u56DE\u6267\u6CA1\u6709\u53EF\u7EB3\u7BA1\u7684\u5019\u9009\uFF0C\u672A\u767B\u8BB0\u8D44\u4EA7\u3002"
+        });
+        return respond(record2);
+      } catch (error) {
+        return respond({ ...state, state: "unknown", user_message: `\u672A\u53D6\u5F97\u539F\u53D1\u73B0\u8FD0\u884C ${runId} \u7684\u5B8C\u6574\u8BC1\u636E\u3002${safeDiagnostic(error.message)}` });
+      }
     }
     if (args.action === "query") {
       const records = history(identity.events).filter((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID);
@@ -2066,7 +2324,9 @@ function apply(ctx) {
       const preview2 = record2.value;
       if (hash([GROUP_ID, identity.sessionId, preview2.preview_user_message_id, preview2.assets, preview2.source, preview2.route, preview2.taskId ?? null]) !== preview2.preview_digest) throw new Error("\u9884\u89C8\u6458\u8981\u4E0E\u51BB\u7ED3\u5B57\u6BB5\u4E0D\u7B26");
       if (event.type === "cancel") {
+        const receipt = cancellationReceipt(identity, record2);
         await cancelPreviewBatch(identity, preview2);
+        if (receipt) receipt.consumed = true;
         return respond({
           kind: "ui_event",
           accepted: true,
@@ -2138,7 +2398,7 @@ function apply(ctx) {
       });
     }
     if (args.action === "preview") {
-      sourceEvidence(identity, args.source);
+      let verifiedSource = sourceEvidence(identity, args.source);
       let previewIdentity = identity;
       if (args.source?.kind === "discovery") {
         const record2 = history(identity.events).filter((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && item.value.evidence_id === args.source.evidence_id).at(-1);
@@ -2146,33 +2406,44 @@ function apply(ctx) {
           const id = record2.value.evidence_id;
           if (!/^[a-f0-9]{64}$/u.test(id)) throw new Error("\u53D1\u73B0\u8BC1\u636E\u6458\u8981\u65E0\u6548");
           const cached = JSON.parse(await readFile(join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]), `evidence-${id}.json`), "utf8"));
-          if (cached.session_id !== identity.sessionId || !sameSocId(cached.taskId, record2.value.taskId) || hash(cached.facts) !== record2.value.raw_evidence.digest || hash([identity.sessionId, cached.taskId, cached.facts]) !== id) throw new Error("\u539F\u59CB\u53D1\u73B0\u8BC1\u636E\u7F13\u5B58\u7ED1\u5B9A\u4E0D\u7B26");
+          const sameTask = sameSocId(cached.taskId, record2.value.taskId) || cached.taskId === null && record2.value.taskId === null;
+          if (cached.session_id !== identity.sessionId || !sameTask || hash(cached.facts) !== record2.value.raw_evidence.digest || hash([identity.sessionId, cached.taskId, cached.facts]) !== id) throw new Error("\u539F\u59CB\u53D1\u73B0\u8BC1\u636E\u7F13\u5B58\u7ED1\u5B9A\u4E0D\u7B26");
           const events = structuredClone(identity.events);
           const event = events[record2.index], message = event.data.message;
           const block = message.content.find((part2) => part2.type === "tool-result" && part2.toolCallId === message.source.callId);
           const part = (block?.content ?? message.content).find((part2) => part2.type === "text");
           if (!part) throw new Error("\u53D1\u73B0\u8BC1\u636E\u56DE\u6267\u7F3A\u5C11\u53EF\u6062\u590D\u6B63\u6587");
-          part.text = JSON.stringify({ ...record2.value, facts: cached.facts });
+          verifiedSource = { ...record2.value, facts: cached.facts };
+          part.text = JSON.stringify(verifiedSource);
           previewIdentity = { ...identity, events };
         }
       }
-      const candidates = normalizeAssets(args.assets);
+      const supplied = args.assets ?? (nativeRunId(verifiedSource.native_run_id) && verifiedSource.raw_evidence ? nativePreviewAssets(verifiedSource) : void 0);
+      const candidates = normalizeAssets(supplied);
       const managed = /* @__PURE__ */ new Map();
-      for (const asset of candidates) {
-        try {
-          managed.set(asset.ip, await readAsset(ASSET_LIST, { ip: asset.ip, pageNum: 1, pageSize: 200 }, exec));
-        } catch (error) {
-          managed.set(asset.ip, null);
-        }
+      const concurrency = 4;
+      for (let start = 0; start < candidates.length; start += concurrency) {
+        exec.signal?.throwIfAborted();
+        const baselines = await Promise.all(candidates.slice(start, start + concurrency).map(async (asset) => {
+          try {
+            return [asset.ip, await readAsset(ASSET_LIST, { ip: asset.ip, pageNum: 1, pageSize: 200 }, exec)];
+          } catch {
+            return [asset.ip, null];
+          }
+        }));
+        exec.signal?.throwIfAborted();
+        for (const [ip, baseline] of baselines) managed.set(ip, baseline);
       }
-      return respond(previewAssets(previewIdentity, args, managed));
+      return respond(previewAssets(previewIdentity, { ...args, assets: candidates }, managed));
     }
     if (args.action === "cancel") {
       const records = history(identity.events).filter((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && item.value.kind === "preview");
-      const target = args.preview_digest ? records.find((item) => item.value.preview_digest === args.preview_digest) : records.at(-1);
-      if (args.preview_digest && !target) throw new Error("\u53D6\u6D88\u5F15\u7528\u7684\u9884\u89C8\u4E0D\u662F\u672C\u4F1A\u8BDD\u9884\u89C8\uFF1B\u4E0D\u80FD\u53D6\u6D88\u5176\u4ED6\u4F1A\u8BDD\u6216\u65E7\u6279\u6B21");
+      const target = records.at(-1);
+      if (args.preview_digest && target?.value.preview_digest !== args.preview_digest) throw new Error("\u53D6\u6D88\u5F15\u7528\u7684\u9884\u89C8\u4E0D\u662F\u672C\u4F1A\u8BDD\u6700\u65B0\u9884\u89C8");
       if (!target) return respond({ kind: "cancelled", saved: false, message: "\u5F53\u524D\u6CA1\u6709\u53EF\u53D6\u6D88\u7684\u7EB3\u7BA1\u9884\u89C8\uFF1B\u672A\u5199SOC" });
+      const receipt = cancellationReceipt(identity, target);
       await cancelPreviewBatch(identity, target.value);
+      if (receipt) receipt.consumed = true;
       return respond({
         kind: "cancelled",
         saved: false,

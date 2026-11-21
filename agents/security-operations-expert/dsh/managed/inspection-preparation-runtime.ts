@@ -5,6 +5,24 @@ export const name = 'inspection-preparation-runtime'
 export const inject = ['tools', 'mcpSessionManager']
 const runs = ['inspection_baseline', 'inspection_vulnerabilities', 'inspection_reachability', 'inspection_routine', 'inspection_deep']
 const queries = ['get_composition_run', 'get_composition_details', 'get_composition_artifact']
+const cancelInspection = /(?:取消|停止)(?:本次|此次|当前|这次)?巡检/u
+
+function messageText(message?: Value) {
+  return message?.content?.filter((part: Value) => part.type === 'text').map((part: Value) => part.text).join('\n') ?? ''
+}
+
+export function inspectionIntent(request: string) {
+  if (cancelInspection.test(request) || /(?:只|仅)(?:做|查?看|提供)?(?:预览|咨询)|巡检.{0,12}(?:检查哪些|包含哪些|覆盖哪些)/u.test(request)) return 'preview'
+  if (/(?:不要|暂不|不得|禁止|无需|先别|不)\s*(?:实际\s*)?(?:启动|执行|运行|开始)\s*(?=$|[，。；！、,.!;？?]|(?:本次|这次|当前|此次|周期|一次|常规|深度)?巡检|任务)/u.test(request)) return 'preview'
+  if (/(?:不要|暂不|不得|禁止|无需)\s*(?:实际\s*)?(?:创建|安排)\s*(?=$|[，。；！、,.!;？?]|(?:本次|这次|当前|此次|周期|一次|常规|深度)?巡检|任务|计划|自动化)/u.test(request)) return 'preview'
+  if (!/(?:核查|检查|巡检|验证|查一遍)/u.test(request)) return
+  if (/深度巡检/u.test(request)) return 'inspection_deep'
+  if (/常规巡检/u.test(request)) return 'inspection_routine'
+  if (/业务互联|互联可达性|(?:该通|应通).*(?:该隔离|应隔离)|按.{0,12}业务访问规则/u.test(request)) return 'inspection_reachability'
+  if (/^(?:请|帮我)?(?:做一次|执行一次|执行|启动)?\s*基线(?:巡检|核查)/u.test(request)) return 'inspection_baseline'
+  if (/^(?:请|帮我)?(?:做一次|执行一次|执行|启动)?\s*漏洞巡检/u.test(request)) return 'inspection_vulnerabilities'
+}
+
 async function bindings(ctx: any, agent: any) {
   const manager = ctx.mcpSessionManager, group = 'inspection-compositions', names = [...runs, ...queries]
   const bound = new Map<string, string>()
@@ -43,6 +61,16 @@ export function inspectionExecution(raw: string, exec: Value) {
   const messages = events?.filter(event => event.type === 'user/message' && ['user', 'schedule'].includes(event.data?.source?.kind)).map(event => event.data)
   const current = messages?.at(-1)
   if (!agent?.id || !current?.id || (agent.session.header?.delegationDepth ?? 0) !== 0) throw new Error('巡检缺少真实主会话或用户/定时消息')
+  if (current.source.kind === 'user') {
+    const request = messageText(current)
+    const route = inspectionIntent(request)
+    if (route === 'preview') throw new Error('本轮仅允许巡检咨询、预览或取消，不能启动巡检')
+    const previous = messages.at(-2)
+    if (/^确认(?:执行|启动|开始|巡检)[。！!]*$/u.test(request.trim()) && cancelInspection.test(messageText(previous))) {
+      throw new Error('上一条巡检请求已取消，请明确新的巡检类型及范围')
+    }
+    if (route && route !== raw) throw new Error(`当前请求请使用 ${route}，按用户原范围执行`)
+  }
   const identity = createHash('sha256').update(JSON.stringify([agent.id, current.id, raw])).digest('hex')
   return { ...exec, callId: `inspection-${identity}` }
 }

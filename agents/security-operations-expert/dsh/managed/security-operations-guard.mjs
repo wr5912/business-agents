@@ -8,6 +8,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, resolve, sep } from 'node:path'
 import { canonicalToolName } from './mcp-tool-identity.mjs'
+import { inspectionIntent } from './inspection-preparation-runtime.mjs'
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager']
@@ -461,6 +462,48 @@ function hasNativeFaultReport(events, sessionId, runId) {
   })
 }
 
+function activeUserTurn(agent) {
+  const events = agent?.session?.snapshotEvents?.() ?? []
+  const boundary = events.findLast(event => event.type === 'turn/start' || event.type === 'turn/end')
+  const user = events.findLast(event => event.type === 'user/message' && event.data?.source?.kind === 'user')
+  if (boundary?.type === 'turn/start' && typeof user?.data?.id === 'string' && user.seq > boundary.seq) return { events, boundary, user }
+}
+
+function userText(event) {
+  return event?.data?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n') ?? ''
+}
+
+function asksForRecoveryCandidates(request) {
+  return /列|找|查询|查看|筛选/u.test(request) && /(?:访问|连接)(?:异常|失败|不通)/u.test(request)
+    && /恢复/u.test(request) && /候选|选择|让我选|先不要修改|仅只读/u.test(request)
+}
+
+function relativeFaultWindow(event) {
+  const digits = '零一二三四五六七八九'
+  const digit = value => value === '两' ? 2 : digits.indexOf(value)
+  const duration = value => {
+    if (value === '半') return 0.5
+    if (/^\d/u.test(value)) return Number(value)
+    if (!value.includes('十')) return digit(value)
+    const [tens, units] = value.split('十')
+    return (tens ? digit(tens) : 1) * 10 + (units ? digit(units) : 0)
+  }
+  const intervals = [...userText(event).matchAll(/(?:最近|过去|近)\s*(\d+(?:\.\d+)?|[一二两三四五六七八九]?十[一二三四五六七八九]?|[零一二两三四五六七八九半])\s*(?:个?\s*)?(小时|分钟|天)/gu)]
+    .map(([, value, unit]) => duration(value) * { 分钟: 60, 小时: 3600, 天: 86400 }[unit] * 1000)
+  if (!intervals.length) return
+  const [length] = intervals
+  const to = event.time
+  const from = to - length
+  if (intervals.some(value => value !== length) || !Number.isSafeInteger(length) || length <= 0
+    || !Number.isSafeInteger(to) || !Number.isFinite(new Date(to).getTime()) || !Number.isFinite(new Date(from).getTime())) {
+    throw new Error('无法从当前用户消息确认唯一历史时间窗口，请明确查询时段')
+  }
+  return { from: new Date(from).toISOString(), to: new Date(to).toISOString() }
+}
+
+const compositionGetter = (tool, operation) => tool === `mcp__inspection-compositions__${operation}`
+  || tool === `mcp__troubleshooting-compositions__${operation}`
+
 export function createSecurityOperationsGuard(options = {}) {
   const environment = options.environment ?? process.env
   const canonicalName = options.canonicalName ?? (name => name)
@@ -479,6 +522,15 @@ export function createSecurityOperationsGuard(options = {}) {
     const depth = depthOf(exec)
     if (depth > 0 && DELEGATE_TOOLS.has(tool)) return '子 Agent 不得再次委派'
 
+    if (!exec.parent && compositionGetter(tool, 'get_composition_artifact')
+      && /^(?:report|chat|details)(?:\.(?:html|json))?$/iu.test(exec.arguments?.artifactId ?? '')) {
+      return '完整报告请用 export_security_report 交付同一 Run。核对具体事实时按真实节点分页读取明细'
+    }
+    if (/^mcp__policy-response(?:-acceptance)?__|^mcp__troubleshooting-compositions__diagnose_/u.test(tool)) {
+      if (asksForRecoveryCandidates(userText(activeUserTurn(agent)?.user))) {
+        return '恢复候选需要同一异常连接的真实现状与时间证据。当前轮仅允许只读核对连接事实'
+      }
+    }
     if (WORKSPACE_TOOLS.has(tool)) {
       const paths = pathArguments(exec.arguments)
       if (paths.some(sensitivePath)) return '不得访问 DSH 数据、凭据或 managed/preset 平面'
@@ -526,6 +578,10 @@ export function createSecurityOperationsGuard(options = {}) {
     }
     if (SCHEDULE_TOOLS.has(tool)) {
       if (depth !== 0) return '自动化任务只允许主 Agent 调用'
+      if (tool === 'schedule_create') {
+        const request = userText(activeUserTurn(agent)?.user)
+        if (/巡检|业务互联/u.test(request) && inspectionIntent(request) === 'preview') return '本轮仅允许巡检预览、咨询或取消，不能创建定时任务'
+      }
       return undefined
     }
     if (TOOL_ROUTES.resources.includes(tool)) {
@@ -676,20 +732,35 @@ export function apply(ctx) {
   const faultStarts = new WeakMap()
   ctx.on('tools/execute', async (exec, next) => {
     const tool = canonicalName(exec.name)
+    if (!exec.parent && compositionGetter(tool, 'get_composition_details') && exec.arguments?.node_id) {
+      const { limit } = exec.arguments
+      if (limit === undefined || limit > 5) exec.arguments = { ...exec.arguments, limit: limit === undefined ? 1 : 5 }
+    }
     if (tool !== 'mcp__troubleshooting-compositions__diagnose_business_access'
       && tool !== 'mcp__troubleshooting-compositions__diagnose_device_offline') return next()
     const agent = exec.agent
-    const events = agent?.session?.snapshotEvents?.() ?? []
-    const boundary = events.findLast(event => event.type === 'turn/start' || event.type === 'turn/end')
-    const user = events.findLast(event => event.type === 'user/message' && event.data?.source?.kind === 'user')
-    const userId = user?.data?.id
-    if (boundary?.type !== 'turn/start' || typeof userId !== 'string' || !(user.seq > boundary.seq)) return next()
+    const turn = activeUserTurn(agent)
+    if (!turn) return next()
+    const { events, boundary, user } = turn
+    const userId = user.data.id
     const first = faultStarts.get(agent)
     if (first?.turnSeq === boundary.seq && first.userId === userId) {
       const message = '本轮排故已发起一次。请沿首个调用的原 Run 查询和交付报告；原 Run 结果未知时不要重发。'
       return { isError: true, error: { message }, content: [{ type: 'text', text: `Error: ${message}` }],
         meta: { fault_start: { state: 'blocked_duplicate', first_call_id: first.callId } } }
     }
+    let window
+    try {
+      window = relativeFaultWindow(user)
+      const barePort = /^(?:端口\s*[:：]?\s*)?(?:(?:tcp|udp)\s*(?:[/／:]\s*)?)?\d{1,5}\s*[。.]?$/iu.test(userText(user).trim())
+      if (!window && barePort && tool.endsWith('__diagnose_business_access')) {
+        const earlier = events.findLast(event => event.seq < boundary.seq && event.type === 'user/message' && event.data?.source?.kind === 'user')
+        if (/访问|连接/u.test(userText(earlier)) && /排查|失败|不通/u.test(userText(earlier))) window = relativeFaultWindow(earlier)
+      }
+    } catch (error) {
+      return { isError: true, error: { message: error.message }, content: [{ type: 'text', text: error.message }] }
+    }
+    if (window) exec.arguments = { ...exec.arguments, ...window }
     faultStarts.set(agent, { turnSeq: boundary.seq, userId, callId: exec.callId })
     return next()
   })
