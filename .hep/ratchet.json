@@ -8,5 +8,8 @@
     "max-lines": 10,
     "max-lines-per-function": 105,
     "sonarjs/cognitive-complexity": 187
+  },
+  "C-TEST-02": {
+    "source-text-assertions": 35
   }
 }
