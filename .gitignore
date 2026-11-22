@@ -40,3 +40,6 @@ screenshots/
 *.tsbuildinfo
 # 测试运行时生成的临时 Harness
 /agents/zz-test-*/
+
+# 工作区同步生成的研发 Skill。
+/.agents/skills/hep-code-review
