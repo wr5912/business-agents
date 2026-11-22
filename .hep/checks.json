@@ -16,7 +16,8 @@
   ],
   "test_suites": {
     "voice": [
-      "agents/security-operations-expert/dsh/managed/dsh-voice-hub/test/{aec,caption-a11y,download,resample,sense-worker,strings-coverage}.test.mjs"
+      "agents/security-operations-expert/dsh/managed/dsh-voice-hub/test/{aec,caption-a11y,download,resample,sense-worker,strings-coverage}.test.mjs",
+      "agents/security-operations-expert/dsh/managed/dsh-voice-hub/test/{asr-host-rebuild,backchannel,barge-in-manual,emotion-integration,emotion-tts-local,emotion,hold-clear,matchBackchannel,segmenter,send-command,sense-lang,speech-summary,tts-playback,wake-flow,wake-standby,wakeword}.test.mjs"
     ],
     "node": [
       "tools/**/test_*.py",

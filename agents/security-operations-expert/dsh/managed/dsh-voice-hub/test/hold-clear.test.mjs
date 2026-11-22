@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { transform } from 'esbuild'
 
-const source = readFileSync('src/client.tsx', 'utf8')
+const source = readFileSync(new URL('../src/client.tsx', import.meta.url), 'utf8')
 const start = source.indexOf('  audioListeners.add((frame) => {')
 const end = source.indexOf('\n  })', start) + '\n  })'.length
 assert.ok(start > 0 && end > start)

@@ -3,9 +3,9 @@ import { build } from 'esbuild'
 import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { pathToFileURL } from 'node:url'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 const dir = mkdtempSync(join(tmpdir(), 'voice-summary-test-'))
-await build({ entryPoints: ['src/speech-summary.ts'], outfile: join(dir, 'summary.mjs'), bundle: true, platform: 'node', format: 'esm', logLevel: 'silent' })
+await build({ entryPoints: [fileURLToPath(new URL('../src/speech-summary.ts', import.meta.url))], outfile: join(dir, 'summary.mjs'), bundle: true, platform: 'node', format: 'esm', logLevel: 'silent' })
 const { SpeechSummaryQueue, summarySource, SUMMARY_DEFAULTS } = await import(pathToFileURL(join(dir, 'summary.mjs')).href)
 rmSync(dir, { recursive: true })
 
