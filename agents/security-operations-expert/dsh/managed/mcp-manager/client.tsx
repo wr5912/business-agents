@@ -1,4 +1,5 @@
-window.__ModuleLoader__.load({
+type ModuleLoader = { load(value: { id: string, factory: (require: (name: string) => any) => object }): void }
+;(window as unknown as { __ModuleLoader__: ModuleLoader }).__ModuleLoader__.load({
   id: 'dsh-web-mcp-manager',
   factory(require) {
     const React = require('react')

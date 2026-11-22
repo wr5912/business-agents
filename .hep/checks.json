@@ -7,7 +7,8 @@
     "C-PORT-01",
     "C-DOC-02",
     "C-TEST-01",
-    "C-REV-01"
+    "C-REV-01",
+    "C-EXT-01"
   ],
   "test_suites": {
     "node": [

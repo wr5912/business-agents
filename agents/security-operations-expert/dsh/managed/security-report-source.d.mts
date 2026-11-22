@@ -99,6 +99,12 @@ export function selectTroubleshootingArtifact(
   run: unknown,
 ): Record<string, any>
 
+export function troubleshootingChatSource(
+  binding: TroubleshootingReportBinding,
+  run: unknown,
+  artifact: unknown,
+): Readonly<{ schema: 'fault-chat/v1'; run_id: string; readonly: true; html: string; bytes: number; sha256: string }>
+
 /** 验证唯一HTML及所有提供的身份/字节/SHA/额外metadata；不改动原body/filename。 */
 export function troubleshootingReportSource(
   binding: TroubleshootingReportBinding,

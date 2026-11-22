@@ -704,7 +704,6 @@ type ModuleLoader = {
       table:has(th a[href="#source-tcp-probe-result"]) th a{color:inherit;text-decoration:none}
       .soc-brand-mark{display:block;object-fit:contain}
       .soc-brand-name{font-size:14px;font-weight:600;white-space:nowrap}
-      [class*="_heroWorkspaceRow"]{display:none!important}
       [class*="_scrollBody"]:has([class*="_composerHero"]){justify-content:flex-start!important;padding-block:24px;box-sizing:border-box}
       [class*="_composerSeat"]:has([class*="_composerHero"]){margin-block:auto;flex-shrink:0}
       [class*="_composerHero"]{min-height:0;flex-shrink:0}
