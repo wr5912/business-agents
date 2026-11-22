@@ -15,7 +15,7 @@
  * 不变量 I1-I10 守住：本测试仅读取 + mock + bundle，不修改 src/。
  */
 import assert from 'node:assert/strict'
-import { build } from 'esbuild'
+import { build } from './build-fixture.mjs'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
