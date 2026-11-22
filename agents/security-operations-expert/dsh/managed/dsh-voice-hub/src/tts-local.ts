@@ -12,6 +12,7 @@
  *
  * 输出：PCM → WAV（PCM16）→ 经 共用连接 base64 下发，client 按 audio/wav 播放。
  */
+import { background } from './background.ts'
 import { fork, type ChildProcess } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
@@ -523,7 +524,7 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
       // 打断时立刻杀子进程：在途合成句已被作废，杀掉立即释放满核 CPU
       // （否则会饿死主进程的 ASR 解码——打断后定稿等待分钟级的实测根因）。
       // 下一句合成自动重建（约 1 秒模型加载）。
-      void respawnChild()
+      void background('重建本地 TTS Worker', respawnChild)
     },
   }
 }

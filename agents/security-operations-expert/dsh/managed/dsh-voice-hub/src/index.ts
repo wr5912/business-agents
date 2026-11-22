@@ -9,6 +9,7 @@
  *  - 下行：voiceMode.follow 与原生会话事件共用 DSH remote.mux 连接。
  *  - 模型：懒下载 + .part 断点续传至 cacheDir（默认 ~/.cache/dsh-voice-mode/models/）。
  */
+import { background } from './background.ts'
 import type { Context } from '@deepseek-ai/cordis'
 import z from '@deepseek-ai/schemastery'
 // Type-only: pulls the webServer Context merge (ctx.webServer) into scope.
@@ -634,7 +635,9 @@ export function apply(ctx: Context, config: Config): void {
   ctx.effect(() => () => asr.dispose())
   // 预热 ASR 模型（后台非阻塞）：把「首次开语音 ~5s 模型加载」前移到 host 启动。
   // 仅本地模型文件已缓存时才值得预热；否则留待懒下载（下载进度会在设置页可见）。
-  void asr.warmup()
+  void background('ASR 模型预热', () => asr.warmup(), type => {
+    broadcast('asr-error', { reason: 'warmup_failed', detail: type })
+  })
 
   // --- TTS 引擎工厂（fork：edge 云端 / vits 本地中文 / kokoro 本地中英；设置面板即时切换）。 ---
   const makeEngine = (kind: 'edge' | 'vits' | 'kokoro' | 'remote'): TtsEngine => {
@@ -692,7 +695,7 @@ export function apply(ctx: Context, config: Config): void {
   }))
   ctx.effect(() => unsubscribe)
   // 生命周期收尾：插件卸载/热重载时关闭 TTS WebSocket（否则连接悬挂泄漏）。
-  ctx.effect(() => () => void queue.close())
+  ctx.effect(() => () => background('释放 TTS 队列', () => queue.close()))
   // 设置变化即时生效（applies 'live'）：音色/语速直接热更换；引擎切换重建引擎并
   // 清空在途队列（fork 新增）；其余在下次进入生效。
   // 批 A：先取 prev 再赋值 vset（顺序敏感——next.xxx !== prev.xxx 同一引用比较恒 false
@@ -1254,8 +1257,11 @@ export function apply(ctx: Context, config: Config): void {
             respondJson(res, 400, { error: 'invalid json' })
             return
           }
-          void asr.retryModel(kind).then((done) => {
-            respondJson(res, 200, { ok: done, kind })
+          void background('重试 ASR 模型', async () => {
+            const done = await asr.retryModel(kind)
+            if (!res.destroyed && !res.writableEnded) respondJson(res, 200, { ok: done, kind })
+          }, () => {
+            if (!res.destroyed && !res.writableEnded) respondJson(res, 500, { error: 'asr_model_retry_failed', kind })
           })
         })
       },
@@ -1288,16 +1294,17 @@ export function apply(ctx: Context, config: Config): void {
             return
           }
           const dir = join(config.cacheDir, engine === 'kokoro' ? kokoroModelDir(vset.kokoroModel) : TTS_MODEL_REPO)
-          void rm(dir, { recursive: true, force: true })
-            .then(() => {
-              // 清理的是当前引擎：重建引擎（下一句合成触发重新下载/init）。
-              if (engineKind === engine) {
-                setSpeechEngine(makeEngine(engine))
-                queue.updateVoice(vset.voice, vset.rate)
-              }
-              respondJson(res, 200, { ok: true, engine })
-            })
-            .catch((e) => respondJson(res, 500, { error: String(e) }))
+          void background('清理 TTS 模型缓存', async () => {
+            await rm(dir, { recursive: true, force: true })
+            // 当前引擎在下一句合成时重新下载及初始化。
+            if (engineKind === engine) {
+              setSpeechEngine(makeEngine(engine))
+              queue.updateVoice(vset.voice, vset.rate)
+            }
+            if (!res.destroyed && !res.writableEnded) respondJson(res, 200, { ok: true, engine })
+          }, () => {
+            if (!res.destroyed && !res.writableEnded) respondJson(res, 500, { error: 'tts_model_cache_cleanup_failed', engine })
+          })
         })
       },
     }),

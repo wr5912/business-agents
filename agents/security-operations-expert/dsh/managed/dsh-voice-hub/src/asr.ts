@@ -15,6 +15,7 @@
  *    first-audio-played 拼接成「说完→首音」全链路（开发模式状态条展示）。
  */
 
+import { background } from './background.ts'
 import { resampleLinear } from './resample.ts'
 import { matchWakeWord, stripWakePrefix } from './wakeword.ts'
 import { fixtureRecorder } from './fixture-recorder.ts'
@@ -348,21 +349,17 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
       if (res.status === 202) {
         // 模型下载中：5s 后重试同一载荷（Q16 重试提示在状态条展示）
         setState('loading-model')
-        const retry = await new Promise<Response>((resolve) => {
-          setTimeout(async () => {
-            try {
-              const r2 = await fetch(asrUrl(false, from, epoch), {
-                method: 'POST',
-                headers: { 'content-type': 'application/octet-stream' },
-                body: samples.buffer as ArrayBuffer,
-              })
-              resolve(r2)
-            } catch {
-              resolve(new Response(null, { status: 503 }))
-            }
-          }, 5000)
-        })
-        res = retry
+        await new Promise(resolve => setTimeout(resolve, 5000))
+        if (epoch !== segmentEpoch) return
+        try {
+          res = await fetch(asrUrl(false, from, epoch), {
+            method: 'POST',
+            headers: { 'content-type': 'application/octet-stream' },
+            body: samples.buffer as ArrayBuffer,
+          })
+        } catch {
+          res = new Response(null, { status: 503 })
+        }
       }
       // 403 会话过期：host 端活跃会话已变更（如被抢占/让出），尝试恢复后重试一次。
       if (res.status === 403 && config.onSessionExpired) {
@@ -556,7 +553,7 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
     wakeConsumed = false
     prePad = []
     uploadedSamples = 0
-    void resetHostStream()
+    void background('复位语音识别流', () => resetHostStream())
   }
 
   /** 定稿当前段：POST final=1（含 0.5s 尾垫由 host 补齐协议侧不需要）。
@@ -597,12 +594,14 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
     segmentMs = 0
     prePad = []
     setState('transcribing')
-    void (async () => {
+    const restoreState = (): void => {
+      if (segmentEpoch === epochSnapshot + 1) setState(active ? (speechActive || holdActive ? 'speech' : (wakeEnabled ? 'wake' : 'listening')) : 'idle')
+    }
+    void background('定稿语音片段', async () => {
       emitTelemetry('submitted') // P1-5：定稿上传发起
       // 有界重试：host 已幂等（重复 final 返回缓存文本），瞬时失败（网络异常/5xx/非 JSON）
       // 重试最多 3 次；期间段被弃（世代变化）即停止。根治「单次瞬时失败丢整句」。
       const MAX_FINAL_ATTEMPTS = 3
-      const restoreState = (): void => setState(active ? (speechActive || holdActive ? 'speech' : (wakeEnabled ? 'wake' : 'listening')) : 'idle')
       for (let attempt = 0; attempt < MAX_FINAL_ATTEMPTS; attempt++) {
         if (attempt > 0) {
           if (segmentEpoch !== epochSnapshot + 1) return // 段已弃，停止重试
@@ -627,21 +626,17 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
         }
         if (res.status === 202) {
           setState('loading-model')
-          res = await new Promise<Response>((resolve) => {
-            setTimeout(async () => {
-              try {
-                resolve(
-                  await fetch(asrUrl(true, off, epochSnapshot), { signal: AbortSignal.timeout(10000),
-                    method: 'POST',
-                    headers: { 'content-type': 'application/octet-stream' },
-                    body,
-                  }),
-                )
-              } catch {
-                resolve(new Response(null, { status: 503 }))
-              }
-            }, 5000)
-          })
+          await new Promise(resolve => setTimeout(resolve, 5000))
+          if (segmentEpoch !== epochSnapshot + 1) return
+          try {
+            res = await fetch(asrUrl(true, off, epochSnapshot), { signal: AbortSignal.timeout(10000),
+              method: 'POST',
+              headers: { 'content-type': 'application/octet-stream' },
+              body,
+            })
+          } catch {
+            res = new Response(null, { status: 503 })
+          }
         }
         // 5s 重试后模型仍加载（202 持久）：外层继续重试（有界 3 次），而非 return 静默丢句。
         if (res.status === 202) {
@@ -697,8 +692,12 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
         return
       }
       // 3 次重试耗尽仍失败：触发 onError → 状态条「识别失败，请重试」（防静默丢句）。
+      if (segmentEpoch === epochSnapshot + 1) emitError('recognitionFail')
+    }, () => {
+      if (segmentEpoch !== epochSnapshot + 1) return
+      restoreState()
       emitError('recognitionFail')
-    })()
+    })
   }
 
   /** A2.5 回声门控：播放期残差 RMS 与回声地板（纯回声残差水平），自动打断区分人声与回声。 */
@@ -893,7 +892,7 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
           prePad = []
           utteranceEndAt = null
           uploadedSamples = 0 // P1-4：弃段后 host 流重新起算
-          void resetHostStream()
+          void background('复位语音识别流', () => resetHostStream())
           setState('listening')
         }
       }
@@ -914,12 +913,12 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
         // 打断根治：朗读中优先检测通道。
         if (!detectInFlight) {
           lastPollAt = nowMs
-          void requestDetect()
+          void background('探测语音活动', requestDetect)
         }
       } else if (speechActive || holdActive || state === 'wake') {
         if (!partialInFlight) {
           lastPollAt = nowMs
-          void requestPartial()
+          void background('刷新临时字幕', requestPartial)
         }
       }
     }

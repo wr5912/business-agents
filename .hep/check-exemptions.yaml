@@ -1,1 +1,16 @@
-[]
+- id: C-SSOT-06
+  path: agents/security-operations-expert/dsh/managed/dsh-voice-hub/lib/index.js
+  reason: 当前 DSH 原生 Profile 直接读取已跟踪的语音宿主制品，T22 插件制品切换前与源码同步更新。
+  expires: '2026-12-06'
+- id: C-SSOT-06
+  path: agents/security-operations-expert/dsh/managed/dsh-voice-hub/lib/client.js
+  reason: 当前 DSH 浏览器装载直接读取已跟踪的语音客户端制品，T22 插件制品切换前与源码同步更新。
+  expires: '2026-12-06'
+- id: C-DATA-01
+  path: agents/security-operations-expert/dsh/managed/dsh-voice-hub/lib/client.js
+  reason: 当前语音浏览器包是单个 DSH 客户端制品且已超过 1 MiB，待 T22 改为由交付工具生成。
+  expires: '2026-12-06'
+- id: C-SSOT-06
+  path: agents/security-operations-expert/dsh/managed/dsh-voice-hub/lib/sense-worker.mjs
+  reason: 语音宿主通过相邻路径装载已跟踪的识别 Worker，T22 插件制品切换前与源码同步更新。
+  expires: '2026-12-06'

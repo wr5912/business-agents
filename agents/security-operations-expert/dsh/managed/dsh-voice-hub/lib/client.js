@@ -44,6 +44,21 @@ __export(client_exports, {
 module.exports = __toCommonJS(client_exports);
 var import_react2 = require("react");
 
+// src/background.ts
+async function background(name, task, onFailure) {
+  try {
+    await task();
+  } catch (error62) {
+    const type = error62 instanceof Error && ["Error", "TypeError", "RangeError", "SyntaxError", "AbortError", "TimeoutError"].includes(error62.name) ? error62.name : "unknown";
+    try {
+      if (onFailure) onFailure(type);
+      else console.warn("[dsh-voice-hub] %s: %s", name, type);
+    } catch {
+      console.warn("[dsh-voice-hub] %s: \u9519\u8BEF\u62A5\u544A\u5931\u8D25 (%s)", name, type);
+    }
+  }
+}
+
 // src/resample.ts
 function resampleLinear(src, srcRate, dstRate) {
   if (srcRate === dstRate) return src;
@@ -574,21 +589,17 @@ function createAsrEngine(config2, sessionId) {
       });
       if (res.status === 202) {
         setState("loading-model");
-        const retry = await new Promise((resolve) => {
-          setTimeout(async () => {
-            try {
-              const r2 = await fetch(asrUrl(false, from, epoch), {
-                method: "POST",
-                headers: { "content-type": "application/octet-stream" },
-                body: samples.buffer
-              });
-              resolve(r2);
-            } catch {
-              resolve(new Response(null, { status: 503 }));
-            }
-          }, 5e3);
-        });
-        res = retry;
+        await new Promise((resolve) => setTimeout(resolve, 5e3));
+        if (epoch !== segmentEpoch) return;
+        try {
+          res = await fetch(asrUrl(false, from, epoch), {
+            method: "POST",
+            headers: { "content-type": "application/octet-stream" },
+            body: samples.buffer
+          });
+        } catch {
+          res = new Response(null, { status: 503 });
+        }
       }
       if (res.status === 403 && config2.onSessionExpired) {
         const recovered = await config2.onSessionExpired();
@@ -718,7 +729,7 @@ function createAsrEngine(config2, sessionId) {
     wakeConsumed = false;
     prePad = [];
     uploadedSamples = 0;
-    void resetHostStream();
+    void background("\u590D\u4F4D\u8BED\u97F3\u8BC6\u522B\u6D41", () => resetHostStream());
   };
   const finalizeSegment = (force = false) => {
     if (segment.length === 0) return;
@@ -745,10 +756,12 @@ function createAsrEngine(config2, sessionId) {
     segmentMs = 0;
     prePad = [];
     setState("transcribing");
-    void (async () => {
+    const restoreState = () => {
+      if (segmentEpoch === epochSnapshot + 1) setState(active ? speechActive || holdActive ? "speech" : wakeEnabled ? "wake" : "listening" : "idle");
+    };
+    void background("\u5B9A\u7A3F\u8BED\u97F3\u7247\u6BB5", async () => {
       emitTelemetry("submitted");
       const MAX_FINAL_ATTEMPTS = 3;
-      const restoreState = () => setState(active ? speechActive || holdActive ? "speech" : wakeEnabled ? "wake" : "listening" : "idle");
       for (let attempt = 0; attempt < MAX_FINAL_ATTEMPTS; attempt++) {
         if (attempt > 0) {
           if (segmentEpoch !== epochSnapshot + 1) return;
@@ -772,22 +785,18 @@ function createAsrEngine(config2, sessionId) {
         }
         if (res.status === 202) {
           setState("loading-model");
-          res = await new Promise((resolve) => {
-            setTimeout(async () => {
-              try {
-                resolve(
-                  await fetch(asrUrl(true, off, epochSnapshot), {
-                    signal: AbortSignal.timeout(1e4),
-                    method: "POST",
-                    headers: { "content-type": "application/octet-stream" },
-                    body
-                  })
-                );
-              } catch {
-                resolve(new Response(null, { status: 503 }));
-              }
-            }, 5e3);
-          });
+          await new Promise((resolve) => setTimeout(resolve, 5e3));
+          if (segmentEpoch !== epochSnapshot + 1) return;
+          try {
+            res = await fetch(asrUrl(true, off, epochSnapshot), {
+              signal: AbortSignal.timeout(1e4),
+              method: "POST",
+              headers: { "content-type": "application/octet-stream" },
+              body
+            });
+          } catch {
+            res = new Response(null, { status: 503 });
+          }
         }
         if (res.status === 202) {
           if (attempt === MAX_FINAL_ATTEMPTS - 1) console.warn("[dsh-voice-hub] finalize \u6A21\u578B\u52A0\u8F7D\u8D85\u65F6\uFF08\u91CD\u8BD5\u8017\u5C3D\uFF09");
@@ -829,8 +838,12 @@ function createAsrEngine(config2, sessionId) {
         }
         return;
       }
+      if (segmentEpoch === epochSnapshot + 1) emitError("recognitionFail");
+    }, () => {
+      if (segmentEpoch !== epochSnapshot + 1) return;
+      restoreState();
       emitError("recognitionFail");
-    })();
+    });
   };
   let latestResidualRms = 0;
   let echoFloorRms = 0;
@@ -961,7 +974,7 @@ function createAsrEngine(config2, sessionId) {
           prePad = [];
           utteranceEndAt = null;
           uploadedSamples = 0;
-          void resetHostStream();
+          void background("\u590D\u4F4D\u8BED\u97F3\u8BC6\u522B\u6D41", () => resetHostStream());
           setState("listening");
         }
       }
@@ -974,12 +987,12 @@ function createAsrEngine(config2, sessionId) {
       if (playingNow && !speechActive && !holdActive) {
         if (!detectInFlight) {
           lastPollAt = nowMs;
-          void requestDetect();
+          void background("\u63A2\u6D4B\u8BED\u97F3\u6D3B\u52A8", requestDetect);
         }
       } else if (speechActive || holdActive || state === "wake") {
         if (!partialInFlight) {
           lastPollAt = nowMs;
-          void requestPartial();
+          void background("\u5237\u65B0\u4E34\u65F6\u5B57\u5E55", requestPartial);
         }
       }
     }
@@ -1623,7 +1636,7 @@ var WorkletAudioCapture = class {
   }
 };
 
-// node_modules/pinyin-pro/dist/esm/common/constant.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/common/constant.mjs
 var DoubleUnicodePrefixReg = /^[\uD800-\uDBFF]$/;
 var DoubleUnicodeSuffixReg = /^[\uDC00-\uDFFF]$/;
 var DoubleUnicodeReg = /[\uD800-\uDBFF][\uDC00-\uDFFF]/g;
@@ -1641,7 +1654,7 @@ var Priority = {
   Custom: 100
 };
 
-// node_modules/pinyin-pro/dist/esm/common/utils.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/common/utils.mjs
 function stringLength(text) {
   var _a3;
   return text.length - (((_a3 = text.match(DoubleUnicodeReg)) === null || _a3 === void 0 ? void 0 : _a3.length) || 0);
@@ -1692,7 +1705,7 @@ var FastDictFactory = class {
   }
 };
 
-// node_modules/pinyin-pro/dist/esm/data/special.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/data/special.mjs
 var InitialList = [
   "zh",
   "ch",
@@ -1860,7 +1873,7 @@ var toneSandhiIgnoreSuffix = {
 };
 var toneSandhiList = Object.keys(toneSandhiMap);
 
-// node_modules/pinyin-pro/dist/esm/data/dict1.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/data/dict1.mjs
 var map = {
   "b\u01CEng p\xE1ng p\u0101ng": ["\u8180"],
   l\u00EDng: [
@@ -20530,11 +20543,11 @@ Object.keys(map).forEach((key) => {
   }
 });
 
-// node_modules/pinyin-pro/dist/esm/core/custom/state.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/core/custom/state.mjs
 var customMultipleDict = new FastDictFactory();
 var customPolyphonicDict = new FastDictFactory();
 
-// node_modules/pinyin-pro/dist/esm/data/surname.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/data/surname.mjs
 var Surnames = {
   \u5357\u5BAB: "n\xE1n g\u014Dng",
   \u7B2C\u4E94: "d\xEC w\u01D4",
@@ -21038,7 +21051,7 @@ var PatternSurname = Object.keys(Surnames).map((key) => ({
   dict: Symbol("surname")
 }));
 
-// node_modules/pinyin-pro/dist/esm/core/pinyin/all.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/core/pinyin/all.mjs
 var getAllPinyin = (char, surname = "off") => {
   let pinyin2 = DICT1.get(char) ? DICT1.get(char).split(" ") : [];
   if (customMultipleDict.get(char)) {
@@ -21052,7 +21065,7 @@ var getAllPinyin = (char, surname = "off") => {
   return pinyin2;
 };
 
-// node_modules/pinyin-pro/dist/esm/data/dict2.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/data/dict2.mjs
 var DICT2 = {
   \u8FD9\u4E2A: "zh\xE8 ge",
   \u6210\u4E3A: "ch\xE9ng w\xE9i",
@@ -23220,7 +23233,7 @@ var Pattern2 = Object.keys(DICT2).map((key) => ({
   dict: Symbol("dict2")
 }));
 
-// node_modules/pinyin-pro/dist/esm/data/dict3.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/data/dict3.mjs
 var DICT3 = {
   \u4E3A\u4EC0\u4E48: "w\xE8i sh\xE9n me",
   \u5B9E\u9645\u4E0A: "sh\xED j\xEC shang",
@@ -23557,7 +23570,7 @@ var Pattern3 = Object.keys(DICT3).map((key) => ({
   dict: Symbol("dict3")
 }));
 
-// node_modules/pinyin-pro/dist/esm/data/dict4.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/data/dict4.mjs
 var DICT4 = {
   \u6210\u5409\u601D\u6C57: "ch\xE9ng j\xED s\u012B h\xE1n",
   \u56DB\u901A\u516B\u8FBE: "s\xEC t\u014Dng b\u0101 d\xE1",
@@ -25164,7 +25177,7 @@ var Pattern4 = Object.keys(DICT4).map((key) => ({
   dict: Symbol("dict4")
 }));
 
-// node_modules/pinyin-pro/dist/esm/data/dict5.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/data/dict5.mjs
 var DICT5 = {
   \u5DF4\u5C14\u5E72\u534A\u5C9B: "b\u0101 \u011Br g\xE0n b\xE0n d\u01CEo",
   \u5DF4\u5C14\u5580\u4EC0\u6E56: "b\u0101 \u011Br k\u0101 sh\xED h\xFA",
@@ -25191,7 +25204,7 @@ var Pattern5 = Object.keys(DICT5).map((key) => ({
   dict: Symbol("dict5")
 }));
 
-// node_modules/pinyin-pro/dist/esm/data/patterns.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/data/patterns.mjs
 var PatternsNormal = [
   ...Pattern5,
   ...Pattern4,
@@ -25201,7 +25214,7 @@ var PatternsNormal = [
   ...PatternSurname
 ];
 
-// node_modules/pinyin-pro/dist/esm/common/segmentit/max-probability.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/common/segmentit/max-probability.mjs
 function getMaxProbability(a, b) {
   if (!a) {
     return b;
@@ -25273,7 +25286,7 @@ function maxProbability(patterns, length) {
   return result;
 }
 
-// node_modules/pinyin-pro/dist/esm/common/segmentit/min-tokenization.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/common/segmentit/min-tokenization.mjs
 function getMinCount(a, b) {
   if (!a) {
     return b;
@@ -25319,7 +25332,7 @@ function minTokenization(patterns, length) {
   return dp[0].patterns.reverse();
 }
 
-// node_modules/pinyin-pro/dist/esm/common/segmentit/reverse-max-match.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/common/segmentit/reverse-max-match.mjs
 function isIgnorablePattern(cur, pre) {
   if (pre.index + pre.length <= cur.index) {
     return false;
@@ -25348,7 +25361,7 @@ function reverseMaxMatch(patterns) {
   return filteredArr.reverse();
 }
 
-// node_modules/pinyin-pro/dist/esm/common/segmentit/index.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/common/segmentit/index.mjs
 var TokenizationAlgorithm;
 (function(TokenizationAlgorithm2) {
   TokenizationAlgorithm2[TokenizationAlgorithm2["ReverseMaxMatch"] = 1] = "ReverseMaxMatch";
@@ -25368,11 +25381,26 @@ var AC = class {
   constructor() {
     this.dictMap = /* @__PURE__ */ new Map();
     this.queues = [];
+    this.pendingBuild = null;
     this.root = new TrieNode(null);
   }
   build(patternList) {
+    this.flushPendingBuild();
     this.buildTrie(patternList);
     this.buildFailPointer();
+  }
+  setPendingBuild(build) {
+    this.pendingBuild = build;
+  }
+  clearPendingBuild() {
+    this.pendingBuild = null;
+  }
+  flushPendingBuild() {
+    const build = this.pendingBuild;
+    if (!build)
+      return;
+    this.pendingBuild = null;
+    build();
   }
   // 构建 trie 树
   buildTrie(patternList) {
@@ -25381,12 +25409,13 @@ var AC = class {
       let cur = this.root;
       for (let i = 0; i < zhChars.length; i++) {
         let c = zhChars[i];
-        if (!cur.children.has(c)) {
-          const trieNode = new TrieNode(cur, c);
-          cur.children.set(c, trieNode);
-          this.addNodeToQueues(trieNode, i + 1);
+        let next = cur.children.get(c);
+        if (!next) {
+          next = new TrieNode(cur, c);
+          cur.children.set(c, next);
+          this.addNodeToQueues(next, i + 1);
         }
-        cur = cur.children.get(c);
+        cur = next;
       }
       this.insertPattern(cur.patterns, pattern);
       pattern.node = cur;
@@ -25395,25 +25424,24 @@ var AC = class {
   }
   // 构建失败指针
   buildFailPointer() {
-    let queue = [];
-    let queueIndex = 0;
-    this.queues.forEach((_queue) => {
-      queue = queue.concat(_queue);
-    });
-    this.queues = [];
-    while (queue.length > queueIndex) {
-      let node2 = queue[queueIndex++];
-      let failNode = node2.parent && node2.parent.fail;
-      let key = node2.key;
-      while (failNode && !failNode.children.has(key)) {
-        failNode = failNode.fail;
-      }
-      if (!failNode) {
-        node2.fail = this.root;
-      } else {
-        node2.fail = failNode.children.get(key);
+    for (let depth = 1; depth < this.queues.length; depth++) {
+      const queue = this.queues[depth];
+      if (!queue)
+        continue;
+      for (const node2 of queue) {
+        let failNode = node2.parent && node2.parent.fail;
+        let key = node2.key;
+        while (failNode && !failNode.children.has(key)) {
+          failNode = failNode.fail;
+        }
+        if (!failNode) {
+          node2.fail = this.root;
+        } else {
+          node2.fail = failNode.children.get(key);
+        }
       }
     }
+    this.queues = [];
   }
   // 将 pattern 添加到 dictMap 中
   addPatternToDictMap(pattern) {
@@ -25454,6 +25482,9 @@ var AC = class {
   }
   // 搜索字符串返回匹配的模式串
   match(text, surname, zhChars = splitString(text)) {
+    if (this.pendingBuild) {
+      this.flushPendingBuild();
+    }
     let cur = this.root;
     let result = [];
     for (let i = 0; i < zhChars.length; i++) {
@@ -25529,13 +25560,13 @@ function scheduleAcBuild() {
 }
 scheduleAcBuild();
 
-// node_modules/pinyin-pro/dist/esm/core/traditional/index.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/core/traditional/index.mjs
 var traditionalDict = [];
 function getTraditionalDict() {
   return traditionalDict;
 }
 
-// node_modules/pinyin-pro/dist/esm/core/pinyin/handle.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/core/pinyin/handle.mjs
 var getSingleWordPinyin = (char) => {
   const pinyin2 = DICT1.get(char);
   if (!pinyin2)
@@ -25781,7 +25812,7 @@ function processSepecialPinyin(cur, pre, next, funcs) {
   return getSingleWordPinyin(cur);
 }
 
-// node_modules/pinyin-pro/dist/esm/core/pinyin/middlewares.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/core/pinyin/middlewares.mjs
 var validateType = (word) => {
   if (typeof word !== "string") {
     console.error("The first param of pinyin is error: " + word + ' is not assignable to type "string".');
@@ -25936,12 +25967,64 @@ var middlewareType = (list, options, word) => {
   }
   return list.map((item) => item.result).join(options.separator);
 };
-var middlewareToneSandhi = (list, toneSandhi) => {
+var thirdToneToSecondToneMap = {
+  \u01CE: "\xE1",
+  \u01D2: "\xF3",
+  \u011B: "\xE9",
+  \u01D0: "\xED",
+  \u01D4: "\xFA",
+  \u01DA: "\u01D8",
+  \u0148: "\u0144",
+  "m\u030C": "\u1E3F",
+  "\xEA\u030C": "\u1EBF"
+};
+var thirdTonePattern = /ǎ|ǒ|ě|ǐ|ǔ|ǚ|ň|m̌|ê̌/;
+var isThirdTone = (item) => item.isZh && thirdTonePattern.test(item.result);
+var convertThirdToneToSecondTone = (pinyin2) => {
+  return pinyin2.replace(thirdTonePattern, (thirdTone) => thirdToneToSecondToneMap[thirdTone]);
+};
+var resolveToneSandhi = (toneSandhi) => {
+  var _a3, _b, _c;
   if (toneSandhi === false) {
+    return { yi: false, bu: false, thirdTone: false };
+  }
+  if (toneSandhi && typeof toneSandhi === "object") {
+    return {
+      yi: (_a3 = toneSandhi.yi) !== null && _a3 !== void 0 ? _a3 : true,
+      bu: (_b = toneSandhi.bu) !== null && _b !== void 0 ? _b : true,
+      thirdTone: (_c = toneSandhi.thirdTone) !== null && _c !== void 0 ? _c : false
+    };
+  }
+  return { yi: true, bu: true, thirdTone: false };
+};
+var applyThirdToneSandhi = (list) => {
+  for (let start = 0; start < list.length; ) {
+    if (!isThirdTone(list[start])) {
+      start += 1;
+      continue;
+    }
+    let end = start + 1;
+    while (end < list.length && isThirdTone(list[end])) {
+      end += 1;
+    }
+    if (end - start === 2) {
+      const pinyin2 = convertThirdToneToSecondTone(list[start].result);
+      list[start].result = pinyin2;
+      list[start].originPinyin = pinyin2;
+    }
+    start = end;
+  }
+};
+var middlewareToneSandhi = (list, toneSandhi) => {
+  const { yi, bu, thirdTone } = resolveToneSandhi(toneSandhi);
+  if (thirdTone) {
+    applyThirdToneSandhi(list);
+  }
+  if (!yi || !bu) {
     list.forEach((item) => {
-      if (item.origin === "\u4E00") {
+      if (!yi && item.origin === "\u4E00") {
         item.result = item.originPinyin = "y\u012B";
-      } else if (item.origin === "\u4E0D") {
+      } else if (!bu && item.origin === "\u4E0D") {
         item.result = item.originPinyin = "b\xF9";
       }
     });
@@ -25949,7 +26032,7 @@ var middlewareToneSandhi = (list, toneSandhi) => {
   return list;
 };
 
-// node_modules/pinyin-pro/dist/esm/core/pinyin/index.mjs
+// node_modules/.pnpm/pinyin-pro@3.29.5/node_modules/pinyin-pro/dist/esm/core/pinyin/index.mjs
 var DEFAULT_OPTIONS = {
   pattern: "pinyin",
   toneType: "symbol",
@@ -26521,7 +26604,7 @@ function VoiceServiceSettingsPage() {
   ] });
 }
 
-// node_modules/zod/v4/classic/external.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/classic/external.js
 var external_exports = {};
 __export(external_exports, {
   $brand: () => $brand,
@@ -26784,7 +26867,7 @@ __export(external_exports, {
   xor: () => xor
 });
 
-// node_modules/zod/v4/core/index.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/index.js
 var core_exports2 = {};
 __export(core_exports2, {
   $ZodAny: () => $ZodAny,
@@ -27101,7 +27184,7 @@ __export(core_exports2, {
   withParser: () => withParser
 });
 
-// node_modules/zod/v4/core/util.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/util.js
 var util_exports = {};
 __export(util_exports, {
   BIGINT_FORMAT_RANGES: () => BIGINT_FORMAT_RANGES,
@@ -27172,6 +27255,7 @@ __export(util_exports, {
   required: () => required,
   safeExtend: () => safeExtend,
   shallowClone: () => shallowClone,
+  sizeCaps: () => sizeCaps,
   slugify: () => slugify,
   stringifyPrimitive: () => stringifyPrimitive,
   toZod: () => toZod,
@@ -27691,6 +27775,18 @@ function prefixIssues(path, issues) {
 function unwrapMessage(message) {
   return typeof message === "string" ? message : message?.message;
 }
+function sizeCaps(defChecks) {
+  const caps = [];
+  for (const ch of defChecks ?? []) {
+    const d = ch._zod.def;
+    if (!/_(length|size)$|_equals$/.test(d.check))
+      break;
+    const max = d.maximum ?? d.length ?? d.size;
+    if (max >= 0)
+      caps.push([max, ch]);
+  }
+  return caps;
+}
 function attachSchema(issues, start, inst) {
   var _a3;
   for (let i = start; i < issues.length; i++) {
@@ -27944,7 +28040,7 @@ function constantCatch(value) {
   return fn;
 }
 
-// node_modules/zod/v4/core/core.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/core.js
 var _a;
 var NEVER = /* @__PURE__ */ Object.freeze({
   status: "aborted"
@@ -28066,7 +28162,7 @@ function config(newConfig) {
   return globalConfig;
 }
 
-// node_modules/zod/v4/core/errors.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/errors.js
 function _getMessage() {
   const internals = this._zod;
   internals.message ?? (internals.message = JSON.stringify(internals.def, jsonStringifyReplacer, 2));
@@ -28258,7 +28354,7 @@ function prettifyError(error62) {
   return lines.join("\n");
 }
 
-// node_modules/zod/v4/core/parse.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/parse.js
 function finalizeParams(callee, params) {
   return { callee: params?.callee ?? callee, Err: params?.Err };
 }
@@ -28418,7 +28514,7 @@ var _safeDecodeAsync = (_Err) => async (schema, value, _ctx) => {
 };
 var safeDecodeAsync = /* @__PURE__ */ _safeDecodeAsync($ZodRealError);
 
-// node_modules/zod/v4/core/regexes.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/regexes.js
 var regexes_exports = {};
 __export(regexes_exports, {
   anyString: () => anyString,
@@ -28590,7 +28686,7 @@ var sha512_hex = /^[0-9a-fA-F]{128}$/;
 var sha512_base64 = /* @__PURE__ */ fixedBase64(86, "==");
 var sha512_base64url = /* @__PURE__ */ fixedBase64url(86);
 
-// node_modules/zod/v4/core/checks.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/checks.js
 var $ZodCheck = /* @__PURE__ */ $constructor("$ZodCheck", (inst, def) => {
   var _a3;
   inst._zod ?? (inst._zod = {});
@@ -29066,7 +29162,7 @@ var $ZodCheckOverwrite = /* @__PURE__ */ $constructor("$ZodCheckOverwrite", (ins
   };
 });
 
-// node_modules/zod/v4/core/doc.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/doc.js
 var Doc = class {
   constructor(args = [], closed = {}) {
     this.content = [];
@@ -29107,14 +29203,14 @@ ${content.join("\n")}
   }
 };
 
-// node_modules/zod/v4/core/versions.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/versions.js
 var version = {
   major: 4,
   minor: 6,
-  patch: 5
+  patch: 6
 };
 
-// node_modules/zod/v4/core/schemas.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/schemas.js
 var $ZodType = /* @__PURE__ */ $constructor("$ZodType", (inst, def) => {
   var _a3;
   inst ?? (inst = {});
@@ -29867,6 +29963,31 @@ var $ZodDate = /* @__PURE__ */ $constructor("$ZodDate", (inst, def) => {
     return payload;
   };
 });
+function capSize(inst, size) {
+  const caps = sizeCaps(inst._zod.def.checks);
+  if (!caps.length)
+    return;
+  const cap = Math.min(...caps.map((c) => c[0]));
+  const parse3 = inst._zod.parse;
+  inst._zod.parse = (payload, ctx) => {
+    const n = size(payload.value);
+    if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
+      for (const [max, ch] of sizeCaps(inst._zod.def.checks)) {
+        if (n > max && ch._zod.def.when(payload)) {
+          const start = payload.issues.length;
+          ch._zod.check(payload);
+          payload.issues[start].continue = false;
+          attachSchema(payload.issues, start, inst);
+          return payload;
+        }
+      }
+    }
+    return parse3(payload, ctx);
+  };
+}
+var arraySize = (input2) => Array.isArray(input2) ? input2.length : -1;
+var mapSize = (input2) => input2 instanceof Map ? input2.size : -1;
+var setSize = (input2) => input2 instanceof Set ? input2.size : -1;
 function handleArrayResult(result, final, index) {
   if (result.issues.length) {
     final.issues.push(...prefixIssues(index, result.issues));
@@ -29910,6 +30031,7 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
     }
     return payload;
   };
+  capSize(inst, arraySize);
 });
 function handlePropertyResult(result, final, key, input2, optin, optout) {
   const isPresent = key in input2;
@@ -30866,6 +30988,7 @@ var $ZodMap = /* @__PURE__ */ $constructor("$ZodMap", (inst, def) => {
       return Promise.all(proms).then(() => payload);
     return payload;
   };
+  capSize(inst, mapSize);
 });
 function handleMapResult(keyResult, valueResult, final, key, input2, inst, ctx) {
   if (keyResult.issues.length) {
@@ -30932,6 +31055,7 @@ var $ZodSet = /* @__PURE__ */ $constructor("$ZodSet", (inst, def) => {
       return Promise.all(proms).then(() => payload);
     return payload;
   };
+  capSize(inst, setSize);
 });
 function handleSetResult(result, final) {
   if (result.issues.length) {
@@ -31528,7 +31652,7 @@ function handleRefineResult(result, payload, input2, inst) {
   }
 }
 
-// node_modules/zod/v4/core/memoizer.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/memoizer.js
 var $ZodCyclicError = class extends Error {
   constructor() {
     super(`Cannot parse a reference cycle that closes through a transform`);
@@ -31805,7 +31929,7 @@ function isBackEdge(ctx, value) {
   return backEdges !== void 0 && isRef(value) && backEdges.has(value);
 }
 
-// node_modules/zod/v4/locales/index.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/index.js
 var locales_exports = {};
 __export(locales_exports, {
   ar: () => ar_default,
@@ -31873,7 +31997,7 @@ __export(locales_exports, {
   zhTW: () => zh_TW_default
 });
 
-// node_modules/zod/v4/locales/ar.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ar.js
 var error = () => {
   const Sizable = {
     string: { unit: "\u062D\u0631\u0641", verb: "\u0623\u0646 \u064A\u062D\u0648\u064A" },
@@ -31985,7 +32109,7 @@ function ar_default() {
   };
 }
 
-// node_modules/zod/v4/locales/az.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/az.js
 var error2 = () => {
   const Sizable = {
     string: { unit: "simvol", verb: "olmal\u0131d\u0131r" },
@@ -32096,7 +32220,7 @@ function az_default() {
   };
 }
 
-// node_modules/zod/v4/locales/be.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/be.js
 function getBelarusianPlural(count, one, few, many) {
   const absCount = Math.abs(count);
   const lastDigit = absCount % 10;
@@ -32265,7 +32389,7 @@ function be_default() {
   };
 }
 
-// node_modules/zod/v4/locales/bg.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/bg.js
 var error4 = () => {
   const Sizable = {
     string: { unit: "\u0441\u0438\u043C\u0432\u043E\u043B\u0430", verb: "\u0434\u0430 \u0441\u044A\u0434\u044A\u0440\u0436\u0430" },
@@ -32391,7 +32515,7 @@ function bg_default() {
   };
 }
 
-// node_modules/zod/v4/locales/bn.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/bn.js
 var error5 = () => {
   const Sizable = {
     string: { unit: "\u0985\u0995\u09CD\u09B7\u09B0", verb: "\u09A5\u09BE\u0995\u09A4\u09C7 \u09B9\u09AC\u09C7" },
@@ -32505,7 +32629,7 @@ function bn_default() {
   };
 }
 
-// node_modules/zod/v4/locales/ca.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ca.js
 var error6 = () => {
   const Sizable = {
     string: { unit: "car\xE0cters", verb: "contenir" },
@@ -32619,7 +32743,7 @@ function ca_default() {
   };
 }
 
-// node_modules/zod/v4/locales/ckb.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ckb.js
 var error7 = () => {
   const Sizable = {
     string: { unit: "\u067E\u06CC\u062A", verb: "\u0628\u06CE\u062A" },
@@ -32752,7 +32876,7 @@ function ckb_default() {
   };
 }
 
-// node_modules/zod/v4/locales/cs.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/cs.js
 var error8 = () => {
   const Sizable = {
     string: { unit: "znak\u016F", verb: "m\xEDt" },
@@ -32869,7 +32993,7 @@ function cs_default() {
   };
 }
 
-// node_modules/zod/v4/locales/da.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/da.js
 var error9 = () => {
   const Sizable = {
     string: { unit: "tegn", verb: "havde" },
@@ -32990,7 +33114,7 @@ function da_default() {
   };
 }
 
-// node_modules/zod/v4/locales/de.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/de.js
 var error10 = () => {
   const Sizable = {
     string: { unit: "Zeichen", verb: "zu haben" },
@@ -33104,7 +33228,7 @@ function de_default() {
   };
 }
 
-// node_modules/zod/v4/locales/el.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/el.js
 var error11 = () => {
   const Sizable = {
     string: { unit: "\u03C7\u03B1\u03C1\u03B1\u03BA\u03C4\u03AE\u03C1\u03B5\u03C2", verb: "\u03BD\u03B1 \u03AD\u03C7\u03B5\u03B9" },
@@ -33217,7 +33341,7 @@ function el_default() {
   };
 }
 
-// node_modules/zod/v4/locales/en.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/en.js
 var error12 = () => {
   const Sizable = {
     string: { unit: "characters", verb: "to have" },
@@ -33342,7 +33466,7 @@ function en_default() {
   };
 }
 
-// node_modules/zod/v4/locales/eo.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/eo.js
 var error13 = () => {
   const Sizable = {
     string: { unit: "karaktrojn", verb: "havi" },
@@ -33457,7 +33581,7 @@ function eo_default() {
   };
 }
 
-// node_modules/zod/v4/locales/es.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/es.js
 var error14 = () => {
   const Sizable = {
     string: { unit: "caracteres", verb: "tener" },
@@ -33594,7 +33718,7 @@ function es_default() {
   };
 }
 
-// node_modules/zod/v4/locales/fa.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/fa.js
 var error15 = () => {
   const Sizable = {
     string: { unit: "\u06A9\u0627\u0631\u0627\u06A9\u062A\u0631", verb: "\u062F\u0627\u0634\u062A\u0647 \u0628\u0627\u0634\u062F" },
@@ -33714,7 +33838,7 @@ function fa_default() {
   };
 }
 
-// node_modules/zod/v4/locales/fi.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/fi.js
 var error16 = () => {
   const Sizable = {
     string: { unit: "merkki\xE4", subject: "merkkijonon" },
@@ -33832,7 +33956,7 @@ function fi_default() {
   };
 }
 
-// node_modules/zod/v4/locales/fr.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/fr.js
 var error17 = () => {
   const Sizable = {
     string: { unit: "caract\xE8res", verb: "avoir" },
@@ -33962,7 +34086,7 @@ function fr_default() {
   };
 }
 
-// node_modules/zod/v4/locales/fr-CA.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/fr-CA.js
 var error18 = () => {
   const Sizable = {
     string: { unit: "caract\xE8res", verb: "avoir" },
@@ -34075,7 +34199,7 @@ function fr_CA_default() {
   };
 }
 
-// node_modules/zod/v4/locales/gu.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/gu.js
 var error19 = () => {
   const Sizable = {
     string: { unit: "\u0A85\u0A95\u0ACD\u0AB7\u0AB0", verb: "\u0AB9\u0ACB\u0AB5\u0ABE \u0A9C\u0ACB\u0A88\u0A8F" },
@@ -34189,7 +34313,7 @@ function gu_default() {
   };
 }
 
-// node_modules/zod/v4/locales/he.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/he.js
 var error20 = () => {
   const TypeNames = {
     string: { label: "\u05DE\u05D7\u05E8\u05D5\u05D6\u05EA", gender: "f" },
@@ -34391,7 +34515,7 @@ function he_default() {
   };
 }
 
-// node_modules/zod/v4/locales/hi.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/hi.js
 var error21 = () => {
   const Sizable = {
     string: { unit: "\u0905\u0915\u094D\u0937\u0930", verb: "\u0930\u0916\u0928\u0947 \u0915\u0947 \u0932\u093F\u090F" },
@@ -34503,7 +34627,7 @@ function hi_default() {
   };
 }
 
-// node_modules/zod/v4/locales/hr.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/hr.js
 var error22 = () => {
   const Sizable = {
     string: { unit: "znakova", verb: "imati" },
@@ -34630,7 +34754,7 @@ function hr_default() {
   };
 }
 
-// node_modules/zod/v4/locales/hu.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/hu.js
 var error23 = () => {
   const Sizable = {
     string: { unit: "karakter", verb: "legyen" },
@@ -34744,7 +34868,7 @@ function hu_default() {
   };
 }
 
-// node_modules/zod/v4/locales/hy.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/hy.js
 function getArmenianPlural(count, one, many) {
   return Math.abs(count) === 1 ? one : many;
 }
@@ -34903,7 +35027,7 @@ function hy_default() {
   };
 }
 
-// node_modules/zod/v4/locales/id.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/id.js
 var error25 = () => {
   const Sizable = {
     string: { unit: "karakter", verb: "memiliki" },
@@ -35015,7 +35139,7 @@ function id_default() {
   };
 }
 
-// node_modules/zod/v4/locales/is.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/is.js
 var error26 = () => {
   const Sizable = {
     string: { unit: "stafi", verb: "a\xF0 hafa" },
@@ -35130,7 +35254,7 @@ function is_default() {
   };
 }
 
-// node_modules/zod/v4/locales/it.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/it.js
 var error27 = () => {
   const Sizable = {
     string: { unit: "caratteri", verb: "avere" },
@@ -35244,7 +35368,7 @@ function it_default() {
   };
 }
 
-// node_modules/zod/v4/locales/ja.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ja.js
 var error28 = () => {
   const Sizable = {
     string: { unit: "\u6587\u5B57", verb: "\u3067\u3042\u308B" },
@@ -35357,7 +35481,7 @@ function ja_default() {
   };
 }
 
-// node_modules/zod/v4/locales/ka.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ka.js
 var error29 = () => {
   const Sizable = {
     string: { unit: "\u10E1\u10D8\u10DB\u10D1\u10DD\u10DA\u10DD", verb: "\u10E3\u10DC\u10D3\u10D0 \u10E8\u10D4\u10D8\u10EA\u10D0\u10D5\u10D3\u10D4\u10E1" },
@@ -35475,7 +35599,7 @@ function ka_default() {
   };
 }
 
-// node_modules/zod/v4/locales/km.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/km.js
 var error30 = () => {
   const Sizable = {
     string: { unit: "\u178F\u17BD\u17A2\u1780\u17D2\u179F\u179A", verb: "\u1782\u17BD\u179A\u1798\u17B6\u1793" },
@@ -35591,12 +35715,12 @@ function km_default() {
   };
 }
 
-// node_modules/zod/v4/locales/kh.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/kh.js
 function kh_default() {
   return km_default();
 }
 
-// node_modules/zod/v4/locales/kn.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/kn.js
 var error31 = () => {
   const Sizable = {
     string: { unit: "\u0C85\u0C95\u0CCD\u0CB7\u0CB0\u0C97\u0CB3\u0CC1", verb: "\u0CB9\u0CCA\u0C82\u0CA6\u0CB2\u0CC1" },
@@ -35712,7 +35836,7 @@ function kn_default() {
   };
 }
 
-// node_modules/zod/v4/locales/ko.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ko.js
 var error32 = () => {
   const Sizable = {
     string: { unit: "\uBB38\uC790", verb: "to have" },
@@ -35829,7 +35953,7 @@ function ko_default() {
   };
 }
 
-// node_modules/zod/v4/locales/lt.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/lt.js
 var capitalizeFirstCharacter = (text) => {
   return text.charAt(0).toUpperCase() + text.slice(1);
 };
@@ -36037,7 +36161,7 @@ function lt_default() {
   };
 }
 
-// node_modules/zod/v4/locales/mk.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/mk.js
 var error34 = () => {
   const Sizable = {
     string: { unit: "\u0437\u043D\u0430\u0446\u0438", verb: "\u0434\u0430 \u0438\u043C\u0430\u0430\u0442" },
@@ -36152,7 +36276,7 @@ function mk_default() {
   };
 }
 
-// node_modules/zod/v4/locales/ms.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ms.js
 var error35 = () => {
   const Sizable = {
     string: { unit: "aksara", verb: "mempunyai" },
@@ -36265,7 +36389,7 @@ function ms_default() {
   };
 }
 
-// node_modules/zod/v4/locales/ne.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ne.js
 var error36 = () => {
   const Sizable = {
     string: { unit: "\u0905\u0915\u094D\u0937\u0930", verb: "\u0939\u0941\u0928\u0941\u092A\u0930\u094D\u091B" },
@@ -36377,7 +36501,7 @@ function ne_default() {
   };
 }
 
-// node_modules/zod/v4/locales/nl.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/nl.js
 var error37 = () => {
   const Sizable = {
     string: { unit: "tekens", verb: "heeft" },
@@ -36493,7 +36617,7 @@ function nl_default() {
   };
 }
 
-// node_modules/zod/v4/locales/nn.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/nn.js
 var error38 = () => {
   const Sizable = {
     string: { unit: "teikn", verb: "\xE5 ha" },
@@ -36607,7 +36731,7 @@ function nn_default() {
   };
 }
 
-// node_modules/zod/v4/locales/no.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/no.js
 var error39 = () => {
   const Sizable = {
     string: { unit: "tegn", verb: "\xE5 ha" },
@@ -36721,7 +36845,7 @@ function no_default() {
   };
 }
 
-// node_modules/zod/v4/locales/ota.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ota.js
 var error40 = () => {
   const Sizable = {
     string: { unit: "harf", verb: "olmal\u0131d\u0131r" },
@@ -36836,7 +36960,7 @@ function ota_default() {
   };
 }
 
-// node_modules/zod/v4/locales/ps.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ps.js
 var error41 = () => {
   const Sizable = {
     string: { unit: "\u062A\u0648\u06A9\u064A", verb: "\u0648\u0644\u0631\u064A" },
@@ -36956,7 +37080,7 @@ function ps_default() {
   };
 }
 
-// node_modules/zod/v4/locales/pl.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/pl.js
 var error42 = () => {
   const Sizable = {
     string: { unit: "znak\xF3w", verb: "mie\u0107" },
@@ -37071,7 +37195,7 @@ function pl_default() {
   };
 }
 
-// node_modules/zod/v4/locales/pt.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/pt.js
 var error43 = () => {
   const Sizable = {
     string: { unit: "caracteres" },
@@ -37215,7 +37339,7 @@ function pt_default() {
   };
 }
 
-// node_modules/zod/v4/locales/pt-BR.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/pt-BR.js
 var error44 = () => {
   const Sizable = {
     string: { unit: "caracteres" },
@@ -37360,7 +37484,7 @@ function pt_BR_default() {
   };
 }
 
-// node_modules/zod/v4/locales/ro.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ro.js
 var error45 = () => {
   const Sizable = {
     string: { unit: "caractere", verb: "s\u0103 aib\u0103" },
@@ -37483,7 +37607,7 @@ function ro_default() {
   };
 }
 
-// node_modules/zod/v4/locales/ru.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ru.js
 function getRussianPlural(count, one, few, many) {
   const absCount = Math.abs(count);
   const lastDigit = absCount % 10;
@@ -37652,7 +37776,7 @@ function ru_default() {
   };
 }
 
-// node_modules/zod/v4/locales/sk.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/sk.js
 var error47 = () => {
   const Sizable = {
     string: { unit: "znakov", verb: "ma\u0165" },
@@ -37769,7 +37893,7 @@ function sk_default() {
   };
 }
 
-// node_modules/zod/v4/locales/sl.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/sl.js
 var error48 = () => {
   const Sizable = {
     string: { unit: "znakov", verb: "imeti" },
@@ -37884,7 +38008,7 @@ function sl_default() {
   };
 }
 
-// node_modules/zod/v4/locales/sv.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/sv.js
 var error49 = () => {
   const Sizable = {
     string: { unit: "tecken", verb: "att ha" },
@@ -38000,7 +38124,7 @@ function sv_default() {
   };
 }
 
-// node_modules/zod/v4/locales/ta.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ta.js
 var error50 = () => {
   const Sizable = {
     string: { unit: "\u0B8E\u0BB4\u0BC1\u0BA4\u0BCD\u0BA4\u0BC1\u0B95\u0BCD\u0B95\u0BB3\u0BCD", verb: "\u0B95\u0BCA\u0BA3\u0BCD\u0B9F\u0BBF\u0BB0\u0BC1\u0B95\u0BCD\u0B95 \u0BB5\u0BC7\u0BA3\u0BCD\u0B9F\u0BC1\u0BAE\u0BCD" },
@@ -38116,7 +38240,7 @@ function ta_default() {
   };
 }
 
-// node_modules/zod/v4/locales/tg.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/tg.js
 var error51 = () => {
   const Sizable = {
     string: { unit: "\u0430\u043B\u043E\u043C\u0430\u0442", verb: "\u0434\u043E\u0448\u0442\u0430 \u0431\u043E\u0448\u0430\u0434" },
@@ -38233,7 +38357,7 @@ function tg_default() {
   };
 }
 
-// node_modules/zod/v4/locales/th.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/th.js
 var error52 = () => {
   const Sizable = {
     string: { unit: "\u0E15\u0E31\u0E27\u0E2D\u0E31\u0E01\u0E29\u0E23", verb: "\u0E04\u0E27\u0E23\u0E21\u0E35" },
@@ -38349,7 +38473,7 @@ function th_default() {
   };
 }
 
-// node_modules/zod/v4/locales/tk.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/tk.js
 var error53 = () => {
   const Sizable = {
     string: { unit: "simwol", verb: "bolmaly" },
@@ -38457,7 +38581,7 @@ function tk_default() {
   };
 }
 
-// node_modules/zod/v4/locales/tr.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/tr.js
 var error54 = () => {
   const Sizable = {
     string: { unit: "karakter", verb: "olmal\u0131" },
@@ -38568,7 +38692,7 @@ function tr_default() {
   };
 }
 
-// node_modules/zod/v4/locales/uk.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/uk.js
 var error55 = () => {
   const Sizable = {
     string: { unit: "\u0441\u0438\u043C\u0432\u043E\u043B\u0456\u0432", verb: "\u043C\u0430\u0442\u0438\u043C\u0435" },
@@ -38682,12 +38806,12 @@ function uk_default() {
   };
 }
 
-// node_modules/zod/v4/locales/ua.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ua.js
 function ua_default() {
   return uk_default();
 }
 
-// node_modules/zod/v4/locales/ur.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/ur.js
 var error56 = () => {
   const Sizable = {
     string: { unit: "\u062D\u0631\u0648\u0641", verb: "\u06C1\u0648\u0646\u0627" },
@@ -38803,7 +38927,7 @@ function ur_default() {
   };
 }
 
-// node_modules/zod/v4/locales/uz.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/uz.js
 var error57 = () => {
   const Sizable = {
     string: { unit: "belgi", verb: "bo\u2018lishi kerak" },
@@ -38917,7 +39041,7 @@ function uz_default() {
   };
 }
 
-// node_modules/zod/v4/locales/vi.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/vi.js
 var error58 = () => {
   const Sizable = {
     string: { unit: "k\xFD t\u1EF1", verb: "c\xF3" },
@@ -39031,7 +39155,7 @@ function vi_default() {
   };
 }
 
-// node_modules/zod/v4/locales/zh-CN.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/zh-CN.js
 var error59 = () => {
   const Sizable = {
     string: { unit: "\u5B57\u7B26", verb: "\u5305\u542B" },
@@ -39146,7 +39270,7 @@ function zh_CN_default() {
   };
 }
 
-// node_modules/zod/v4/locales/zh-TW.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/zh-TW.js
 var error60 = () => {
   const Sizable = {
     string: { unit: "\u5B57\u5143", verb: "\u64C1\u6709" },
@@ -39259,7 +39383,7 @@ function zh_TW_default() {
   };
 }
 
-// node_modules/zod/v4/locales/yo.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/locales/yo.js
 var error61 = () => {
   const Sizable = {
     string: { unit: "\xE0mi", verb: "n\xED" },
@@ -39372,7 +39496,7 @@ function yo_default() {
   };
 }
 
-// node_modules/zod/v4/core/registries.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/registries.js
 var _a2;
 var $output = /* @__PURE__ */ Symbol("ZodOutput");
 var $input = /* @__PURE__ */ Symbol("ZodInput");
@@ -39422,7 +39546,7 @@ function registry() {
 (_a2 = globalThis).__zod_globalRegistry ?? (_a2.__zod_globalRegistry = registry());
 var globalRegistry = globalThis.__zod_globalRegistry;
 
-// node_modules/zod/v4/core/compile.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/compile.js
 var INVALID = Symbol.for("zod.compile.invalid");
 var FALLBACK_FLAG = Symbol.for("zod.compile.fallback");
 var ZodCompileAsyncError = class extends Error {
@@ -40462,9 +40586,15 @@ function generateNullableCheck(doc, ctx, schema, accessor, buildsValue = true) {
   doc.write(`}`);
   return outputVar;
 }
+function generateSizeGate(doc, schema, size) {
+  for (const [max, check2] of sizeCaps(schema._zod.def.checks)) {
+    doc.write(`if (${size} > ${numericOperand(max, check2._zod.def.check)}) return INVALID;`);
+  }
+}
 function generateArrayCheck(doc, ctx, schema, accessor, buildsValue = true) {
   const def = schema._zod.def;
   doc.write(`if (!Array.isArray(${accessor})) return INVALID;`);
+  generateSizeGate(doc, schema, `${accessor}.length`);
   const outputVar = buildsValue ? newVar(ctx) : null;
   const iVar = newVar(ctx);
   const elemVar = newVar(ctx);
@@ -40864,6 +40994,7 @@ function literalPropertyKey(ctx, key) {
 function generateMapCheck(doc, ctx, schema, accessor) {
   const def = schema._zod.def;
   doc.write(`if (!(${accessor} instanceof Map)) return INVALID;`);
+  generateSizeGate(doc, schema, `${accessor}.size`);
   const outputVar = newVar(ctx);
   const kVar = newVar(ctx);
   const valVar = newVar(ctx);
@@ -40880,6 +41011,7 @@ function generateMapCheck(doc, ctx, schema, accessor) {
 function generateSetCheck(doc, ctx, schema, accessor) {
   const def = schema._zod.def;
   doc.write(`if (!(${accessor} instanceof Set)) return INVALID;`);
+  generateSizeGate(doc, schema, `${accessor}.size`);
   const outputVar = newVar(ctx);
   const valVar = newVar(ctx);
   doc.write(`const ${outputVar} = new Set();`);
@@ -41024,7 +41156,7 @@ function generateTransformCheck(doc, ctx, schema, accessor) {
   return accessor;
 }
 
-// node_modules/zod/v4/core/api.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/api.js
 function snapshotChecks(def) {
   if (def.checks)
     def.checks = [...def.checks];
@@ -42083,7 +42215,7 @@ function _stringFormat(Class2, format, fnOrRegex, _params = {}) {
   return inst;
 }
 
-// node_modules/zod/v4/core/to-json-schema.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/to-json-schema.js
 function assignProps(target, ...sources) {
   for (const source of sources) {
     for (const key of Reflect.ownKeys(source)) {
@@ -42613,7 +42745,7 @@ var createStandardJSONSchemaMethod = (schema, io, processors = {}) => (params) =
   return finalize(ctx, schema);
 };
 
-// node_modules/zod/v4/core/json-schema-processors.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/json-schema-processors.js
 var narrowMin = (agg, key, value) => {
   if (agg[key] === void 0 || value > agg[key])
     agg[key] = value;
@@ -43361,7 +43493,7 @@ function toJSONSchema(input2, params) {
   return finalize(ctx, input2);
 }
 
-// node_modules/zod/v4/core/json-schema-generator.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/json-schema-generator.js
 var JSONSchemaGenerator = class {
   /** @deprecated Access via ctx instead */
   get metadataRegistry() {
@@ -43439,10 +43571,10 @@ var JSONSchemaGenerator = class {
   }
 };
 
-// node_modules/zod/v4/core/json-schema.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/json-schema.js
 var json_schema_exports = {};
 
-// node_modules/zod/v4/classic/schemas.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/classic/schemas.js
 var schemas_exports2 = {};
 __export(schemas_exports2, {
   ZodAny: () => ZodAny,
@@ -43623,7 +43755,7 @@ __export(schemas_exports2, {
   xor: () => xor
 });
 
-// node_modules/zod/v4/classic/checks.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/classic/checks.js
 var checks_exports2 = {};
 __export(checks_exports2, {
   endsWith: () => _endsWith,
@@ -43658,7 +43790,7 @@ __export(checks_exports2, {
   uppercase: () => _uppercase
 });
 
-// node_modules/zod/v4/classic/errors.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/classic/errors.js
 var _installedErrorProtos = /* @__PURE__ */ new WeakSet([Object.prototype, Error.prototype]);
 function _lazyMethod(proto, key, make) {
   Object.defineProperty(proto, key, {
@@ -43704,7 +43836,7 @@ var ZodRealError = /* @__PURE__ */ $constructor("ZodError", initializer2, void 0
   Parent: Error
 });
 
-// node_modules/zod/v4/classic/parse.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/classic/parse.js
 var parse2 = /* @__PURE__ */ _parse(ZodRealError);
 var parseAsync2 = /* @__PURE__ */ _parseAsync(ZodRealError);
 var safeParse2 = /* @__PURE__ */ _safeParse(ZodRealError);
@@ -43718,7 +43850,7 @@ var safeDecode2 = /* @__PURE__ */ _safeDecode(ZodRealError);
 var safeEncodeAsync2 = /* @__PURE__ */ _safeEncodeAsync(ZodRealError);
 var safeDecodeAsync2 = /* @__PURE__ */ _safeDecodeAsync(ZodRealError);
 
-// node_modules/zod/v4/classic/schemas.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/classic/schemas.js
 function _ensureDefaultLocale() {
   if (!globalConfig.localeError)
     config(en_default());
@@ -45183,7 +45315,7 @@ function preprocess(fn, schema) {
   });
 }
 
-// node_modules/zod/v4/classic/compat.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/classic/compat.js
 var ZodIssueCode = {
   invalid_type: "invalid_type",
   too_big: "too_big",
@@ -45209,7 +45341,7 @@ var ZodFirstPartyTypeKind;
 /* @__PURE__ */ (function(ZodFirstPartyTypeKind2) {
 })(ZodFirstPartyTypeKind || (ZodFirstPartyTypeKind = {}));
 
-// node_modules/zod/v4/classic/iso.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/classic/iso.js
 var iso_exports = {};
 __export(iso_exports, {
   ZodISODate: () => ZodISODate,
@@ -45234,7 +45366,7 @@ function duration2(params) {
   return _isoDuration(ZodISODuration, params);
 }
 
-// node_modules/zod/v4/classic/from-json-schema.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/classic/from-json-schema.js
 var z = {
   ...schemas_exports2,
   ...checks_exports2,
@@ -45967,7 +46099,7 @@ function fromJSONSchema(schema, params) {
   return convertSchema(normalized, ctx);
 }
 
-// node_modules/zod/v4/core/visit.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/core/visit.js
 var RESOLVING = Symbol("z.visit/resolving");
 function visit(schema, fnOrHandlers) {
   const fn = typeof fnOrHandlers === "function" ? fnOrHandlers : (node2, rewritten) => {
@@ -46122,7 +46254,7 @@ function visit(schema, fnOrHandlers) {
   return run(schema);
 }
 
-// node_modules/zod/v4/classic/deep-partial.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/classic/deep-partial.js
 function deepPartial(schema) {
   return visit(schema, {
     object: (s) => s.partial(),
@@ -46134,7 +46266,7 @@ function deepPartial(schema) {
   });
 }
 
-// node_modules/zod/v4/classic/in-out.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/classic/in-out.js
 function withChecks(side, checks) {
   if (!checks?.length)
     return side;
@@ -46164,7 +46296,7 @@ function output(schema) {
   });
 }
 
-// node_modules/zod/v4/classic/coerce.js
+// node_modules/.pnpm/zod@4.6.6/node_modules/zod/v4/classic/coerce.js
 var coerce_exports = {};
 __export(coerce_exports, {
   bigint: () => bigint3,
@@ -46263,7 +46395,7 @@ var TELEMETRY_VIEW = [
   { stage: "first-tts-chunk", key: "telFirstChunk" },
   { stage: "first-audio-played", key: "telFirstPlayed" }
 ];
-var BUILD_TAG = "0.0.3+ec7c75ec-dirty";
+var BUILD_TAG = "0.0.3+cefdc4c-dirty";
 var TELEMETRY_FLAG = "dsh-voice-mode.telemetry";
 var telemetryEnabled = typeof localStorage !== "undefined" && localStorage.getItem(TELEMETRY_FLAG) === "1";
 console.log("[dsh-voice] \u63D2\u4EF6\u6784\u5EFA\u7248\u672C\uFF1A" + BUILD_TAG);

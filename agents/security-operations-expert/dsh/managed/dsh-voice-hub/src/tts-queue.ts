@@ -7,6 +7,7 @@
  * 流式引擎逐块下发 PCM，其他引擎保留整句 MP3/WAV。取消代次贯穿
  * 队列与客户端；流中失败不整句重试，避免重复发声。
  */
+import { background } from './background.ts'
 import type { TtsChunkFrame } from './voice-remote.ts'
 export type { TtsChunkFrame } from './voice-remote.ts'
 
@@ -212,7 +213,7 @@ export class TtsQueue {
       q.abort?.abort()
     }
     this.queues.clear()
-    void old.close().catch(() => {})
+    void background('关闭原 TTS 引擎', () => old.close())
   }
 
   /** 动态更换音色/语速（设置即时生效；正在合成的句子不受影响）。 */
@@ -263,7 +264,7 @@ export class TtsQueue {
       q.pending.shift()
     }
     q.pending.push({ text, epoch: q.epoch, onSettled, sourceMessageId, queuedAt: performance.now() })
-    void this.pump(sessionId, q)
+    void background('推进 TTS 队列', () => this.pump(sessionId, q))
   }
 
   /**
@@ -377,7 +378,7 @@ export class TtsQueue {
       }
     } finally {
       q.busy = false
-      if (this.queues.get(sessionId) === q && q.pending.length) void this.pump(sessionId, q)
+      if (this.queues.get(sessionId) === q && q.pending.length) void background('推进 TTS 队列', () => this.pump(sessionId, q))
     }
   }
 

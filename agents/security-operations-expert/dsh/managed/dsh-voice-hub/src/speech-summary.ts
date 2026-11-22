@@ -31,8 +31,14 @@ export function summarySource(event: SessionEvent, events: readonly SessionEvent
     || !['stop', 'tool-calls'].includes(finish.chunk.reason.kind)) return null
   const text = event.data.message.content.filter((block) => block.type === 'text').map((block) => block.text).join('\n').trim()
   if (!text) return null
-  const previous = events.findLast(item => item.type === 'request/header'
-    && !LOCAL_DELIVERY_PROVIDERS.has(item.data.header.config.provider))
+  let previous: Extract<SessionEvent, { type: 'request/header' }> | undefined
+  for (let index = events.length - 1; index >= 0; index--) {
+    const item = events[index]!
+    if (item.type === 'request/header' && !LOCAL_DELIVERY_PROVIDERS.has(item.data.header.config.provider)) {
+      previous = item
+      break
+    }
+  }
   const route = !LOCAL_DELIVERY_PROVIDERS.has(source.provider) ? source
     : fallbackRoute && !LOCAL_DELIVERY_PROVIDERS.has(fallbackRoute.provider) ? fallbackRoute
     : previous?.type === 'request/header' ? previous.data.header.config : undefined

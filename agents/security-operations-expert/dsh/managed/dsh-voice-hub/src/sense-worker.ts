@@ -19,6 +19,7 @@
  *   - 单 worker 单 recognizer（228MB 模型实例只养一份，内存可控）；
  *   - 下载/退避/门控仍在主线程（ensureSenseModel 不动，worker 无网络职责）。
  */
+import { background } from './background.ts'
 import { parentPort, workerData } from 'node:worker_threads'
 
 // sherpa-onnx 无 TS 声明：仅声明用到的极小面。
@@ -154,50 +155,54 @@ export function startSenseWorker(data: SenseWorkerData): void {
   let recognizer: SherpaOfflineRecognizer | null = null
   let sherpa: SherpaModule | null = null
 
-  port.on('message', async (msg: { id: number; op: string; samples?: Float32Array }) => {
-    try {
-      if (msg.op === 'create' || msg.op === 'decode') {
-        if (!sherpa) {
-          sherpa = (await import(data.sherpaModule)) as unknown as SherpaModule
-        }
-        if (!recognizer) {
-          recognizer = sherpa.createOfflineRecognizer({
-            featConfig: { sampleRate: 16000, featureDim: 80 },
-            modelConfig: {
-              senseVoice: {
-                model: data.modelDir + '/model.int8.onnx',
-                language: data.language,
-                useInverseTextNormalization: data.useITN,
-              },
-              tokens: data.modelDir + '/tokens.txt',
-              provider: 'cpu',
-              debug: 0,
-            },
-          })
-        }
-        if (msg.op === 'decode' && msg.samples) {
-          const stream = recognizer.createStream()
-          try {
-            stream.acceptWaveform(16000, msg.samples)
-            recognizer.decode(stream)
-            const text = recognizer.getResult(stream).text.trim()
-            port.postMessage({ id: msg.id, ok: true, text })
-          } finally {
-            try {
-              stream.free()
-            } catch {
-              // ignore
-            }
+  port.on('message', (msg: { id: number; op: string; samples?: Float32Array }) => {
+    void background('处理 SenseVoice Worker 请求', async () => {
+      try {
+        if (msg.op === 'create' || msg.op === 'decode') {
+          if (!sherpa) {
+            sherpa = (await import(data.sherpaModule)) as unknown as SherpaModule
           }
+          if (!recognizer) {
+            recognizer = sherpa.createOfflineRecognizer({
+              featConfig: { sampleRate: 16000, featureDim: 80 },
+              modelConfig: {
+                senseVoice: {
+                  model: data.modelDir + '/model.int8.onnx',
+                  language: data.language,
+                  useInverseTextNormalization: data.useITN,
+                },
+                tokens: data.modelDir + '/tokens.txt',
+                provider: 'cpu',
+                debug: 0,
+              },
+            })
+          }
+          if (msg.op === 'decode' && msg.samples) {
+            const stream = recognizer.createStream()
+            try {
+              stream.acceptWaveform(16000, msg.samples)
+              recognizer.decode(stream)
+              const text = recognizer.getResult(stream).text.trim()
+              port.postMessage({ id: msg.id, ok: true, text })
+            } finally {
+              try {
+                stream.free()
+              } catch {
+                // ignore
+              }
+            }
+            return
+          }
+          port.postMessage({ id: msg.id, ok: true, text: '' })
           return
         }
-        port.postMessage({ id: msg.id, ok: true, text: '' })
-        return
+        port.postMessage({ id: msg.id, ok: false, error: 'unknown op: ' + msg.op })
+      } catch (e) {
+        port.postMessage({ id: msg.id, ok: false, error: String(e) })
       }
-      port.postMessage({ id: msg.id, ok: false, error: 'unknown op: ' + msg.op })
-    } catch (e) {
-      port.postMessage({ id: msg.id, ok: false, error: String(e) })
-    }
+    }, type => {
+      port.postMessage({ id: msg.id, ok: false, error: `SenseVoice Worker 回执异常（${type}）` })
+    })
   })
 }
 
