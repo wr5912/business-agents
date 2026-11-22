@@ -115,6 +115,17 @@ class TestPath:
             assert checker.validate(root, active_only=True)["valid"]
             assert not checker.validate(root)["valid"]
 
+    def test_accepts_only_labeled_ephemeral_runtime_asset(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            asset = root / "agents/zz-test-a0123456789bcdef"
+            asset.mkdir(parents=True)
+            (root / "manifest.yaml").write_text("schema_version: 1\nagents: []\n")
+            (asset / "harness.yaml").write_text("agent: {retention: ephemeral}\n")
+            assert checker.validate(root)["valid"]
+            (asset / "harness.yaml").write_text("agent: {}\n")
+            assert not checker.validate(root)["valid"]
+
     def test_release_manifest_matches_active_agents(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

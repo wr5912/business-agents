@@ -27,6 +27,16 @@ def local_path(root, relative):
     return target
 
 
+def ephemeral_asset(path):
+    if not re.fullmatch(r"zz-test-[0-9a-f]{16}", path.name) or path.is_symlink():
+        return False
+    try:
+        harness = yaml.safe_load(local_path(path, "harness.yaml").read_text())
+        return harness.get("agent", {}).get("retention") == "ephemeral"
+    except (OSError, ValueError, yaml.YAMLError, AttributeError):
+        return False
+
+
 def validate(root, *, active_only=False):
     errors = []
     manifest = yaml.safe_load((root / "manifest.yaml").read_text())
@@ -121,7 +131,7 @@ def validate(root, *, active_only=False):
                 files += path.is_file()
         except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
             errors.append(f"{aid} ({source.get('path')}): {exc}")
-    discovered = {p.name for p in (root / "agents").iterdir() if p.is_dir()}
+    discovered = {p.name for p in (root / "agents").iterdir() if p.is_dir() and not ephemeral_asset(p)}
     if discovered != ids:
         errors.append("manifest.yaml 未完整列出所有 Agent")
     if release is not None:

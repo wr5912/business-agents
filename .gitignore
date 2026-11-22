@@ -38,3 +38,5 @@ evidence/
 screenshots/
 *.log
 *.tsbuildinfo
+# 测试运行时生成的临时 Harness
+/agents/zz-test-*/
