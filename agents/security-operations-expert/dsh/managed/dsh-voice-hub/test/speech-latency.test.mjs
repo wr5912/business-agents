@@ -3,18 +3,19 @@ import { test, mock } from 'node:test'
 import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
+import { fileURLToPath } from 'node:url'
 import { createGzip } from 'node:zlib'
 import { build, transform } from 'esbuild'
 import { RemoteTtsEngine } from '../src/tts-remote.ts'
 
 const compiled = async (file, stub = false) => {
-  const result = await build({ entryPoints: [file], bundle: true, write: false, platform: 'node', format: 'esm', logLevel: 'silent',
+  const result = await build({ entryPoints: [fileURLToPath(new URL(file, import.meta.url))], bundle: true, write: false, platform: 'node', format: 'esm', logLevel: 'silent',
     plugins: stub ? [{ name: 'edge-boundary', setup(b) { b.onLoad({ filter: /msedge-tts-compat\.ts$/ }, () => ({ contents: 'export class MsEdgeTTS {}\nexport const OUTPUT_FORMAT={}', loader: 'js' })) } }] : [] })
   return import('data:text/javascript;base64,' + Buffer.from(result.outputFiles[0].text).toString('base64'))
 }
-const { SpeechSummaryQueue, SUMMARY_DEFAULTS, summaryReasoning } = await compiled('src/speech-summary.ts')
-const { TtsQueue } = await compiled('src/tts-queue.ts', true)
-const job = (id) => ({ sessionId: 's', sourceMessageId: id, turn: 1, step: 1, targetTabId: 'tab', text: '尚未确认入侵，不得声称已经恢复。', provider: 'p', model: 'm', settings: SUMMARY_DEFAULTS })
+const { SpeechSummaryQueue, SUMMARY_DEFAULTS, summaryReasoning } = await compiled('../src/speech-summary.ts')
+const { TtsQueue } = await compiled('../src/tts-queue.ts', true)
+const job = (id) => ({ sessionId: 's', sourceMessageId: id, turn: 1, step: 1, targetTabId: 'tab', text: '例行检查已完成，设备状态仍待核实。', provider: 'p', model: 'm', settings: SUMMARY_DEFAULTS })
 const tick = async () => { for (let i = 0; i < 20; i++) await Promise.resolve() }
 const waitFor = async (check) => { const end = Date.now() + 2000; while (!check()) { assert.ok(Date.now() < end, '行为等待超时'); await new Promise(r => setTimeout(r, 5)) } }
 const model = (ids, cap) => ({ provider: 'p', id: 'm', name: 'model', defaultMaxTokens: cap, ...(ids ? { reasoning: { efforts: ids.map(id => ({ id, name: id })) } } : {}) })
@@ -27,7 +28,7 @@ test('摘要按公开能力选择 off/none 或最低档，未知能力不猜参�
   const requests = [], emitted = []
   const queue = new SpeechSummaryQueue(async function* (options) {
     requests.push(options)
-    yield { type: 'text-delta', text: '尚未确认入侵，恢复状态待核实。' }
+    yield { type: 'text-delta', text: '检查完成，设备状态待核实。' }
     yield { type: 'finish', reason: { kind: 'stop' } }
   }, e => emitted.push(e), () => {}, () => assert.fail('摘要失败'), async () => model(['off', 'high'], 96))
   queue.enqueue(job('1'))
@@ -143,7 +144,7 @@ test('流中失败不重播，取消只终止目标会话，后续请求正常�
   await queue.close()
 })
 
-const client = readFileSync('src/client.tsx', 'utf8')
+const client = readFileSync(new URL('../src/client.tsx', import.meta.url), 'utf8')
 const engineCode = client.slice(client.indexOf('function createAudioEngine('), client.indexOf('\nfunction createVoiceBus('))
 const transformed = await transform("const fixtureRecorder={mark(){}};\n" + engineCode + '\nexport {createAudioEngine}', { loader: 'ts', format: 'esm' })
 const { createAudioEngine } = await import('data:text/javascript;base64,' + Buffer.from(transformed.code).toString('base64'))

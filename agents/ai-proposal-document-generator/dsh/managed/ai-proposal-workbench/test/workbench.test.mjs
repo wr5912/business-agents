@@ -1,15 +1,22 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { test } from 'node:test'
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { buildState, createWorkbenchHandlers, createWorkbenchStore } from '../lib/index.js'
 
-const fixedRoot = new URL('../../../workspace/references/demo-pack', import.meta.url).pathname
+const fixedRoot = fileURLToPath(new URL('../../../workspace/references/demo-pack', import.meta.url))
 
-test('固定 Demo Pack 解析出完整要求、证据、评审发现和证据缺口', () => {
-  const state = buildState({ projectRoot: '/tmp/ai-proposal-workbench-test-empty', fixedRoot })
+async function temporaryProject(t) {
+  const path = await mkdtemp(join(tmpdir(), 'ai-proposal-workbench-'))
+  t.after(() => rm(path, { recursive: true, force: true }))
+  return path
+}
+
+test('固定 Demo Pack 解析出完整要求、证据、评审发现和证据缺口', async t => {
+  const state = buildState({ projectRoot: await temporaryProject(t), fixedRoot })
   assert.equal(state.stateMode, 'fixture')
   assert.ok(state.requirements.length >= 10)
   assert.deepEqual(state.requirements.slice(0, 10).map(row => row.id), [
@@ -22,8 +29,8 @@ test('固定 Demo Pack 解析出完整要求、证据、评审发现和证据缺
   assert.equal(state.publish.export.status, 'available')
 })
 
-test('项目工作副本按 JSONL、CSV 和 Markdown 合并记录并保留来源定位', async () => {
-  const projectRoot = await mkdtemp(join(tmpdir(), 'ai-proposal-workbench-project-'))
+test('项目工作副本按 JSONL、CSV 和 Markdown 合并记录并保留来源定位', async t => {
+  const projectRoot = await temporaryProject(t)
   await mkdir(join(projectRoot, 'inputs'))
   await writeFile(join(projectRoot, 'inputs', 'requirements.jsonl'), [
     JSON.stringify({ id: 'REQ-101', type: 'mandatory', text: '统一接入', source: 'brief.md#L3', expected_status: 'covered' }),
@@ -44,8 +51,8 @@ test('项目工作副本按 JSONL、CSV 和 Markdown 合并记录并保留来源
   assert.ok(state.evidence.find(row => row.id === 'E-102').source.includes('evidence-links.csv'))
 })
 
-test('工作台事件写入 state.json 和 events.jsonl，重载后仍可读取序号与最后事件', async () => {
-  const projectRoot = await mkdtemp(join(tmpdir(), 'ai-proposal-workbench-state-'))
+test('工作台事件写入 state.json 和 events.jsonl，重载后仍可读取序号与最后事件', async t => {
+  const projectRoot = await temporaryProject(t)
   const first = createWorkbenchStore(projectRoot)
   const result = first.persistEvent('evidence.select', { evidenceId: 'E-102' }, '2026-11-14T00:00:00.000Z')
   assert.equal(result.ok, true)
@@ -59,8 +66,8 @@ test('工作台事件写入 state.json 和 events.jsonl，重载后仍可读取�
   assert.equal(second.snapshot().lastEvent.payload.evidenceId, 'E-102')
 })
 
-test('Host 路由返回真实持久化标记，并对提交/导出保持门禁语义', async () => {
-  const projectRoot = await mkdtemp(join(tmpdir(), 'ai-proposal-workbench-route-'))
+test('Host 路由返回真实持久化标记，并对提交/导出保持门禁语义', async t => {
+  const projectRoot = await temporaryProject(t)
   await writeFile(join(projectRoot, 'proposal.md'), '# 待发布方案\nNO-GO：证据仍需核对\n')
   const store = createWorkbenchStore(projectRoot)
   const handlers = createWorkbenchHandlers(store)
@@ -85,8 +92,8 @@ test('Host 路由返回真实持久化标记，并对提交/导出保持门禁�
   assert.equal(downloadResponse.body.outcome.publishStatus, 'blocked')
 })
 
-test('Markdown、DOCX、PDF 导出返回真实字节、来源摘要和产物哈希', async () => {
-  const projectRoot = await mkdtemp(join(tmpdir(), 'ai-proposal-workbench-export-'))
+test('Markdown、DOCX、PDF 导出返回真实字节、来源摘要和产物哈希', async t => {
+  const projectRoot = await temporaryProject(t)
   await writeFile(join(projectRoot, 'proposal.md'), '# 可导出方案\n当前版本 | v1\n')
   const handlers = createWorkbenchHandlers(createWorkbenchStore(projectRoot))
   for (const format of ['markdown', 'docx', 'pdf']) {
