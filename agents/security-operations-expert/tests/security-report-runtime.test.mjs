@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { runtimeRequire } from '../dsh/managed/mcp-manager/runtime.mjs'
 import { apply, inject } from '../dsh/managed/security-report-runtime.mjs'
+import { buildInspectionCard, dispatchEventToInput, eventFor } from '../dsh/managed/inspection-report-card/model.mjs'
 
 const require = runtimeRequire()
 const { Context } = require('@deepseek-ai/cordis')
@@ -92,6 +93,92 @@ async function fixture(t, kind = 'inspection', options = {}) {
     },
   }
 }
+
+function clickReportCard(events, selectedRun = runId, action = 'download_report') {
+  const model = buildInspectionCard({ run_id: selectedRun, kind: 'routine', status: 'completed', checks: {} })
+  let draft
+  assert.equal(dispatchEventToInput({
+    setDraft(value) { draft = value },
+    submit() {
+      const seq = events.at(-1).seq + 1
+      events.push({ seq, time: seq, type: 'user/message', data: {
+        id: 'report-card-click', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: draft }],
+      } })
+    },
+  }, eventFor(model, action)), true)
+}
+
+test('报告卡下载绑定本会话点击的 Run，存在更新 Run 时仍读取点击项', async t => {
+  const f = await fixture(t)
+  const start = f.events[1], result = f.events[2]
+  f.events.push(
+    { ...start, seq: 4, data: { ...start.data, callId: 'newer-start', turn: 2 } },
+    { ...result, seq: 5, data: { ...result.data, turn: 2, message: { ...result.data.message,
+      toolCallId: 'newer-start', source: { kind: 'tool', callId: 'newer-start' },
+      content: [{ type: 'text', text: JSON.stringify({ run_id: 'run-newer-fixture', composition_id: 'inspection-routine', status: 'completed' }) }],
+    } } },
+  )
+  clickReportCard(f.events)
+  const batch = await f.execute({ kind: 'inspection' })
+  const report = batch.results[0].result
+  assert.equal(report.isError, false, JSON.stringify(report))
+  assert.equal(report.value.session_id, f.agent.session.id)
+  assert.equal(report.value.source.run_id, runId)
+  assert.deepEqual(f.readCalls, [
+    { raw: 'get_composition_run', args: { run_id: runId } },
+    { raw: 'get_composition_artifact', args: { run_id: runId, artifactId: 'report' } },
+  ])
+  assert.deepEqual(f.saved[0].data, Buffer.from(html))
+})
+
+test('报告卡只复用相同 Run 的已保存附件', async t => {
+  const f = await fixture(t)
+  const initial = (await f.execute()).results[0].result
+  assert.equal(initial.isError, false, JSON.stringify(initial))
+  const value = initial.value
+  f.events.push(
+    { seq: 4, type: 'tool/call', data: { callId: 'initial-export', name: 'export_security_report',
+      arguments: JSON.stringify({ kind: 'inspection', run_id: runId }), turn: 1, step: 2 } },
+    { seq: 5, type: 'tool/result', data: { turn: 1, step: 2, message: { role: 'tool', toolCallId: 'initial-export',
+      source: { kind: 'tool', callId: 'initial-export' }, content: [{ type: 'text', text: JSON.stringify(value) }] } } },
+  )
+  const args = { kind: 'inspection', attachment_id: value.attachment_id }
+  clickReportCard(f.events, 'run-other-fixture')
+  assert.equal((await f.execute(args)).results[0].result.isError, true)
+  clickReportCard(f.events)
+  const reused = (await f.execute(args)).results[0].result
+  assert.equal(reused.isError, false, JSON.stringify(reused))
+  assert.equal(reused.value.source.run_id, runId)
+  assert.equal(reused.value.attachment_id, value.attachment_id)
+  assert.equal(f.saved.length, 1)
+  assert.equal(f.readCalls.length, 2)
+})
+
+test('报告卡不能替换 Run、切换选择策略或使用失去归属的 Run', async t => {
+  const cases = [
+    { name: '另一个 Run', args: { kind: 'inspection', run_id: 'run-other-fixture' } },
+    { name: '最近完成选择', args: { kind: 'inspection', selection: 'latest_completed' } },
+    { name: '错误报告类型', args: { kind: 'fault' } },
+    { name: '未知 Run', selected: 'run-unknown-fixture' },
+    { name: '旧会话继承前缀', arrange: f => f.events.push({ seq: 4, type: 'session/end-seed', data: { inherited: true } }) },
+    { name: '回执声明了不同会话', arrange: f => { f.events[2].data.message.source.sessionId = 'other-session' } },
+    { name: '点击时运行回执尚未存在', afterClick: f => {
+      const receipt = f.events.splice(2, 1)[0]
+      f.events.push({ ...receipt, seq: f.events.at(-1).seq + 1 })
+    } },
+    { name: '普通卡片追问', action: 'follow_up' },
+  ]
+  for (const { name, args, selected, arrange, afterClick, action } of cases) await t.test(name, async t => {
+    const f = await fixture(t)
+    arrange?.(f)
+    clickReportCard(f.events, selected, action)
+    afterClick?.(f)
+    const batch = await f.execute(args ?? { kind: 'inspection' })
+    assert.equal(batch.results[0].result.isError, true)
+    assert.deepEqual(f.readCalls, [])
+    assert.deepEqual(f.saved, [])
+  })
+})
 
 test('报告附件服务缺失时插件仍启动，普通工具正常，报告调用给出服务名称', async t => {
   const f = await fixture(t, 'inspection', { noReportServices: true })

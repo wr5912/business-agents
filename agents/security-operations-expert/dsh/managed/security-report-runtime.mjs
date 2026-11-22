@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { runtimeRequire } from './mcp-manager/runtime.mjs';
-import { selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs';
+import { safeResourceId, selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs';
 import { renderInspectionChat } from './inspection-report-card/presentation.mjs';
 import { registerDeviceStatus } from './device-status-runtime.mjs';
 export const name = 'security-report-runtime';
@@ -122,6 +122,25 @@ export function reportValue(value) {
         throw new Error('报告读取失败，未生成下载文件');
     return value;
 }
+function reportCardRunId(text) {
+    if (!text.trimStart().startsWith('{'))
+        return undefined;
+    let value;
+    try {
+        value = JSON.parse(text);
+    }
+    catch {
+        if (!/inspection_report_event|inspection-report-event\//u.test(text))
+            return undefined;
+    }
+    if (record(value) && value.type !== 'inspection_report_event' && !String(value.schema ?? '').startsWith('inspection-report-event/'))
+        return undefined;
+    if (!record(value) || Object.keys(value).length !== 4 || value.type !== 'inspection_report_event'
+        || value.schema !== 'inspection-report-event/v1' || value.action !== 'download_report' || !safeResourceId(value.runId)) {
+        throw new Error('报告卡下载事件无效，未写入文件');
+    }
+    return value.runId;
+}
 export function requireReportRequest(exec) {
     const agent = exec?.agent, session = agent?.session;
     if (!agent?.id || session?.id !== agent.id || (session.header?.delegationDepth ?? 0) !== 0
@@ -132,6 +151,14 @@ export function requireReportRequest(exec) {
     const content = user?.data?.content;
     const text = typeof content === 'string' ? content : Array.isArray(content)
         ? content.filter((part) => part?.type === 'text').map((part) => part.text).join('') : '';
+    if (!user?.data?.id)
+        throw new Error('当前请求没有报告生成或下载意图，未写入文件');
+    const eventRunId = reportCardRunId(text);
+    if (eventRunId !== undefined) {
+        if (!Number.isSafeInteger(user.seq) || user.seq < 0)
+            throw new Error('报告卡下载事件缺少有效会话序号，未写入文件');
+        return { agent, events, reuseOnly: false, eventRunId, eventRequestSeq: user.seq };
+    }
     const requested = /(?:生成|导出|下载|保存|提供|交付|输出|给我|给出|出具|发我|发给我|附上)[^，。！？；;,\n]*(?:报告|HTML)|(?:报告|HTML)[\s\S]{0,20}(?:生成|导出|下载|保存|给我|给出|出具|发我|发给我)|(?:执行|开始|运行)[\s\S]{0,20}巡检/iu.test(text);
     const directInspection = /^\s*帮我做一次(?:常规|深度)巡检[。！!]*\s*$/u.test(text);
     const inquiryOnly = /^\s*(?:(?:(?:请问|请(?:介绍|说明|解释))\s*)?(?:如何|怎么|怎样)[\s\S]*(?:报告|HTML)|(?:请问\s*)?(?:本次|这次)?(?:完整|巡检)?(?:报告|HTML)\s*(?:如何|怎么|怎样)[\s\S]*|请(?:介绍|说明|解释)[\s\S]{0,20}(?:报告|HTML)[\s\S]{0,20}(?:步骤|方法|用途|格式|内容))[\s\S]*$/iu.test(text);
@@ -141,10 +168,21 @@ export function requireReportRequest(exec) {
     const declinedCreation = /(?:不要|禁止|无需|不需要|暂不|先不|别|取消|停止)[^，。！？；;,\n]{0,8}(?:生成|重建|重绘)/iu.test(text);
     const declinedTransfer = /(?:不要|禁止|无需|不需要|暂不|先不|别|取消|停止)[^，。！？；;,\n]{0,8}(?:下载|导出|保存|提供|交付|输出|给我|给出|出具|发我|发给我|附上)/iu.test(text);
     const reuseOnly = downloadExisting && declinedCreation && !declinedTransfer;
-    if (!user?.data?.id || !requested && !directInspection || inquiryOnly || declinedTransfer || declined && !reuseOnly) {
+    if (!requested && !directInspection || inquiryOnly || declinedTransfer || declined && !reuseOnly) {
         throw new Error('当前请求没有报告生成或下载意图，未写入文件');
     }
     return { agent, events, reuseOnly };
+}
+/** 卡片的 Run 是来源约束，模型参数和已保存附件均须与它相符。 */
+function resolveReportRunSelection(eventRunId, args, savedRunId) {
+    if (eventRunId === undefined)
+        return args.run_id;
+    if (args.kind !== 'inspection' || args.selection !== undefined
+        || args.run_id !== undefined && args.run_id !== eventRunId
+        || args.attachment_id !== undefined && savedRunId !== eventRunId) {
+        throw new Error('报告卡下载只允许当前会话指定的原巡检 Run');
+    }
+    return eventRunId;
 }
 /** 只取原报告或已完成的故障分析；不启动巡检、诊断、探测或处置。 */
 export function apply(ctx) {
@@ -173,7 +211,7 @@ export function apply(ctx) {
         description: '保存当前会话真实巡检或故障组合的原HTML，可原生预览、下载。fault默认核验本会话最新真实启动的troubleshooting-business-access/diagnose_business_access或troubleshooting-device-offline/diagnose_device_offline；显式run_id可选择本会话真实绑定的原故障Run，不冒称最新。只读原Run及唯一完整HTML，保留原filename/UTF-8字节，不让模型重绘。新流程失败、运行中、未知或读取校验失败均拒绝，不回退旧报告。仅无新流程活动时兼容analysis主助手只读取证正文或已完成故障子结果。再次下载复用真实attachment_id/原file；出现更晚新故障组合来源时不能用旧附件绕过；无新编排时仍可显式复用真实历史附件。不能传HTML、路径、URL或其他会话；生成不等于修复或已下载。',
         parameters: { type: 'object', additionalProperties: false, required: ['kind'], properties: {
                 kind: { type: 'string', enum: ['inspection', 'fault'] },
-                run_id: { type: 'string', description: '可选：本会话真实启动回执的原运行编号；只核指定运行，失败、运行中或未知不得切换。inspection多run指代不清先询问；只有用户明确要求最近已完成时才传selection。fault仅允许本会话真实启动的troubleshooting故障运行，省略默认最新尝试。显式原Run不代表最新。' },
+                run_id: { type: 'string', description: '可选：本会话真实启动回执的原运行编号。收到巡检卡片 inspection-report-event/v1 的 download_report 时调用本工具，kind 填 inspection，run_id 沿用卡片 runId 或省略，无需另选或启动 Run。只核指定运行，失败、运行中或未知不得切换。inspection多run指代不清先询问；只有用户明确要求最近已完成时才传selection。fault仅允许本会话真实启动的troubleshooting故障运行，省略默认最新尝试。显式原Run不代表最新。' },
                 selection: { type: 'string', enum: ['latest_completed'], description: '仅inspection：只有用户明确要求“最近已完成的巡检报告”时，由助手按语义填写；与run_id/attachment_id互斥。可跳过已核验的未完成/失败运行，须在交付说明所选run及被跳过状态，不称为最新巡检结果。其他含糊指代不得填写。' },
                 child_id: { type: 'string', description: '可选，仅无新故障组合来源时：明确导出本会话指定已完成子分析；不得与analysis/run_id混用。主助手已补证时应改用analysis。' },
                 analysis: { type: 'string', minLength: 1, maxLength: 65536, description: '仅无新故障组合来源时：主助手依据本会话实际SOC只读回执整理的完整可见报告正文，含事实、推断、证据缺口、未执行建议；不是HTML或隐藏reasoning。语义分析由模型负责，来源由入口核对。' },
@@ -202,7 +240,7 @@ export function apply(ctx) {
             },
         },
         async execute(args, exec) {
-            const { agent, events, reuseOnly } = requireReportRequest(exec);
+            const { agent, events, reuseOnly, eventRunId, eventRequestSeq } = requireReportRequest(exec);
             if (!record(args) || !['inspection', 'fault'].includes(args.kind)
                 || Object.keys(args).some(key => !['kind', 'run_id', 'selection', 'child_id', 'analysis', 'evidence_call_ids', 'attachment_id'].includes(key))
                 || args.selection !== undefined && (args.kind !== 'inspection' || args.selection !== 'latest_completed'
@@ -237,6 +275,11 @@ export function apply(ctx) {
             const saved = selectSavedSecurityReport(agent.id, events, args.kind, args.attachment_id, canonical);
             if (args.attachment_id !== undefined && !saved)
                 throw new Error('本会话没有该真实已导出报告，不猜测附件或文件路径');
+            const runId = resolveReportRunSelection(eventRunId, args, saved?.value.source.run_id);
+            const inspectionSessionId = eventRunId === undefined ? undefined : agent.id;
+            if (eventRunId !== undefined && args.attachment_id !== undefined) {
+                selectInspectionRuns(events, runId, canonical, undefined, inspectionSessionId, eventRequestSeq);
+            }
             if (args.attachment_id !== undefined && args.kind === 'fault' && saved.has_new_troubleshooting_source) {
                 throw new Error('本会话已有更新故障来源或新尝试，不能指定旧attachment_id绕过；请核对最新运行。');
             }
@@ -266,7 +309,7 @@ export function apply(ctx) {
                     }
                     return undefined;
                 };
-                const candidates = selectInspectionRuns(events, args.run_id, inspectionCanonical, args.selection);
+                const candidates = selectInspectionRuns(events, runId, inspectionCanonical, args.selection, inspectionSessionId, eventRequestSeq);
                 const query = binding.bound.get('get_composition_run');
                 if (!query || !ctx.tools.get(query, agent))
                     throw new Error('当前没有同次巡检终态读取入口');
@@ -334,11 +377,11 @@ export function apply(ctx) {
                     inspectionPresentation = { schema: 'inspection-chat/v1', run_id: selected.run_id, readonly: true, html: renderInspectionChat(data) };
                 }
                 binding.assertCurrent();
-                const fresh = selectInspectionRuns(agent.session.snapshotEvents(), args.run_id, inspectionCanonical, args.selection);
+                const fresh = selectInspectionRuns(agent.session.snapshotEvents(), runId, inspectionCanonical, args.selection, inspectionSessionId, eventRequestSeq);
                 if (JSON.stringify(fresh) !== JSON.stringify(candidates))
                     throw new Error('巡检来源已变化，未保存过时报告。');
                 source = { kind: 'inspection', run_id: selected.run_id, artifact_id: report.id,
-                    selection: args.selection ?? (args.run_id !== undefined ? 'explicit_run' : 'unique_run'), skipped_runs: skippedInspectionRuns,
+                    selection: args.selection ?? (runId !== undefined ? 'explicit_run' : 'unique_run'), skipped_runs: skippedInspectionRuns,
                     original_filename: artifact.filename, original_sha256: createHash('sha256').update(html).digest('hex') };
                 filename = `inspection-report-${selected.run_id}.html`;
             }
@@ -424,7 +467,7 @@ export function apply(ctx) {
                 message: args.kind === 'inspection'
                     ? `已保存本会话原巡检 ${source.run_id} 的完整HTML，未重跑或重绘。${args.selection === 'latest_completed'
                         ? `按用户明确要求选择最近已完成报告；跳过：${skippedInspectionRuns.map(item => `${item.run_id}（${item.status}）`).join('、') || '无'}；不是最新巡检结果声明。`
-                        : args.run_id !== undefined ? '按显式run_id选择，未切换其他运行，不冒称最新结果。' : '本会话唯一巡检来源。'}可原生预览、下载；不表示全部正常。`
+                        : runId !== undefined ? '按显式run_id选择，未切换其他运行，不冒称最新结果。' : '本会话唯一巡检来源。'}可原生预览、下载；不表示全部正常。`
                     : troubleshooting && args.run_id !== undefined
                         ? '已按显式run_id保存本会话原故障Run的完整HTML，不冒称本会话最新结果。可原生预览、下载；不表示故障已修复。'
                         : 'HTML报告文件已生成。可在本次报告卡片预览或下载HTML；生成文件不表示故障已修复或巡检全部正常。' };

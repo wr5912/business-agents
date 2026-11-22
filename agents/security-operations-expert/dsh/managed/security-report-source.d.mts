@@ -51,7 +51,11 @@ export function selectInspectionRuns(
   runId?: string,
   canonicalName?: (name: string) => string | undefined,
   selection?: 'latest_completed',
+  parentId?: string,
+  beforeSeq?: number,
 ): readonly InspectionReportBinding[]
+
+export function safeResourceId(value: unknown): value is string
 
 export interface TroubleshootingReportBinding {
   readonly parent_session_id: string

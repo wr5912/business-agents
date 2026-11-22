@@ -70,7 +70,8 @@ function successfulPairs(events, includeErrors = false) {
 function inspectionValue(message, startToolName, parentId) {
   let value = parseObject(textOnly(message.content))
   for (let depth = 0; object(value) && depth < 6; depth++) {
-    if (value.isError === true || value.ok !== undefined && value.ok !== true) return undefined
+    if (value.isError === true || value.ok !== undefined && value.ok !== true
+      || parentId !== undefined && !matchesParent(parentId, value)) return undefined
     if (value.structuredContent !== undefined) { value = value.structuredContent; continue }
     if (Array.isArray(value.content)) { value = parseObject(textOnly(value.content)); continue }
     if (value.code !== undefined) {
@@ -105,30 +106,38 @@ export function selectInspectionRun(input, runId, canonicalName = name => name) 
   return selectInspectionRuns(input, runId, canonicalName)[0]
 }
 
+function inspectionOrigin({ call, receipt }, canonicalName, parentId) {
+  const workflow = inspectionTools.get(canonicalName(call.data.name))
+  if (!workflow) return undefined
+  const message = receipt.data.message
+  if (parentId !== undefined && !matchesParent(parentId, call, call.data, receipt, receipt.data, message, message.source)) return undefined
+  const value = inspectionValue(message, undefined, parentId)
+  if (!value || value.composition_id !== undefined && value.composition_id !== workflow
+    || value.workflow !== undefined && value.workflow !== workflow) return undefined
+  return { runId: value.run_id, workflow, seq: call.seq }
+}
+
 /** 默认仅允许唯一尝试；语义选择由 Skill 填入明确枚举，终态仍由完整 canonical 回执核验。 */
-export function selectInspectionRuns(input, runId, canonicalName = name => name, selection) {
+export function selectInspectionRuns(input, runId, canonicalName = name => name, selection, parentId, beforeSeq) {
   if (runId !== undefined && !identifier(runId)) fail('巡检报告运行标识无效。')
   if (typeof canonicalName !== 'function') fail('巡检工具来源解析器无效。')
   if (selection !== undefined && selection !== 'latest_completed' || runId !== undefined && selection !== undefined) {
     fail('巡检报告选择参数无效，显式运行不能与最近已完成选择混用。')
   }
-  const events = ownEvents(input), origins = new Map()
+  const owned = ownEvents(input)
+  const events = beforeSeq === undefined ? owned : owned.filter(event => event.seq < beforeSeq)
+  const origins = new Map()
   const attempts = events.filter(event => event.type === 'tool/call' && inspectionTools.has(canonicalName(event.data.name)))
   if (runId === undefined && selection === undefined && attempts.length > 1) {
     fail('本会话有多个巡检尝试，报告指代不清；请明确所需运行，只有用户明确要求最近已完成时才可选择旧报告。')
   }
   const boundCalls = new Set()
   for (const pair of successfulPairs(events)) {
-    const workflow = inspectionTools.get(canonicalName(pair.call.data.name))
-    if (!workflow) continue
-    const value = inspectionValue(pair.receipt.data.message)
-    if (!value) continue
-    if (value.composition_id !== undefined && value.composition_id !== workflow
-      || value.workflow !== undefined && value.workflow !== workflow) continue
-    const previous = origins.get(value.run_id)
-    if (previous) fail('同一巡检运行出现冲突或重复的原始启动来源。')
+    const origin = inspectionOrigin(pair, canonicalName, parentId)
+    if (!origin) continue
+    if (origins.has(origin.runId)) fail('同一巡检运行出现冲突或重复的原始启动来源。')
     boundCalls.add(pair.call)
-    origins.set(value.run_id, { runId: value.run_id, workflow, seq: pair.call.seq })
+    origins.set(origin.runId, origin)
   }
   // 新失败、裁剪或未返回的尝试不能被过滤成“没有新运行”，即使允许最近已完成也不猜测未知来源。
   if (runId === undefined && attempts.some(call => !boundCalls.has(call))) {
@@ -147,7 +156,7 @@ const troubleshootingTools = new Map([
 const troubleshootingWorkflows = new Set(troubleshootingTools.values())
 const troubleshootingGetters = new Set(['get_composition_run', 'get_composition_artifact', 'get_composition_details']
   .map(raw => `mcp__troubleshooting-compositions__${raw}`))
-const safeResourceId = value => identifier(value) && /^[a-z\d][a-z\d._-]*$/iu.test(value) && !value.includes('..')
+export const safeResourceId = value => identifier(value) && /^[a-z\d][a-z\d._-]*$/iu.test(value) && !value.includes('..')
 const safeHtmlName = value => typeof value === 'string' && value.length <= 512 && value === value.trim()
   && /\.html$/iu.test(value) && !/[\\/:*?"<>|%\u0000-\u001f\u007f]/u.test(value) && !value.startsWith('.')
 const htmlMime = value => typeof value === 'string'
