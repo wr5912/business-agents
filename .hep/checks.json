@@ -15,6 +15,9 @@
     "C-CFG-05"
   ],
   "test_suites": {
+    "voice": [
+      "agents/security-operations-expert/dsh/managed/dsh-voice-hub/test/{aec,caption-a11y,download,resample,sense-worker,strings-coverage}.test.mjs"
+    ],
     "node": [
       "tools/**/test_*.py",
       "agents/security-operations-expert/tests/**/test_*.py",
