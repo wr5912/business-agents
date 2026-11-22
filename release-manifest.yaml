@@ -8,9 +8,7 @@ active_agent_ids:
   - daily-inspection-assistant
   - inspection-delivery-demo
   - multi-step-research-analyst
-  - rc5-ui-acceptance-20261102
   - security-operations-expert
-  - test01
 include:
   - harness.yaml
   - evaluation.md

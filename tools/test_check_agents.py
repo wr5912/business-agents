@@ -105,6 +105,16 @@ class TestPath:
             (root / "manifest.yaml").write_text("schema_version: 1\nagents: []\n")
             assert not (checker.validate(root)["valid"])
 
+    def test_active_only_ignores_inactive_runtime_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "agents/retained-test").mkdir(parents=True)
+            (root / "manifest.yaml").write_text(yaml.safe_dump({"schema_version": 1, "agents": [{
+                "agent_id": "retained-test", "status": "inactive", "path": "agents/retained-test",
+            }]}))
+            assert checker.validate(root, active_only=True)["valid"]
+            assert not checker.validate(root)["valid"]
+
     def test_release_manifest_matches_active_agents(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

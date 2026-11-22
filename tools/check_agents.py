@@ -27,7 +27,7 @@ def local_path(root, relative):
     return target
 
 
-def validate(root):
+def validate(root, *, active_only=False):
     errors = []
     manifest = yaml.safe_load((root / "manifest.yaml").read_text())
     if manifest.get("schema_version") != 1 or not isinstance(manifest.get("agents"), list):
@@ -66,8 +66,10 @@ def validate(root):
             continue
         ids.add(aid)
         status = agent.get("status")
-        if agent.get("path") != f"agents/{aid}" or status not in {"active", "archived"}:
+        if agent.get("path") != f"agents/{aid}" or status not in {"active", "inactive", "archived"}:
             errors.append(f"{aid}: 主资产路径或状态无效")
+        if active_only and status != "active":
+            continue
         evaluation_path = agent.get("evaluation_path")
         if status == "active":
             if evaluation_path != f"agents/{aid}/evaluation.md":
@@ -145,9 +147,10 @@ def validate(root):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
+    parser.add_argument("--active-only", action="store_true", help="只核验 active Agent 的 Harness 装载文件")
     args = parser.parse_args()
     try:
-        report = validate(args.root)
+        report = validate(args.root, active_only=args.active_only)
     except (OSError, ValueError, yaml.YAMLError) as exc:
         report = {"valid": False, "errors": [str(exc)]}
     print(json.dumps(report, ensure_ascii=False, indent=2))

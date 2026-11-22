@@ -3,7 +3,7 @@ agent:
   id: migration-langgraph-demo
   name: LangGraph 报价流程迁移样例
   language: zh-CN
-  asset_status: archived
+  asset_status: inactive
   runtime_family: dsh
   load_mode: container-only
 loadable_assets:
