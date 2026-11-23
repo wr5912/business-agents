@@ -2,7 +2,7 @@
 # 已有实例的地址、鉴权及资源范围仍在 MCP 配置管理中保存。
 - insert:
   - id: mcp-session-manager
-    name: file:///opt/dsh-managed/mcp-manager/index.mjs
+    name: file:///opt/harness-native-mcp/index.mjs
     config:
       servers:
       - id: policy-response
