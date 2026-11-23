@@ -8,6 +8,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, resolve, sep } from 'node:path'
 import { canonicalToolName } from './mcp-tool-identity.mjs'
+import { guardEchoViolations as echoViolations, structuredSummary as structuredEchoSummary } from './inspection-report-card/advice.mjs'
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager']
@@ -409,40 +410,7 @@ export function faultEchoContext(events) {
   return { conclusion, assistant }
 }
 
-export function structuredEchoSummary(conclusion) {
-  return [
-    `当前状态：${conclusion?.currentStatus ?? 'UNKNOWN(未知)'}；影响等级：${conclusion?.impactLevel?.label ?? '—'}；停止状态：${conclusion?.stopStatus ?? '—'}`,
-    `故障概况：${conclusion?.incidentSummary ?? '—'}`,
-    `当前根因判断：${conclusion?.rootCause?.title ?? '根因尚未确认'}（${conclusion?.rootCause?.status ?? 'UNKNOWN(未知)'}）`,
-    `首要建议：${conclusion?.primaryRecommendation?.title ?? '—'}`,
-  ].join('\n')
-}
-
-/** 回显违规项；空数组表示通过。 */
-export function echoViolations(conclusion, text) {
-  const body = String(text ?? '')
-  const violations = []
-  if (!body.trim()) return ['EMPTY_ECHO']
-  const objects = conclusion?.impactScope?.objects ?? {}
-  const ips = [objects.source, objects.target, objects.asset, objects.observer].filter(Boolean).map(String)
-  if (ips.length && !ips.some(ip => body.includes(ip))) violations.push('OBJECT_MISSING')
-  const foreign = [...new Set((body.match(/\b\d{1,3}(?:\.\d{1,3}){3}\b/g) ?? []).filter(ip => !ips.includes(ip)))]
-  if (foreign.length) violations.push(`OBJECT_EXTRA:${foreign.slice(0, 3).join(',')}`)
-  if (objects.port !== undefined && !body.includes(String(objects.port))) violations.push('PORT_MISSING')
-  if (objects.protocol && !new RegExp(`\\b${objects.protocol}\\b`, 'i').test(body)) violations.push('PROTOCOL_MISSING')
-  if (conclusion?.runId && !body.includes(String(conclusion.runId))) violations.push('RUN_ID_MISSING')
-  const rootCode = conclusion?.rootCause?.statusCode
-  if (rootCode !== 'CONFIRMED' && /(根因(?:已|是|为)?(?:确认|确定)|已定位根因|确定是)/.test(body)) violations.push('ROOT_OVERCLAIM')
-  const unNegated = [...body.matchAll(/未监听|没有监听/g)].some(match => {
-    const before = body.slice(Math.max(0, (match.index ?? 0) - 10), match.index ?? 0)
-    return !/(不等于|不能|不得|并非|不是|非)\s*$/.test(before)
-  })
-  if (unNegated && rootCode !== 'CONFIRMED') violations.push('NO_RECORD_AS_NOT_LISTENING')
-  if (/(旁路|CORROBORATION|PLATFORM_ONLY)/.test(body) && /源端(?:实测|已测)|实测源端/.test(body)) violations.push('SIDECHANNEL_AS_DIRECT')
-  if (/(检查完成|已完成检查)/.test(body) && rootCode !== 'CONFIRMED' && /(根因|定位)/.test(body)) violations.push('CHECK_AS_ROOTCAUSE')
-  if (conclusion?.rootCause?.status && !body.includes(String(conclusion.rootCause.status).split('(')[0])) violations.push('ROOT_STATUS_MISSING')
-  return violations
-}
+export { echoViolations, structuredEchoSummary }
 
 function hasNativeFaultReport(events, sessionId, runId) {
   if (!sessionId || !runId) return false
