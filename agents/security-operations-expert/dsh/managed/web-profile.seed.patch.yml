@@ -1,4 +1,5 @@
-# 新实例的初始连接；地址、鉴权及资源范围在 MCP 配置管理中保存。
+# 平台分组保留身份和协议版本，由部署入口绑定当前平台地址。
+# 已有实例的地址、鉴权及资源范围仍在 MCP 配置管理中保存。
 - insert:
   - id: mcp-session-manager
     name: file:///opt/dsh-managed/mcp-manager/index.mjs
@@ -8,7 +9,7 @@
         serverName: policy-response
         description: 策略与应急原始 AISOC 工具和资源
         enabled: true
-        url: http://172.16.138.228:18120/hep/mcp/groups/policy-response/v2
+        url: /mcp/groups/policy-response/v2
         headers: []
         tools:
           mode: all
@@ -17,7 +18,7 @@
         serverName: policy-response-acceptance
         description: 策略与应急未发布组合专用验收入口，待平台绑定
         enabled: true
-        url: http://172.16.138.228:18120/hep/mcp/groups/policy-response-acceptance/v2
+        url: /mcp/groups/policy-response-acceptance/v2
         headers: []
         tools:
           mode: selected
@@ -28,7 +29,7 @@
         serverName: xx-device-acceptance
         description: XX指令与三Map模板的专属Mock组合验收
         enabled: true
-        url: http://172.16.138.228:18120/hep/mcp/groups/xx-device-acceptance/v2
+        url: /mcp/groups/xx-device-acceptance/v2
         headers: []
         tools:
           mode: all
@@ -37,7 +38,7 @@
         serverName: soc-readonly
         description: 只读资产与来源核验；路由层用它取 source/sourceRef
         enabled: true
-        url: http://172.16.138.228:18120/hep/mcp/groups/soc-readonly/v2
+        url: /mcp/groups/soc-readonly/v2
         headers: []
         tools:
           mode: all
@@ -70,7 +71,7 @@
         serverName: inspection-compositions
         description: ''
         enabled: true
-        url: http://172.16.138.228:18120/hep/mcp/groups/inspection-compositions/v2
+        url: /mcp/groups/inspection-compositions/v2
         headers: []
         tools:
           mode: all
@@ -79,7 +80,7 @@
         serverName: troubleshooting-compositions
         description: 只读业务访问与设备不在线排查及同次运行报告
         enabled: true
-        url: http://172.16.138.228:18120/hep/mcp/groups/troubleshooting-compositions/v2
+        url: /mcp/groups/troubleshooting-compositions/v2
         headers: []
         tools:
           mode: selected
@@ -104,7 +105,7 @@
         serverName: threat-analysis-runtime
         description: 威胁事件权威状态与研判资源的只读平台连接
         enabled: true
-        url: http://172.16.138.228:18120/hep/mcp/groups/threat-analysis-runtime/v2
+        url: /mcp/groups/threat-analysis-runtime/v2
         headers: []
         tools:
           mode: selected
