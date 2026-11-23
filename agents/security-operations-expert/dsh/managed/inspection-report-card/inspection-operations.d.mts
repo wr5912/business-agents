@@ -1,0 +1,31 @@
+import type { InspectionPlan } from './advice.mjs'
+
+type Data = Record<string, any>
+export type InspectionCheck = { id: string; kind: string; status: string; reason: string; message: string; evidence: Data; disposition?: 'soc_state' | 'no_applicable_pairs'; advice?: string; verification?: string; executionBoundary?: string; evidenceSummary?: string }
+export type InspectionVulnerability = { id: string; identity: string; sourceAssetId?: string; record: Data; evidence: Data }
+export type InspectionDevice = {
+  id: string; number: string; assetId?: string; name: string; ips: string[]; address: string
+  online: 'online' | 'offline' | 'unknown'; hasStatus: boolean; abnormal: boolean
+  checks: InspectionCheck[]; vulnerabilities: InspectionVulnerability[]; problems: string[]; planIds: string[]; ruleIds: string[]
+}
+export type { InspectionPlan }
+export type InspectionRule = { id: string; ruleId?: string; name: string; requirement: string; status: string; deviceIds: string[]; checks: InspectionCheck[] }
+export type InspectionGap = { reason: string; label: string; deviceIds: string[]; ruleIds: string[]; checkIds: string[]; action: string; verification: string; advice?: string; executionBoundary?: string }
+export type InspectionSocState = { reason: string; label: string; deviceIds: string[]; checkIds: string[]; action: string; advice?: string; verification?: string; executionBoundary?: string; evidenceSummary?: string }
+export type InspectionOperations = {
+  reportId?: string; runId?: string; kind: string; observedAt?: string; scope: Data; summary: string; coverageNotes: string[]
+  devices: InspectionDevice[]; abnormalDevices: InspectionDevice[]; rules: InspectionRule[]; ruleReadChecks: InspectionCheck[]; gapGroups: InspectionGap[]; socStateGroups: InspectionSocState[]; plans: InspectionPlan[]
+  counts: { devices: number; abnormalDevices: number; offlineDevices: number; vulnerabilityDevices: number; vulnerabilityRecords: number; rules: number | null; abnormalRules: number; gapDevices: number; gapRules: number; gapItems: number }
+}
+
+export function createInspectionOperations(formatting: {
+  escapeHtml(value: unknown): string
+  safeProjection(value: unknown): any
+}): {
+  buildInspectionOperations(result: Data): InspectionOperations
+  renderInspectionChatMarkdown(result: Data): string
+  renderInspectionMarkdown(result: Data): string
+  renderInspectionMarkdownDetailed(result: Data): string
+  renderInspectionOperationsParts(result: Data): Record<string, string>
+  renderInspectionOperationsHtml(result: Data): string
+}
