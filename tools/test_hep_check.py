@@ -11,7 +11,10 @@ SOURCE = Path(__file__).resolve().parents[1]
 def test_standalone_commit_and_staged_hook_paths(tmp_path):
     repo = tmp_path / "business"
     repo.mkdir()
-    env = {**os.environ, "HEP_PYTHON": sys.executable, "HOME": str(tmp_path), "XDG_DATA_HOME": str(tmp_path / "xdg")}
+    python = tmp_path / "stdlib-python"
+    python.write_text(f'#!/bin/sh\nexec "{sys.executable}" -S "$@"\n')
+    python.chmod(0o755)
+    env = {**os.environ, "HEP_PYTHON": str(python), "HOME": str(tmp_path), "XDG_DATA_HOME": str(tmp_path / "xdg")}
     env.pop("HEP_CHECK_HOME", None)
     env.pop("HEP_CHECK_PROGRAM_ROOT", None)
 
@@ -23,7 +26,7 @@ def test_standalone_commit_and_staged_hook_paths(tmp_path):
     git("config", "user.email", "fixture@example.invalid")
     git("config", "commit.gpgSign", "false")
     shutil.copytree(SOURCE / ".hep/hooks", repo / ".hep/hooks", symlinks=True)
-    (repo / ".hep/checks.json").write_text('{"checks":["C-CON-05","C-SEC-01"]}\n')
+    shutil.copyfile(SOURCE / ".hep/checks.json", repo / ".hep/checks.json")
     (repo / "tools").mkdir()
     shutil.copyfile(SOURCE / "tools/hep_check.py", repo / "tools/hep_check.py")
     (repo / "README.md").write_text("sample\n")
@@ -34,7 +37,15 @@ def test_standalone_commit_and_staged_hook_paths(tmp_path):
     (repo / "README.md").write_text("updated\n")
     git("add", "README.md")
     first = git(*args)
-    assert "未执行 C-SEC-01" in first.stderr
+    assert "pre-commit 本地模式" in first.stderr
+    assert "未执行 C-DATA-01、C-SSOT-06、C-SEC-01、C-CFG-01、C-CFG-05" in first.stderr
+    assert "commit-msg 本地模式。完整版版本包未安装。未执行 C-COMMIT-01" in first.stderr
+    assert "C-DOC-02" not in first.stderr
+    push = subprocess.run([str(repo / ".hep/hooks/pre-push"), "origin", "https://example.invalid/business"],
+                          cwd=repo, env=env, check=True, text=True, capture_output=True)
+    assert "pre-push 本地模式" in push.stderr
+    assert "C-DOC-02" in push.stderr
+    assert "C-COMMIT-01" not in push.stderr
 
     bad = repo / ".hep/hooks/example"
     bad.write_text("#!/bin/sh\nexec ../fixture/check.sh\n")
@@ -44,4 +55,4 @@ def test_standalone_commit_and_staged_hook_paths(tmp_path):
     outcome = git(*args, checked=False)
     assert outcome.returncode != 0
     assert "C-CON-05 .hep/hooks/example" in outcome.stderr
-    assert "未执行 C-SEC-01" not in outcome.stderr
+    assert "未执行" not in outcome.stderr

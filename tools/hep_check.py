@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """在业务 Git 根校验暂存入口，并调用离线安装的 hep-check。"""
 
+import argparse
 import json
 import os
 from pathlib import Path, PurePosixPath
@@ -91,6 +92,24 @@ def check_assets(root):
         return subprocess.call([sys.executable, str(Path(snapshot) / "tools/check_agents.py"), "--root", snapshot])
 
 
+def deferred_checks(root, command, arguments):
+    parser = argparse.ArgumentParser(add_help=False)
+    parser.add_argument("--point", choices=["H", "L"], default="L")
+    parser.add_argument("--commit-msg")
+    parser.add_argument("--id")
+    options, _ = parser.parse_known_args(arguments if command not in HOOK_NAMES else [])
+    hook = command
+    if hook not in HOOK_NAMES:
+        hook = ("commit-msg" if options.commit_msg else "pre-commit") if options.point == "H" else "pre-push"
+    contents = (root / ".hep/checks.json").read_bytes() if hook == "pre-push" else git(root, "show", ":.hep/checks.json")
+    deferred = json.loads(contents)["hook_deferred"][hook]
+    if hook == "pre-commit" and git(root, "diff", "--cached", "--name-only", "--", ".hep/ratchet.json"):
+        deferred.append("C-REV-01")
+    selected = [item for item in deferred if not options.id or options.id == item]
+    print(f"hep-check {hook} 本地模式。完整版版本包未安装。未执行 " + ("、".join(selected) or "无"), file=sys.stderr)
+    return 0
+
+
 def run(root, arguments):
     if arguments[:1] == ["hep-check"]:
         arguments = arguments[1:]
@@ -99,7 +118,7 @@ def run(root, arguments):
         print(json.dumps(hook_findings(root), ensure_ascii=False))
         return 0
     hooks = {"pre-commit": ["--point", "H"], "commit-msg": ["--point", "H", "--commit-msg"], "pre-push": ["--point", "L"]}
-    if command in {"pre-commit", "pre-push", "hep-check"}:
+    if command not in {"commit-msg", "--version", "--help", "-h"} and "--commit-msg" not in arguments:
         violations = hook_findings(root)
         for item in violations:
             print(f"C-CON-05 {item['path']}  {item['message']}", file=sys.stderr)
@@ -111,15 +130,14 @@ def run(root, arguments):
             return status
     checker = release(root)
     if checker:
-        checks = [*hooks[command], *arguments[1:]] if command in hooks else arguments
+        checks = hooks.get(command, arguments)
+        if command == "commit-msg":
+            checks = [*checks, arguments[1]]
         return subprocess.call([str(checker), "--root", str(root), *checks])
     if command == "--version":
         print("hep-check local (完整版版本包未安装)")
         return 0
-    config = json.loads((root / ".hep/checks.json").read_text(encoding="utf-8"))
-    deferred = [item for item in config["checks"] if item != "C-CON-05"]
-    print("hep-check 本地模式。完整版版本包未安装。按登记阶段未执行 " + "、".join(deferred), file=sys.stderr)
-    return 0
+    return deferred_checks(root, command, arguments)
 
 
 if __name__ == "__main__":
