@@ -5,12 +5,12 @@ import test from 'node:test'
 
 const template = await readFile(new URL('../dsh/workspace/.agents/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
 
-function render(report) {
+function render(report, receipts = []) {
   const parts = [...template.matchAll(/<template data-fault-part="([^"]+)">([\s\S]*?)<\/template>/gu)]
     .map(([, part, innerHTML]) => ({ dataset: { faultPart: part }, innerHTML }))
-  const payload = { textContent: JSON.stringify({ report, receipts: [] }) }
+  const payload = { textContent: JSON.stringify({ report, receipts }) }
   const result = { innerHTML: '' }
-  const mount = { replaceWith() {} }
+  const mount = { closest: () => null, replaceWith() {} }
   const document = {
     querySelectorAll: () => parts,
     getElementById: id => id === 'fault-presentation-data' ? payload : id === 'fault-mount' ? mount : null,
@@ -76,7 +76,7 @@ test('已确认根因优先交付并引用同次证据，未覆盖项继续如�
       { id: 'target-offline', status: 'unknown' },
     ],
   })
-  assert.ok(html.includes(`<strong>已确认根因 · ${title}</strong>`))
+  assert.ok(html.includes(`<strong class="judgement-lead">已确认根因 · ${title}</strong>`))
   assert.match(html, /class="reading-note">同次排查依据 F1。<\/p>/u)
   assert.match(html, /尚未覆盖/u)
 })
@@ -91,7 +91,7 @@ test('缺少同次证据的根因结论交付为待核对', () => {
     items: [{ id: 'old-fact', check: 'policyEvidence', execution_status: 'completed', run_id: 'run-earlier' }],
     causes: [],
   })
-  assert.match(html, /class="judgement-lead">根因结论待核对<\/p>/u)
+  assert.match(html, /class="judgement-lead">根因结论待核对<\/strong>/u)
   assert.match(html, /原运行缺少可核对的同次根因依据/u)
 })
 
@@ -116,5 +116,51 @@ test('端点离线依据保留有效观测时刻与过期心跳，根因待定�
   assert.match(html, /offline（离线）/u)
   assert.match(html, /2026-11-23T14:32:53.020255（SOC 原值，时区未标明）/u)
   assert.match(html, /心跳已过期/u)
-  assert.match(html, /class="reading-note">下一步建议核对目标端接入口的运行状态和采集时间。<\/p>/u)
+  assert.match(html, /id="next-section"[^]*?核对目标端接入口的运行状态和采集时间/u)
+})
+
+test('精简章节随实际内容生成目录，报告操作集中在预览', () => {
+  const report = { kind: 'business-access', run_id: 'run-compact-layout' }
+  const plain = render(report)
+  assert.match(plain, /<nav class="report-toc" aria-label="章节目录">[^]*?href="#overview-section"[^]*?href="#checks-section"/u)
+  assert.doesNotMatch(plain, /id="next-section"|href="#next-section"|class="judgement-section"/u)
+  const footer = plain.match(/<footer class="report-footer">([^]*?)<\/footer>/u)?.[1]
+  assert.ok(footer)
+  assert.match(footer, /data-fault-report-actions="embedded-v1"/u)
+  assert.match(footer, /data-report-preview[^>]*>预览报告/u)
+  assert.doesNotMatch(footer, /data-fault-resource=/u)
+  assert.match(plain, /class="preview-tools"[^]*?data-fault-resource="download"[^]*?data-fault-resource="print"/u)
+
+  const withNext = render({
+    ...report,
+    unified_conclusion: {
+      primaryRecommendation: {
+        title: '核对目标服务', owner: '目标主机运维',
+        trigger: '目标可管理时', completionCriteria: '取得监听记录', verificationMethod: '核对同端口',
+      },
+    },
+  })
+  assert.match(withNext, /href="#next-section">3 核查与复验<\/a>/u)
+  const next = withNext.match(/<section[^>]+id="next-section"[^]*?<\/section>/u)?.[0]
+  assert.ok(next)
+  assert.doesNotMatch(next, /<details/u)
+  for (const text of ['目标可管理时', '目标主机运维', '取得监听记录', '核对同端口']) assert.ok(next.includes(text))
+})
+
+test('证据目录保留同次 Run 脱敏回执，并提供统一的浮窗操作', () => {
+  const runId = 'run-evidence-panel'
+  const html = render({
+    kind: 'business-access', run_id: runId,
+    items: [
+      { check: 'portEvidence', run_id: runId, execution_status: 'completed',
+        raw_receipt_refs: [{ run_id: runId, receipt_id: 'current' }, { run_id: 'older', receipt_id: 'prior' }] },
+    ],
+  }, [
+    { id: 'current', text: '<sample>已脱敏</sample>', truncated: false },
+    { id: 'prior', text: '其他 Run 的回执' },
+  ])
+  assert.match(html, /data-evidence-index[^>]*>完整证据目录/u)
+  assert.match(html, /class="evidence-panel-actions"[^]*?data-evidence-return[^]*?data-evidence-expand/u)
+  assert.match(html, /&lt;sample&gt;已脱敏&lt;\/sample&gt;/u)
+  assert.doesNotMatch(html, /其他 Run 的回执/u)
 })

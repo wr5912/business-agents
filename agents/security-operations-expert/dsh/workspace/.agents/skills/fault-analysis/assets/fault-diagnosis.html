@@ -2,246 +2,202 @@
 <!-- 用户认可的 inspection-aligned-2026-11-13 原型。只注入本 Run 保存事实。
      HTML/CSS/交互独立维护，由 dsh-ui-html 通用只读容器展示。 -->
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="dsh-ui-presentation" content="embedded"><title>{{TITLE}}</title>
-<style>:root {
-  --evidence-ink: #1b2d46;
-  --evidence-muted: #566b84;
-  --evidence-line: #e2e9f2;
-  --evidence-accent: #2468ce;
-  --evidence-tint: #f1f6fd;
-  --evidence-radius: 8px;
-  --preview-offset: 20px;
+<style>
+:root { color-scheme:light dark; }
+html[data-fault-rendered],html[data-fault-rendered] body { margin:0; background:light-dark(#fff,#182230); }
+html[data-fault-rendered] body > :is(header.mast,main.report-fault) { display:none; }
+main.fault-answer {
+  --paper:light-dark(#fff,#182230); --ink:light-dark(#172b40,#e5edf6); --muted:light-dark(#4d647a,#acc0d5);
+  --line:light-dark(#d7e1eb,#3a4e64); --tint:light-dark(#eff5fb,#233448);
+  --accent:light-dark(#245e91,#9ac7f1); --outline:light-dark(#72a3ce,#729dca);
+  --number-width:30px; --number-gap:6px; --title-inset:calc(var(--number-width) + var(--number-gap));
+  box-sizing:border-box; width:100%; max-width:1040px; min-width:0; margin:0 auto; padding:12px 16px 18px;
+  background:var(--paper); color:var(--ink); font:13px/1.65 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;
+  font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
 }
-html { scroll-behavior: smooth; scroll-padding-top: var(--preview-offset); }
-.fault-answer { max-width: 760px; margin: 0 auto; padding: 22px 28px 36px; background: #fff; }
-button, summary, a { -webkit-tap-highlight-color: transparent; }
-.evidence-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
-.evidence-heading .reply-section-title { flex: 1; margin-bottom: 0; }
-.evidence-total { flex-shrink: 0; color: var(--evidence-muted); font-size: 12px; font-weight: 400; white-space: nowrap; }
-.evidence-intro { margin: 8px 0 14px; color: var(--evidence-muted); font-size: 12px; }
-.evidence-list { border-top: 1px solid var(--evidence-line); }
-.evidence-row { border-bottom: 1px solid var(--evidence-line); scroll-margin-top: calc(var(--preview-offset) + 12px); }
-.evidence-row > summary { display: grid; grid-template-columns: 32px minmax(0,1fr) auto 16px; align-items: center; gap: 12px; min-height: 50px; padding: 5px 8px; list-style: none; cursor: pointer; border-radius: 4px; transition: background 150ms ease; }
-.evidence-row > summary::-webkit-details-marker { display: none; }
-.evidence-row > summary:hover { background: #f7f9fc; }
-.evidence-alias { color: var(--evidence-accent); font: 12px/1.6 ui-monospace, SFMono-Regular, Consolas, monospace; }
-.evidence-label { display: flex; align-items: baseline; gap: 12px; min-width: 0; }
-.evidence-label strong { color: var(--evidence-ink); font-size: 13px; font-weight: 600; }
-.evidence-label small { color: var(--evidence-muted); font-size: 12px; font-weight: 400; }
-.evidence-state { color: var(--evidence-muted); font-size: 12px; white-space: nowrap; }
-.evidence-state[data-tone="partial"] { color: #8a632b; }
-.evidence-state[data-tone="failed"] { color: #a03b35; }
-.evidence-chevron { width: 16px; height: 16px; color: #73849a; transition: transform 160ms ease; }
-.evidence-row[open] > summary { background: var(--evidence-tint); }
-.evidence-row[open] .evidence-chevron { transform: rotate(90deg); color: var(--evidence-accent); }
-.evidence-detail { margin-left: 52px; padding: 14px 8px 18px 0; }
-.source-facts { display: grid; grid-template-columns: 70px minmax(0,1fr); column-gap: 12px; row-gap: 7px; margin: 0 0 16px; font-size: 12px; }
-.source-facts dt { color: var(--evidence-muted); }
-.source-facts dd { margin: 0; color: var(--evidence-ink); overflow-wrap: anywhere; }
-.receipt-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 8px; font-size: 12px; }
-.receipt-head strong { color: var(--evidence-ink); font-weight: 600; }
-.receipt-note { color: var(--evidence-muted); font-size: 12px; }
-.receipt-badge { display: inline-block; margin-left: 7px; padding: 1px 6px; color: var(--evidence-muted); border: 1px solid var(--evidence-line); border-radius: 4px; font-size: 12px; font-weight: 400; }
-.receipt-block + .receipt-block { margin-top: 16px; }
-.receipt-code { margin: 0; padding: 12px 14px; border: 1px solid var(--evidence-line); border-radius: var(--evidence-radius); background: #f8fafc; color: #31445d; font: 12px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace; white-space: pre-wrap; overflow-wrap: anywhere; max-height: none; overflow: visible; }
-.receipt-code.is-preview { max-height: 156px; overflow: hidden; mask-image: linear-gradient(#000 70%,transparent); }
-.receipt-more, .evidence-back { margin-top: 8px; color: var(--evidence-accent); background: none; padding: 5px 0; border: 0; font: inherit; font-size: 12px; cursor: pointer; }
-.receipt-more:hover, .evidence-back:hover { text-decoration: underline; }
-.evidence-back[hidden] { display: none; }
-.evidence-footer { display: flex; align-items: flex-start; justify-content: space-between; gap: 18px; padding-top: 14px; font-size: 12px; color: var(--evidence-muted); }
-.evidence-footer p { margin: 0; }
-.evidence-footer a { color: var(--evidence-accent); text-decoration: none; white-space: nowrap; }
-.evidence-footer a:hover { text-decoration: underline; }
-.evidence-row.is-located { animation: evidence-locate 1.6s ease; }
-.ref.is-returned { outline: 2px solid #91b8ee; outline-offset: 3px; border-radius: 3px; }
-:is(button, summary, a):focus-visible { outline: 2px solid var(--evidence-accent); outline-offset: 3px; }
-@keyframes evidence-locate { 0%,35% { box-shadow: inset 3px 0 var(--evidence-accent); } 100% { box-shadow: inset 3px 0 transparent; } }
-@media (max-width: 560px) {
-  .fault-answer { padding: 12px 16px 24px; }
-  .evidence-label { flex-direction: column; gap: 1px; }
-  .evidence-row > summary { gap: 8px; grid-template-columns: 28px minmax(0,1fr) auto 14px; min-height: 58px; padding: 6px 3px; }
-  .evidence-detail { margin-left: 0; padding: 14px 4px 18px; }
-  .evidence-footer { flex-direction: column; gap: 8px; }
+.fault-answer *,.fault-answer *::before,.fault-answer *::after { box-sizing:border-box; }
+.fault-answer [hidden] { display:none !important; }
+.fault-answer button { font:inherit; }
+.fault-answer button:disabled { opacity:.58; cursor:default; }
+.fault-answer :is(button,a):focus-visible { outline:2px solid var(--outline); outline-offset:2px; }
+.fault-answer a { color:var(--accent); text-underline-offset:3px; }
+.fault-answer .report-heading { padding-bottom:12px; border-bottom:1px solid var(--line); }
+.fault-answer .report-heading h1 { margin:0 0 4px; font-size:21px; line-height:1.42; font-weight:700; }
+.fault-answer .report-heading p { margin:0; font-size:12px; color:var(--muted); }
+.fault-answer .report-toc { display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:8px; font-size:12px; }
+.fault-answer .print-reference { display:none; }
+.fault-answer .answer-section { margin:21px 0 0; scroll-margin-block-start:12px; }
+.fault-answer :is(.reply-section-title,.check-heading,.next-heading) {
+  display:grid; grid-template-columns:var(--number-width) minmax(0,1fr); column-gap:var(--number-gap); align-items:baseline;
 }
-@media (prefers-reduced-motion: reduce) {
-  html { scroll-behavior: auto; }
-  *, *::before, *::after { animation: none !important; transition: none !important; }
+.fault-answer .reply-section-title { margin:0 0 9px; font-size:15px; line-height:1.45; font-weight:700; }
+.fault-answer :is(.section-number,.item-number) { color:var(--muted); font:500 12px/1.7 ui-monospace,Consolas,monospace; white-space:nowrap; }
+.fault-answer .overall-verdict { margin:0 0 8px; padding:8px 10px; background:var(--tint); border-left:3px solid var(--accent); border-radius:3px; }
+.fault-answer .judgement-lead { display:block; font-size:14px; font-weight:700; }
+.fault-answer .reading-note,.fault-answer .root-evidence { margin:3px 0 0; color:var(--muted); }
+.fault-answer .overview-facts { margin:0; border-top:1px solid var(--line); }
+.fault-answer .overview-facts > div { display:grid; grid-template-columns:82px minmax(0,1fr); align-items:baseline; gap:10px; padding:6px 0; border-bottom:1px solid var(--line); }
+.fault-answer .overview-facts dt,.fault-answer .overview-facts dd small,.fault-answer .progress-counts { color:var(--muted); font-size:12px; }
+.fault-answer .overview-facts dd,.fault-answer .source-facts dd { margin:0; }
+.fault-answer .overview-facts dd small { display:block; margin-top:2px; }
+.fault-answer .progress-counts { display:flex; flex-wrap:wrap; gap:4px 13px; }
+.fault-answer .progress-counts b { color:var(--accent); }
+.fault-answer .check-item { border-bottom:1px solid var(--line); padding:14px 0; }
+.fault-answer .check-item:first-child { padding-top:0; }
+.fault-answer .check-heading { grid-template-columns:var(--number-width) minmax(0,1fr) auto; }
+.fault-answer .check-heading h3,.fault-answer .next-heading h3 { min-width:0; margin:0; font-size:14px; line-height:1.75; font-weight:650; }
+.fault-answer .check-state,.fault-answer .evidence-state { color:var(--muted); font-size:12px; text-align:end; }
+.fault-answer .check-state[data-state=confirmed] { color:var(--accent); font-weight:750; }
+.fault-answer .check-body { margin-inline-start:var(--title-inset); font-size:12px; }
+.fault-answer .observation,.fault-answer .check-reason { display:grid; grid-template-columns:30px minmax(0,1fr); gap:8px; margin:5px 0 0; }
+.fault-answer :is(.line-label,.check-reason,.section-note,.receipt-note) { color:var(--muted); }
+.fault-answer :is(.policy-facts,.detail-policies) { list-style:none; padding:0; margin:7px 0 0; }
+.fault-answer :is(.policy-facts,.detail-policies) li { margin-top:5px; }
+.fault-answer :is(.policy-facts,.detail-policies) span { display:block; color:var(--muted); }
+.fault-answer .flow-fact { margin:8px 0 0; }
+.fault-answer .ref { display:inline; padding:0 3px; border:0; border-radius:3px; background:transparent; color:var(--accent); cursor:pointer; font:12px/1.6 ui-monospace,Consolas,monospace; }
+.fault-answer .ref:hover { background:var(--tint); text-decoration:underline; }
+.fault-answer .section-note { margin:0 0 7px; font-size:12px; }
+.fault-answer .next-list { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:0; margin:0; list-style:none; }
+.fault-answer .next-item { min-width:0; padding:8px 9px; border:1px solid var(--line); border-top:2px solid var(--outline); border-radius:5px; }
+.fault-answer .next-heading h3 { font-size:13px; line-height:1.48; }
+.fault-answer .next-fields { display:grid; gap:3px; margin:5px 0 0 var(--title-inset); font-size:12px; }
+.fault-answer .next-fields > div { display:grid; grid-template-columns:54px minmax(0,1fr); gap:5px; }
+.fault-answer .next-fields dt { font-weight:700; color:var(--muted); }
+.fault-answer .next-fields dd { margin:0; }
+.fault-answer .recovery-note { margin-top:7px; padding:5px 8px; background:var(--tint); }
+.fault-answer .report-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; margin-top:18px; padding-top:9px; border-top:1px solid var(--line); }
+.fault-answer .report-identity { min-width:0; color:var(--muted); font-size:12px; }
+.fault-answer .report-identity strong { color:var(--ink); margin-right:6px; }
+.fault-answer :is(.report-actions,.preview-tools,.evidence-panel-actions) { display:flex; flex-wrap:wrap; gap:5px; }
+.fault-answer :is(.report-actions,.preview-tools,.evidence-panel-actions,.evidence-panel-head,.print-control) button {
+  min-height:32px; padding:3px 8px; border:1px solid var(--line); border-radius:4px;
+  background:var(--paper); color:var(--accent); font-size:12px; white-space:nowrap; cursor:pointer;
 }
-/* Match the inspection report's restrained navy, spacing, and inline details. */
-:root {
-  --report-navy: #203e60;
-  --report-body: #32465d;
-  --report-muted: #65758b;
-  --report-tint: #edf3f8;
-  --report-rule: #dfe7ef;
-  --evidence-ink: var(--report-navy);
-  --evidence-muted: #5b7087;
-  --evidence-accent: #315f8a;
-  --evidence-line: var(--report-rule);
-  --evidence-tint: #eef4fa;
+.fault-answer :is(.report-actions,.preview-tools,.evidence-panel-actions,.evidence-panel-head,.print-control) button:hover { background:var(--tint); }
+.fault-answer .resource-status { margin:0; color:var(--muted); font-size:12px; }
+.fault-answer .resource-status:empty { display:none; }
+.fault-answer .evidence-panel {
+  position:fixed; z-index:20; width:min(440px,calc(100vw - 20px)); max-height:min(70vh,470px); overflow:auto;
+  background:var(--paper); color:var(--ink); border:1px solid var(--outline); border-radius:6px; box-shadow:0 10px 25px #12243830;
 }
-* { box-sizing: border-box; }
-.fault-answer { color: var(--report-body); font: 13px/1.8 "Noto Sans CJK SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",sans-serif; font-variant-numeric: tabular-nums; }
-main { min-width: 0; }
-.report-heading { padding: 0 0 16px; margin: 0 0 23px; border-bottom: 2px solid var(--report-rule); }
-.report-heading h1 { color: var(--report-navy); font-size: 25px; line-height: 1.45; font-weight: 700; letter-spacing: .015em; margin: 0 0 10px; }
-.report-heading p { margin: 0; font-size: 12px; color: var(--report-muted); }
-.answer-section { margin: 30px 0 0; }
-#overview-section { margin-top: 0; }
-.reply-section-title { display: flex; align-items: center; gap: 10px; color: var(--report-navy); font-size: 15px; line-height: 1.5; font-weight: 650; margin: 0 0 14px; padding: 0; border: 0; }
-.section-number { display: inline-flex; align-items: center; justify-content: center; min-width: 29px; height: 27px; padding: 0 5px; border-radius: 3px; color: #315f8a; background: var(--report-tint); font: 600 12px/1 ui-monospace,SFMono-Regular,Consolas,monospace; }
-.overall-verdict { display: flex; align-items: center; gap: 10px; margin: 0 0 13px; }
-.overall-verdict > strong { flex-shrink: 0; border: 1px solid #f1dfc7; background: #fff3e4; color: #86551f; border-radius: 4px; padding: 2px 8px; font-size: 12px; font-weight: 600; }
-.overall-verdict > span { color: var(--report-muted); font-size: 12px; }
-.overview-facts { border-top: 1px solid var(--report-rule); margin: 0; }
-.overview-facts > div { display: grid; grid-template-columns: 90px minmax(0,1fr); gap: 14px; align-items: baseline; padding: 10px 0; border-bottom: 1px solid var(--report-rule); }
-.overview-facts dt { color: #405671; font-size: 12px; font-weight: 550; }
-.overview-facts dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
-.overview-facts dd small { display: block; margin-top: 3px; color: var(--report-muted); font-size: 12px; }
-.progress-counts { display: flex; align-items: baseline; gap: 17px; flex-wrap: wrap; font-size: 12px; }
-.progress-counts b { font-size: 14px; font-weight: 650; color: #4d6076; }
-.progress-counts span:first-child b { color: #286b54; }
-.progress-counts span:nth-child(2) b { color: #8b591f; }
-.check-item { border-bottom: 1px solid var(--report-rule); padding: 14px 0; }
-.check-item:first-child { padding-top: 0; }
-.check-heading, .next-heading { display: grid; grid-template-columns: 28px minmax(0,1fr) auto; column-gap: 8px; align-items: baseline; }
-.check-heading h3, .next-heading h3 { font-size: 14px; line-height: 1.75; font-weight: 650; margin: 0; color: #2b4059; min-width: 0; overflow-wrap: anywhere; }
-.item-number { font: 500 12px/1.7 ui-monospace,SFMono-Regular,Consolas,monospace; color: #5a7896; }
-.check-state { font-size: 12px; white-space: nowrap; }
-.check-state[data-state=refuted] { color: #286b54; }
-.check-state[data-state=pending] { color: #8b591f; }
-.check-state[data-state=uncovered] { color: var(--report-muted); }
-.check-body { margin-left: 36px; font-size: 12px; color: var(--report-muted); }
-.observation, .check-reason { display: grid; grid-template-columns: 30px minmax(0,1fr); gap: 8px; margin: 5px 0 0; }
-.line-label { color: #708297; white-space: nowrap; }
-.observation > div { min-width: 0; overflow-wrap: anywhere; }
-.check-reason { color: #4c6079; }
-.ref { display: inline; background: transparent; border: 0; padding: 1px 3px; color: var(--evidence-accent); font: 12px/1.6 ui-monospace,SFMono-Regular,Consolas,monospace; cursor: pointer; border-radius: 3px; text-decoration: none; }
-.ref:hover { text-decoration: underline; background: #eef4fa; }
-.policy-facts, .detail-policies { list-style: none; padding: 0; margin: 7px 0 0; }
-.policy-facts li, .detail-policies li { margin-top: 5px; }
-.policy-facts strong, .detail-policies strong { font-weight: 550; color: #405b76; }
-.policy-facts span, .detail-policies span { display: block; color: #65758b; }
-.flow-fact { margin: 9px 0 0; }
-.reading { background: transparent; padding: 0; margin: 0; border: 0; box-shadow: none; }
-.judgement-lead { font-size: 14px; font-weight: 600; color: var(--report-navy); margin: 0 0 8px; }
-.judgement-facts { margin: 0; }
-.judgement-facts > div { display: grid; grid-template-columns: 70px minmax(0,1fr); gap: 12px; padding: 5px 0; font-size: 12px; }
-.judgement-facts dt { color: var(--report-muted); }
-.judgement-facts dd { margin: 0; overflow-wrap: anywhere; }
-.reading-note, .section-note { font-size: 12px; color: var(--report-muted); margin: 9px 0 0; }
-.section-note { margin: -3px 0 10px; }
-.next-list { padding: 0; list-style: none; margin: 0; }
-.next-item { border-bottom: 1px solid var(--report-rule); padding: 14px 0; }
-.next-item:first-child { padding-top: 0; }
-.next-heading { grid-template-columns: 28px minmax(0,1fr); }
-.next-heading h3 { padding-left: 10px; border-left: 2px solid #b4c8dc; }
-.next-objects, .next-basis, .next-owner { margin: 6px 0 0 46px; font-size: 12px; color: var(--report-muted); overflow-wrap: anywhere; }
-.next-objects { color: #405b76; }
-.next-details { margin: 5px 0 0 46px; font-size: 12px; }
-.next-details > summary { min-height: 32px; padding: 4px 0; color: #3a628a; cursor: pointer; }
-.next-details > summary::marker { color: #7892ac; font-size: 10px; }
-.next-details dl { margin: 7px 0 0; color: #4c6079; }
-.next-details dl > div { margin-top: 7px; }
-.next-details dt { color: var(--report-muted); }
-.next-details dd { margin: 2px 0 0; }
-.evidence-heading { align-items: center; margin-bottom: 9px; }
-.evidence-heading .reply-section-title { margin: 0; }
-.evidence-intro { margin: 0 0 14px; }
-.evidence-row > summary { min-height: 48px; padding: 7px 8px; }
-.evidence-row[open] > summary { border-radius: 3px 3px 0 0; }
-.evidence-detail { margin: 0; background: #f4f7fb; padding: 16px 16px 17px 52px; }
-.source-facts { grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px 24px; margin-bottom: 13px; }
-.source-field { min-width: 0; }
-.source-field dt { color: var(--report-muted); }
-.source-field dd { margin: 3px 0 0; font-size: 13px; color: var(--report-body); }
-.detail-policies { margin-bottom: 14px; font-size: 12px; }
-.raw-source { border-top: 1px solid #dce5ee; padding-top: 5px; margin-top: 12px; }
-.raw-source > summary { min-height: 36px; padding: 6px 0; color: #365f8a; cursor: pointer; font-size: 12px; }
-.raw-source > summary::marker { color: #738fab; font-size: 10px; }
-.receipt-badge { border: 0; padding: 0; margin-left: 10px; color: #6a7c90; }
-.receipt-code { background: #fff; margin-top: 9px; padding: 12px 14px; border: 1px solid #dce5ee; border-radius: 4px; font-size: 12px; max-height: none; overflow: visible; }
-.receipt-caption { font-size: 12px; font-weight: 600; color: #4c6079; margin: 10px 0 0; }
-@media (max-width:560px) {
- .report-heading h1 { font-size: 21px; }
- .report-heading { margin-bottom: 18px; padding-bottom: 13px; }
- .overall-verdict { align-items: flex-start; flex-wrap: wrap; gap: 6px; }
- .overview-facts > div { grid-template-columns: 70px minmax(0,1fr); gap: 9px; padding: 8px 0; }
- .progress-counts { gap: 7px 12px; }
- .answer-section { margin-top: 25px; }
- .reply-section-title { font-size: 14px; gap: 8px; }
- .section-number { min-width: 27px; height: 25px; font-size: 11px; }
- .check-heading { grid-template-columns: 24px minmax(0,1fr) auto; gap: 5px; }
- .check-heading h3, .next-heading h3 { font-size: 13px; }
- .item-number { font-size: 11px; }
- .check-body { margin-left: 29px; }
- .observation, .check-reason { grid-template-columns: 28px minmax(0,1fr); gap: 6px; }
- .next-heading { grid-template-columns: 24px minmax(0,1fr); gap: 5px; }
- .next-objects, .next-basis, .next-owner, .next-details { margin-left: 39px; }
- .evidence-detail { padding: 14px 12px 16px; }
- .source-facts { grid-template-columns: 1fr; gap: 10px; }
- .source-field dd { font-size: 12px; }
- .receipt-code { padding: 10px; }
+.fault-answer .evidence-panel-head { display:flex; align-items:center; justify-content:space-between; gap:8px; padding:7px 9px; background:var(--tint); }
+.fault-answer .evidence-panel-head h2 { margin:0; font-size:14px; }
+.fault-answer .evidence-panel-actions { flex-wrap:nowrap; padding:5px 9px; border-bottom:1px solid var(--line); }
+.fault-answer .evidence-panel-chrome { position:sticky; top:0; z-index:1; background:var(--paper); }
+.fault-answer .evidence-panel-body { padding:8px 9px 10px; }
+.fault-answer .evidence-index { list-style:none; padding:0; margin:0; }
+.fault-answer .evidence-index button {
+  display:grid; grid-template-columns:28px minmax(0,1fr) auto; gap:7px; width:100%; padding:5px 3px; text-align:start;
+  border:0; border-bottom:1px solid var(--line); background:var(--paper); color:var(--ink); cursor:pointer;
 }
-
-body{margin:0;background:#fff} .report-fault{max-width:816px} .fault-answer .empty{font-size:12px;color:var(--report-muted)} .check-state[data-state=confirmed]{color:#a03b35}
-
-/* Chat presentation follows the approved asset-onboarding surface. */
-:root{color-scheme:light dark;--paper:light-dark(#fff,#1c241f);--ink:light-dark(#202e25,#e7efe9);--muted:light-dark(#69766d,#a4b1a7);--line:light-dark(#e0e6e0,#354239);--soft:light-dark(#f5f8f4,#252e28);--green:light-dark(#247343,#9ad5aa);--report-navy:var(--ink);--report-body:var(--ink);--report-muted:var(--muted);--report-rule:var(--line);--report-blue:var(--green);--report-tint:var(--soft);--evidence-ink:var(--ink);--evidence-muted:var(--muted);--evidence-accent:var(--green);--evidence-line:var(--line);--evidence-tint:var(--soft);--blue:var(--green);--link:var(--green)}
-html,body{min-width:0;margin:0;padding:0;background:var(--paper);color:var(--ink)}
-main.answer,main.fault-answer{width:100%;max-width:none;min-width:0;margin:0;padding:0 0 14px;color:var(--ink);font:13px/1.65 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
-main .report-heading{padding-bottom:14px;margin-bottom:18px;border-bottom:1px solid var(--line)}
-main .report-heading h1,main.answer .report-title{margin:0 0 8px;color:var(--ink);font-size:20px;line-height:1.5;letter-spacing:0;font-weight:650}
-main.answer .section-heading,body[data-mode=b] main.answer .section-heading,main .reply-section-title{color:var(--ink);font-size:15px;line-height:1.5;gap:8px}
-main .section-number{background:var(--soft);color:var(--green);border-radius:4px}
-main:is(.answer,.fault-answer) :is(.report-heading p,.report-identity,.report-id,.result-intro,.summary-value,.section-note,.check-note,.issue-fact,.issue-followup,.evidence-intro,.evidence-total,.evidence-footer,.check-body,.check-reason,.policy-facts span,.detail-policies span,.time-value,.result-host td small,.record-host td small,.metric-neutral,.observation dt,.check-reason dt,.source-field dt,.reading-note,.next-objects,.next-owner,.next-details,.receipt-note,.receipt-caption){color:var(--muted)}
-main:is(.answer,.fault-answer) :is(.priority-heading,.priority-heading h4,.policy-facts strong,.detail-policies strong,.summary-name,.overall-verdict,.check-conclusion,.source-field dd,.observation>div,.check-reason>div,.judgement-facts dd,.overview-facts dd,.overview-facts dt,.source-facts dd,.check-heading h3,.next-heading h3){color:var(--ink)}
-main:is(.answer,.fault-answer) :is(.issue-advice,.issue-advice strong,.issue-followup>summary,.full-results>summary,.vulnerability-records>summary,.evidence-button,.evidence-back,.evidence-ref,.raw-source>summary,.next-details>summary,.text-link){color:var(--green)}
-main .issue-advice{border-left-color:var(--line)}
-main:is(.answer,.fault-answer) :is(.evidence-detail,.receipt-code,.nested-scroll,.result-host,.record-host,.evidence-row td,.source-field,.reading){background:var(--paper)}
-main:is(.answer,.fault-answer) :is(.evidence-row>summary:hover,.device-row:hover,.device-row.selected,.result-host th,.record-host th){background:var(--soft)}
-main:is(.answer,.fault-answer) :is(.receipt-code,.detail-policies,.raw-source,.overview-facts,.overview-facts>div,.check-item,.evidence-row,.priority-item,.dimension-summaries,.summary-line,.check-section){border-color:var(--line)}
-main .receipt-code{color:var(--ink)}
-main .report-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0 0}
-main .report-actions button{height:36px;min-height:36px;width:auto;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink);font:500 12px/1.65 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer;touch-action:manipulation}
-main .report-actions button:hover{background:var(--soft);color:var(--ink)}
-main button:disabled{opacity:.45;cursor:not-allowed}
-main:is(.answer,.fault-answer) :is(button,a,summary,input,select):focus-visible{outline:3px solid #78a988;outline-offset:2px}
-main .resource-status{font-size:12px;color:light-dark(#885c1e,#e5bd7e);margin:6px 0 0}
-main .resource-status:empty{display:none}
-main [hidden]{display:none!important}
-.report-fault>.report-actions.no-print{display:none}
-@media(max-width:599px){main .report-actions button{min-height:44px;height:auto;padding:6px 10px}main .report-heading h1,main.answer .report-title{font-size:18px}main .evidence-heading{align-items:flex-start;flex-wrap:wrap;gap:6px}main .evidence-total{white-space:normal}main .evidence-label{display:block}}
+.fault-answer .evidence-index button:hover { background:var(--tint); }
+.fault-answer .evidence-alias { color:var(--accent); font:600 12px/1.6 ui-monospace,Consolas,monospace; }
+.fault-answer .source-facts { display:grid; grid-template-columns:1fr; gap:5px; margin:0; }
+.fault-answer .source-field { display:grid; grid-template-columns:76px minmax(0,1fr); gap:6px; font-size:12px; }
+.fault-answer .source-field dt { color:var(--muted); font-weight:650; }
+.fault-answer .receipt-note { font-size:12px; margin:7px 0 0; }
+.fault-answer .receipt-caption { color:var(--muted); font-size:12px; font-weight:650; margin:7px 0 3px; }
+.fault-answer .receipt-code {
+  margin:4px 0 0; padding:8px; background:var(--tint); color:var(--ink); border:1px solid var(--line);
+  border-radius:4px; font:11px/1.65 ui-monospace,Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere;
+}
+.fault-answer .preview-dialog {
+  inset:0; width:min(980px,calc(100vw - 22px)); max-width:none; max-height:min(85vh,690px);
+  margin:auto; padding:0; color:var(--ink); background:var(--paper); border:1px solid var(--line);
+  border-radius:7px; box-shadow:0 12px 36px #12243838;
+}
+.fault-answer .preview-dialog::backdrop { background:#152b4666; }
+.fault-answer .preview-dialog[data-embedded] { position:absolute; inset-inline:0; bottom:auto; margin:0 auto; }
+.fault-answer .preview-toolbar { position:sticky; top:0; z-index:2; background:var(--tint); border-bottom:1px solid var(--line); padding:8px 11px; }
+.fault-answer .preview-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 9px; }
+.fault-answer .preview-head h2 { font-size:14px; margin:0; }
+.fault-answer .preview-content { padding:12px 14px 18px; }
+.fault-answer .report-print-evidence { margin:18px 0 0; }
+.fault-answer .report-print-evidence article { border-top:1px solid var(--line); margin:9px 0; padding:7px 0; }
+.fault-answer .report-print-evidence h2,.fault-answer .report-print-evidence h3 { margin:0 0 4px; }
+.fault-answer .empty { color:var(--muted); font-size:12px; }
+@media(max-width:760px) { .fault-answer .next-list { grid-template-columns:1fr; } }
+@media(max-width:560px) {
+  main.fault-answer { --number-width:28px; --number-gap:5px; padding:10px 12px 15px; }
+  .fault-answer .report-heading h1 { font-size:18px; }
+  .fault-answer .reply-section-title { font-size:14px; }
+  .fault-answer .overview-facts > div { grid-template-columns:64px minmax(0,1fr); }
+  .fault-answer .check-heading h3 { font-size:13px; }
+  .fault-answer .check-state { max-width:92px; }
+  .fault-answer .observation,.fault-answer .check-reason { grid-template-columns:28px minmax(0,1fr); gap:6px; }
+}
+html[data-dsh-file-action=print] .fault-answer :is(.report-toc a,.ref,[data-evidence-index]) { display:none; }
+html[data-dsh-file-action=print] .fault-answer .print-reference { display:inline; }
+html[data-dsh-file-action=print] .fault-answer .report-heading {
+  display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:10px; align-items:start;
+}
+html[data-dsh-file-action=print] .fault-answer .report-heading > :is(h1,p,nav) { grid-column:1; }
+.fault-answer .print-control { grid-column:2; grid-row:1 / span 3; display:flex; align-items:center; gap:6px; }
+.fault-answer .print-control label {
+  display:flex; align-items:center; min-height:32px; gap:5px; padding:0 4px;
+  color:var(--ink); font-size:12px; white-space:nowrap; cursor:pointer;
+}
+.fault-answer .print-control input { margin:0; accent-color:var(--accent); cursor:pointer; }
+@media print {
+  html[data-dsh-file-action=print] .fault-answer .report-heading { display:block; }
+  .fault-answer :is(.report-toc a,.ref) { display:none !important; }
+  .fault-answer .print-reference { display:inline; }
+  main.fault-answer { max-width:none; padding:0; }
+  .fault-answer :is(.report-actions,.preview-dialog,.evidence-panel,.resource-status,.print-control) { display:none !important; }
+  .fault-answer :is(.check-item,.next-item) { break-inside:avoid; }
+}
 </style></head><body>
 <script type="application/json" id="evidence-data">{{EVIDENCE_DATA}}</script>
 <script id="fault-presentation-data" type="application/json">__FAULT_PRESENTATION_DATA__</script>
 <template id="fault-mount"></template>
 <template data-fault-part="main">
-<main class="fault-answer" data-fault-business="latest-v1" data-fault-template="fault-diagnosis/v2" data-fault-run="{{RUN_ID}}">
-<header class="report-heading"><h1>{{TITLE}}</h1><p>{{SUBTITLE}}</p></header>
-<section class="answer-section" id="overview-section"><h2 class="reply-section-title"><span class="section-number">1</span><span>排查概况</span></h2>
-<p class="overall-verdict"><strong>{{ROOT_TITLE}}</strong><span>已核查本轮 {{EVIDENCE_COUNT}} 项记录，剩余方向见后续逐项说明。</span></p>
-<dl class="overview-facts"><div><dt>{{OBJECT_LABEL}}</dt><dd>{{CONNECTION}}</dd></div>{{PATH}}{{RELATED}}<div><dt>排查进展</dt><dd class="progress-counts"><span><b>{{EXCLUDED}}</b> 项已排除</span><span><b>{{REMAINING_COUNT}}</b> 项待核查</span><span><b>{{UNCOVERED}}</b> 项未覆盖</span></dd></div></dl>
-</section>
-<section class="answer-section"><h2 class="reply-section-title"><span class="section-number">2</span><span>逐项排查与依据</span></h2><div class="check-list">{{CHECKS}}</div></section>
-<section class="answer-section judgement-section"><h2 class="reply-section-title"><span class="section-number">3</span><span>当前判断</span></h2>
-<div class="reading"><p class="judgement-lead">{{ROOT_TITLE}}</p><dl class="judgement-facts"><div><dt>已排除</dt><dd>{{EXCLUDED_LABELS}}</dd></div><div><dt>剩余候选</dt><dd>{{REMAINING}}</dd></div><div><dt>尚未覆盖</dt><dd>{{UNCOVERED_LABELS}}</dd></div></dl><p class="reading-note">{{ROOT_NOTE}}</p></div></section>
-<section class="answer-section"><h2 class="reply-section-title"><span class="section-number">4</span><span>下一步核查</span></h2><p class="section-note">以下为建议动作，尚未执行。</p><ol class="next-list">{{NEXT_STEPS}}</ol></section>
-<section class="answer-section" id="evidence-section"><div class="evidence-heading"><h2 class="reply-section-title" id="evidence-heading"><span class="section-number">5</span><span>报告与依据</span></h2><span class="evidence-total">{{EVIDENCE_COUNT}} 项证据</span></div>
-<p class="evidence-intro">展开查看来源、查询对象和实际返回字段；原始回执按需再展开。</p><div class="evidence-list">{{EVIDENCE_ROWS}}</div><div class="evidence-footer"><p>展示本 Run 已归档记录，展开不会重新查询。</p></div>
-<div class="report-actions" data-fault-report-actions="embedded-v1"><button type="button" data-fault-resource="preview">原始 HTML 预览</button><button type="button" data-fault-resource="download">下载原始 HTML</button><button type="button" data-fault-resource="print">全量打印预览</button></div><p class="resource-status" role="status" aria-live="polite"></p>
-</section></main>
+<main class="fault-answer" data-fault-business="latest-v1" data-fault-template="fault-diagnosis/v3" data-fault-run="{{RUN_ID}}">
+  <div class="report-content">
+    <header class="report-heading">
+      <div class="print-control" hidden><label><input type="checkbox" data-print-raw>含原始证据</label></div>
+      <h1>{{TITLE}}</h1><p>{{SUBTITLE}}</p><nav class="report-toc" aria-label="章节目录">{{CONTENTS}}</nav>
+    </header>
+    <section class="answer-section" id="overview-section">
+      <h2 class="reply-section-title"><span class="section-number">1</span><span>{{OVERVIEW_TITLE}}</span></h2>
+      <div class="overall-verdict"><strong class="judgement-lead">{{ROOT_TITLE}}</strong>{{ROOT_EVIDENCE}}<p class="reading-note">{{ROOT_NOTE}}</p></div>
+      <dl class="overview-facts"><div><dt>{{OBJECT_LABEL}}</dt><dd>{{CONNECTION}}</dd></div>{{PATH}}{{RELATED}}<div><dt>排查进展</dt><dd class="progress-counts"><span><b>{{EXCLUDED}}</b> 项已排除</span><span><b>{{REMAINING_COUNT}}</b> 项待核查</span><span><b>{{UNCOVERED}}</b> 项尚未覆盖</span></dd></div></dl>
+    </section>
+    <section class="answer-section" id="checks-section"><h2 class="reply-section-title"><span class="section-number">2</span><span>{{CHECKS_TITLE}}</span></h2><div class="check-list">{{CHECKS}}</div></section>
+    {{NEXT_SECTION}}
+  </div>
+  <footer class="report-footer">
+    <span class="report-identity"><strong>报告信息</strong>Run {{RUN_ID}} · {{EVIDENCE_COUNT}} 项证据</span>
+    <div class="report-actions" data-fault-report-actions="embedded-v1"><button type="button" data-evidence-index aria-haspopup="dialog" aria-expanded="false">完整证据目录</button><button type="button" data-report-preview aria-haspopup="dialog">预览报告</button></div>
+  </footer>
+  <div data-fault-evidence-items hidden>{{EVIDENCE_ROWS}}</div>
+  <aside class="evidence-panel" role="dialog" aria-labelledby="fault-evidence-title" hidden>
+    <header class="evidence-panel-chrome">
+      <div class="evidence-panel-head"><h2 id="fault-evidence-title">完整证据目录</h2><button type="button" data-evidence-close>关闭</button></div>
+      <div class="evidence-panel-actions" hidden><button type="button" data-evidence-return hidden>返回目录</button><button type="button" data-evidence-expand aria-expanded="false" hidden>展开原始证据</button></div>
+    </header>
+    <div class="evidence-panel-body"></div>
+  </aside>
+  <dialog class="preview-dialog" aria-labelledby="fault-preview-title">
+    <header class="preview-toolbar"><div class="preview-head"><h2 id="fault-preview-title">报告预览</h2><div class="preview-tools"><button type="button" data-fault-resource="download">下载原始 HTML</button><button type="button" data-fault-resource="print">打印</button><button type="button" data-preview-close>关闭预览</button></div></div><p class="resource-status" aria-live="polite"></p></header>
+    <div class="preview-content"></div>
+  </dialog>
+  <section class="report-print-evidence" hidden></section>
+</main>
 </template>
 <template data-fault-part="check"><article class="check-item"><div class="check-heading"><span class="item-number">2.{{INDEX}}</span><h3>{{LABEL}}</h3><span class="check-state" data-state="{{TONE}}">{{STATE}}</span></div><div class="check-body"><div class="observation"><span class="line-label">观测</span><div>{{FACTS}}{{OBJECTS}}</div></div><p class="check-reason"><span class="line-label">判断</span><span>{{REASON}}</span></p></div></article></template>
 <template data-fault-part="fact"><span>{{SUMMARY}} {{REFERENCE}}</span></template>
 <template data-fault-part="object"><li><strong>{{OBJECT}}</strong><span>{{MESSAGE}}{{INTERFACE}}</span></li></template>
-<template data-fault-part="reference"><button type="button" class="ref" data-evidence-ref="{{ALIAS}}" aria-label="查看{{CHECK}}">[{{ALIAS}}]</button></template>
+<template data-fault-part="reference"><button type="button" class="ref" data-evidence-ref="{{ALIAS}}" aria-haspopup="dialog" aria-expanded="false" aria-label="查看证据 {{ALIAS}} {{CHECK}}">[{{ALIAS}}]</button><span class="print-reference">[{{ALIAS}}]</span></template>
 <template data-fault-part="path"><div><dt>业务路径</dt><dd>{{NODES}} {{REFERENCE}}</dd></div></template>
 <template data-fault-part="related"><div><dt>相关设备</dt><dd>{{DEVICES}}<small>以上为已查询的相关设备，经过顺序待路径确认。</small></dd></div></template>
-<template data-fault-part="next"><li class="next-item"><div class="next-heading"><span class="item-number">4.{{INDEX}}</span><h3>{{TITLE}}</h3></div>{{OBJECTS}}<p class="next-basis">{{BASIS}} {{REFERENCES}}</p><p class="next-owner">责任方：{{OWNER}}</p><details class="next-details"><summary>完成标准与验证方式</summary><dl><div><dt>完成标准</dt><dd>{{COMPLETION}}</dd></div><div><dt>复验方式</dt><dd>{{VERIFICATION}}</dd></div><div><dt>操作范围</dt><dd>{{AUTHORIZATION}}</dd></div></dl></details></li></template>
+<template data-fault-part="next-section"><section class="answer-section" id="next-section"><h2 class="reply-section-title"><span class="section-number">3</span><span>{{NEXT_TITLE}}</span></h2><p class="section-note">以下为建议动作，尚未执行。</p><ol class="next-list">{{NEXT_STEPS}}</ol>{{RECOVERY}}</section></template>
+<template data-fault-part="next"><li class="next-item"><div class="next-heading"><span class="item-number">3.{{INDEX}}</span><h3>{{TITLE}} {{REFERENCES}}</h3></div><dl class="next-fields">{{FIELDS}}</dl></li></template>
+<template data-fault-part="next-field"><div><dt>{{LABEL}}</dt><dd>{{VALUE}}</dd></div></template>
 <template data-fault-part="source-field"><div class="source-field"><dt>{{LABEL}}</dt><dd>{{VALUE}}</dd></div></template>
 <template data-fault-part="receipt"><div class="receipt-block">{{CAPTION}}<pre class="receipt-code">{{CONTENT}}</pre></div></template>
-<template data-fault-part="evidence"><details class="evidence-row" data-alias="{{ALIAS}}" id="evidence-{{ALIAS}}"><summary><span class="evidence-alias">{{ALIAS}}</span><span class="evidence-label"><strong>{{NAME}}</strong></span><span class="evidence-state" data-tone="{{TONE}}">{{STATUS}}</span><svg class="evidence-chevron" viewBox="0 0 20 20" fill="none" aria-hidden="true"><path d="m7 4 6 6-6 6" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg></summary><div class="evidence-detail"><dl class="source-facts">{{FIELDS}}</dl>{{OBJECTS}}{{RECEIPTS}}<button type="button" class="evidence-back" hidden>返回正文引用位置 ↑</button></div></details></template>
-<template data-fault-part="raw"><details class="raw-source"><summary><span class="raw-label">展开本条原始回执</span><span class="receipt-badge">{{BADGE}}</span></summary>{{RECEIPTS}}</details></template>
+<template data-fault-part="evidence"><article data-evidence-record="{{ALIAS}}"><h3><span class="evidence-alias">{{ALIAS}}</span> <span class="evidence-name">{{NAME}}</span> <span class="evidence-state" data-tone="{{TONE}}">{{STATUS}}</span></h3><div class="evidence-detail"><dl class="source-facts">{{FIELDS}}</dl>{{OBJECTS}}{{RECEIPTS}}</div></article></template>
+<template data-fault-part="raw"><div data-evidence-raw hidden><p class="receipt-note">{{BADGE}}</p>{{RECEIPTS}}</div></template>
 <script data-fault-renderer>
 (() => {
   // mcp/src/reports/common.ts
@@ -599,7 +555,7 @@ if(rows.length)applyFilter();
       case "source-soc-state":
       case "target-soc-state":
       case "soc-state":
-        return [...base, ["\u67E5\u8BE2\u5BF9\u8C61", item.ip ?? scope.asset?.ip], ["\u8D44\u4EA7ID", item.assetId ?? scope.asset?.assetId], ["SOC\u8FD4\u56DE\u72B6\u6001", onlineEvidence(item)]];
+        return [...base, ["\u67E5\u8BE2\u5BF9\u8C61", item.ip ?? scope.asset?.ip], ["\u8D44\u4EA7ID", item.assetId ?? scope.asset?.assetId], ["SOC\u8FD4\u56DE\u72B6\u6001", onlineEvidence(item)], ["观测依据", observationSummary({ item })]];
       case "portEvidence":
         return [...base, ["\u67E5\u8BE2\u5BF9\u8C61", service], ["\u8BB0\u5F55\u72B6\u6001", socState(item.evidence?.status)], ["\u5F85\u6838\u67E5\u5185\u5BB9", item.message]];
       case "policyEvidence":
@@ -759,24 +715,24 @@ if(rows.length)applyFilter();
     const connectionStatus = flows.passed_count > 0 && flows.failed_count > 0 ? "有放行和阻断记录，当前连接待核实"
       : flows.failed_count > 0 ? "有阻断记录，当前连接待核实"
       : flows.passed_count > 0 ? "有放行记录，当前连接待核实" : "尚未核实该连接是否失败";
-    const nextSteps = [asObject(c.primaryRecommendation), ...records(c.followupRecommendations)].filter((item) => Object.keys(item).length);
+    const nextSteps = [asObject(c.primaryRecommendation), ...records(c.followupRecommendations)]
+      .filter((item) => typeof item.title === "string" && item.title.trim());
     const rootStatus = root.statusCode;
     const rootTitle = conclusionText(root.title, "根因尚未确认");
+    const matchedCause = causeRows.find((cause) => cause.status === "confirmed" && cause.title === root.title);
+    const rootIds = [root.supportingFacts, matchedCause?.confirmation?.evidence_ids]
+      .flatMap((value) => Array.isArray(value) ? value : []);
+    const rootFacts = [...new Set([
+      ...resolvableFacts(rootIds).filter((entry) => entry.item.execution_status === "completed"),
+      ...resolvedAtoms(rootIds).map(({ entry }) => entry)
+    ])];
     let judgementTitle = rootTitle;
-    let judgementNote = conclusionText(root.note, "判断沿用本 Run 已保存结论；剩余候选仍需对应证据确认。");
+    let judgementNote = text(root.note, "判断沿用本 Run 已保存结论；剩余候选仍需对应证据确认。");
     if (rootStatus === "CONFIRMED") {
-      const confirmedCause = causeRows.find(cause => cause.status === "confirmed" && cause.title === root.title);
-      const ids = [root.supportingFacts, confirmedCause?.confirmation?.evidence_ids]
-        .flatMap(value => Array.isArray(value) ? value : []);
-      const rootFacts = [
-        ...resolvableFacts(ids).filter(entry => entry.item.execution_status === "completed"),
-        ...resolvedAtoms(ids).map(({ entry }) => entry),
-      ];
-      const refs = [...new Set(rootFacts.map(entry => alias.get(entry.id)).filter(Boolean))];
-      const hasTitle = typeof root.title === "string" && !/^(?:undefine(?:d)?)?$/iu.test(root.title.trim());
-      if (hasTitle && refs.length) {
+      const hasTitle = typeof root.title === "string" && root.title.trim() && !/^undefine(d)?$/iu.test(root.title.trim());
+      if (hasTitle && rootFacts.length) {
         judgementTitle = "已确认根因 · " + rootTitle;
-        judgementNote = "同次排查依据 " + refs.join("、") + "。";
+        judgementNote = "同次排查依据 " + rootFacts.map((entry) => alias.get(entry.id)).join("、") + "。";
       } else {
         judgementTitle = "根因结论待核对";
         judgementNote = hasTitle ? "原运行缺少可核对的同次根因依据。" : "原运行未提供有效的具体根因。";
@@ -784,15 +740,44 @@ if(rows.length)applyFilter();
     } else if (rootStatus === "SUPPORTED" && present(root.title)) {
       judgementTitle = "待核实原因 · " + rootTitle;
     }
-    if (rootStatus === "UNKNOWN" && present(c.primaryRecommendation?.title)) {
-      const nextCheck = conclusionText(c.primaryRecommendation.title).replace(/。$/u, "");
-      judgementNote = "下一步建议" + nextCheck + "。";
-    }
+    const rootEvidence = ["CONFIRMED", "SUPPORTED"].includes(rootStatus) && judgementTitle !== "根因结论待核对"
+      ? rootFacts.slice(0, 2).map((entry) => '<p class="root-evidence">' + faultFill("fact", {
+          SUMMARY: observationSummary(entry), REFERENCE: fragment(cite(entry))
+        }) + "</p>").join("") : "";
+    const conditionsByCheck = {
+      portEvidence: "目标主机可管理时核查监听；若主机状态待核，先补管理侧状态观测。",
+      "configuration-path": "需要判断本次连接的实际首跳或经过设备时核查。",
+      pathEvidence: "确认候选设备与本次连接有关时核查相应规则。"
+    };
     const nextHtml = nextSteps.map((item, index) => {
-      const title2 = text(item.title, "\u672A\u4FDD\u5B58\u52A8\u4F5C"), split = title2.indexOf("\uFF1A");
       const refs = resolvableFacts(item.evidenceRefs);
-      return faultFill("next", { INDEX: index + 1, TITLE: split >= 0 ? title2.slice(0, split) : title2, OBJECTS: fragment(split >= 0 ? `<p class="next-objects">${escapeHtml(title2.slice(split + 1))}</p>` : ""), BASIS: refs[0]?.item.message ?? "", REFERENCES: fragment(refs.map((entry) => cite(entry)).join("")), OWNER: text(item.owner, "\u672A\u8BB0\u5F55"), AUTHORIZATION: text(item.authorization, "\u672A\u8BB0\u5F55"), COMPLETION: text(item.completionCriteria), VERIFICATION: text(item.verificationMethod) });
-    }).join("") || empty("\u672A\u4FDD\u5B58\u4E0B\u4E00\u6B65\u52A8\u4F5C\u3002");
+      const firstCheck = refs[0]?.item.check;
+      const condition = [item.conditions, item.trigger, item.prerequisites].find((value) => typeof value === "string" && value.trim())
+        ?? (Object.hasOwn(conditionsByCheck, firstCheck) ? conditionsByCheck[firstCheck] : undefined);
+      const terms = [
+        ["适用条件", condition], ["核查依据", refs[0] ? observationSummary(refs[0]) : undefined],
+        ["责任方", item.owner], ["完成标准", item.completionCriteria],
+        ["复验方式", item.verificationMethod], ["操作范围", item.authorization]
+      ];
+      const fields = terms.filter(([, value]) => typeof value === "string" && value.trim())
+        .map(([label, value]) => faultFill("next-field", { LABEL: label, VALUE: value })).join("");
+      return faultFill("next", {
+        INDEX: index + 1, TITLE: item.title, REFERENCES: fragment(refs.map((entry) => cite(entry)).join(" ")),
+        FIELDS: fragment(fields)
+      });
+    }).join("");
+    const chapters = [
+      { id: "overview-section", title: "排查概况" },
+      { id: "checks-section", title: "逐项排查与依据" },
+      { id: "next-section", title: "核查与复验" }
+    ];
+    const contents = chapters.slice(0, nextHtml ? 3 : 2)
+      .map(({ id, title }, index) => {
+        const label = (index + 1) + " " + title;
+        return '<a href="#' + id + '">' + label + '</a><span class="print-reference">' + label + "</span>";
+      }).join("");
+    const recovery = !offline && sourceIp && targetIp && present(port)
+      ? '<p class="section-note recovery-note"><strong>恢复复验</strong>　后续处置完成后，从原源端复测同一连接，记录建连、业务响应和时间。</p>' : "";
     return faultFill("main", {
       RUN_ID: text(report.run_id),
       TITLE: title,
@@ -807,10 +792,13 @@ if(rows.length)applyFilter();
       CHECKS: fragment(checks),
       ROOT_TITLE: judgementTitle,
       ROOT_NOTE: judgementNote,
-      EXCLUDED_LABELS: excluded.map(labelOf).join("\u3001") || "\u6682\u65E0",
-      REMAINING: remaining.map(labelOf).join("\u3001") || "\u65E0",
-      UNCOVERED_LABELS: causeRows.filter((cause) => uncoveredItems.includes(String(cause.id))).map(labelOf).join("\u3001") || "\u65E0",
-      NEXT_STEPS: fragment(nextHtml),
+      ROOT_EVIDENCE: fragment(rootEvidence),
+      CONTENTS: fragment(contents),
+      OVERVIEW_TITLE: chapters[0].title,
+      CHECKS_TITLE: chapters[1].title,
+      NEXT_SECTION: fragment(nextHtml ? faultFill("next-section", {
+        NEXT_TITLE: chapters[2].title, NEXT_STEPS: fragment(nextHtml), RECOVERY: fragment(recovery)
+      }) : ""),
       EVIDENCE_COUNT: evidence.length,
       EVIDENCE_ROWS: fragment(evidenceRows(report, evidence, receipts, receiptChars))
     });
@@ -823,79 +811,229 @@ if(rows.length)applyFilter();
     const evidence = records(report.items).map((item, index) => ({ id: "fact-" + index, item, index }));
     const fragment2 = document.createElement("template");
     fragment2.innerHTML = contextA(report, evidence, payload.receipts);
-    mount.replaceWith(fragment2.content);
+    const originalReport = mount.closest("main.report-fault");
+    if (originalReport) {
+      originalReport.after(fragment2.content);
+      mount.remove();
+    } else {
+      mount.replaceWith(fragment2.content);
+    }
+    if (document.documentElement) document.documentElement.dataset.faultRendered = "compact";
   }
 })();
 </script>
 <script data-fault-runtime>
 (() => {
-  const payload = document.getElementById('report-print-payload');
-  if (document.documentElement.dataset.dshFileAction === 'print' && payload) {
-    const bytes = Uint8Array.from(atob(payload.textContent.trim()), value => value.charCodeAt(0));
-    const html = new TextDecoder().decode(bytes);
-    setTimeout(() => { document.open(); document.write(html); document.close(); }, 0);
-    return;
+  const report = document.querySelector('main.fault-answer[data-fault-run]');
+  if (!report) return;
+  const content = report.querySelector('.report-content');
+  const preview = report.querySelector('.preview-dialog');
+  const previewTrigger = report.querySelector('[data-report-preview]');
+  const panel = report.querySelector('.evidence-panel');
+  const panelTitle = panel.querySelector('h2');
+  const panelBody = panel.querySelector('.evidence-panel-body');
+  const panelActions = panel.querySelector('.evidence-panel-actions');
+  const closeButton = panel.querySelector('[data-evidence-close]');
+  const returnButton = panel.querySelector('[data-evidence-return]');
+  const rawButton = panel.querySelector('[data-evidence-expand]');
+  const evidenceItems = report.querySelector('[data-fault-evidence-items]');
+  const records = new Map([...evidenceItems.querySelectorAll('[data-evidence-record]')]
+    .map(node => [node.dataset.evidenceRecord, node]));
+  const printEvidence = report.querySelector('.report-print-evidence');
+  const printView = document.documentElement.dataset.dshFileAction === 'print';
+  const printControl = content.querySelector('.print-control');
+  const printRaw = printControl.querySelector('[data-print-raw]');
+  const status = preview.querySelector('.resource-status');
+  let anchor = null;
+
+  function positionPanel() {
+    if (panel.hidden || !anchor) return;
+    const rect = anchor.getBoundingClientRect();
+    const width = panel.offsetWidth;
+    const height = panel.offsetHeight;
+    const below = rect.bottom + 6;
+    const above = rect.top - height - 6;
+    panel.style.left = Math.max(10, Math.min(rect.left, innerWidth - width - 10)) + 'px';
+    panel.style.top = Math.max(10, below + height <= innerHeight - 10 ? below : above) + 'px';
   }
-  const status = document.querySelector('#evidence-section .resource-status');
-  document.querySelectorAll('[data-fault-resource]').forEach(button => {
+
+  function closeEvidence(restoreFocus = false) {
+    if (panel.hidden) return;
+    const previous = anchor;
+    anchor = null;
+    panel.hidden = true;
+    panelBody.replaceChildren();
+    previous?.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) previous?.focus({ preventScroll: true });
+  }
+
+  function setPanel(origin, title, body, canReturn, canExpand) {
+    if (anchor && anchor !== origin) anchor.setAttribute('aria-expanded', 'false');
+    anchor = origin;
+    origin.setAttribute('aria-expanded', 'true');
+    const owner = preview.open ? preview : report;
+    if (panel.parentNode !== owner) owner.append(panel);
+    panelTitle.textContent = title;
+    panelBody.replaceChildren(body);
+    panelActions.hidden = !canReturn && !canExpand;
+    returnButton.hidden = !canReturn;
+    rawButton.hidden = !canExpand;
+    rawButton.textContent = '展开原始证据';
+    rawButton.setAttribute('aria-expanded', 'false');
+    panel.hidden = false;
+    panel.scrollTop = 0;
+    positionPanel();
+    closeButton.focus({ preventScroll: true });
+  }
+
+  function showEntry(origin, alias, canReturn) {
+    const record = records.get(alias);
+    if (!record) return;
+    const detail = record.querySelector('.evidence-detail').cloneNode(true);
+    const title = alias + ' · ' + record.querySelector('.evidence-name').textContent;
+    setPanel(origin, title, detail, canReturn, Boolean(detail.querySelector('[data-evidence-raw]')));
+  }
+
+  function showDirectory(origin) {
+    const list = document.createElement('ul');
+    list.className = 'evidence-index';
+    for (const [alias, record] of records) {
+      const item = document.createElement('li');
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.dataset.evidenceOpen = alias;
+      for (const selector of ['.evidence-alias', '.evidence-name', '.evidence-state']) {
+        button.append(record.querySelector(selector).cloneNode(true));
+      }
+      item.append(button);
+      list.append(item);
+    }
+    if (list.childElementCount === 0) {
+      const empty = document.createElement('li');
+      empty.textContent = '本轮未保存证据记录。';
+      list.append(empty);
+    }
+    setPanel(origin, '完整证据目录', list, false, false);
+  }
+
+  function showPreview() {
+    closeEvidence();
+    const copy = content.cloneNode(true);
+    copy.querySelectorAll('[id]').forEach(node => { node.id = 'preview-' + node.id; });
+    copy.querySelectorAll('.report-toc a').forEach(link => {
+      link.setAttribute('href', '#preview-' + link.getAttribute('href').slice(1));
+    });
+    preview.querySelector('.preview-content').replaceChildren(copy);
+    preview.querySelector('[data-fault-resource="download"]').hidden = !window.dsh?.requestResource;
+    status.textContent = '';
+    if (parent !== window) {
+      const height = Math.min(innerHeight * 0.85, 690);
+      const lastTop = Math.max(8, document.documentElement.scrollHeight - height - 8);
+      const expectedTop = previewTrigger.getBoundingClientRect().top + scrollY - Math.min(220, height / 2);
+      preview.dataset.embedded = '';
+      preview.style.top = Math.max(8, Math.min(lastTop, expectedTop)) + 'px';
+    }
+    preview.showModal();
+    preview.scrollTop = 0;
+    preview.querySelector('[data-preview-close]').focus({ preventScroll: true });
+    preview.scrollIntoView({ block: 'center' });
+  }
+
+  function updatePrintEvidence() {
+    printEvidence.hidden = records.size === 0;
+    if (printEvidence.hidden) return;
+    if (!printEvidence.childElementCount) {
+      const title = document.createElement('h2');
+      title.textContent = '证据附录';
+      printEvidence.append(title);
+      for (const record of records.values()) printEvidence.append(record.cloneNode(true));
+    }
+    const includeRaw = printView && printRaw.checked;
+    printEvidence.querySelectorAll('[data-evidence-raw]').forEach(raw => { raw.hidden = !includeRaw; });
+  }
+
+  async function runFileAction(button) {
     const action = button.dataset.faultResource;
-    if ((payload || parent === window) && action !== 'print') button.hidden = true;
-    button.addEventListener('click', async () => {
-      if (!window.dsh?.requestResource) {
-        if (action === 'print' && payload) document.getElementById('open-print')?.click();
-        else status.textContent = '文件入口暂不可用，请使用本条回复的原生文件入口。';
-        return;
+    if (!window.dsh?.requestResource || printView) {
+      if (action === 'print') {
+        if (preview.open) preview.close();
+        window.print();
       }
-      button.disabled = true;
-      status.textContent = '正在核对报告文件…';
-      try { await window.dsh.requestResource(action, 'report'); status.textContent = ''; }
-      catch (error) { status.textContent = error.message || '文件操作未完成，请重试。'; }
-      finally { button.disabled = false; }
-    });
-  });
-})();
-(() => {
-  const rows = [...document.querySelectorAll('.evidence-row')];
-  const origins = new Map();
-  const reduced = () => window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  const moveTo = element => element.scrollIntoView({ block: 'center', behavior: reduced() ? 'instant' : 'smooth' });
-  function locate(alias, origin) {
-    const row = rows.find(item => item.dataset.alias === alias);
-    if (!row) return;
-    if (origin) origins.set(alias, origin);
-    rows.forEach(other => { if (other !== row) other.open = false; });
-    row.open = true;
-    row.querySelector('.evidence-back').hidden = !origins.has(alias);
-    row.classList.remove('is-located');
-    requestAnimationFrame(() => {
-      moveTo(row.querySelector('summary'));
-      row.querySelector('summary').focus({ preventScroll: true });
-      row.classList.add('is-located');
-    });
+      return;
+    }
+    button.disabled = true;
+    status.textContent = '正在核对报告文件…';
+    try {
+      await window.dsh.requestResource(action, 'report');
+      status.textContent = '';
+    } catch (error) {
+      status.textContent = error.message || '文件操作未完成，请重试。';
+    } finally {
+      button.disabled = false;
+    }
   }
-  document.querySelectorAll('[data-evidence-ref]').forEach(button => {
-    button.addEventListener('click', () => locate(button.dataset.evidenceRef, button));
+
+  closeButton.addEventListener('click', () => closeEvidence(true));
+  returnButton.addEventListener('click', () => { if (anchor) showDirectory(anchor); });
+  rawButton.addEventListener('click', () => {
+    const raw = panelBody.querySelector('[data-evidence-raw]');
+    if (!raw) return;
+    raw.hidden = !raw.hidden;
+    rawButton.textContent = raw.hidden ? '展开原始证据' : '收起原始证据';
+    rawButton.setAttribute('aria-expanded', String(!raw.hidden));
+    positionPanel();
   });
-  rows.forEach(row => {
-    row.addEventListener('toggle', () => {
-      if (row.open) {
-        rows.forEach(other => { if (other !== row) other.open = false; });
+  preview.addEventListener('close', () => {
+    closeEvidence();
+    report.append(panel);
+    preview.querySelector('.preview-content').replaceChildren();
+    previewTrigger.focus({ preventScroll: true });
+  });
+  report.addEventListener('click', (event) => {
+    const button = event.target.closest('button');
+    const link = event.target.closest('.report-toc a');
+    if (link) {
+      const section = document.getElementById(link.getAttribute('href').slice(1));
+      if (section) {
+        event.preventDefault();
+        section.scrollIntoView({ block: 'start' });
       }
-    });
-    row.querySelector('.evidence-back').addEventListener('click', () => {
-      const origin = origins.get(row.dataset.alias);
-      if (!origin) return;
-      moveTo(origin);
-      origin.focus({ preventScroll: true });
-      origin.classList.add('is-returned');
-      setTimeout(() => origin.classList.remove('is-returned'), 1800);
-    });
-    row.querySelectorAll('.raw-source').forEach(raw => {
-      raw.addEventListener('toggle', () => {
-        raw.querySelector('.raw-label').textContent = raw.open ? '收起本条原始回执' : '展开本条原始回执';
-      });
-    });
+      return;
+    }
+    if (!button) return;
+    if (button.dataset.evidenceRef) showEntry(button, button.dataset.evidenceRef, false);
+    if (button.dataset.evidenceOpen && anchor) showEntry(anchor, button.dataset.evidenceOpen, true);
+    if (button.hasAttribute('data-evidence-index')) showDirectory(button);
+    if (button.hasAttribute('data-report-preview')) showPreview();
+    if (button.hasAttribute('data-preview-close')) preview.close();
+    if (button.dataset.faultResource) void runFileAction(button);
   });
+  document.addEventListener('click', (event) => {
+    if (panel.hidden || event.composedPath().includes(panel)) return;
+    if (!event.target.closest('[data-evidence-ref],[data-evidence-index]')) closeEvidence();
+  });
+  document.addEventListener('keydown', (event) => {
+    if (event.key === 'Escape' && !panel.hidden) {
+      event.preventDefault();
+      closeEvidence(true);
+    }
+  });
+  window.addEventListener('resize', positionPanel);
+  document.addEventListener('scroll', positionPanel, true);
+  window.addEventListener('beforeprint', updatePrintEvidence);
+  window.addEventListener('afterprint', () => { if (!printView) printEvidence.hidden = true; });
+  if (printView) {
+    printRaw.closest('label').hidden = !evidenceItems.querySelector('[data-evidence-raw]');
+    printRaw.addEventListener('change', updatePrintEvidence);
+    updatePrintEvidence();
+    previewTrigger.removeAttribute('data-report-preview');
+    previewTrigger.dataset.faultResource = 'print';
+    previewTrigger.removeAttribute('aria-haspopup');
+    previewTrigger.textContent = '打印';
+    printControl.append(previewTrigger);
+    printControl.hidden = false;
+    report.querySelector('.report-footer .report-actions').remove();
+  }
 })();
 (() => {
   if (parent !== window) {
