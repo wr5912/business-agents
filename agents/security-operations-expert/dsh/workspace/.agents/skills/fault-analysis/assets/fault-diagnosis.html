@@ -107,12 +107,13 @@ main.fault-answer {
   margin:auto; padding:0; color:var(--ink); background:var(--paper); border:1px solid var(--line);
   border-radius:7px; box-shadow:0 12px 36px #12243838;
 }
+.fault-answer .preview-dialog[open] { display:flex; flex-direction:column; overflow:hidden; }
 .fault-answer .preview-dialog::backdrop { background:#152b4666; }
-.fault-answer .preview-dialog[data-embedded] { position:absolute; inset-inline:0; bottom:auto; margin:0 auto; }
-.fault-answer .preview-toolbar { position:sticky; top:0; z-index:2; background:var(--tint); border-bottom:1px solid var(--line); padding:8px 11px; }
+.fault-answer .preview-dialog[data-embedded] { position:fixed; bottom:auto; margin:0 auto; }
+.fault-answer .preview-toolbar { flex:none; background:var(--tint); border-bottom:1px solid var(--line); padding:8px 11px; }
 .fault-answer .preview-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 9px; }
 .fault-answer .preview-head h2 { font-size:14px; margin:0; }
-.fault-answer .preview-content { padding:12px 14px 18px; }
+.fault-answer .preview-content { min-height:0; overflow:auto; overscroll-behavior:contain; padding:12px 14px 18px; }
 .fault-answer .report-print-evidence { margin:18px 0 0; }
 .fault-answer .report-print-evidence article { border-top:1px solid var(--line); margin:9px 0; padding:7px 0; }
 .fault-answer .report-print-evidence h2,.fault-answer .report-print-evidence h3 { margin:0 0 4px; }
@@ -828,6 +829,8 @@ if(rows.length)applyFilter();
   if (!report) return;
   const content = report.querySelector('.report-content');
   const preview = report.querySelector('.preview-dialog');
+  const previewToolbar = preview.querySelector('.preview-toolbar');
+  const previewContent = preview.querySelector('.preview-content');
   const previewTrigger = report.querySelector('[data-report-preview]');
   const panel = report.querySelector('.evidence-panel');
   const panelTitle = panel.querySelector('h2');
@@ -844,17 +847,22 @@ if(rows.length)applyFilter();
   const printControl = content.querySelector('.print-control');
   const printRaw = printControl.querySelector('[data-print-raw]');
   const status = preview.querySelector('.resource-status');
+  const embedded = parent !== window;
   let anchor = null;
 
   function positionPanel() {
     if (panel.hidden || !anchor) return;
     const rect = anchor.getBoundingClientRect();
+    const bounds = preview.open ? preview.getBoundingClientRect() : { top: 0, bottom: innerHeight, left: 0, right: innerWidth };
+    panel.style.maxWidth = preview.open ? Math.max(0, bounds.width - 20) + 'px' : '';
+    panel.style.maxHeight = preview.open ? Math.max(0, Math.min(470, bounds.height - 20)) + 'px' : '';
     const width = panel.offsetWidth;
     const height = panel.offsetHeight;
     const below = rect.bottom + 6;
     const above = rect.top - height - 6;
-    panel.style.left = Math.max(10, Math.min(rect.left, innerWidth - width - 10)) + 'px';
-    panel.style.top = Math.max(10, below + height <= innerHeight - 10 ? below : above) + 'px';
+    const lastTop = bounds.bottom - height - 10;
+    panel.style.left = Math.max(bounds.left + 10, Math.min(rect.left, bounds.right - width - 10)) + 'px';
+    panel.style.top = Math.max(bounds.top + 10, Math.min(lastTop, below <= lastTop ? below : above)) + 'px';
   }
 
   function closeEvidence(restoreFocus = false) {
@@ -916,6 +924,27 @@ if(rows.length)applyFilter();
     setPanel(origin, '完整证据目录', list, false, false);
   }
 
+  function positionEmbeddedPreview() {
+    const { visibleTop, visibleBottom, maxHeight } = window.dsh?.layout ?? {};
+    if (Number.isFinite(visibleTop) && Number.isFinite(visibleBottom) && visibleBottom >= visibleTop) {
+      // The host reports the unoccluded chat area in iframe viewport coordinates.
+      const top = Math.max(0, Math.min(innerHeight, visibleTop));
+      const bottom = Math.max(top, Math.min(innerHeight, visibleBottom));
+      const height = Math.min(690, Math.max(0, bottom - top - 16));
+      preview.style.maxHeight = height + 'px';
+      preview.style.top = (top + bottom - height) / 2 + 'px';
+      if (preview.open && preview.clientHeight <= previewToolbar.offsetHeight) preview.close();
+      return true;
+    }
+    const hostLimit = Number.isFinite(maxHeight) && maxHeight > 0 ? maxHeight : 690;
+    const height = Math.min(innerHeight * 0.85, 690, hostLimit);
+    const lastTop = Math.max(8, innerHeight - height - 8);
+    const expectedTop = previewTrigger.getBoundingClientRect().top - Math.min(220, height / 2);
+    preview.style.maxHeight = height + 'px';
+    preview.style.top = Math.max(8, Math.min(lastTop, expectedTop)) + 'px';
+    return false;
+  }
+
   function showPreview() {
     closeEvidence();
     const copy = content.cloneNode(true);
@@ -923,20 +952,17 @@ if(rows.length)applyFilter();
     copy.querySelectorAll('.report-toc a').forEach(link => {
       link.setAttribute('href', '#preview-' + link.getAttribute('href').slice(1));
     });
-    preview.querySelector('.preview-content').replaceChildren(copy);
+    previewContent.replaceChildren(copy);
     preview.querySelector('[data-fault-resource="download"]').hidden = !window.dsh?.requestResource;
     status.textContent = '';
-    if (parent !== window) {
-      const height = Math.min(innerHeight * 0.85, 690);
-      const lastTop = Math.max(8, document.documentElement.scrollHeight - height - 8);
-      const expectedTop = previewTrigger.getBoundingClientRect().top + scrollY - Math.min(220, height / 2);
-      preview.dataset.embedded = '';
-      preview.style.top = Math.max(8, Math.min(lastTop, expectedTop)) + 'px';
-    }
+    if (embedded) preview.dataset.embedded = '';
+    const fitsChat = embedded && positionEmbeddedPreview();
     preview.showModal();
-    preview.scrollTop = 0;
+    if (fitsChat) positionEmbeddedPreview();
+    if (!preview.open) return;
+    previewContent.scrollTop = 0;
     preview.querySelector('[data-preview-close]').focus({ preventScroll: true });
-    preview.scrollIntoView({ block: 'center' });
+    if (embedded && !fitsChat) preview.scrollIntoView({ block: 'center' });
   }
 
   function updatePrintEvidence() {
@@ -986,7 +1012,7 @@ if(rows.length)applyFilter();
   preview.addEventListener('close', () => {
     closeEvidence();
     report.append(panel);
-    preview.querySelector('.preview-content').replaceChildren();
+    previewContent.replaceChildren();
     previewTrigger.focus({ preventScroll: true });
   });
   report.addEventListener('click', (event) => {
@@ -996,7 +1022,11 @@ if(rows.length)applyFilter();
       const section = document.getElementById(link.getAttribute('href').slice(1));
       if (section) {
         event.preventDefault();
-        section.scrollIntoView({ block: 'start' });
+        if (previewContent.contains(section)) {
+          previewContent.scrollTop += section.getBoundingClientRect().top - previewContent.getBoundingClientRect().top - 12;
+        } else {
+          section.scrollIntoView({ block: 'start' });
+        }
       }
       return;
     }
@@ -1018,7 +1048,12 @@ if(rows.length)applyFilter();
       closeEvidence(true);
     }
   });
-  window.addEventListener('resize', positionPanel);
+  const updateLayout = () => {
+    if (embedded && preview.open) positionEmbeddedPreview();
+    positionPanel();
+  };
+  window.addEventListener('resize', updateLayout);
+  window.addEventListener('dsh:layout', updateLayout);
   document.addEventListener('scroll', positionPanel, true);
   window.addEventListener('beforeprint', updatePrintEvidence);
   window.addEventListener('afterprint', () => { if (!printView) printEvidence.hidden = true; });
