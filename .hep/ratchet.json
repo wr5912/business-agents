@@ -7,7 +7,7 @@
     "max-depth": 214,
     "max-lines": 10,
     "max-lines-per-function": 105,
-    "sonarjs/cognitive-complexity": 187,
+    "sonarjs/cognitive-complexity": 186,
     "floating-promise": 0,
     "duplicate-blocks": 59,
     "ruff-complexity": 15,
