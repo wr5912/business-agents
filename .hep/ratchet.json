@@ -4,7 +4,7 @@
     "unmapped-rule": 0
   },
   "C-REV-01": {
-    "max-depth": 216,
+    "max-depth": 214,
     "max-lines": 10,
     "max-lines-per-function": 105,
     "sonarjs/cognitive-complexity": 187,
