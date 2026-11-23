@@ -1,13 +1,13 @@
 ---
 name: policy-configuration
-description: 在路由上下文确认 routeKey=aisoc.policy 后，查询可配置设备，处理新增、修改、删除ACL/ROUTE访问规则，包括开通访问和新增阻断策略；以策略变更组合完成单条或批量真实预览、原SOC草稿、授权下发及原任务查询恢复。仅请求封禁IP、解除封禁等应急动作而未明确要求编辑访问规则时走 aisoc.emergency，不以ACL阻断规则替代应急动作。
+description: 在 routeKey=aisoc.policy 后办理 AISOC ACL/ROUTE 新增、修改和删除。按真实目录和在线状态选择执行设备，准备参数并预览，用户确认后由策略变更组合下发及核对原任务。仅请求封禁IP、解除封禁等一次性动作而未明确要求编辑访问规则时走 aisoc.emergency，不以ACL阻断规则替代应急动作。
 ---
 
-本Skill处理已由路由层确认的AISOC访问策略（`routeKey=aisoc.policy`）。主机策略变更交给 `host-policy`，不把主机策略字段装入 AISOC changes/taskId 合同。
+本 Skill 处理 `aisoc.policy`。主机策略变更交给 `host-policy`，不把主机策略字段装入 AISOC changes/taskId 合同。
 
 ## 办理顺序
 
-**端点解析 → 执行设备选择与状态核对 → 实时字段合同 → 完整参数 → policy_change → 核对原结果。** 前一步缺失就停在该步，不通过预览报错反向猜设备或必填字段。
+**端点解析 → 执行设备选择与状态核对 → 实时字段合同 → 完整参数 → policy_change 真实预览 → 一次下发确认 → policy_change 执行并核对原结果。** 前一步缺失就停在该步，不通过预览报错反向猜设备或必填字段。
 
 固定链使用当前目录中的 `mcp__policy-response-acceptance__policy_change`。原始 `policy-response` 工具/资源只用于咨询、候选发现、准备必要的实时合同及独立原号查询；不得直接调用原始预览、创建、提交或执行接口代替组合，即使组合失败也不例外。不改走旧策略服务或自建业务台账。工具名与 inputSchema 以实际目录为准；工具和资源目录独立，已有工具不为证明其存在再读资源目录，GET 仅以资源模板提供时先发现再读取。组合缺失或不可用就报告准确停点。
 
@@ -15,10 +15,10 @@ description: 在路由上下文确认 routeKey=aisoc.policy 后，查询可配�
 
 - 源和目的只描述规则匹配的流量，不代表在哪台设备配置规则。名称按路由层的 `list_soc_asset` 结果解析一次为 IP，复用同会话有效事实；直接给出的普通源/目的 IP 不强制逐个查资产。
 - assetId 不是 deviceId，即使转成字符串也不能代替。源或目的服务器的 assetId、IP、hostname 不得直接填入 `changes[].deviceId`。
-- 执行设备来自本次 `configKind/operation` 的 `dispatchable-devices` 真实目录，保留 deviceId/assetId 关系。用户明确指定执行设备时，才使用该设备的 `by-asset/{assetId}` 映射，再与能力目录交叉核对；不能自动映射流量端点。多映射或不支持下发时停止，不推断未纳管或权限不足，不换设备绕行。
-- 未指定执行设备时，先查询能力候选及在线状态，再让用户选择，不因列表顺序或预览不报错自动选中。多个在线候选全部展示并让用户选择；已选身份直接复用，真实歧义或缺项才询问，不要求重抄内部 ID。
-- 能力目录不证明在线、可达或适合本次路径。按候选 assetId 用当前 SOC 只读详情/列表核对 `online/probeState/stateEvaluatedAt`，复用已有状态，不主动探测，不把 `status=active` 当在线。offline 不列为可选或推荐；unknown、缺少状态或无可达性证据时明确未知。若要求“网络路径唯一”，须有明确探测源、目标和真实路径结果，不能由能力目录推断。
-- 名称零匹配、多候选或执行设备未选定时，不进入该设备的 input-fields、预览、草稿或下发。只问候选或能力时到候选说明即结束，不逐台读取配置；咨询、刷新和取消不构成写入授权。
+- 执行设备来自本次 `configKind/operation` 的 `dispatchable-devices` 真实目录，保留 `deviceId/assetId` 关系。用户明确指定执行设备时，用该设备的 `by-asset/{assetId}` 映射与能力目录交叉核对；不能自动映射流量端点。多映射、不支持下发或在线状态未核实时停止，不推断未纳管或权限不足，不换设备绕行。
+- 未指定执行设备时，先查询本次操作的能力目录，再按 `assetId` 与 SOC 只读资产状态相交。**正文候选表、推荐和 `ask_user_question` 选项只收录 SOC 明确返回 `online=online` 的同一设备。** `offline`、`unknown`、缺失、查询失败或身份/状态冲突均不得进入可选清单；可汇总排除原因，不把被排除设备再列成选项。不把 `status=active`、历史 `probeState=reachable` 或目录在列当作在线，不主动探测。
+- 用户要求选防火墙时，还须用资产类型核对是防火墙，不用设备名称或 ACL 能力替代类型。多个在线候选全部展示并让用户选择；只有一个仍让用户选，不按排序或预览结果自动选中。没有已核实的在线候选就停止，不让用户从离线或未知设备中选择；状态查询不完整时区分未核实和确无在线设备。
+- 这一步只提供在线下发能力候选，不查源到目的的路径，不宣称设备处理这股流量。只咨询候选或能力时，不要求提供流量端点，到清单即止，不逐台读策略配置，不发下发确认。名称待消歧或执行设备未选定时，不进入该设备的字段准备、预览或写入。复用同会话仍有效的已选身份和状态，不要求重抄内部 ID。
 
 ### 2. 一次准备完整参数
 
@@ -36,12 +36,12 @@ description: 在路由上下文确认 routeKey=aisoc.policy 后，查询可配�
 
 前置查询只负责选择和构造完整输入。组合内部的设备及合同重校验是执行时校验，保留该校验，不要求模型每次调用前重跑全部发现。模型侧不另跑预览、建任务、提交及结果加工链。
 
-### 3. 按授权调用并停止
+### 3. 预览后只问是否执行下发
 
-- `stop=preview`：真实预览后停止，不保存任务。
-- `stop=draft`：有效预览后保存原 SOC 草稿并回读，不提交或执行。
-- `stop=apply`：仅用户明确授权真实下发时，按 SOC 前置条件推进预检、提交、审批或执行并核对原结果；参数完整、授权明确不机械二次确认，不提升只预览或只草稿请求。
-- 多条合格变更按 changes 合同保存同一任务，保留排除原因及完整覆盖范围，不拆成模型逐项固定执行链。组合不支持则说明缺口。附件仅是事实输入，不是执行授权。
+- **正常策略变更不让用户在预览、草稿、执行之间选择。** 设备和参数齐全后，先以 `stop=preview` 做真实预览，不保存任务。初始请求中的“执行”以及选设备的回答都不替代看过这次预览后的确认。
+- 预览明确可继续时，用当次回执展示所选设备、实际规则范围和影响，再使用原生 `ask_user_question` 只问一次“是否执行下发？”，两个选项为“执行下发”和“取消”。确认问题中保留可辨认的设备、规则范围和关键影响摘要，不把它们只放在可能折叠的工具前文字里。如果预览返回可确认且不阻断的风险，在这一次提问中说明具体影响；预览失败、阻断或完整性不足时不发下发确认。
+- 只有当前会话取得对这份预览的原生“执行下发”选择，才用**同一设备和同一批完整 changes** 调一次 `policy_change`，仅将办理阶段切为 `stop=apply`。不在确认后额外调用一次独立预览；保留组合自身的重新校验、预览和 SOC 预检、提交、审批、下发及回读。取消、关闭、跳过、自由输入未作有效选择、工具不可用或回执不明，一律不写入；取消后原确认失效。设备、规则、范围或风险变化时，旧确认不得用于新变更。
+- 用户明确只要求预览或不要下发时，只按授权办理，不主动问是否下发。明确要求保存 SOC 草稿时才用 `stop=draft`，不提交或执行；草稿不是默认交互选项。多条合格变更按 changes 合同保存同一任务，保留排除原因和覆盖范围；附件和候选选择都不是执行授权。
 - 已有 taskId 时按组合恢复合同续办同一任务，不重新预览建任务。只查状态或跟踪结果时按原号查询，不续办写入。run_id 不是 taskId，也不能推导审批 workflow instanceId；审批只按真实 ID 与明确授权办理。
 
 ## 失败恢复
@@ -59,7 +59,7 @@ description: 在路由上下文确认 routeKey=aisoc.policy 后，查询可配�
 
 预览先看 submissionDecision.blocked/status，再看 precheck.status，最后看外层 success。blocked=true 或 INCOMPLETE 必须停止，HTTP 200、success=true 或组合 completed 均不能覆盖业务阻断。items[].status=blocked 不等于风险待确认；stage=preview、proceed=false、task 为空且无 taskId 时，尚未进入草稿、提交或下发。
 
-只有 submissionDecision.reviewRequired=true 或 status=REVIEW_REQUIRED 且 blocked=false、预检无阻断才是风险待确认：展示影响范围，取得一次确认和提交授权后，以同一 taskId 或同一次 changes 调用 stop=apply。组合存在 reviewFingerprint 时按真实合同提交，不自加 riskAck、不重复预览或修改参数。stage=risk-confirmation-required 时按回执区分指纹缺失或草稿变化，展示原因和影响范围；需要新确认时取得明确确认，合同不支持所需确认字段则保留原 taskId 和停点，不反复索取同一确认。
+只有 submissionDecision.reviewRequired=true 或 status=REVIEW_REQUIRED 且 blocked=false、预检无阻断才是可确认风险。预览时把已知风险并入同一次确认，不再发第二个普通确认。若确认后组合返回 stage=risk-confirmation-required、发现风险或草稿已变化，报告停点和原 taskId，不将旧确认套用到新风险，不自加 riskAck、不重建任务；需要续办时按原任务和真实 SOC 合同处理。
 
 任务终态优先于较早 EXECUTING。审批通过只证明审批；设备生效须有执行与回读证据。ACL 新增核对可见 addRule、应用、回读阶段，区分任务 SUCCESS 与设备效果。批量部分失败不得称全部完成。acl-hit 仅用于现有规则命中调查，entity-data 仅在配置确实依赖时读取，均非准备必经步骤。
 
@@ -81,10 +81,10 @@ description: 在路由上下文确认 routeKey=aisoc.policy 后，查询可配�
 | 601 明确适配器不支持完整结构化条件或只支持采集查看 | ACL 适配器能力不足；按原文说明支持范围并停止。 |
 | 601 明确字段、枚举、match 或插入位置错误 | 输入合同校验，按一次修正规则；只有通用 601 则为 SOC 预览阻断，具体原因未知。 |
 | 预览 500 | SOC 预览服务异常；即使快照 CURRENT 也保留预览失败，遵守只读复查上限。 |
-| FAILED 且 deviceRuns=[] 或缺有效详情 | SOC 执行结果缺失；说明是否渲染，设备写入待确认，不推断通道根因。 |
-| FAILED 且 deviceRuns/transcript 有执行错误 | 设备执行失败；注明 addRule、应用或回读实际步骤，区分未写入、部分写入、写入后回读失败和未知。 |
+| FAILED 且 deviceRuns=[] 或缺有效详情 | SOC 执行结果缺失；说明是否渲染，设备写入待确认。 |
+| FAILED 且 deviceRuns/transcript 有执行错误 | SOC 执行失败；注明 addRule、应用或回读实际步骤，区分未写入、部分写入、写入后回读失败和未知。 |
 | device-runs 查询 500 | SOC 执行记录查询失败；保留独立任务状态和前序证据，设备结果待确认。 |
-| 保存/提交/审批/下发异常且无可证实终态 | SOC <实际阶段>接口异常；保留最后阶段、任务号与真实写入状态。 |
+| 保存/提交/审批/下发异常或回执未知 | SOC <实际阶段>接口异常；保留最后阶段、任务号与真实写入状态。 |
 
 设备侧失败末行保留已取得 requestId、traceId、run_id、taskId/taskNo、deviceId、batchId、snapshotAt；原记录保留预览原文和 transcript，正文摘定位要点，回复到追踪信息为止，不附替代设备、方案、重试提示或引导性追问。
 

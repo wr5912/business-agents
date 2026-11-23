@@ -64,8 +64,22 @@ test('失败恢复不旁路、不换设备、不重发相同错误', () => {
   assert.match(skill, /组合已复查则不补查/)
 })
 
-test('保留停止位置、原任务恢复、风险和设备生效证据边界', () => {
+test('未指定执行设备时只展示在线且有下发能力的选项', () => {
+  assert.match(skill, /正文候选表、推荐和 `ask_user_question` 选项只收录 SOC 明确返回 `online=online`/)
+  assert.match(skill, /`offline`、`unknown`、缺失、查询失败或身份\/状态冲突均不得进入可选清单/)
+  assert.match(skill, /没有已核实的在线候选就停止/)
+  assert.match(instructions, /AISOC 策略的执行设备候选以 `policy-configuration` Skill 的在线筛选为准/)
+})
+
+test('普通变更只有一次下发确认，取消不写入；保留原任务和证据边界', () => {
   for (const stop of ['preview', 'draft', 'apply']) assert.ok(skill.includes(`stop=${stop}`))
+  assert.match(skill, /不让用户在预览、草稿、执行之间选择/)
+  assert.match(skill, /先以 `stop=preview` 做真实预览，不保存任务/)
+  assert.match(skill, /只问一次“是否执行下发？”，两个选项为“执行下发”和“取消”/)
+  assert.match(skill, /同一设备和同一批完整 changes.{0,80}stop=apply/)
+  assert.match(skill, /取消、关闭、跳过、自由输入未作有效选择、工具不可用或回执不明，一律不写入/)
+  assert.match(skill, /用户明确只要求预览或不要下发时，只按授权办理，不主动问是否下发/)
+  assert.match(instructions, /普通变更按该 Skill 预览后只确认一次/)
   assert.match(skill, /已有 taskId 时按组合恢复合同续办同一任务/)
   assert.match(skill, /items\[\]\.status=blocked 不等于风险待确认/)
   assert.match(skill, /设备生效须有执行与回读证据/)
