@@ -1,14 +1,13 @@
 // 以固定的 TTS 引擎和 Web Audio 桩验证跳句通知、坏帧隔离与恢复播放。
 import assert from 'node:assert/strict'
-import { EventEmitter, on } from 'node:events'
 import { build } from './build-fixture.mjs'
+import { audioFrame, mountClient, sessionId, statusEvent } from './voice-client-fixture.mjs'
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
-import { runInNewContext } from 'node:vm'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const tmp = mkdtempSync(join(tmpdir(), 'dsh-vm-ttsq-'))
@@ -124,99 +123,6 @@ test('成功句不触发 onSkip（不误报）', async t => {
 test('宿主将合成跳句转发到语音事件流', () => {
   const indexSrc = readFileSync(join(here, '..', 'src', 'index.ts'), 'utf8')
   assert.match(indexSrc, /broadcast\('tts-skip'/)
-})
-
-const { outputFiles: [client] } = await build({
-  entryPoints: [join(here, '..', 'src', 'client.tsx')],
-  bundle: true, write: false, format: 'cjs', platform: 'browser',
-  external: ['react'],
-  jsx: 'transform',
-  define: { __BUILD_TAG__: JSON.stringify('tts-test'), __AUDIO_WORKLET__: JSON.stringify('') },
-})
-
-const sessionId = 'session-playback'
-const tabId = 'tab-playback'
-const statusEvent = (event, data) => ({ type: 'voice-status', event, data })
-
-async function mountClient(t) {
-  t.mock.timers.enable({ apis: ['setTimeout'] })
-  const document = new EventTarget()
-  const diagnostics = [], transitions = [], contexts = []
-  class AudioContext {
-    state = 'suspended'
-    currentTime = 0
-    destination = {}
-    constructor() { contexts.push(this) }
-    createGain() { return { gain: { value: 0 }, connect() {} } }
-    resume() {
-      this.state = 'running'
-      transitions.push('resume')
-      return Promise.resolve()
-    }
-    createBuffer(_channels, length, sampleRate) {
-      const samples = new Float32Array(length)
-      return { duration: length / sampleRate, sampleRate, getChannelData: () => samples }
-    }
-    createBufferSource() {
-      return { connect() {}, start: () => transitions.push(this.state === 'running' ? 'start' : 'silent') }
-    }
-  }
-  const React = {
-    Fragment: Symbol('Fragment'),
-    createElement: (type, props, ...children) => ({ type, props, children }),
-    useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
-    useEffect() {},
-  }
-  const module = { exports: {} }
-  runInNewContext(client.text, {
-    module, require: name => { assert.equal(name, 'react'); return React },
-    document, window: { AudioContext }, Audio: class { pause() {} },
-    localStorage: { getItem: key => key === 'dsh-voice-mode.telemetry' ? '1' : null },
-    sessionStorage: { getItem: () => tabId },
-    console: { error: console.error, log: (_, event, json) => { if (json) diagnostics.push([event, JSON.parse(json)]) } },
-    setTimeout, clearTimeout, queueMicrotask, performance, atob,
-  })
-  const events = new EventEmitter()
-  const abort = new AbortController()
-  const slots = new Map()
-  const ctx = {
-    inject: (_services, apply) => apply(ctx),
-    effect: setup => t.after(setup()),
-    slots: {
-      inject: (_name, register) => register(),
-      register: (config, view) => slots.set(config.id, { config, view }),
-    },
-    remote: {
-      $mount: async () => () => {},
-      $stream: ({ open }) => ({ [Symbol.asyncIterator]: () => open(abort.signal), dispose: () => events.emit('close') }),
-      voiceMode: {
-        async *follow(tab, signal) {
-          assert.equal(tab, tabId)
-          assert.equal(signal, abort.signal)
-          for await (const [frame] of on(events, 'frame', { close: ['close'] })) yield frame
-        },
-      },
-    },
-  }
-  await module.exports.apply(ctx)
-  const { config, view } = slots.get('voice-mode-status')
-  const { bus } = config.inject()
-  bus.setVisibleSession(sessionId)
-  return {
-    document, diagnostics, transitions, contexts, bus,
-    status: () => view({ bus, sessionId }),
-    async send(value) {
-      const accept = t.mock.fn()
-      events.emit('frame', { value, accept })
-      await setImmediate()
-      assert.equal(accept.mock.callCount(), 1, '客户端应消费并确认收到的语音事件')
-    },
-  }
-}
-
-const audioFrame = (sentenceId, chunkId, options = {}) => statusEvent('audio', {
-  targetTabId: tabId, sessionId, sentenceId, chunkId, final: false,
-  encoding: 'pcm-s16le', sampleRate: 24000, audio: 'AAA=', text: '例行提醒', ...options,
 })
 
 test('收到当前会话的跳句事件后，状态条以可访问提示告知用户', async t => {
