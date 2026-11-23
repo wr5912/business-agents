@@ -1,9 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { renderDocument, reportFormatting, safeProjection } from 'dsh-inspection-report-card/report-document-v1'
-import { buildConclusion, buildFaultDocument } from 'dsh-inspection-report-card/report-advice'
-
-const renderTroubleshootingReport = value => renderDocument(buildFaultDocument(safeProjection(value), reportFormatting))
+import { buildConclusion } from 'dsh-inspection-report-card/report-advice'
+import { renderFaultReport as renderTroubleshootingReport } from 'dsh-inspection-report-card/fault-report-v1'
 
 // 形状取自真实离线 Run run-aba78e28（仅用其结构做渲染回归，不冒充新实测）。
 const shared = {

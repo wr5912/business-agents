@@ -12,7 +12,8 @@
     "./inspection-report-v1": "./inspection-report.mjs",
     "./inspection-operations-v1": "./inspection-operations.mjs",
     "./diagnostic-evidence-v1": "./diagnostic-evidence.mjs",
-    "./report-document-v1": "./report-document.mjs"
+    "./report-document-v1": "./report-document.mjs",
+    "./fault-report-v1": "./fault-report.mjs"
   },
   "files": [
     "index.mjs",
@@ -27,7 +28,9 @@
     "diagnostic-evidence.mjs",
     "diagnostic-evidence.d.mts",
     "report-document.mjs",
-    "report-document.d.mts"
+    "report-document.d.mts",
+    "fault-report.mjs",
+    "fault-report.d.mts"
   ],
   "dsh": {
     "client": {

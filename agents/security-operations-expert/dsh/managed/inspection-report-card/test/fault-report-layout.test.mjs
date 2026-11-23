@@ -1,9 +1,15 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { buildConclusion, buildFaultDocument } from 'dsh-inspection-report-card/report-advice'
-import { renderDocument, reportFormatting, safeProjection } from 'dsh-inspection-report-card/report-document-v1'
+import { buildConclusion } from 'dsh-inspection-report-card/report-advice'
+import { renderFaultReport as renderTroubleshootingReport } from 'dsh-inspection-report-card/fault-report-v1'
 
-const renderTroubleshootingReport = value => renderDocument(buildFaultDocument(safeProjection(value), reportFormatting))
+test('业务访问报告将固定附录安全嵌入原交互和打印文档', () => {
+  const report = { kind: 'business-access', run_id: 'fixture-fault-appendix', items: [] }
+  const html = renderTroubleshootingReport(report)
+  const withAppendix = renderTroubleshootingReport(report, { message: '<待复核> & 已保存' })
+  const expected = '<section><h2>本Run逐次事实、候选与下一检查记录</h2><pre>{\n  &quot;message&quot;: &quot;&lt;待复核&gt; &amp; 已保存&quot;\n}</pre></section>'
+  assert.equal(withAppendix, html.replace('</body>', `${expected}</body>`))
+})
 
 const unknownReport = {
   kind: 'business-access', run_id: 'run-report-first-screen', status: 'incomplete', conclusion: 'inconclusive',
