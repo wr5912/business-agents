@@ -1,0 +1,10 @@
+schema_version: 1
+repository: https://example.invalid/business-agents.git
+agents:
+  - agent_id: sample-agent
+    path: agents/sample-agent
+    status: active
+    evaluation_path: agents/sample-agent/evaluation.md
+  - agent_id: sample-archive
+    path: agents/sample-archive
+    status: inactive

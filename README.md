@@ -9,6 +9,7 @@
 | `agents/<agent-id>/dsh/workspace/` | 运行指令、Skill 及业务参考资料 |
 | `agents/<agent-id>/dsh/presets/` | 原生 DSH Preset 与工具选择 |
 | `agents/<agent-id>/dsh/managed/` | Profile、业务插件和 MCP 客户端连接配置 |
+| [`contract/`](contract/CHANGELOG.md) | 版本化业务资产合同、公开接口与检验样例 |
 | `tools/` | 仓库资产维护工具 |
 
 [XX设备真实MCP接入与内网调试交接说明](agents/security-operations-expert/dsh/workspace/docs/XX设备真实MCP接入与内网调试交接说明.md) 随安全运营智能体的工作区资产维护和交付。

@@ -1,0 +1,185 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.hep-lab.invalid/business/asset-contract/1.0.0/schema.json",
+  "title": "HEP 业务资产合同",
+  "oneOf": [
+    { "$ref": "#/$defs/harness" },
+    { "$ref": "#/$defs/manifest" },
+    { "$ref": "#/$defs/releaseManifest" }
+  ],
+  "$defs": {
+    "text": { "type": "string", "minLength": 1 },
+    "id": { "type": "string", "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" },
+    "status": { "enum": ["active", "inactive", "archived"] },
+    "relativePath": {
+      "type": "string",
+      "pattern": "^(?![A-Za-z]:)(?!\\.{1,2}(?:/|$))(?!.*?/\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+(?:/[^/\\\\\\u0000-\\u001f]+)*$(?![\\s\\S])"
+    },
+    "textList": { "type": "array", "items": { "$ref": "#/$defs/text" } },
+    "credentialKey": { "type": "string", "pattern": "^[A-Z][A-Z0-9_]*$(?![\\s\\S])" },
+    "providerModel": { "type": "string", "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,255}$(?![\\s\\S])" },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["provider", "model"],
+      "properties": {
+        "provider": { "$ref": "#/$defs/providerModel" },
+        "model": { "$ref": "#/$defs/providerModel" },
+        "reasoningEffort": { "type": "string", "minLength": 1, "maxLength": 128 }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id"],
+      "properties": {
+        "id": { "$ref": "#/$defs/id" },
+        "name": { "$ref": "#/$defs/text" },
+        "language": { "$ref": "#/$defs/text" },
+        "asset_status": { "$ref": "#/$defs/status" },
+        "runtime_family": { "const": "dsh" },
+        "load_mode": { "const": "container-only" },
+        "notes": { "type": "string" },
+        "retention": { "const": "ephemeral", "description": "临时运行资产的保留类" }
+      }
+    },
+    "loadableAssets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["workspace", "preset_root", "managed_root", "preset_id", "profile_patch"],
+      "properties": {
+        "workspace": { "const": "dsh/workspace" },
+        "preset_root": { "const": "dsh/presets" },
+        "managed_root": { "const": "dsh/managed" },
+        "preset_id": { "$ref": "#/$defs/id" },
+        "preset_file": { "$ref": "#/$defs/relativePath" },
+        "profile_patch": {
+          "$ref": "#/$defs/relativePath",
+          "type": "string",
+          "pattern": "^dsh/managed/"
+        },
+        "profile_manifest": { "$ref": "#/$defs/relativePath" },
+        "guard": { "$ref": "#/$defs/relativePath" },
+        "profile": { "enum": ["web", "sdk"] }
+      }
+    },
+    "harness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "agent", "loadable_assets"],
+      "properties": {
+        "schema_version": { "const": "1.0" },
+        "agent": { "$ref": "#/$defs/agent" },
+        "loadable_assets": { "$ref": "#/$defs/loadableAssets" },
+        "credential_environment_keys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": { "$ref": "#/$defs/credentialKey" }
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "migrated_for_research": { "$ref": "#/$defs/textList" },
+            "unavailable_in_current_contract": { "$ref": "#/$defs/textList" }
+          }
+        },
+        "project_workspace": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["path"],
+          "properties": { "path": { "$ref": "#/$defs/relativePath" } }
+        },
+        "model_bindings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["main"],
+          "properties": {
+            "main": { "$ref": "#/$defs/selection" },
+            "presets": {
+              "type": "object",
+              "propertyNames": { "$ref": "#/$defs/id" },
+              "additionalProperties": { "$ref": "#/$defs/selection" }
+            }
+          }
+        },
+        "role_instructions": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/id" },
+          "additionalProperties": { "$ref": "#/$defs/relativePath" }
+        },
+        "security": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "authoring_change_activation": { "$ref": "#/$defs/text" },
+            "user_text_is_authority": { "type": "boolean" },
+            "mcp_startup_failure": { "$ref": "#/$defs/text" },
+            "external_service_enforcement_required": { "type": "boolean" },
+            "model_can_write_managed_plane": { "type": "boolean" }
+          }
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "archive_manifest": { "$ref": "#/$defs/text" } }
+        }
+      }
+    },
+    "manifestAgent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["agent_id", "path", "status"],
+      "properties": {
+        "agent_id": { "$ref": "#/$defs/id" },
+        "path": { "type": "string", "pattern": "^agents/[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])" },
+        "status": { "$ref": "#/$defs/status" },
+        "evaluation_path": { "$ref": "#/$defs/relativePath" }
+      },
+      "if": { "properties": { "status": { "const": "active" } } },
+      "then": {
+        "required": ["evaluation_path"],
+        "properties": { "evaluation_path": { "$ref": "#/$defs/relativePath" } }
+      }
+    },
+    "manifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "agents"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "repository": { "$ref": "#/$defs/text" },
+        "agents": { "type": "array", "items": { "$ref": "#/$defs/manifestAgent" } }
+      }
+    },
+    "releaseManifest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "kind", "source_contract", "active_agent_ids"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "kind": { "const": "BusinessAgentReleaseManifest" },
+        "source_contract": { "const": "business:<agent-id>@<commit>" },
+        "active_agent_ids": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
+        "include": { "type": "array", "items": { "$ref": "#/$defs/relativePath" } },
+        "forbidden_names": { "$ref": "#/$defs/textList" },
+        "forbidden_suffixes": { "type": "array", "items": { "type": "string", "pattern": "^\\." } },
+        "forbidden_references": {
+          "type": "array",
+          "items": {
+            "oneOf": [
+              { "$ref": "#/$defs/text" },
+              {
+                "type": "object",
+                "description": "保留现行 YAML 序列里的 experiment: 空值标记",
+                "additionalProperties": false,
+                "required": ["experiment"],
+                "properties": { "experiment": { "type": "null" } }
+              }
+            ]
+          }
+        }
+      }
+    }
+  }
+}

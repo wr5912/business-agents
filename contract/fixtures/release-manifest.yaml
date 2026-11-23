@@ -1,0 +1,19 @@
+schema_version: 1
+kind: BusinessAgentReleaseManifest
+source_contract: business:<agent-id>@<commit>
+active_agent_ids:
+  - sample-agent
+include:
+  - harness.yaml
+  - evaluation.md
+  - dsh/workspace
+  - dsh/presets
+  - dsh/managed
+forbidden_names:
+  - node_modules
+  - .git
+forbidden_suffixes:
+  - .sqlite
+forbidden_references:
+  - old-project-reference
+  - experiment:
