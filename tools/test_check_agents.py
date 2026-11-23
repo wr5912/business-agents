@@ -13,6 +13,36 @@ checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
 
 
+@pytest.mark.parametrize(("file", "definition", "invalid"), [
+    ("harness.yaml", "harness", None),
+    ("harness-optional-field.yaml", "harness", None),
+    ("harness-invalid-unknown-field.yaml", "harness", "undeclared_label"),
+    ("harness-invalid-type.yaml", "harness", "credential_environment_keys"),
+    ("manifest.yaml", "manifest", None),
+    ("manifest-invalid-status.yaml", "manifest", "status"),
+    ("release-manifest.yaml", "releaseManifest", None),
+    ("release-manifest-invalid-path.yaml", "releaseManifest", "include"),
+])
+def test_asset_contract_fixtures(file, definition, invalid):
+    fixture = checker.CONTRACT_PATH.parent / "fixtures" / file
+    value = yaml.safe_load(fixture.read_text(encoding="utf-8"))
+    if invalid is None:
+        checker.require_asset_contract(value, definition, file)
+    else:
+        with pytest.raises(ValueError, match=invalid):
+            checker.require_asset_contract(value, definition, file)
+
+
+def test_asset_validation_error_omits_value():
+    manifest = {
+        "schema_version": 1,
+        "agents": [{"agent_id": "sample", "path": "agents/sample", "status": "temporary-value"}],
+    }
+    with pytest.raises(ValueError, match="manifest.yaml#/agents/0/status") as failure:
+        checker.require_asset_contract(manifest, "manifest", "manifest.yaml")
+    assert "temporary-value" not in str(failure.value)
+
+
 class TestPath:
     def test_declared_local_research_sources_keep_exact_pinned_bytes(self):
         root = Path(__file__).resolve().parents[1]
@@ -49,7 +79,7 @@ class TestPath:
             (asset / "evaluation.md").write_text("# 验收\n")
             (asset / "dsh/presets/example/agent.cordis.yml").write_text("[]")
             (asset / "dsh/managed/example.patch.yml").write_text("[]")
-            harness = {"agent": {"id": "example"}, "loadable_assets": {
+            harness = {"schema_version": "1.0", "agent": {"id": "example"}, "loadable_assets": {
                 "workspace": "dsh/workspace", "managed_root": "dsh/managed",
                 "preset_root": "dsh/presets", "preset_id": "example",
                 "profile_patch": "dsh/managed/example.patch.yml"}}
@@ -82,7 +112,7 @@ class TestPath:
             (root / "manifest.yaml").write_text(yaml.safe_dump(manifest))
             result = checker.validate(root)
             assert not (result["valid"])
-            assert (any("manifest 禁止 versions 字段" in error for error in result["errors"]))
+            assert any("未知字段 versions" in error for error in result["errors"])
             manifest["agents"][0].pop("versions")
             (root / "manifest.yaml").write_text(yaml.safe_dump(manifest))
             (asset / "dsh/workspace").rename(asset / "workspace")
@@ -136,7 +166,7 @@ class TestPath:
             (asset / "evaluation.md").write_text("# 验收\n")
             (asset / "dsh/presets/example/agent.cordis.yml").write_text("[]")
             (asset / "dsh/managed/example.patch.yml").write_text("[]")
-            (asset / "harness.yaml").write_text(yaml.safe_dump({"agent": {"id": "example"}, "loadable_assets": {
+            (asset / "harness.yaml").write_text(yaml.safe_dump({"schema_version": "1.0", "agent": {"id": "example"}, "loadable_assets": {
                 "workspace": "dsh/workspace", "managed_root": "dsh/managed", "preset_root": "dsh/presets",
                 "preset_id": "example", "profile_patch": "dsh/managed/example.patch.yml"}}))
             (root / "manifest.yaml").write_text(yaml.safe_dump({"schema_version": 1, "agents": [{
@@ -159,7 +189,7 @@ class TestPath:
             (asset / "dsh/workspace/AGENTS.md").write_text("运行规则")
             (asset / "dsh/presets/example/agent.cordis.yml").write_text("[]")
             (asset / "dsh/managed/example.patch.yml").write_text("[]")
-            (asset / "harness.yaml").write_text(yaml.safe_dump({"agent": {"id": "example"}, "loadable_assets": {
+            (asset / "harness.yaml").write_text(yaml.safe_dump({"schema_version": "1.0", "agent": {"id": "example"}, "loadable_assets": {
                 "workspace": "dsh/workspace", "managed_root": "dsh/managed", "preset_root": "dsh/presets",
                 "preset_id": "example", "profile_patch": "dsh/managed/example.patch.yml"}}))
             (root / "manifest.yaml").write_text(yaml.safe_dump({"schema_version": 1, "agents": [{

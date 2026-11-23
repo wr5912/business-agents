@@ -2,13 +2,50 @@
 """检查业务源码目录与装载声明，不执行被检查资产。"""
 
 import argparse
+from functools import cache
 import json
 from pathlib import Path
 import re
 import sys
-import os
 
 import yaml
+
+
+CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract" / "asset-contract.v1.schema.json"
+
+
+@cache
+def asset_validators():
+    try:
+        from jsonschema import Draft202012Validator
+        from referencing import Registry, Resource
+    except ImportError as exc:
+        raise ValueError("缺少业务资产合同检查依赖，请按 tools/requirements-check.txt 准备 Python 环境") from exc
+
+    schema = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
+    Draft202012Validator.check_schema(schema)
+    registry = Registry().with_resource(schema["$id"], Resource.from_contents(schema))
+    return {
+        name: Draft202012Validator({"$ref": f"{schema['$id']}#/$defs/{name}"}, registry=registry)
+        for name in ("harness", "manifest", "releaseManifest")
+    }
+
+
+def require_asset_contract(document, name, path):
+    error = next(asset_validators()[name].iter_errors(document), None)
+    if error is None:
+        return
+    pointer = "/".join(str(part).replace("~", "~0").replace("/", "~1") for part in error.absolute_path)
+    location = f"{path}#/{pointer}" if pointer else str(path)
+    if error.validator == "required":
+        missing = set(error.validator_value) - error.instance.keys()
+        reason = f"缺少字段 {', '.join(sorted(missing))}"
+    elif error.validator == "additionalProperties":
+        extra = error.instance.keys() - error.schema.get("properties", {}).keys()
+        reason = f"未知字段 {', '.join(sorted(str(key) for key in extra))}"
+    else:
+        reason = f"字段不满足 {error.validator} 约束"
+    raise ValueError(f"{location}: {reason}")
 
 
 def local_path(root, relative):
@@ -39,9 +76,11 @@ def ephemeral_asset(path):
 
 def validate(root, *, active_only=False):
     errors = []
-    manifest = yaml.safe_load((root / "manifest.yaml").read_text())
-    if manifest.get("schema_version") != 1 or not isinstance(manifest.get("agents"), list):
-        raise ValueError("manifest.yaml schema_version 或 agents 无效")
+    manifest = yaml.safe_load((root / "manifest.yaml").read_text(encoding="utf-8"))
+    try:
+        require_asset_contract(manifest, "manifest", "manifest.yaml")
+    except ValueError as exc:
+        return {"valid": False, "agent_count": 0, "asset_count": 0, "file_count": 0, "errors": [str(exc)]}
     ids = set()
     assets = 0
     files = 0
@@ -49,16 +88,10 @@ def validate(root, *, active_only=False):
     release = None
     if release_path.is_file():
         try:
-            release = yaml.safe_load(release_path.read_text())
-            if release.get("schema_version") != 1 or release.get("kind") != "BusinessAgentReleaseManifest":
-                errors.append("release-manifest.yaml schema_version 或 kind 无效")
-            if release.get("source_contract") != "business:<agent-id>@<commit>":
-                errors.append("release-manifest.yaml source_contract 无效")
-            listed = set(release.get("active_agent_ids") or [])
-            if not isinstance(release.get("active_agent_ids"), list) or not all(isinstance(item, str) for item in release.get("active_agent_ids", [])):
-                errors.append("release-manifest.yaml active_agent_ids 无效")
-        except (OSError, yaml.YAMLError, AttributeError) as exc:
-            errors.append(f"release-manifest.yaml 无法读取: {exc}")
+            release = yaml.safe_load(release_path.read_text(encoding="utf-8"))
+            require_asset_contract(release, "releaseManifest", release_path.name)
+        except (OSError, ValueError, yaml.YAMLError) as exc:
+            errors.append(str(exc))
             release = None
     version_dirs = sorted(
         path for path in (root / "agents").rglob("versions")
@@ -70,14 +103,14 @@ def validate(root, *, active_only=False):
             for path in version_dirs
         )
     for agent in manifest["agents"]:
-        aid = agent.get("agent_id", "")
-        if not re.fullmatch(r"[a-z0-9]+(?:-[a-z0-9]+)*", aid) or aid in ids:
-            errors.append(f"重复或无效 agent_id: {aid}")
+        aid = agent["agent_id"]
+        if aid in ids:
+            errors.append(f"重复 agent_id: {aid}")
             continue
         ids.add(aid)
-        status = agent.get("status")
-        if agent.get("path") != f"agents/{aid}" or status not in {"active", "inactive", "archived"}:
-            errors.append(f"{aid}: 主资产路径或状态无效")
+        status = agent["status"]
+        if agent["path"] != f"agents/{aid}":
+            errors.append(f"{aid}: 主资产路径与 Agent 身份不一致")
         if active_only and status != "active":
             continue
         evaluation_path = agent.get("evaluation_path")
@@ -92,18 +125,15 @@ def validate(root, *, active_only=False):
                     errors.append(f"{aid}: evaluation_path 不存在")
             except ValueError as exc:
                 errors.append(f"{aid}: evaluation_path 无效: {exc}")
-        if "versions" in agent:
-            errors.append(f"{aid}: manifest 禁止 versions 字段，主分支资产仅保留 path")
         assets += 1
         source = agent
         try:
             candidate = local_path(root, source["path"])
-            harness = yaml.safe_load((candidate / "harness.yaml").read_text())
-            if harness.get("agent", {}).get("id") != aid:
+            harness = yaml.safe_load(local_path(candidate, "harness.yaml").read_text(encoding="utf-8"))
+            require_asset_contract(harness, "harness", "harness.yaml")
+            if harness["agent"]["id"] != aid:
                 raise ValueError("Harness 与目录的 Agent 身份不一致")
-            if "lifecycle_status" in harness.get("agent", {}):
-                raise ValueError("Harness 的 lifecycle_status 已废弃，请使用 manifest.status 作为资产生命周期")
-            asset_status = harness.get("agent", {}).get("asset_status")
+            asset_status = harness["agent"].get("asset_status")
             if asset_status is not None and asset_status != status:
                 raise ValueError("Harness asset_status 必须与 manifest.status 一致")
             loading = harness["loadable_assets"]
@@ -138,18 +168,6 @@ def validate(root, *, active_only=False):
         expected_active = {item.get("agent_id") for item in manifest["agents"] if item.get("status") == "active"}
         if set(release.get("active_agent_ids") or []) != expected_active:
             errors.append("release-manifest.yaml active_agent_ids 必须与 manifest.yaml 的 active Agent 完全一致")
-        for relative in release.get("include", []):
-            try:
-                if not isinstance(relative, str) or Path(relative).is_absolute() or ".." in Path(relative).parts:
-                    raise ValueError("include 路径无效")
-            except (TypeError, ValueError) as exc:
-                errors.append(f"release-manifest.yaml include 无效: {exc}")
-        for name in release.get("forbidden_names", []):
-            if not isinstance(name, str) or not name:
-                errors.append("release-manifest.yaml forbidden_names 含无效项")
-        for suffix in release.get("forbidden_suffixes", []):
-            if not isinstance(suffix, str) or not suffix.startswith("."):
-                errors.append("release-manifest.yaml forbidden_suffixes 含无效项")
     return {"valid": not errors, "agent_count": len(ids), "asset_count": assets,
             "file_count": files, "errors": errors}
 

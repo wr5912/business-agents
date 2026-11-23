@@ -15,4 +15,4 @@
 
 `HEP_NODE`、`HEP_PYTHON` 和 `HEP_PNPM` 用于研发环境选定工具版本。平台工件由统一配置入口和平台的版本锁确定，运行插件通过 `PATH` 调用解释器。修改业务声明后重载托管实例或重新导出独立包；独立现场配置变更可以通过启动器重启生效。
 
-环境字段名称、类型与作用域的完整平台定义由 `hep config schema` 输出；本文定义业务资产的消费边界。资产文件形状见 [JSON Schema](asset-contract.v1.schema.json)。
+平台字段名称、类型与作用域由程序仓的 `platform/env/schema.mts` 定义。使用 `hep config explain --json` 查看实际解析结果。资产文件形状见 [JSON Schema](asset-contract.v1.schema.json)。

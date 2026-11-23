@@ -22,6 +22,13 @@
 
 业务构建、资产检查与测试统一使用 Node.js 24.9+、Python 3.10+。所有命令通过 `tools/hep-env.sh` 生效 `HEP_NODE`、`HEP_PYTHON`、`HEP_PNPM` 及对应 `HARNESS_*` 变量；直接执行命令时使用 `tools/with-env.sh <命令> ...`，不要依赖当前 Shell 的裸解释器。运行 `tools/with-env.sh python3 tools/check_agents.py` 检查资产结构，`tools/with-env.sh python3 -m pytest -q tools` 测试检查工具，`tools/with-env.sh pnpm install --frozen-lockfile && tools/with-env.sh pnpm build && tools/with-env.sh pnpm test` 构建并测试业务插件。位于五仓工作区时，环境入口自动使用程序仓的统一环境。
 
+资产检查在本仓直接读取 [资产合同](contract/CHANGELOG.md)。独立检出使用 Python 3.10+，从已有的离线 wheel 目录安装检查依赖，再执行 `python3 tools/check_agents.py`。
+
+```sh
+python3 -m pip install --no-index --find-links "$WHEELHOUSE" -r tools/requirements-check.txt
+python3 tools/check_agents.py
+```
+
 业务插件在 Runtime 中通过 `PATH` 调用 `python3`、`node`，不绑定宿主机路径或具体次版本；需要指定解释器时优先使用显式配置，并在不可执行或低于最低版本时返回实际原因。标准 Runtime 负责提供解释器和依赖，镜像与依赖版本仍按平台锁文件构建；修改 Harness 无需重建镜像。
 
 分页巡检、固定资料研究与训练任务的共用源码位于 `shared/task-runtime.mjs`；`pnpm build` 将其物化到四个 Harness 的 `dsh/managed/task-runtime.mjs`，`pnpm check:build` 核对产物。
