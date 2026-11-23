@@ -26,6 +26,8 @@ DSH Web 语音交互插件，npm 包名为 `@aisoc/dsh-voice-hub`。支持语音
 
 要求 Node.js 24.9+、支持 Web Audio 和麦克风权限的浏览器，以及 DSH `0.1.7-rc.2` 或更高版本。开发依赖锁定 DSH `0.1.7-rc.2`，使用 `npm ci --legacy-peer-deps --ignore-scripts` 恢复。常开唤醒会加载随插件提供的浏览器端关键词模型；待机音频只在本机处理，唤醒后才连接 ASR。完整对话需要在 DSH 中配置可用的对话模型凭据。
 
+WASM 和模型数据作为一组发布，摘要沿用 [SHA256SUMS](assets/kws/SHA256SUMS)。在平台工具中运行 `platform/dsh-deploy agent-artifacts --source business:security-operations-expert --mode publish --data-root <数据工作区>`，将已有原始文件按 SHA-256 保存到数据工作区的 `.local/artifacts/business-assets/`。缺少原位文件的业务工作区安装插件前，以同一工作区和来源运行 `--mode prepare` 恢复两份原始文件。独立智能体打包可以从同一制品库读取这两份文件并带入原相对路径，安装后由插件原有 HTTP 路由提供。
+
 ```bash
 # 在本 Candidate 的 dsh-voice-hub 目录运行
 npm ci --legacy-peer-deps --ignore-scripts
