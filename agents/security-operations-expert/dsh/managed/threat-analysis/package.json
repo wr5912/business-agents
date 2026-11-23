@@ -5,5 +5,8 @@
   "type": "module",
   "scripts": {
     "build": "node build.mjs"
+  },
+  "exports": {
+    "./composition-templates-v1": "./composition-templates.mjs"
   }
 }
