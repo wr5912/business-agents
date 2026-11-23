@@ -1,3 +1,4 @@
+import type { createInspectionOperations } from './inspection-operations.mjs'
 import type { InspectionPlan } from './advice.mjs'
 
 type OperationalGroup = {
@@ -36,3 +37,13 @@ export function buildInspectionDocument(
   printContent: string
   interaction: 'inspection'
 }
+
+type OperationRenderers = ReturnType<typeof createInspectionOperations>
+export const buildInspectionOperations: OperationRenderers['buildInspectionOperations']
+export const renderInspectionChatMarkdown: OperationRenderers['renderInspectionChatMarkdown']
+export const renderInspectionMarkdown: OperationRenderers['renderInspectionMarkdown']
+export const renderInspectionMarkdownDetailed: OperationRenderers['renderInspectionMarkdownDetailed']
+export const renderInspectionOperationsParts: OperationRenderers['renderInspectionOperationsParts']
+export const renderInspectionOperationsHtml: OperationRenderers['renderInspectionOperationsHtml']
+export function renderInspectionReport(result: Record<string, any>): string
+export function artifacts(result: Record<string, any>): { id: string; filename: string; contentType: string; body: string }[]

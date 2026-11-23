@@ -1,3 +1,5 @@
+import { createInspectionOperations, withCompletion } from './inspection-operations.mjs'
+import { renderDocument, reportFormatting, safeProjection } from './report-document.mjs'
 import { codeLabel, safeEvidenceJson } from './advice.mjs'
 
 
@@ -601,4 +603,25 @@ export function buildInspectionDocument(safeReport, opModel, parts, formatting) 
     printContent: [parts.overview,parts.abnormal,parts.plans,parts.devices,parts.rules,parts.vulnerabilities,parts.soc,parts.gaps,parts.tail].join('') + printableDetails + gaps + printAppendix,
     interaction: 'inspection',
   }
+}
+
+const inspectionReportFormatting = Object.freeze({ ...reportFormatting, safeProjection, withCompletion })
+
+export const {
+  buildInspectionOperations, renderInspectionChatMarkdown, renderInspectionMarkdown, renderInspectionMarkdownDetailed,
+  renderInspectionOperationsParts, renderInspectionOperationsHtml,
+} = createInspectionOperations({ escapeHtml: reportFormatting.escapeHtml, safeProjection })
+
+export function renderInspectionReport(result) {
+  return renderDocument(buildInspectionDocument(safeProjection(result), buildInspectionOperations(result),
+    renderInspectionOperationsParts(result), inspectionReportFormatting))
+}
+
+export function artifacts(result) {
+  const enriched = { ...result, generated_at: new Date().toISOString() }
+  const body = renderInspectionReport(enriched)
+  return [{ id: 'report', filename: 'inspection-report.html', contentType: 'text/html; charset=utf-8', body },
+    { id: 'details', filename: 'inspection-details.json', contentType: 'application/json', body: JSON.stringify(enriched, null, 2) },
+    { id: 'chat', filename: 'inspection-chat.md', contentType: 'text/markdown; charset=utf-8', body: renderInspectionChatMarkdown(enriched) },
+    { id: 'markdown', filename: 'inspection-report.md', contentType: 'text/markdown; charset=utf-8', body: renderInspectionMarkdown(enriched) }]
 }
