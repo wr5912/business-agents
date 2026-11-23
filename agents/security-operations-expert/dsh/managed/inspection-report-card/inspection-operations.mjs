@@ -4,6 +4,37 @@ import {
   safeEvidenceJson, safeText, selectInspectionPlans,
 } from './advice.mjs'
 
+/** 巡检直接呈现SOC当前状态；来源证据保留，不在本端重新判定时效或覆盖状态。 */
+export function classifyStatus(asset) {
+  const facts = { online: asset.online, onlineBasis: asset.onlineBasis, lastSeenAt: asset.lastSeenAt, lastProbeAt: asset.lastProbeAt, probeState: asset.probeState, stateEvidence: asset.stateEvidence }
+  if (asset.online === 'online') return { status: 'normal', message: '在线', facts }
+  if (asset.online === 'offline') return { status: 'abnormal', message: '离线', facts, recommendation: '核实设备离线情况；尚未执行处置。' }
+  if (asset.online === 'unknown') return { status: 'unknown', message: 'SOC未采集到状态数据', facts }
+  return { status: 'unknown', message: 'SOC未返回有效状态字段', facts }
+}
+
+/** 业务结论与执行完成性分离：unknown 只有明确的上游业务终态才算完成。 */
+export function withCompletion(kind, item) {
+  let reasonCode = item?.reasonCode
+  const businessComplete = kind === 'status' && item?.facts?.online === 'unknown'
+    || kind === 'baseline' && ['NO_TEMPLATE', 'NO_DATA'].includes(reasonCode)
+    || kind === 'reachability' && reasonCode === 'NO_MATCHING_PAIRS'
+  if (kind === 'status' && item?.status === 'unknown' && item?.facts?.online === 'unknown') reasonCode ??= 'SOC_STATUS_NOT_COLLECTED'
+  const complete = item?.complete !== false && !item?.error && (
+    ['normal', 'abnormal', 'not_applicable'].includes(item?.status)
+    || item?.status === 'unknown' && businessComplete
+  )
+  return { ...item, ...(reasonCode ? { reasonCode } : {}), complete }
+}
+
+/** 父检查不能凭 completed 标签掩盖失败、缺证据或未执行的子结果。 */
+export function checkComplete(check) {
+  if (!check || check.status !== 'completed' || check.complete === false || check.error) return false
+  if (Array.isArray(check.items) && !check.items.every(item => withCompletion(check.kind, item).complete)) return false
+  if (check.checks && !Object.values(check.checks).every(checkComplete)) return false
+  return true
+}
+
 const obj = (v) => v && typeof v === 'object' && !Array.isArray(v) ? v : {}
 const list = (v) => Array.isArray(v) ? v : []
 const unique = (v) => [...new Set(v)]

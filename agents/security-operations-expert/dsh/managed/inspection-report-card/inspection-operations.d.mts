@@ -1,6 +1,16 @@
 import type { InspectionPlan } from './advice.mjs'
 
 type Data = Record<string, any>
+
+export function classifyStatus(asset: Data): {
+  status: 'normal' | 'abnormal' | 'unknown'
+  message: string
+  facts: Data
+  recommendation?: string
+}
+export function withCompletion(kind: string, item?: Data | null): Data & { complete: boolean }
+export function checkComplete(check: unknown): boolean
+
 export type InspectionCheck = { id: string; kind: string; status: string; reason: string; message: string; evidence: Data; disposition?: 'soc_state' | 'no_applicable_pairs'; advice?: string; verification?: string; executionBoundary?: string; evidenceSummary?: string }
 export type InspectionVulnerability = { id: string; identity: string; sourceAssetId?: string; record: Data; evidence: Data }
 export type InspectionDevice = {
