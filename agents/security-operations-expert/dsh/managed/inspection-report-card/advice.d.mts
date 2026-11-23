@@ -15,3 +15,7 @@ export function buildAdvice(kind: string, item: any, labelText?: string): {
 }
 
 export function safeEvidenceJson(value: unknown): string
+
+export type InspectionPlan = { id: string; title: string; appliesTo: string; firstStep: string; steps: string[]; branches: string[]; verification: string }
+export function selectInspectionPlans(ids: ReadonlySet<string>): InspectionPlan[]
+export function inspectionGapGuidance(reason: string, kind: string): { action: string; verification: string }
