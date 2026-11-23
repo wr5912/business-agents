@@ -75,6 +75,8 @@ export function inspectionExecution(raw, exec) {
         throw new Error('巡检缺少真实主会话或用户/定时消息');
     if (current.source.kind === 'user') {
         const request = messageText(current);
+        if (/^\s*(?:请\s*)?继续(?:巡检)?[。！!\s]*$/u.test(request))
+            throw new Error('继续巡检只读取原运行');
         const route = inspectionIntent(request);
         if (route === 'preview')
             throw new Error('本轮仅允许巡检咨询、预览或取消，不能启动巡检');
@@ -91,6 +93,7 @@ export function inspectionExecution(raw, exec) {
 export function apply(ctx) {
     const mounted = new WeakMap();
     const contexts = new WeakMap();
+    const starts = new WeakMap();
     async function mount(agent) {
         if ((agent.session.header?.delegationDepth ?? 0) !== 0)
             return;
@@ -122,7 +125,18 @@ export function apply(ctx) {
                 continue;
             const wrapper = { ...original, execute(args, exec) {
                     binding.assertCurrent();
-                    return original.execute(args, runs.includes(raw) ? inspectionExecution(raw, exec) : exec);
+                    if (!runs.includes(raw))
+                        return original.execute(args, exec);
+                    const execution = inspectionExecution(raw, exec);
+                    let prior = starts.get(agent);
+                    if (!prior) {
+                        prior = new Map();
+                        starts.set(agent, prior);
+                    }
+                    if (prior.get(raw) === execution.callId)
+                        throw new Error('本轮已发起巡检，已保留原运行');
+                    prior.set(raw, execution.callId);
+                    return original.execute(args, execution);
                 } };
             Object.defineProperty(wrapper, Symbol.for('security-operations.inspection.runtime'), { value: true });
             const dispose = tools.register(wrapper);

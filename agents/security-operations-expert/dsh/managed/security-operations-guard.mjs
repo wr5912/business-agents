@@ -512,6 +512,7 @@ export function createSecurityOperationsGuard(options = {}) {
   const canonicalName = options.canonicalName ?? (name => name)
   const trustedRuntime = options.trustedRuntime ?? (() => false)
   const registeredMcp = options.registeredMcp ?? (() => false)
+  const discoveryAdmission = options.discoveryAdmission ?? (() => false)
   const mode = environment.DSH_HARNESS_MODE === 'authoring' ? 'authoring' : 'verification'
   const responseInputs = new WeakMap()
   const beginTurn = () => {}
@@ -605,7 +606,10 @@ export function createSecurityOperationsGuard(options = {}) {
       if (depth !== 0) return '简单事实查询由主 Agent 直接办理'
       return undefined
     }
-    if (TOOL_ROUTES.assetOnboardingSoc.includes(tool)) return '资产管理分组接口只允许受信纳管流程使用，模型不能绕过清单和确认'
+    if (TOOL_ROUTES.assetOnboardingSoc.includes(tool)) {
+      if (tool === 'mcp__asset-management__discover_assets' && depth === 0 && discoveryAdmission(exec)) return undefined
+      return '资产管理分组接口只允许受信纳管流程使用，模型不能绕过清单和确认'
+    }
     if (TOOL_ROUTES.assetOnboarding.includes(tool)) {
       if (depth !== 0) return '资产纳管只允许主 Agent 调用'
       return undefined
@@ -674,6 +678,7 @@ export function apply(ctx) {
   }
   const guard = createSecurityOperationsGuard({ canonicalName,
     registeredMcp: exec => Boolean(ctx.tools.get(exec.name, exec.agent)),
+    discoveryAdmission: exec => ctx.get?.('assetDiscoveryAdmission')?.allows(exec) === true,
     trustedRuntime: (exec, domain) => {
     const tool = ctx.tools.get(exec.name, exec.agent)
     return tool?.[Symbol.for(`security-operations.${domain}.runtime`)] === true
@@ -699,7 +704,9 @@ export function apply(ctx) {
     const selected = root
       ? [...PERMANENTLY_DENIED, ...TOOL_ROUTES.assetOnboardingSoc, ...TOOL_ROUTES.faultAnalysis, ...TOOL_ROUTES.threatAnalysis]
       : visibleToolsForDepth(delegationDepth(agent))
-    const tools = selected.map(actualName).filter(tool => tool && ctx.tools.get(tool, agent) !== undefined)
+    const allowsProgramDiscovery = root && typeof ctx.get?.('assetDiscoveryAdmission')?.allows === 'function'
+    const tools = selected.filter(tool => !allowsProgramDiscovery || tool !== 'mcp__asset-management__discover_assets')
+      .map(actualName).filter(tool => tool && ctx.tools.get(tool, agent) !== undefined)
     if (root && tools.length === 0) return
     try {
       // 主会话不以固定allow冻结新增绑定；仅保留已有禁用和子角色专属边界。
@@ -745,6 +752,10 @@ export function apply(ctx) {
     const turn = activeUserTurn(agent)
     if (!turn) return next()
     const { events, boundary, user } = turn
+    if (/^\s*(?:请\s*)?继续(?:排故|排查|诊断|故障排查)?[。！!\s]*$/u.test(userText(user))) {
+      const message = '继续排故只读取原运行，本轮未重发诊断。'
+      return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+    }
     const userId = user.data.id
     const first = faultStarts.get(agent)
     if (first?.turnSeq === boundary.seq && first.userId === userId) {
