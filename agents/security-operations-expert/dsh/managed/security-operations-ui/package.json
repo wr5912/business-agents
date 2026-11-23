@@ -11,7 +11,7 @@
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
     "build": "npm run typecheck && esbuild notification-feed.ts --bundle --platform=node --format=esm --target=es2022 --outfile=notification-feed.js && esbuild delegation.ts --platform=node --format=esm --target=es2022 --outfile=delegation.js && esbuild client.tsx --bundle --platform=browser --format=iife --target=es2022 --loader:.gif=dataurl --loader:.webp=dataurl --outfile=client.js",
-    "test": "node ui.test.mjs && node overview.test.mjs && node --test test-notification-actions.mjs test-notification-feed.mjs"
+    "test": "node --test ui.test.mjs overview.test.mjs test-notification-actions.mjs test-notification-feed.mjs"
   },
   "devDependencies": {
     "@types/react": "19.0.0",
