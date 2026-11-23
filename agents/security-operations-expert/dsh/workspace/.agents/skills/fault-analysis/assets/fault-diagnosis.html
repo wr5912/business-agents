@@ -452,6 +452,53 @@ if(rows.length)applyFilter();
   var records = (value) => Array.isArray(value) ? value.filter(isObject) : [];
   var present = (value) => value !== void 0 && value !== null && value !== "";
   var text = (value, fallback = missing) => !present(value) ? fallback : typeof value === "object" ? JSON.stringify(value) : String(value);
+  const socStates = Object.freeze({
+    deny: "拒绝", reject: "拒绝", drop: "丢弃", blocked: "阻断", pass: "放行", allow: "放行", permit: "放行",
+    up: "接口正常", down: "接口断开", online: "在线", offline: "离线", reachable: "可达", unreachable: "不可达",
+    listening: "已监听", not_listening: "未监听", no_record: "无记录", unknown: "状态未知", available: "有记录",
+    not_collected: "未采集", not_observed: "未观测到", not_confirmed: "待核实", mechanism_unknown: "策略机制未知",
+    no_data: "无数据", unavailable: "不可用", not_applicable: "不适用",
+    undefined: "返回异常，缺少有效结果", undefine: "返回异常，缺少有效结果"
+  });
+  function socState(value, quote = true) {
+    if (!present(value) || typeof value === "string" && !value.trim()) return "返回异常，缺少有效结果";
+    const raw = text(value), key = raw.toLowerCase();
+    if (!Object.hasOwn(socStates, key)) return /^[a-z][a-z0-9_]*$/iu.test(raw) ? raw + "（未定义状态）" : raw;
+    return quote ? raw + "（" + socStates[key] + "）" : socStates[key];
+  }
+  function socStateInEvidence(value) {
+    const message = text(value);
+    if (Object.hasOwn(socStates, message.toLowerCase())) return socState(message);
+    return message.replace(/(\b(?:action|verdict|oper_status|status|applicability)\s*[:=]\s*)([a-z_]+)\b(?![-\w]|\s*（)/giu,
+      (_match, field, raw) => field + socState(raw));
+  }
+  function onlineValue(item) {
+    return item.online ?? item.evidence?.online ?? item.evidence?.status
+      ?? (["NO_RECORD", "UNKNOWN", "NOT_COLLECTED"].includes(String(item.status).toUpperCase()) ? item.status : undefined);
+  }
+  function onlineEvidence(item) {
+    const value = onlineValue(item);
+    if (value === true || value === false) return value ? "在线" : "离线";
+    if (typeof value === "string" && /^(?:true|false)$/iu.test(value)) return value + "（" + latestOnline(value) + "）";
+    return socState(value);
+  }
+  function endpointObservation(item) {
+    const signals = records(item.stateEvidence?.signals ?? item.evidence?.stateEvidence?.signals);
+    const current = signals.find(signal => ["CURRENT", "VALID"].includes(signal.validity)
+      && typeof signal.observedAt === "string" && signal.observedAt.trim());
+    const time = current?.observedAt;
+    const rawTime = time && (/(?:Z|[+-]\d{2}:\d{2})$/iu.test(time) ? time : time + "（SOC 原值，时区未标明）");
+    const expiredHeartbeat = signals.some(signal => signal.source === "AGENT_HEARTBEAT" && signal.validity === "EXPIRED");
+    return [
+      "SOC 返回状态为 " + onlineEvidence(item),
+      rawTime && "有效观测时间 " + rawTime,
+      expiredHeartbeat && "心跳已过期",
+    ].filter(Boolean).join("，") + "。";
+  }
+  function conclusionText(value, fallback) {
+    const message = text(value, fallback);
+    return Object.hasOwn(socStates, message.toLowerCase()) ? socState(message, false) : socStateInEvidence(message);
+  }
   var checkName = (item) => Object.hasOwn(checkNames, item.check) ? checkNames[item.check] : text(item.check, "\u672A\u547D\u540D\u68C0\u67E5");
   var empty = (message) => `<p class="empty muted">${escapeHtml(message)}</p>`;
   var CAUSE_CHECKS_ACCESS = {
@@ -481,21 +528,21 @@ if(rows.length)applyFilter();
       const identity = ev.identity ?? item.identity;
       return identity ? `\u8EAB\u4EFD ${JSON.stringify(identity)}` : "\u8EAB\u4EFD\u7ED3\u679C\u672A\u63D0\u4F9B";
     }
-    if (/soc-state$/.test(check) && item.observation_mode === "SOC_LATEST" && latestOnline(item.online) !== "\u672A\u8FD4\u56DE\u660E\u786E\u72B6\u6001") return `SOC\u8FD4\u56DE\u72B6\u6001\uFF1A${latestOnline(item.online)}\u3002`;
-    if (item.observation_mode === "SOC_LATEST" && item.message) return text(item.message);
+    if (/soc-state$/.test(check) && item.observation_mode === "SOC_LATEST") return endpointObservation(item);
+    if (item.observation_mode === "SOC_LATEST" && item.message) return socStateInEvidence(item.message);
     if (check === "portEvidence") return /NO_RECORD/i.test(String(ev.status)) ? "SOC\u6682\u65E0\u8BE5\u7AEF\u53E3\u8BB0\u5F55\uFF0C\u5F85\u6838\u67E5\u76D1\u542C\u72B6\u6001" : "\u5F85\u6838\u67E5\u76EE\u6807\u670D\u52A1\u76D1\u542C\u72B6\u6001";
     if (check === "policyEvidence") return "\u5DF2\u4FDD\u5B58\u4E1A\u52A1\u6D41\u91CF\u8BB0\u5F55\uFF1B\u7B56\u7565\u68C0\u67E5\u6309\u5177\u4F53\u8BBE\u5907\u53E6\u5217";
-    if (check === "routeEvidence") return Array.isArray(ev.candidates) ? `\u8DEF\u7531\u5019\u9009 ${ev.candidates.length} \u9879\uFF0Cstatus=${ev.status ?? "\u672A\u63D0\u4F9B"}` : "\u8DEF\u7531\u6570\u636E\u672A\u63D0\u4F9B";
+    if (check === "routeEvidence") return Array.isArray(ev.candidates) ? `路由候选 ${ev.candidates.length} 项，SOC 状态为 ${socState(ev.status)}` : "路由数据未提供";
     if (check === "pathEvidence") {
       const tv = ev.trafficEvidence ?? {};
-      return Array.isArray(tv.hops) ? `\u8DEF\u5F84 status=${ev.status ?? "\u672A\u63D0\u4F9B"}\uFF0C\u540C\u4F1A\u8BDD\u786E\u8BA4=${ev.sameSessionConfirmed === true}\uFF0C\u65E5\u5FD7\u8DF3\u6570 ${tv.hops.length}\uFF0C\u5019\u9009\u7B56\u7565 ${Array.isArray(ev.candidatePolicies) ? ev.candidatePolicies.length : "\u672A\u63D0\u4F9B"} \u9879` : "\u8DEF\u5F84\u65E5\u5FD7\u6570\u636E\u672A\u63D0\u4F9B";
+      return Array.isArray(tv.hops) ? `路径状态为 ${socState(ev.status)}，${ev.sameSessionConfirmed === true ? "已确认同一会话" : "同一会话待确认"}，日志跳数 ${tv.hops.length}，候选策略 ${Array.isArray(ev.candidatePolicies) ? ev.candidatePolicies.length + " 项" : "未提供"}` : "待补齐实际经过的设备";
     }
     if (check === "collectionCapability") return Array.isArray(ev.groups) ? `\u91C7\u96C6\u80FD\u529B\u5206\u7EC4 ${ev.groups.length} \u9879` : "\u91C7\u96C6\u80FD\u529B\u6570\u636E\u672A\u63D0\u4F9B";
     const gaps = (Array.isArray(item.gaps) ? item.gaps : []).map((gap) => typeof gap === "string" ? gap : gap?.reason).filter(Boolean);
     const gapText = gaps.length ? `\uFF1B\u7F3A\u53E3\uFF1A${gaps.slice(0, 2).join("\uFF1B")}` : "";
     const timeText = `\u89C2\u6D4B\u65F6\u95F4 ${item.observed_at ?? "\u672A\u63D0\u4F9B"}\uFF08\u65F6\u533A ${item.source_timezone ?? "unknown"}\uFF09`;
     const online = ev.online ?? item.online, signals = ev.stateEvidence?.signals ?? item.stateEvidence?.signals;
-    if (online !== void 0) return `SOC \u5728\u7EBF\u8BB0\u5F55 online=${online}\uFF0C\u4FE1\u53F7 ${Array.isArray(signals) ? signals.length : "\u672A\u63D0\u4F9B"} \u6761\uFF1B${timeText}${gapText}`;
+    if (online !== void 0) return `SOC 在线记录为 ${onlineEvidence(item)}，信号 ${Array.isArray(signals) ? signals.length : "未提供"} 条；${timeText}${gapText}`;
     return `\u672A\u53D6\u5F97\u53EF\u6838\u89C2\u6D4B\u6458\u8981\uFF1B${timeText}${gapText}`;
   }
   var trustedFragments = /* @__PURE__ */ new WeakSet();
@@ -523,6 +570,12 @@ if(rows.length)applyFilter();
     if (item.execution_status === "unavailable") return ["\u80FD\u529B\u4E0D\u53EF\u7528", "partial"];
     if (["not_executed", "skipped"].includes(item.execution_status)) return ["\u672A\u6267\u884C", "partial"];
     if (item.execution_status !== "completed") return ["\u72B6\u6001\u5F85\u6838\u5BF9", "partial"];
+    if (/soc-state$/.test(item.check)) {
+      const value = onlineValue(item);
+      if (value == null || typeof value === "string" && /^(?:undefine(?:d)?)?$/iu.test(value.trim())) return ["返回异常", "failed"];
+      if (typeof value === "string" && value.toUpperCase() === "NO_RECORD") return ["暂无记录", "empty"];
+      if (typeof value === "string" && ["UNKNOWN", "NOT_COLLECTED"].includes(value.toUpperCase())) return ["状态待核实", "partial"];
+    }
     if (item.check === "portEvidence" && item.evidence?.status === "NO_RECORD") return ["\u6682\u65E0\u8BB0\u5F55", "empty"];
     if (item.check === "policyEvidence" && item.flow_summary?.count === 0) return ["\u65E0\u5339\u914D\u8BB0\u5F55", "empty"];
     if (item.check === "pathEvidence" && records(item.candidate_policy_checks).length) return ["\u90E8\u5206\u6570\u636E", "partial"];
@@ -546,9 +599,9 @@ if(rows.length)applyFilter();
       case "source-soc-state":
       case "target-soc-state":
       case "soc-state":
-        return [...base, ["\u67E5\u8BE2\u5BF9\u8C61", item.ip ?? scope.asset?.ip], ["\u8D44\u4EA7ID", item.assetId ?? scope.asset?.assetId], ["SOC\u8FD4\u56DE\u72B6\u6001", latestOnline(item.online ?? item.evidence?.online)]];
+        return [...base, ["\u67E5\u8BE2\u5BF9\u8C61", item.ip ?? scope.asset?.ip], ["\u8D44\u4EA7ID", item.assetId ?? scope.asset?.assetId], ["SOC\u8FD4\u56DE\u72B6\u6001", onlineEvidence(item)]];
       case "portEvidence":
-        return [...base, ["\u67E5\u8BE2\u5BF9\u8C61", service], ["\u8BB0\u5F55\u72B6\u6001", item.evidence?.status === "NO_RECORD" ? "\u6682\u65E0\u7AEF\u53E3\u8BB0\u5F55" : item.evidence?.status], ["\u5F85\u6838\u67E5\u5185\u5BB9", item.message]];
+        return [...base, ["\u67E5\u8BE2\u5BF9\u8C61", service], ["\u8BB0\u5F55\u72B6\u6001", socState(item.evidence?.status)], ["\u5F85\u6838\u67E5\u5185\u5BB9", item.message]];
       case "policyEvidence":
         return [...base, ["\u67E5\u8BE2\u8FDE\u63A5", tuple], ["\u672C\u8FDE\u63A5\u6D41\u91CF\u8BB0\u5F55", present(item.flow_summary?.count) ? `${text(item.flow_summary.count)} \u6761` : "\u672A\u5355\u72EC\u8FD4\u56DE"], ["\u5F52\u6863\u8BF4\u660E", item.message]];
       case "configuration-path":
@@ -572,7 +625,7 @@ if(rows.length)applyFilter();
       const shortened = raw.some((receipt) => receipt.truncated);
       const bodies = contents.map((content, i) => faultFill("receipt", { CAPTION: fragment(raw.length > 1 ? `<p class="receipt-caption">\u56DE\u6267 ${i + 1}</p>` : ""), CONTENT: raw[i].truncated ? content + "\n\u2026\uFF08\u56DE\u6267\u8282\u9009\uFF1B\u5B8C\u6574\u8131\u654F\u539F\u6587\u89C1\u540C Run \u62A5\u544A\uFF09" : content })).join("");
       const policies = records(item.candidate_policy_checks);
-      const objects = policies.length ? `<ul class="detail-policies">${policies.map((check) => faultFill("object", { OBJECT: text(check.object), MESSAGE: text(check.message), INTERFACE: check.interface ? ` \xB7 \u63A5\u53E3 ${text(check.interface)}` : "" })).join("")}</ul>` : "";
+      const objects = policies.length ? `<ul class="detail-policies">${policies.map((check) => faultFill("object", { OBJECT: text(check.object), MESSAGE: socStateInEvidence(check.message), INTERFACE: check.interface ? ` \xB7 \u63A5\u53E3 ${text(check.interface)}` : "" })).join("")}</ul>` : "";
       return faultFill("evidence", {
         ALIAS: `F${index + 1}`,
         NAME: checkName(item),
@@ -669,7 +722,7 @@ if(rows.length)applyFilter();
       if (cause.status === "confirmed") return "\u652F\u6301\u4E0E\u786E\u8BA4\u5224\u636E\u5747\u6EE1\u8DB3\u3002";
       if (id === "policy-block") {
         const checks2 = facts.flatMap((entry) => records(entry.item.policy_checks));
-        if (checks2.some((check) => check.status === "abnormal")) return "\u5DF2\u53D1\u73B0\u8BBE\u5907\u7B56\u7565\u963B\u65AD\uFF0C\u5177\u4F53\u8BBE\u5907\u4E0E\u7B56\u7565\u89C1\u4E0A\u5217\u4F9D\u636E\u3002";
+        if (checks2.some((check) => check.status === "abnormal")) return "发现策略拒绝线索，实际阻断待核实。";
         if (checks2.length) return "\u9010\u53F0\u68C0\u67E5\u7ED3\u679C\u89C1\u4E0A\uFF1B\u5F85\u6838\u67E5\u7684\u8BBE\u5907\u7EE7\u7EED\u4FDD\u7559\u3002";
         return "\u4ECD\u9700\u786E\u8BA4\u8DEF\u5F84\u5B9E\u9645\u7ECF\u8FC7\u7684\u8BBE\u5907\uFF0C\u5E76\u8865\u9F50\u672A\u80FD\u89E3\u6790\u7684\u7B56\u7565\u8BB0\u5F55\u3002";
       }
@@ -690,7 +743,7 @@ if(rows.length)applyFilter();
         detail = faultFill("fact", { REFERENCE: fragment([byCheck.get("configuration-path"), candidate].filter(Boolean).map((entry) => cite(entry)).join("")), SUMMARY: observationSummary(candidate) });
       }
       const rows = cause.id === "policy-block" ? facts.flatMap((entry) => [...records(entry.item.policy_checks), ...records(entry.item.candidate_policy_checks)]) : cause.id === "link-abnormal" ? facts.flatMap((entry) => records(entry.item.link_checks)) : [];
-      const objectRows = rows.length ? `<ul class="policy-facts">${rows.map((check) => faultFill("object", { OBJECT: text(check.object), MESSAGE: text(check.message), INTERFACE: check.interface ? ` \xB7 \u63A5\u53E3 ${text(check.interface)}` : "" })).join("")}</ul>` : "";
+      const objectRows = rows.length ? `<ul class="policy-facts">${rows.map((check) => faultFill("object", { OBJECT: text(check.object), MESSAGE: socStateInEvidence(check.message), INTERFACE: check.interface ? ` \xB7 \u63A5\u53E3 ${text(check.interface)}` : "" })).join("")}</ul>` : "";
       const flows = cause.id === "policy-block" ? facts.filter((entry) => entry.item.check === "policyEvidence").map((entry) => `<p class="flow-fact">\u6D41\u91CF\u8BB0\u5F55\uFF1A${escapeHtml(observationSummary(entry))} ${cite(entry)}</p>`).join("") : "";
       const tone = refutedOf(cause) ? "refuted" : uncoveredItems.includes(String(cause.id)) ? "uncovered" : cause.status === "confirmed" ? "confirmed" : "pending";
       return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: tone, STATE: stateCn(cause), FACTS: fragment(detail), OBJECTS: fragment(objectRows + flows), REASON: reasonOf(cause) });
@@ -707,6 +760,34 @@ if(rows.length)applyFilter();
       : flows.failed_count > 0 ? "有阻断记录，当前连接待核实"
       : flows.passed_count > 0 ? "有放行记录，当前连接待核实" : "尚未核实该连接是否失败";
     const nextSteps = [asObject(c.primaryRecommendation), ...records(c.followupRecommendations)].filter((item) => Object.keys(item).length);
+    const rootStatus = root.statusCode;
+    const rootTitle = conclusionText(root.title, "根因尚未确认");
+    let judgementTitle = rootTitle;
+    let judgementNote = conclusionText(root.note, "判断沿用本 Run 已保存结论；剩余候选仍需对应证据确认。");
+    if (rootStatus === "CONFIRMED") {
+      const confirmedCause = causeRows.find(cause => cause.status === "confirmed" && cause.title === root.title);
+      const ids = [root.supportingFacts, confirmedCause?.confirmation?.evidence_ids]
+        .flatMap(value => Array.isArray(value) ? value : []);
+      const rootFacts = [
+        ...resolvableFacts(ids).filter(entry => entry.item.execution_status === "completed"),
+        ...resolvedAtoms(ids).map(({ entry }) => entry),
+      ];
+      const refs = [...new Set(rootFacts.map(entry => alias.get(entry.id)).filter(Boolean))];
+      const hasTitle = typeof root.title === "string" && !/^(?:undefine(?:d)?)?$/iu.test(root.title.trim());
+      if (hasTitle && refs.length) {
+        judgementTitle = "已确认根因 · " + rootTitle;
+        judgementNote = "同次排查依据 " + refs.join("、") + "。";
+      } else {
+        judgementTitle = "根因结论待核对";
+        judgementNote = hasTitle ? "原运行缺少可核对的同次根因依据。" : "原运行未提供有效的具体根因。";
+      }
+    } else if (rootStatus === "SUPPORTED" && present(root.title)) {
+      judgementTitle = "待核实原因 · " + rootTitle;
+    }
+    if (rootStatus === "UNKNOWN" && present(c.primaryRecommendation?.title)) {
+      const nextCheck = conclusionText(c.primaryRecommendation.title).replace(/。$/u, "");
+      judgementNote = "下一步建议" + nextCheck + "。";
+    }
     const nextHtml = nextSteps.map((item, index) => {
       const title2 = text(item.title, "\u672A\u4FDD\u5B58\u52A8\u4F5C"), split = title2.indexOf("\uFF1A");
       const refs = resolvableFacts(item.evidenceRefs);
@@ -724,8 +805,8 @@ if(rows.length)applyFilter();
       REMAINING_COUNT: remaining.length,
       UNCOVERED: uncoveredItems.length,
       CHECKS: fragment(checks),
-      ROOT_TITLE: text(root.title, "\u6839\u56E0\u5C1A\u672A\u786E\u8BA4"),
-      ROOT_NOTE: String(root.statusCode ?? root.status ?? "").startsWith("UNKNOWN") ? "\u5269\u4F59\u9879\u662F\u5F85\u6838\u67E5\u65B9\u5411\uFF0C\u4ECD\u9700\u5BF9\u5E94\u8BC1\u636E\u786E\u8BA4\u3002" : text(root.note, "\u5224\u65AD\u6CBF\u7528\u672C Run \u5DF2\u4FDD\u5B58\u7ED3\u8BBA\uFF1B\u5269\u4F59\u5019\u9009\u4ECD\u9700\u5BF9\u5E94\u8BC1\u636E\u786E\u8BA4\u3002"),
+      ROOT_TITLE: judgementTitle,
+      ROOT_NOTE: judgementNote,
       EXCLUDED_LABELS: excluded.map(labelOf).join("\u3001") || "\u6682\u65E0",
       REMAINING: remaining.map(labelOf).join("\u3001") || "\u65E0",
       UNCOVERED_LABELS: causeRows.filter((cause) => uncoveredItems.includes(String(cause.id))).map(labelOf).join("\u3001") || "\u65E0",
