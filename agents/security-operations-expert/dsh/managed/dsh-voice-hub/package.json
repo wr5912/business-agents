@@ -95,6 +95,29 @@
       ]
     }
   },
+  "hep": {
+    "build": {
+      "inputs": [
+        "build.mjs",
+        "package.json",
+        "package-lock.json",
+        "src",
+        "tsconfig.json",
+        "tsconfig.client.json"
+      ],
+      "outputs": [
+        "lib/index.js",
+        "lib/client.js",
+        "lib/msedge-tts.cjs",
+        "lib/sense-worker.mjs",
+        "lib/tts-vits-worker.cjs",
+        "lib/typert.host.js",
+        "lib/typert.host.d.ts",
+        "lib/typert.remote-client.js",
+        "lib/typert.remote-client.d.ts"
+      ]
+    }
+  },
   "dependencies": {
     "msedge-tts": "^2.0.7",
     "pinyin-pro": "^3.29.4",

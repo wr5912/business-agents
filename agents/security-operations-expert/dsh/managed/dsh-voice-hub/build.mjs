@@ -14,8 +14,11 @@ const PKG_ID = '@aisoc/dsh-voice-hub'
 
 // 构建版本号：git 短哈希（进入语音模式时打到控制台，供确认运行版本）。
 const pluginVersion = JSON.parse(readFileSync('package.json', 'utf8')).version
+const frozenCommit = process.env.HEP_BUSINESS_BUILD_COMMIT
+if (frozenCommit && !/^[a-f0-9]{40}$/.test(frozenCommit)) throw new Error('业务构建提交必须是完整 Git SHA')
 let BUILD_TAG = `${pluginVersion}+unknown`
-try {
+if (frozenCommit) BUILD_TAG = `${pluginVersion}+${frozenCommit.slice(0, 7)}`
+else try {
   const hash = execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim()
   const dirty = execSync('git status --porcelain -- .', { encoding: 'utf8' }).trim() !== ''
   BUILD_TAG = `${pluginVersion}+${hash}${dirty ? '-dirty' : ''}`
