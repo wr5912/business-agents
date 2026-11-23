@@ -57,21 +57,41 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   assert.deepEqual(new Set(matrix.runtime_capabilities.local_model_routes.map(item => item.provider)), new Set(adapters.keys()))
 })
 
-test('实际新实例seed可通过manager snapshot，未配置资源的成员不会阻断插件激活', () => {
+test('新实例种子声明相对分组，绑定运行地址后可通过 manager snapshot', async t => {
   const { load, DEFAULT_SCHEMA, Type } = require('js-yaml')
   const seed = load(readFileSync(new URL('../dsh/managed/web-profile.seed.patch.yml', import.meta.url), 'utf8'))
   const config = seed.flatMap(item => item.insert ?? []).find(item => item.id === 'mcp-session-manager').config
-  const value = snapshot({ servers: { get: () => config.servers }, groups: { get: () => config.groups }, sharedToken: { get: () => config.sharedToken } })
+  const groupIds = ['policy-response', 'policy-response-acceptance', 'xx-device-acceptance', 'soc-readonly',
+    'inspection-compositions', 'troubleshooting-compositions', 'threat-analysis-runtime']
+  const relativeUrls = new Map(groupIds.map(id => [id, `/mcp/groups/${id}/v2`]))
+  const sourceUrls = () => new Map(config.servers.filter(server => relativeUrls.has(server.id)).map(server => [server.id, server.url]))
+  assert.deepEqual(sourceUrls(), relativeUrls)
+  const snapshotOf = servers => snapshot({ servers: { get: () => servers },
+    groups: { get: () => config.groups }, sharedToken: { get: () => config.sharedToken } })
+  assert.throws(() => snapshotOf(config.servers), { code: 'ERR_INVALID_URL' })
+
+  const http = createServer()
+  await new Promise(resolve => http.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => http.close(resolve)))
+  const platformBase = new URL(`http://127.0.0.1:${http.address().port}/platform/`)
+  const boundServers = config.servers.map(server => relativeUrls.has(server.id)
+    ? { ...server, url: new URL(server.url.slice(1), platformBase).href }
+    : server)
+  const value = snapshotOf(boundServers)
+  assert.deepEqual(sourceUrls(), relativeUrls)
+  for (const [id, path] of relativeUrls) {
+    const url = new URL(value.servers.find(server => server.id === id).url)
+    assert.equal(url.origin, platformBase.origin)
+    assert.equal(url.pathname, `/platform${path}`)
+  }
   assert.equal(value.groups.some(group => group.id === 'threat-analysis-runtime'), false)
   const platformLink = value.servers.find(server => server.id === 'threat-analysis-runtime')
   assert.equal(platformLink?.enabled, true)
   assert.equal(platformLink?.serverName, 'threat-analysis-runtime')
-  assert.match(new URL(platformLink.url).pathname, /\/mcp\/groups\/threat-analysis-runtime(?:\/v\d+)?$/)
   const patch = load(readFileSync(new URL('../dsh/managed/security-operations-expert.patch.yml', import.meta.url), 'utf8'),
     { schema: DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: value => value })) })
   const threat = patch.flatMap(item => item.insert ?? []).find(item => item.id === 'threat-analysis')
   assert.equal(threat.config.connections.runtimeGroup.url, '')
-
 })
 
 test('OpenAPI 工具结果在成功和失败时都保留结构化 HTTP 状态', async () => {
