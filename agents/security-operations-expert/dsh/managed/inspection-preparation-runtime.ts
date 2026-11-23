@@ -63,6 +63,7 @@ export function inspectionExecution(raw: string, exec: Value) {
   if (!agent?.id || !current?.id || (agent.session.header?.delegationDepth ?? 0) !== 0) throw new Error('巡检缺少真实主会话或用户/定时消息')
   if (current.source.kind === 'user') {
     const request = messageText(current)
+    if (/^\s*(?:请\s*)?继续(?:巡检)?[。！!\s]*$/u.test(request)) throw new Error('继续巡检只读取原运行')
     const route = inspectionIntent(request)
     if (route === 'preview') throw new Error('本轮仅允许巡检咨询、预览或取消，不能启动巡检')
     const previous = messages.at(-2)
@@ -78,6 +79,7 @@ export function inspectionExecution(raw: string, exec: Value) {
 export function apply(ctx: any) {
   const mounted = new WeakMap<object, Map<string, { visible: any; dispose: () => void; targetDigest?: string }>>()
   const contexts = new WeakMap<object, Promise<any>>()
+  const starts = new WeakMap<object, Map<string, string>>()
   async function mount(agent: any) {
     if ((agent.session.header?.delegationDepth ?? 0) !== 0) return
     let context = contexts.get(agent)
@@ -100,7 +102,13 @@ export function apply(ctx: any) {
       if (!original) continue
       const wrapper = { ...original, execute(args: Value, exec: Value) {
         binding.assertCurrent()
-        return original.execute(args, runs.includes(raw) ? inspectionExecution(raw, exec) : exec)
+        if (!runs.includes(raw)) return original.execute(args, exec)
+        const execution = inspectionExecution(raw, exec)
+        let prior = starts.get(agent)
+        if (!prior) { prior = new Map(); starts.set(agent, prior) }
+        if (prior.get(raw) === execution.callId) throw new Error('本轮已发起巡检，已保留原运行')
+        prior.set(raw, execution.callId)
+        return original.execute(args, execution)
       } }
       Object.defineProperty(wrapper, Symbol.for('security-operations.inspection.runtime'), { value: true })
       const dispose = tools.register(wrapper)

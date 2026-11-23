@@ -47,7 +47,7 @@ parent_direct_tools:
     - inspect_device_status
   asset-onboarding:
     - asset_onboarding
-  # 供受信纳管运行时解析；模型只能通过 asset_onboarding 调用流程。
+  # 发现入口仅接受运行时签发的本轮调用，其余底层接口仅供业务程序使用。
   asset-onboarding-trusted-soc:
     - mcp__asset-management__discover_assets
     - mcp__asset-management__get_composition_run
