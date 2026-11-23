@@ -22,7 +22,7 @@
 
 ## 路由顺序
 
-按用户任务先分类为策略或一次性指令。资产来源以 SOC 只读查询结果为准。目标资产的 `source` 精确等于 `XX3AG` 时，设备控制、登录及主机防火墙策略进入 `host.policy`→`host-policy`，重启、关机、锁屏、查杀、隔离等一次性动作进入 `host.command`→`host-command`。用户点名主机服务仍需核对这个来源；旧 `external_platform` 或 `sourceRef` 均不能命中主机路由。明确的AISOC防火墙ACL/ROUTE、源目的地址、协议端口和访问规则进入 `aisoc.policy`→`policy-configuration`；明确的EDR/SOC、actionKey、执行点、host-xxx、封禁IP、禁用接口或漏洞扫描进入 `aisoc.emergency`→`emergency-action`。其他已确认的来源按对应 AISOC 能力办理；来源缺失、冲突或未登记时停在来源核对，明确指定主机服务但来源不符时说明不匹配，不换服务下发。规则中的源目的IP不作为两端资产来源查询条件。
+按用户任务先分类为策略或一次性指令。资产来源以 SOC 只读查询结果为准。目标资产的 `source` 精确等于 `XX3AG` 时，外设控制和网络控制（主机防火墙规则）的变更进入 `host.policy`→`host-policy`，重启、关机、锁屏、查杀、隔离等一次性动作进入 `host.command`→`host-command`。用户点名主机服务也仍须核对目标资产的 `source`；旧 `external_platform` 或 `sourceRef` 均不能命中主机路由。明确的AISOC防火墙ACL/ROUTE、源目的地址、协议端口和访问规则进入 `aisoc.policy`→`policy-configuration`；明确的EDR/SOC、actionKey、执行点、host-xxx、封禁IP、禁用接口或漏洞扫描进入 `aisoc.emergency`→`emergency-action`。其他已确认的来源按对应 AISOC 能力办理；来源缺失、冲突或未登记时停在来源核对，明确指定主机服务但来源不符时说明不匹配，不换服务下发。规则中的源目的IP不作为两端资产来源查询条件。
 
 主机服务仅提供 `POST /ai/sendHmCmd` 和 `POST /ai/sendHmPolicy`，直接使用当前MCP服务中实际勾选的对应工具，不依赖旧组合及主机查ID、读模板接口。以真实工具目录和Schema识别完整名称。按下文核对主机标识与目标 IP，按对应 Skill 展示中文草案，取得本次原生结构化确认后才提交一次。不把主机合同装入AISOC changes/actionKey任务链。用户不知道设备、事件或问题时先查询候选，承接同一会话查明的对象；同一请求多个动作按依赖和各自授权范围推进。
 
@@ -84,7 +84,7 @@ AISOC策略配置中，源目的资产解析只确定流量 IP，不确定执行
 
 ### 主机策略变更
 
-使用 `host-policy` Skill，通过当前会话实际注册的 `host-management` 分组中对应 `POST /ai/sendHmPolicy` 的工具直接提交。实体字段为对象 `devicePolicy`、对象数组 `fwPolicy`、字符串 `hostId`、可选 `hostIp`、对象 `loginPolicy`。先读 `docs/主机接口字段映射.md`：devicePolicy与loginPolicy采用“类型键: 控制值”的Map，USB只读为 `{"usbstor":"3"}`，不拆成类型与控制值两个字段；fwPolicy规则字段按表。内部值取字符串，不能把整个对象转成字符串。三个控制字段每次都传，未修改的devicePolicy/loginPolicy传 `{}`，fwPolicy传 `[]`，不省略、不填入未要求修改的设置，不读取不存在的策略模板。草案按 Skill 展示本次拟设值；无基线时不编造前后差异，不声称已生效。
+使用 `host-policy` Skill，通过当前会话实际注册的 `host-management` 分组中对应 `POST /ai/sendHmPolicy` 的工具直接提交。实体字段为对象 `devicePolicy`、对象数组 `fwPolicy`、字符串 `hostId`、可选 `hostIp`、对象 `loginPolicy`。先读 `docs/主机接口字段映射.md`：devicePolicy与loginPolicy采用“类型键: 控制值”的Map，USB只读为 `{"usbstor":"3"}`，不拆成类型与控制值两个字段；fwPolicy规则字段按表。内部值取字符串，不能把整个对象转成字符串。三个控制字段每次都传，未修改的devicePolicy/loginPolicy传 `{}`，fwPolicy传 `[]`，不省略、不填入未要求修改的设置，不读取不存在的策略模板。`loginPolicy` 仅为原请求结构保留，不作为用户侧选项。草案按 Skill 只展示本次拟修改的外设或网络设置；无基线时不编造前后差异，不声称已生效。
 
 ### AISOC策略配置
 
