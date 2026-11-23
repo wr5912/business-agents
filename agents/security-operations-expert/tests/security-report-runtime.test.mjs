@@ -551,6 +551,20 @@ test('故障原运行执行中、失败或缺报告时只读状态，拒绝保�
   }
 })
 
+test('故障报告区分无效运行状态和已知执行失败，并保留原运行', async t => {
+  for (const [state, message] of [
+    ['undefined', /排故运行状态返回异常.*undefined（缺少有效状态）/u],
+    ['failed', /failed（执行失败）/u],
+  ]) await t.test(state, async t => {
+    const f = await fixture(t, 'fault', { request: '排查这条连接为什么不通', states: [state] })
+    const result = (await f.execute()).results[0].result
+    assert.equal(result.isError, true)
+    assert.match(result.error.message, message)
+    assert.deepEqual(f.readCalls, [{ raw: 'get_composition_run', args: { run_id: runId } }])
+    assert.deepEqual(f.saved, [])
+  })
+})
+
 test('默认故障呈现不借旧任务、巡检来源、空来源或明确禁止报告绕过当前请求', async t => {
   for (const kind of ['declined', 'inquiry', 'old', 'empty', 'inspection']) await t.test(kind, async t => {
     const request = kind === 'declined' ? '排查这条连接，不要生成报告'

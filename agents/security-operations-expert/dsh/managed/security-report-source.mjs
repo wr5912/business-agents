@@ -147,6 +147,11 @@ const troubleshootingTools = new Map([
 const troubleshootingWorkflows = new Set(troubleshootingTools.values())
 const troubleshootingGetters = new Set(['get_composition_run', 'get_composition_artifact', 'get_composition_details']
   .map(raw => `mcp__troubleshooting-compositions__${raw}`))
+const troubleshootingRunStates = Object.freeze({
+  accepted: '已受理', pending: '待执行', queued: '已排队', running: '执行中', in_progress: '执行中',
+  completed: '已完成', failed: '执行失败', cancelled: '已取消', canceled: '已取消',
+  blocked: '执行受阻', timeout: '执行超时', timed_out: '执行超时', unknown: '状态未知',
+})
 const safeResourceId = value => identifier(value) && /^[a-z\d][a-z\d._-]*$/iu.test(value) && !value.includes('..')
 const safeHtmlName = value => typeof value === 'string' && value.length <= 512 && value === value.trim()
   && /\.html$/iu.test(value) && !/[\\/:*?"<>|%\u0000-\u001f\u007f]/u.test(value) && !value.startsWith('.')
@@ -257,7 +262,13 @@ export function selectTroubleshootingArtifact(binding, run) {
     || run.run_id !== binding.run_id || run.composition_id !== binding.composition_id
     || run.workflow !== binding.workflow
     || !matchesParent(binding.parent_session_id, run)) fail('故障组合 canonical 结果与本会话原运行或流程不一致。')
-  if (run.status !== 'completed') fail(`所选故障组合尚未成功完成（status=${typeof run.status === 'string' && run.status ? run.status : 'unknown'}），不能导出或回退旧报告。`)
+  if (run.status !== 'completed') {
+    const raw = run.status
+    if (typeof raw !== 'string' || !raw.trim()) fail('排故运行状态返回异常，缺少有效状态。未保存报告。')
+    if (/^undefine(?:d)?$/iu.test(raw)) fail(`排故运行状态返回异常，${raw}（缺少有效状态）。未保存报告。`)
+    if (!Object.hasOwn(troubleshootingRunStates, raw)) fail(`排故运行状态返回异常，${raw.slice(0, 80)}（未定义状态）。未保存报告。`)
+    fail(`排故运行尚未成功完成，${raw}（${troubleshootingRunStates[raw]}）。未保存报告。`)
+  }
   const reports = Array.isArray(run.artifacts) ? run.artifacts.filter(item => object(item)
     && (typeof item.filename === 'string' && /\.html?$/iu.test(item.filename)
       || typeof item.contentType === 'string' && /^text\/html\b/iu.test(item.contentType))) : []
