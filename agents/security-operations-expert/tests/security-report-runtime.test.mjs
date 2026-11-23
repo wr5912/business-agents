@@ -180,6 +180,31 @@ test('报告卡不能替换 Run、切换选择策略或使用失去归属的 Run
   })
 })
 
+test('普通咨询与无效下载事件不读取或保存报告', async t => {
+  const card = eventFor(buildInspectionCard({ run_id: runId, kind: 'routine', status: 'completed', checks: {} }), 'download_report')
+  const cases = [
+    { name: '普通咨询', message: '请介绍巡检报告' },
+    { name: '错误事件版本', message: { ...card, schema: 'inspection-report-event/v2' } },
+    { name: '错误事件动作', message: { ...card, action: 'view_devices' } },
+    { name: '空 Run', message: { ...card, runId: '' } },
+    { name: '无效 Run 路径', message: { ...card, runId: '../outside' } },
+    { name: '缺少会话序号', message: card, omitSequence: true },
+  ]
+  for (const { name, message, omitSequence } of cases) await t.test(name, async t => {
+    const f = await fixture(t)
+    f.events.push({
+      ...(omitSequence ? {} : { seq: f.events.at(-1).seq + 1 }),
+      type: 'user/message',
+      data: { id: 'report-request', role: 'user', source: { kind: 'user' },
+        content: [{ type: 'text', text: typeof message === 'string' ? message : JSON.stringify(message) }] },
+    })
+    const batch = await f.execute({ kind: 'inspection', run_id: runId })
+    assert.equal(batch.results[0].result.isError, true)
+    assert.deepEqual(f.readCalls, [])
+    assert.deepEqual(f.saved, [])
+  })
+})
+
 test('报告附件服务缺失时插件仍启动，普通工具正常，报告调用给出服务名称', async t => {
   const f = await fixture(t, 'inspection', { noReportServices: true })
   const plain = await f.execute({}, 'plain_conversation_tool')
