@@ -6,4 +6,7 @@
     - id: dsh-think-zh
       name: 'dsh-think-zh'
       inject: [systemPrompt]
-      config: {}
+      config:
+        thinkingLanguage: zh
+        injectPrompt: true
+        injectPerTurn: false
