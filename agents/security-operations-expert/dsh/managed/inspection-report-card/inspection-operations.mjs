@@ -27,6 +27,20 @@ export function withCompletion(kind, item) {
   return { ...item, ...(reasonCode ? { reasonCode } : {}), complete }
 }
 
+export function summary(kind, items, context, executionStatus = 'unknown') {
+  const shared = context.shared ?? {}, generatedAt = new Date().toISOString()
+  const connections = Object.keys(shared.connection_fingerprints ?? {}).map(connectionId => ({ connectionId }))
+  const source = { connections, connection_fingerprints: shared.connection_fingerprints ?? {}, ...(shared.graphConnection ? { graphConnection: shared.graphConnection } : {}) }
+  items = items.map(item => withCompletion(kind, item))
+  const complete = (items.length > 0 || ['routine', 'deep'].includes(kind)) && items.every(item => item.complete)
+  return { kind, run_id: context.runId, generated_at: generatedAt, execution_status: executionStatus, source, scope: shared.scope, complete, status: complete ? 'completed' : 'incomplete',
+    counts: Object.fromEntries(['normal', 'abnormal', 'unknown', 'not_applicable', 'failed'].map(status => [status, items.filter(item => item.status === status).length])), items }
+}
+
+export function assetItem(asset, result) {
+  return { assetId: asset.assetId, ...(asset.hostAssetId === undefined ? {} : { hostAssetId: asset.hostAssetId }), ip: asset.ip, hostname: asset.hostname, observed_at: new Date().toISOString(), ...result }
+}
+
 /** 父检查不能凭 completed 标签掩盖失败、缺证据或未执行的子结果。 */
 export function checkComplete(check) {
   if (!check || check.status !== 'completed' || check.complete === false || check.error) return false

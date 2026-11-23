@@ -11,6 +11,24 @@ export function classifyStatus(asset: Data): {
 export function withCompletion(kind: string, item?: Data | null): Data & { complete: boolean }
 export function checkComplete(check: unknown): boolean
 
+type InspectionSummaryContext = {
+  runId: string
+  shared?: { scope?: unknown; connection_fingerprints?: Record<string, string>; graphConnection?: string }
+}
+export function summary(kind: string, items: readonly Data[], context: InspectionSummaryContext, executionStatus?: string): {
+  kind: string
+  run_id: string
+  generated_at: string
+  execution_status: string
+  source: { connections: { connectionId: string }[]; connection_fingerprints: Record<string, string>; graphConnection?: string }
+  scope?: unknown
+  complete: boolean
+  status: 'completed' | 'incomplete'
+  counts: Record<string, number>
+  items: (Data & { complete: boolean })[]
+}
+export function assetItem(asset: Data, result: Data): Data
+
 export type InspectionCheck = { id: string; kind: string; status: string; reason: string; message: string; evidence: Data; disposition?: 'soc_state' | 'no_applicable_pairs'; advice?: string; verification?: string; executionBoundary?: string; evidenceSummary?: string }
 export type InspectionVulnerability = { id: string; identity: string; sourceAssetId?: string; record: Data; evidence: Data }
 export type InspectionDevice = {
