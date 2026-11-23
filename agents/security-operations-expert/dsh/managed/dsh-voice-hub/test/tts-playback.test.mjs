@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict'
 import { build } from './build-fixture.mjs'
 import { audioFrame, mountClient, sessionId, statusEvent } from './voice-client-fixture.mjs'
-import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
+import { mountHost } from './voice-host-fixture.mjs'
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
@@ -119,10 +120,34 @@ test('成功句不触发 onSkip（不误报）', async t => {
   assert.deepEqual(skipped, [], '正常句不应触发 onSkip')
 })
 
-// 宿主发送事件的守卫保留，下面覆盖接收到事件后的实际客户端行为。
-test('宿主将合成跳句转发到语音事件流', () => {
-  const indexSrc = readFileSync(join(here, '..', 'src', 'index.ts'), 'utf8')
-  assert.match(indexSrc, /broadcast\('tts-skip'/)
+test('单次朗读耗尽重试后向订阅客户端发送本会话的跳句通知', { timeout: 2000 }, async t => {
+  const clock = t.mock.timers
+  clock.enable({ apis: ['setTimeout'] })
+  const text = '例行提醒。'
+  const endpoint = 'http://127.0.0.1/fixture/tts'
+  const sessions = new Map([[sessionId, { deriveMessages: () => [
+    { id: 'reply-1', role: 'assistant', content: [{ type: 'text', text }] },
+  ] }]])
+  const host = mountHost(t, { ttsStreamUrl: endpoint, ttsCancelUrl: '' }, { sessions })
+  const attempts = []
+  t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(url, endpoint)
+    assert.equal(options.method, 'POST')
+    attempts.push(JSON.parse(options.body).text)
+    return new Response('固定合成服务错误', { status: 503 })
+  })
+  const skipped = []
+  const unsubscribe = host.subscribe('read-tab', event => {
+    if (event.event === 'tts-skip') skipped.push(event)
+  })
+  t.after(unsubscribe)
+  const response = await host.fetch(new URL('http://127.0.0.1/voice-mode/read-once'), {
+    method: 'POST', body: JSON.stringify({ sessionId, messageId: 'reply-1', tabId: 'read-tab', on: true }),
+  })
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { playing: true })
+  await advanceRetries(clock, attempts, skipped, text)
+  assert.deepEqual(skipped, [statusEvent('tts-skip', { sessionId, text })])
 })
 
 test('收到当前会话的跳句事件后，状态条以可访问提示告知用户', async t => {

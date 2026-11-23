@@ -12,6 +12,9 @@
  * 不依赖 sherpa 模型：用 Node 22 原生 TS 导入即可（与 endpoint.test.mjs 一致）。
  */
 import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
+import { mountHost } from './voice-host-fixture.mjs'
 import { readFileSync } from 'node:fs'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
@@ -100,18 +103,33 @@ t('runtime 对象实现 warmupSense（不是仅有接口）', () => {
   // 实现签名：暖upSense: async ...或 warmupSense() { ... }
   assert.ok(/warmupSense\s*:\s*async/.test(src) || /warmupSense\s*\(\s*\)\s*\{/.test(src), 'runtime 未实现 warmupSense')
 })
-t('src/index.ts /toggle on=true 路径 await asr.warmupSense()', () => {
-  const indexSrc = readFileSync(join(here, '..', 'src', 'index.ts'), 'utf8')
-  // /toggle 路由 + warmupSense 调用：在 on === true 分支内
-  assert.ok(/await\s+asr\.warmupSense\(\)/.test(indexSrc), '/toggle 未 await asr.warmupSense()（enterMode 预热前置契约缺失）')
-})
-t('src/index.ts /toggle on=true 路径 callback 改为 async（await 需要）', () => {
-  const indexSrc = readFileSync(join(here, '..', 'src', 'index.ts'), 'utf8')
-  // 找 /toggle 注册块
-  const toggleBlock = indexSrc.match(/path:\s*`\$\{base\}\/toggle`,[\s\S]+?register\(\{[\s\S]+?\}\)/)
-  assert.ok(toggleBlock, '未找到 /toggle 注册块')
-  assert.ok(/collectBody\([^,]+,\s*[^,]+,\s*[^,]+,\s*async\s*\(body\)/.test(toggleBlock[0]),
-    '/toggle collectBody 回调必须为 async（await warmupSense 需要）')
+test('预热完成前 /toggle 不激活会话，完成后才返回并发布模式', { timeout: 2000 }, async t => {
+  const { promise, resolve } = Promise.withResolvers()
+  t.after(resolve)
+  const sessionId = 'warmup-session', tabId = 'warmup-tab'
+  const warmupSense = t.mock.fn(() => promise)
+  const asr = { warmup() {}, warmupSense, reset() {}, dispose() {} }
+  const sessions = new Map([[sessionId, {}]])
+  const host = mountHost(t, { asrEngine: 'local' }, { asr, sessions })
+  const active = []
+  const unsubscribe = host.subscribe(tabId, event => {
+    if (event.event === 'mode' && event.data.active) active.push(event.data)
+  })
+  t.after(unsubscribe)
+  let replied = false
+  const reply = host.fetch(new URL('http://127.0.0.1/voice-mode/toggle'), {
+    method: 'POST', body: JSON.stringify({ sessionId, tabId, on: true }),
+  }).then(response => { replied = true; return response })
+  await setImmediate()
+  assert.equal(warmupSense.mock.callCount(), 1)
+  assert.equal(replied, false, '预热未结束时不得返回成功')
+  assert.deepEqual(active, [])
+
+  resolve()
+  const response = await reply
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { active: sessionId })
+  assert.deepEqual(active, [{ active: sessionId, ownerTabId: tabId }])
 })
 
 console.log('\nAsrRuntime 接口契约静态检查')
