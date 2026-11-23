@@ -69,6 +69,9 @@ test('未指定执行设备时只展示在线且有下发能力的选项', () =>
   assert.match(skill, /`offline`、`unknown`、缺失、查询失败或身份\/状态冲突均不得进入可选清单/)
   assert.match(skill, /没有已核实的在线候选就停止/)
   assert.match(instructions, /AISOC 策略的执行设备候选以 `policy-configuration` Skill 的在线筛选为准/)
+  assert.match(instructions, /设备清单咨询也属于 `aisoc\.policy`。先加载 `policy-configuration` Skill/)
+  assert.match(skill, /只咨询候选或能力也必须完成上述在线核验/)
+  assert.match(skill, /逐台明确展示「在线状态：在线」/)
 })
 
 test('普通变更只有一次下发确认，取消不写入；保留原任务和证据边界', () => {
