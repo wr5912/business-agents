@@ -135,6 +135,7 @@ body{background:#fff;color:var(--ink);overflow:hidden}
 .summary-name{font-weight:550;color:#405671}
 .summary-value{color:#5a6d84;line-height:1.8}
 .summary-metric{display:inline-block;white-space:nowrap}
+.baseline-summary .summary-metric{white-space:normal;max-width:100%}
 .summary-value strong{font-size:14px;font-weight:650}
 .metric-separator{padding:0 3px;color:#a4b0bd}
 .metric-risk{color:var(--report-risk)}
@@ -160,10 +161,10 @@ body{background:#fff;color:var(--ink);overflow:hidden}
 .check-heading .item-number{color:#5a7896;min-width:24px;font-size:12px}
 .check-conclusion{color:#4c6079;font-size:13px}
 .full-results>summary,.vulnerability-records>summary{padding:8px 0;color:#345e86;font-size:12px;line-height:1.8;min-height:38px}
-.full-results>summary::marker,.vulnerability-records>summary::marker,.disclosure>summary::marker{color:#738fab;font-size:10px}
+.full-results>summary::marker,.vulnerability-records>summary::marker{color:#738fab;font-size:10px}
 .full-results[open]>summary{margin-bottom:7px}
 .disclosure{border-color:var(--report-rule);margin-top:5px}
-.disclosure>summary{font-size:12px;font-weight:500;color:#486681}
+.disclosure>.source-heading{margin:0;font-size:12px;font-weight:500;color:#486681}
 .table-toolbar{padding:4px 0 8px;margin:0 0 6px}
 .search-wrap,.table-toolbar select{border-color:#d8e2ec;border-radius:5px}
 .search-wrap:focus-within{border-color:#7899bb;box-shadow:0 0 0 2px #edf3fa}
@@ -262,6 +263,18 @@ main [hidden]{display:none!important}
   function button(text, action, cls) { const node = el('button', cls || 'text-link', text); node.type = 'button'; node.addEventListener('click', action); return node; }
   function mainSmall(main, small, cls) { const node = el('div', cls || ''); append(node, el('strong', '', main)); if (small) append(node, el('small', '', small)); return node; }
   function count(rows, key) { return rows.filter(function (r) { return r.category === key; }).length; }
+  function baselineMetrics() {
+    const rows = current.baseline;
+    const metrics = [
+      ['设备基线符合', count(rows, 'passed'), 'good'],
+      ['设备未绑定基线模板', count(rows, 'no_template')],
+      ['未采集基线数据', count(rows, 'no_data')],
+      ['基线报告结论、模板绑定、采集或适用项证据不一致', count(rows, 'conflict'), 'warning'],
+    ];
+    const failed = count(rows, 'failed');
+    if (failed) metrics.push(['基线数据读取失败', failed, 'warning']);
+    return metrics;
+  }
   function numberedHeading(level, number, title, cls) {
     const heading = el('h' + level, cls || 'section-heading');
     heading.dataset.headingNumber = number;
@@ -271,16 +284,17 @@ main [hidden]{display:none!important}
   function overviewValue(dim) {
     const value = el('dd', 'summary-value');
     if(!current.data.checks?.[dim]){value.textContent='本项结果未返回，无法判定';return value;}
-    function metric(label, number, tone) {
+    function metric(label, number, tone, unit) {
       if (value.childNodes.length) value.append(el('span', 'metric-separator', ' · '));
       const part = el('span', 'summary-metric');
-      append(part, el('span', '', label + ' '), el('strong', 'metric-' + (tone || 'neutral'), number)); value.append(part);
+      append(part, el('span', '', label + ' '), el('strong', 'metric-' + (tone || 'neutral'), number));
+      if (unit) part.append(el('span', '', ' ' + unit));
+      value.append(part);
     }
     if (dim === 'status') { metric('离线', count(current.status, 'offline'), 'risk'); metric('在线', count(current.status, 'online'), 'good'); }
     else if (dim === 'baseline') {
-      metric('通过', count(current.baseline, 'passed'), 'good'); metric('未绑定', count(current.baseline, 'no_template'));
-      metric('未采集', count(current.baseline, 'no_data')); metric('证据冲突', count(current.baseline, 'conflict'), 'warning');
-      if (count(current.baseline, 'failed')) metric('读取失败', count(current.baseline, 'failed'), 'warning');
+      value.classList.add('baseline-summary');
+      baselineMetrics().forEach(function ([label, number, tone]) { metric(label, number, tone, '台'); });
     } else if (dim === 'reachability') { metric('待核实规则', count(current.rules, 'incomplete'), 'warning'); metric('无适用对象', count(current.rules, 'not_applicable')); }
     else { metric('有历史记录设备', count(current.vulnerabilityAssets, 'has_records'), 'risk'); metric('完整读取为空', count(current.vulnerabilityAssets, 'empty')); }
     return value;
@@ -340,7 +354,7 @@ main [hidden]{display:none!important}
   function dimensionSummary(dim) {
     if(!current.data.checks?.[dim])return '本项结果未返回，无法判定';
     if (dim === 'status') return '离线 ' + count(current.status, 'offline') + ' 台 · 在线 ' + count(current.status, 'online') + ' 台';
-    if (dim === 'baseline') return '通过 ' + count(current.baseline, 'passed') + ' · 未绑定 ' + count(current.baseline, 'no_template') + ' · 未采集 ' + count(current.baseline, 'no_data') + ' · 证据冲突 ' + count(current.baseline, 'conflict') + (count(current.baseline, 'failed') ? ' · 读取失败 ' + count(current.baseline, 'failed') : '');
+    if (dim === 'baseline') return baselineMetrics().map(function ([label, number]) { return label + ' ' + number + ' 台'; }).join(' · ');
     if (dim === 'reachability') return '待核实 ' + count(current.rules, 'incomplete') + ' 条规则 · 无适用对象 ' + count(current.rules, 'not_applicable') + ' 条';
     return '有历史记录 ' + count(current.vulnerabilityAssets, 'has_records') + ' 台 · 完整读取为空 ' + count(current.vulnerabilityAssets, 'empty') + ' 台';
   }
@@ -439,8 +453,8 @@ main [hidden]{display:none!important}
     });
     answer.append(complete);
     const reportBasis = el('section', 'report-basis'); reportBasis.append(numberedHeading(2, '4', '报告与依据'));
-    const sources = el('details', 'disclosure');
-    append(sources, el('summary', '', '本次范围、统计口径与来源'));
+    const sources = el('div', 'disclosure');
+    sources.append(el('p', 'source-heading', '本次范围、统计口径与来源'));
     const body = el('div', 'source-copy');
     append(body, el('p', '', '范围：' + (current.data.scope?.requested?.all ? '全部纳管资产' : '本次冻结筛选范围') + '，共 ' + (current.data.scope?.count ?? '未返回') + ' 台；冻结时间：' + (current.data.scope?.frozen_at ?? '未返回') + '（Z表示UTC）。'),
       el('p', '', '未绑定模板、未采集和完整无适用检查对不计通过，也不计真实执行缺口。真实读取失败、未执行、主体冲突或必需证据缺失单列。'),

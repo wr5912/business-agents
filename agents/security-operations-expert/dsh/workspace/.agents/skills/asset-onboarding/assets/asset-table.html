@@ -31,6 +31,16 @@
   .p-red { color: light-dark(#ae4036, #f0a299); background: light-dark(#fff0ee, #3e2928); }
   .p-gray { color: var(--muted); background: var(--soft); }
   .preview-status { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .overview, .managed-list { padding: 10px 12px; border-bottom: 1px solid var(--line); }
+  .preview-heading { margin: 0; font-size: 14px; font-weight: 600; }
+  .overview dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 6px 0 0; }
+  .overview dt { color: var(--muted); }
+  .overview dd { margin: 0; overflow-wrap: anywhere; }
+  .managed-list summary { cursor: pointer; }
+  .managed-scroll { max-height: min(180px, 26dvh); margin-top: 6px; overflow: auto; overscroll-behavior: contain; }
+  .managed-table { min-width: 0; }
+  .managed-table td { height: auto; overflow-wrap: anywhere; }
+  .pending-heading { padding: 10px 12px 0; }
   .status-line { display: flex; align-items: center; gap: 8px; }
   .status-line .hint { flex: 1; }
   .pagination { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
@@ -72,6 +82,20 @@
 <body>
 <script type="application/json" id="asset-preview-data">__ASSET_PREVIEW_DATA__</script>
 <div class="simple-list" data-asset-draft="local">
+  <section class="overview" id="overview" aria-labelledby="overview-heading" hidden>
+    <h2 class="preview-heading" id="overview-heading">概览</h2>
+    <dl id="overview-facts"></dl>
+  </section>
+  <details class="managed-list" id="managed" hidden>
+    <summary class="preview-heading">已纳管清单</summary>
+    <div class="managed-scroll">
+      <table class="managed-table" aria-label="已纳管清单">
+        <thead><tr><th scope="col">IP 地址</th><th scope="col">资产名称</th><th scope="col">资产 ID</th></tr></thead>
+        <tbody id="managed-body"></tbody>
+      </table>
+    </div>
+  </details>
+  <h2 class="preview-heading pending-heading">待纳管清单</h2>
   <div class="preview-status">
     <div class="status-line"><span class="hint" id="hint" role="status" aria-live="polite" aria-atomic="true">等待交互通道就绪…</span><button class="secondary locate" id="locate" type="button" hidden>定位缺项</button></div>
     <div class="notice" id="notice" role="alert" hidden></div>
@@ -99,6 +123,29 @@
   const displayLabels = ['序号', 'IP 地址', '资产名称', '设备类型', '操作系统', '部署形态', '状态'];
   const rows = Array.isArray(data.table?.rows) ? data.table.rows : [];
   const summary = data.summary || {};
+  if (Array.isArray(data.overview) && data.overview.length) {
+    const facts = document.getElementById('overview-facts');
+    for (const [label, detail] of data.overview) {
+      const term = document.createElement('dt');
+      const description = document.createElement('dd');
+      term.textContent = label;
+      description.textContent = detail;
+      facts.append(term, description);
+    }
+    document.getElementById('overview').hidden = false;
+  }
+  if (Array.isArray(data.managed) && data.managed.length) {
+    const managedBody = document.getElementById('managed-body');
+    for (const asset of data.managed) {
+      const row = managedBody.insertRow();
+      for (const [label, value] of [['IP 地址', asset.ip], ['资产名称', asset.name || '未提供'], ['资产 ID', asset.assetId]]) {
+        const cell = row.insertCell();
+        cell.dataset.label = label;
+        cell.textContent = value;
+      }
+    }
+    document.getElementById('managed').hidden = false;
+  }
   const emit = (name, payload) => {
     if (window.dsh && window.dsh.ready === true && typeof window.dsh.emit === 'function') return window.dsh.emit(name, payload);
     throw new Error('bridge unavailable');

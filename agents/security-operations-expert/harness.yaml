@@ -68,15 +68,15 @@ asset_builds:
       typescript: 5.9.3
       esbuild: 0.25.12
       platform_lock_sha256: 05206b4b4d8111fd5143da66626158e2ef9c4c3e747215dea92934c4ea5a2901
-      standard_lock_sha256: 1d354daec354933570e3ea66bc0e6a017debeb05a822b7c543ffb4d79ff2afb0
+      standard_lock_sha256: 13edfd6e0dc7362aa30a862ca345596a56586aa8713f30e54c6b07ea9421d4bd
     dependencies_sha256: null
     source_files:
       - path: dsh/managed/asset-onboarding-presentation.d.mts
-        sha256: b6c46a4fe76f804855df53d352e1ba0dc840acc8deb4743455fa55ac3df0a29a
+        sha256: b492d005fc96867cc30f32f9c19e928b1e4cb5db8f0983599df1f19a6dc5ed92
       - path: dsh/managed/asset-onboarding-presentation.mjs
-        sha256: a6e8abdbc3a34a91cb20d3f8bfad31f4d1b58968c640416d9396b755ef475cb8
+        sha256: 68d50039638533364d070ffd829feb1666c9ee68e78041af32f1542c345c5a95
       - path: dsh/managed/asset-onboarding-runtime.ts
-        sha256: 69274033286f007d83a3b786fd66074321c03cb61453cb3f146d9b52b48947a3
+        sha256: c3b4fed0c7294743775c4f2529a1771318877358cbd3057dddba7d7699aa7d80
       - path: dsh/managed/asset-workbook.d.mts
         sha256: f175806339ea7125e3b559c363a604293c820c2a4f6b40954ebd29ded9eaaf3f
       - path: dsh/managed/asset-workbook.mjs
@@ -93,7 +93,7 @@ asset_builds:
         sha256: 8be7c25b2f091a160eb1202d2c7aabb989e747c801069b07a8704a6ed2aca334
       - path: dsh/managed/runtime-require.mjs
         sha256: 32a1475016b9fa2abbba93ac326e02afcb94b95cda1a2f3852f92034a98d5665
-    source_sha256: c88230e4fbe91bcfdbebf1a098f94d62946bb1fbad97415f60e45f2d4d46b167
+    source_sha256: 68dd63997dbe20f15d002d7e42358a6f7b2ccd4ab7b81cd245a73c6b7ce6142d
     platform_sources:
       - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
         sha256: c3d4718333809081e677a75e0b25809f34bae272e5a5d4c55833f99f5fd8d3d4
@@ -109,5 +109,5 @@ asset_builds:
       - node:fs
       - node:url
       - node:module
-    build_digest: 775b41aa741ae23b40e5126ad3994dde75f83a7a8b62c5c86b5b285d1500b08f
-    esm_sha256: 1015898fd8601f927ad870c6730dc619e42cf7c075183daf7afea621f3e6783b
+    build_digest: 479059d5ec008fbb8cba848db499de7172d5a013c9686ca099234d1cc83e6f64
+    esm_sha256: aa50a94c61aaf5364814a131e63e403df3bb08297e314c7260ce4132cb624380

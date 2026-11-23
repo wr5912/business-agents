@@ -8,13 +8,15 @@ import {SystemPrompt} from '@deepseek-ai/dsh-system-prompt'
 import {ToolRuntime} from '@deepseek-ai/dsh-tools'
 import {apply as applyNative} from '@deepseek-ai/dsh-tool-executor-native'
 import {createScope} from '@deepseek-ai/dsh-scope'
+import {createMcpToolDefinition} from '@deepseek-ai/dsh-mcp-client'
 import {isolateAssetState} from './asset-test-state.mjs'
+import {apply as applyGuard, inject as injectGuard} from '../dsh/managed/security-operations-guard.mjs'
 
 await isolateAssetState()
 const {apply, inject, GROUP_ID, latestShowUi, htmlMatchesPreview, priorPreview, normalizeTaskId} =
   await import(process.env.ASSET_RUNTIME_PATH || '../dsh/managed/asset-onboarding-runtime.mjs')
 
-async function fixture(t, {denied = false, showError = false, discovery, taskContract = {type: 'string'}, query, start, replay, composition} = {}) {
+async function fixture(t, {denied = false, showError = false, discovery, taskContract = {type: 'string'}, query, start, replay, compositionReplies = {}, inventory = {}, direct} = {}) {
   const sid = replay?.header.id ?? 'session-asset-native-' + randomUUID(), evidence = 'b'.repeat(64)
   const taskId = '2121777727133233154', findingId = '123'
   const counts = {total: 1, doneCount: 1, pendingCount: 1, unreachableCount: 0, adoptedCount: 0}
@@ -38,7 +40,13 @@ async function fixture(t, {denied = false, showError = false, discovery, taskCon
     new SystemPrompt(inner, {})
     new ToolRuntime(inner); applyNative(inner)
     inner.provide('mcpSessionManager', {
-      async listGroupTools() { return {tools: [...(query ? [false, true].map(scope => ({
+      ...(direct && {
+        resolveTool(group, name) { return !direct.nativeOnly && group === GROUP_ID && name === 'discover_assets' ? direct.name : undefined },
+        ...(direct.nativeOnly && {currentGroup(group, version) { return group === GROUP_ID && version === 2 ? {targetDigest: 'a'.repeat(64)} : undefined }}),
+      }),
+      async listGroupTools() { return {tools: [...Object.keys(compositionReplies).map(name => ({
+        name, _meta: {'io.deepseek.dsh/mcp-group-tool': {serverId: 'platform-compositions', sourceName: name, kind: 'tool'}},
+      })), ...(query ? [false, true].map(scope => ({
         name: scope ? 'get_soc_discovery_tasks_scope' : 'get_soc_discovery_tasks_by_task_id',
         inputSchema: {type: 'object', required: ['taskId'], properties: {taskId: taskContract}},
         _meta: {'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master',
@@ -49,10 +57,15 @@ async function fixture(t, {denied = false, showError = false, discovery, taskCon
         _meta: {'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'start_soc_discovery_tasks', kind: 'tool'}},
       }] : []), {name: 'list_soc_asset', _meta: {
         'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'list_soc_asset', kind: 'tool'},
-      }}, ...Object.keys(composition ?? {}).map(name => ({name, _meta: {
-        'io.deepseek.dsh/mcp-group-tool': {serverId: 'platform-compositions', sourceName: name, kind: 'tool'},
-      }}))], _meta: {'io.deepseek.dsh/mcp-group-target': {version: 2, digest: 'a'.repeat(64)}}} },
+      }}], _meta: {'io.deepseek.dsh/mcp-group-target': {version: 2, digest: 'a'.repeat(64)}}} },
       async callGroupTool(_group, _version, name, args, _meta, exec) {
+        if (Object.hasOwn(compositionReplies, name)) {
+          assert.notEqual(name, 'discover_assets', 'Continuing must not start a second scope')
+          reads.push(name)
+          const reply = compositionReplies[name]
+          const result = typeof reply === 'function' ? reply(args) : reply
+          return {structuredContent: {ok: true, result}}
+        }
         if (query && name.startsWith('get_soc_discovery_tasks')) {
           const scope = name.endsWith('_scope'), path = `/soc/discovery/tasks/{taskId}${scope ? '/scope' : ''}`
           const uri = `mcp-group:/${GROUP_ID}/ai-soc-master/t/${Buffer.from(path).toString('base64url')}?taskId=${args.taskId}`
@@ -61,14 +74,18 @@ async function fixture(t, {denied = false, showError = false, discovery, taskCon
           return {structuredContent: {contents: [{uri, text: JSON.stringify({code: 200, data})}]}}
         }
         if (start && name === 'start_soc_discovery_tasks') return {structuredContent: {code: 200, data: await start(args)}}
-        reads.push(name)
-        if (composition && Object.hasOwn(composition, name)) {
-          return {structuredContent: {ok: true, result: composition[name](args)}}
-        }
-        assert.equal(name, 'list_soc_asset', 'Preview must never write to SOC')
-        return {structuredContent: {contents: [{text: JSON.stringify({code: 200, data: {rows: [], total: 0}})}]}}
+        reads.push(name); assert.equal(name, 'list_soc_asset', 'Preview must never write to SOC')
+        const rows = inventory[args.ip] ?? []
+        return {structuredContent: {contents: [{text: JSON.stringify({code: 200, data: {rows, total: rows.length}})}]}}
       },
     })
+    if (direct) {
+      inner.tools.register(createMcpToolDefinition(inner, {name: direct.name, rawName: 'discover_assets', inputSchema: {type: 'object'},
+        async call(args) {
+          reads.push({name: 'discover_assets', args})
+          return {structuredContent: {ok: true, result: {run_id: direct.runId, status: 'accepted', composition_id: 'asset-discovery'}}}
+        }}))
+    }
     inner.on('tools/execute', (exec, next) => {
       if (exec.name === 'asset_onboarding') roots.push(exec)
       if (exec.name === 'show_ui') nested.push(exec)
@@ -89,7 +106,8 @@ async function fixture(t, {denied = false, showError = false, discovery, taskCon
   }})
   const scope = createScope(ctx, agent); agent.ctx = scope.ctx
   const plugin = await ctx.plugin({name: 'asset-native-subject', inject, apply})
-  t.after(async () => {await plugin.dispose(); await scope.dispose(); await services.dispose(); await ctx.fiber.dispose()})
+  const guard = direct ? await ctx.plugin({name: 'asset-native-business-guard', inject: injectGuard, apply: applyGuard}) : undefined
+  t.after(async () => {await guard?.dispose(); await plugin.dispose(); await scope.dispose(); await services.dispose(); await ctx.fiber.dispose()})
   const definition = ctx.tools.get('asset_onboarding', agent)
   let modelCalls = 0
   return {calls, roots, nested, reads, events, sid, definition, evidence, get modelCalls() { return modelCalls },
@@ -99,9 +117,9 @@ async function fixture(t, {denied = false, showError = false, discovery, taskCon
         {type: 'user/message', data: message})
       return message
     },
-    recordResult(value, {turn = 2, step = 1, id = 'asset-query'} = {}) {
-      events.push({type: 'tool/call', data: {name: 'asset_onboarding', callId: id, turn, step}},
-        {type: 'tool/result', data: {turn, step, message: {source: {kind: 'tool', callId: id},
+    recordResult(value, {turn = 2, step = 1, id = 'asset-query', tool = 'asset_onboarding', isError = false} = {}) {
+      events.push({type: 'tool/call', data: {name: tool, callId: id, turn, step}},
+        {type: 'tool/result', data: {turn, step, message: {source: {kind: 'tool', callId: id}, isError,
           content: definition.output.render({}, value)}}})
     },
     recordPreview(value) {
@@ -123,16 +141,98 @@ async function fixture(t, {denied = false, showError = false, discovery, taskCon
       return chunks
     },
     async execute(args = {action: 'preview', source: {kind: 'discovery', evidence_id: evidence},
-      assets: [{ip: '192.0.2.1', hostname: '真实字段', findingId}]}, id = 'asset-native-preview') {
+      assets: [{ip: '192.0.2.1', hostname: '真实字段', findingId}]}, id = 'asset-native-preview', tool = 'asset_onboarding') {
     const toolSet = await ctx.tools.resolve({agent, signal: controller.signal,
       modelSelection: {provider: 'offline', model: 'fixture'}})
     try {
       return await ctx.tools.execute({agent, signal: controller.signal, toolSet, calls: [{
-        id, name: 'asset_onboarding', arguments: JSON.stringify(args),
+        id, name: tool, arguments: JSON.stringify(args),
       }]})
     } finally {toolSet.dispose()}
   }}
 }
+
+test('continuing a completed native discovery delivers its candidates through the DSH output validator', async t => {
+  const runId = 'run-' + randomUUID()
+  const ranges = '192.0.2.1-192.0.2.2', taskId = '2121777727133233154', previewTaskId = '2121777727133233153'
+  const counts = {total: 2, doneCount: 2, pendingCount: 1, unreachableCount: 1, adoptedCount: 0}
+  const facts = {task: {id: taskId, status: 'done', ...counts,
+    coverageJson: {includedRanges: ranges, previewTaskId, autoAdopt: false}},
+    findings: [{ip: '192.0.2.1', findingId: '123', taskId, alive: 1, identifyStatus: 'done'}]}
+  const body = JSON.stringify({schema_version: 'asset-discovery/v1', run_id: runId, ranges, excluded_ranges: '', autoAdopt: false,
+    taskId, previewTaskId, facts, completion: {status: 'completed', complete: true}})
+  const artifact = {id: 'discovery', filename: 'discovery.json', contentType: 'application/json', bytes: Buffer.byteLength(body)}
+  const f = await fixture(t, {discovery: {kind: 'discovery', state: 'pending', next_action: 'query', taskId: null, facts: {},
+    ranges, excluded_ranges: '', authorized_ranges: ranges, native_run_id: runId, native_group_digest: 'a'.repeat(64),
+    evidence_complete: false, user_message: '原发现运行尚在执行'}, compositionReplies: {
+    discover_assets: null,
+    get_composition_run: {run_id: runId, status: 'completed', composition_id: 'asset-discovery', artifacts: [artifact]},
+    get_composition_artifact: {...artifact, body},
+  }})
+  f.appendUser('继续')
+  const {result} = (await f.execute({action: 'query'}, 'asset-resume')).results[0]
+  assert.equal(result.isError, false, JSON.stringify(result.content))
+  assert.equal(result.value.state, 'completed')
+  assert.equal(result.value.taskId, taskId)
+  assert.equal(result.value.ready_for_preview, true)
+  assert.equal(Object.hasOwn(result.value, 'user_message'), false)
+  f.recordResult(result.value, {id: 'asset-resume'})
+  const preview = (await f.execute({action: 'preview', source: {kind: 'discovery', evidence_id: result.value.evidence_id}})).results[0].result
+  assert.equal(preview.isError, false, JSON.stringify(preview.content))
+  assert.equal(preview.value.kind, 'preview')
+  assert.equal(preview.value.rows[0].ip, '192.0.2.1')
+  assert.deepEqual(f.reads, ['get_composition_run', 'get_composition_artifact', 'list_soc_asset'])
+})
+
+test('程序通过注册的高层MCP直接启动一次，其他调用不能借用权限', async t => {
+  const direct = {name: 'mcp__asset-management__discover_assets', runId: 'run-' + randomUUID()}
+  const f = await fixture(t, {direct, compositionReplies: {discover_assets: null, get_composition_run: null, get_composition_artifact: null}})
+  const request = f.appendUser('对192.0.2.10-192.0.2.12执行资产纳管')
+  await f.enterStep({turn: 2, step: 1, messages: [request]})
+  const chunks = await f.stream()
+  const call = chunks.find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.equal(call?.name, direct.name)
+  const args = JSON.parse(call.arguments)
+  assert.deepEqual(args, {ranges: '192.0.2.10-192.0.2.12'})
+  assert.equal((await f.execute(args, 'model-populated', direct.name)).results[0].result.isError, true)
+  assert.equal((await f.execute({ranges: '192.0.2.10-192.0.2.13'}, call.id, call.name)).results[0].result.isError, true)
+  const {result} = (await f.execute(args, call.id, call.name)).results[0]
+  assert.equal(result.isError, false, JSON.stringify(result.content))
+  const receipt = JSON.parse(result.content[0].text)
+  assert.equal(receipt.native_run_id, direct.runId)
+  assert.equal((await f.execute(args, call.id, call.name)).results[0].result.isError, true)
+  assert.deepEqual(f.reads, [{name: 'discover_assets', args}])
+  f.recordResult(receipt, {id: call.id, tool: call.name})
+  await f.enterStep({turn: 2, step: 2})
+  const continuation = (await f.stream()).find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.deepEqual(JSON.parse(continuation.arguments), {action: 'query'})
+  const repeated = f.appendUser('对192.0.2.10-192.0.2.12执行资产纳管', 3)
+  await f.enterStep({turn: 3, step: 1, messages: [repeated]})
+  const repeatedCall = (await f.stream()).find(chunk => chunk.block?.type === 'tool-call')?.block
+  const replay = (await f.execute(args, repeatedCall.id, repeatedCall.name)).results[0].result
+  const original = JSON.parse(replay.content[0].text)
+  assert.equal(original.replayed, true)
+  assert.equal(original.native_run_id, direct.runId)
+  assert.equal(f.reads.length, 1)
+  f.recordResult(original, {turn: 3, id: repeatedCall.id, tool: repeatedCall.name, isError: replay.isError})
+  const resume = f.appendUser('继续', 4)
+  await f.enterStep({turn: 4, step: 1, messages: [resume]})
+  const resumedCall = (await f.stream()).find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.deepEqual(JSON.parse(resumedCall.arguments), {action: 'query'})
+  assert.equal(f.modelCalls, 0)
+})
+
+test('无直连服务别名时沿已绑定原生分组直调资产发现', async t => {
+  const direct = {name: 'mcp__asset-management__discover_assets', runId: 'run-' + randomUUID(), nativeOnly: true}
+  const f = await fixture(t, {direct, compositionReplies: {discover_assets: null, get_composition_run: null, get_composition_artifact: null}})
+  const request = f.appendUser('对192.0.2.13执行资产纳管')
+  await f.enterStep({turn: 2, step: 1, messages: [request]})
+  const call = (await f.stream()).find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.equal(call?.name, direct.name)
+  const {result} = (await f.execute(JSON.parse(call.arguments), call.id, call.name)).results[0]
+  assert.equal(result.isError, false, JSON.stringify(result.content))
+  assert.deepEqual(f.reads, [{name: 'discover_assets', args: {ranges: '192.0.2.13'}}])
+})
 
 test('asset preview renders its fixed template through the real SDK 2.2 nested pipeline', async t => {
   const f = await fixture(t), batch = await f.execute(), result = batch.results[0].result
@@ -145,6 +245,8 @@ test('asset preview renders its fixed template through the real SDK 2.2 nested p
   const data = JSON.parse(f.calls[0].args.html.match(/id="asset-preview-data"[^>]*>([\s\S]*?)<\/script>/)[1])
   assert.equal(data.preview_digest, result.value.preview_digest)
   assert.deepEqual(data.table, result.value.table)
+  assert.deepEqual(data.managed, [])
+  assert.equal(data.overview[0][0], '扫描范围')
   assert.equal(data.table.columns.length, 7)
   const meta = f.definition.output.presentationMeta({}, result.value)
   assert.equal(meta.status, 'presented'); assert.equal(meta.title, '资产纳管')
@@ -172,6 +274,54 @@ test('asset preview renders its fixed template through the real SDK 2.2 nested p
   assert.deepEqual(f.reads, ['list_soc_asset'])
 })
 
+test('asset preview separates scan skips, verified managed assets, and draft rows', async t => {
+  const f = await fixture(t, {
+    discovery: {scan_overview: {managed_skipped: 4}},
+    inventory: {'192.0.2.1': [{ip: '192.0.2.1', hostname: '真实字段', assetId: '2121777727133233000'}]},
+  })
+  const {result} = (await f.execute()).results[0]
+  assert.equal(result.isError, false, JSON.stringify(result.content))
+  assert.equal(result.value.summary.already_managed, 1)
+  assert.equal(result.value.summary.pending, 0)
+  assert.deepEqual(f.reads, ['list_soc_asset'])
+  const html = f.calls[0].args.html
+  assert.match(html, /<h2[^>]*>概览<\/h2>[\s\S]*?<summary[^>]*>已纳管清单<\/summary>[\s\S]*?<h2[^>]*>待纳管清单<\/h2>/u)
+  const data = JSON.parse(html.match(/id="asset-preview-data"[^>]*>([\s\S]*?)<\/script>/)[1])
+  assert.match(data.overview.find(([label]) => label === '地址概况')[1], /已跳过 4 个已纳管地址/u)
+  assert.match(data.overview.find(([label]) => label === '纳管概要')[1], /候选中已纳管 1 台/u)
+  assert.deepEqual(data.managed, [{ip: '192.0.2.1', name: '真实字段', assetId: '2121777727133233000'}])
+  assert.deepEqual(data.table.rows, [])
+})
+
+test('a completed native run can show verified managed findings with no pending draft', async t => {
+  const runId = 'run-' + randomUUID(), ranges = '192.0.2.1-192.0.2.2'
+  const taskId = '2121777727133233154', previewTaskId = '2121777727133233153'
+  const facts = {task: {id: taskId, status: 'done', total: 2, doneCount: 2, pendingCount: 0, unreachableCount: 2, adoptedCount: 1,
+    coverageJson: {includedRanges: ranges, previewTaskId, autoAdopt: false}},
+    findings: [{ip: '192.0.2.1', findingId: '123', taskId, alive: 0, identifyStatus: 'done', adoptedAssetId: '4321'}]}
+  const body = JSON.stringify({schema_version: 'asset-discovery/v1', run_id: runId, ranges, excluded_ranges: '', autoAdopt: false,
+    taskId, previewTaskId, facts, completion: {status: 'completed', complete: true}})
+  const artifact = {id: 'discovery', filename: 'discovery.json', contentType: 'application/json', bytes: Buffer.byteLength(body)}
+  const f = await fixture(t, {discovery: {kind: 'discovery', state: 'pending', next_action: 'query', taskId: null,
+    ranges, excluded_ranges: '', native_run_id: runId, native_group_digest: 'a'.repeat(64), evidence_complete: false},
+    compositionReplies: {discover_assets: null,
+      get_composition_run: {run_id: runId, status: 'completed', composition_id: 'asset-discovery', artifacts: [artifact]},
+      get_composition_artifact: {...artifact, body}}})
+  f.appendUser('继续')
+  const {result} = (await f.execute({action: 'query'}, 'managed-resume')).results[0]
+  assert.equal(result.isError, false, JSON.stringify(result.content))
+  assert.equal(result.value.ready_for_preview, true)
+  f.recordResult(result.value, {id: 'managed-resume'})
+  const preview = (await f.execute({action: 'preview', source: {kind: 'discovery', evidence_id: result.value.evidence_id}})).results[0].result
+  assert.equal(preview.isError, false, JSON.stringify(preview.content))
+  assert.equal(preview.value.summary.already_managed, 1)
+  assert.deepEqual(preview.value.assets, [])
+  const data = JSON.parse(f.calls[0].args.html.match(/id="asset-preview-data"[^>]*>([\s\S]*?)<\/script>/)[1])
+  assert.deepEqual(data.managed, [{ip: '192.0.2.1', name: '', assetId: '4321'}])
+  assert.deepEqual(data.table.rows, [])
+  assert.deepEqual(f.reads, ['get_composition_run', 'get_composition_artifact'])
+})
+
 test('asset preview respects the native show_ui guard without creating an interactive card', async t => {
   const f = await fixture(t, {denied: true}), batch = await f.execute()
   assert.equal(batch.results[0].result.isError, true)
@@ -186,7 +336,7 @@ test('asset preview cannot claim presentation when the native HTML tool fails', 
   assert.deepEqual(f.reads, ['list_soc_asset'])
 })
 
-test('原生资产预览成功后原样结束正文，模型没有机会重复清单', async t => {
+test('原生三块预览交付后直接结束本轮，模型不会重复概览与清单', async t => {
   const f = await fixture(t), batch = await f.execute(), result = batch.results[0].result
   assert.equal(result.isError, false)
   f.recordPreview(result.value)
@@ -194,15 +344,10 @@ test('原生资产预览成功后原样结束正文，模型没有机会重复�
   await f.enterStep()
   const chunks = await f.stream()
   assert.deepEqual(chunks, [
-    {type: 'block-start', index: 0, blockType: 'text'},
-    {type: 'text-delta', index: 0, text: result.value.display_markdown},
-    {type: 'block-end', index: 0, block: {type: 'text', text: result.value.display_markdown}},
     {type: 'finish', reason: {kind: 'stop'}},
   ])
   assert.equal(f.modelCalls, 0)
   assert.equal(f.calls.length, 1, '正式回复沿用已展示的原生卡片')
-  assert.match(chunks[1].text, /## 2 待纳管清单$/u)
-  assert.doesNotMatch(chunks[1].text, /^\s*\||可以直接确认/mu)
   await f.stream()
   assert.equal(f.modelCalls, 1, '交付只消费一次')
 })
@@ -265,7 +410,7 @@ test('原发现运行经原生 SDK 续查，有候选进入预览，零候选正
       facts, completion: {status: 'completed', complete: true}})
     const f = await fixture(t, {
       replay: {header: {id: sid, version: 4, createdAt: 0, isSeeded: false, delegationDepth: 0}, events},
-      composition: {
+      compositionReplies: {
         get_composition_run(args) {
           assert.deepEqual(args, {run_id: runId})
           return {run_id: runId, composition_id: 'asset-discovery', status: 'completed',
