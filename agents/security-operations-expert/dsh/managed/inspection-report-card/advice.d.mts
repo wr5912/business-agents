@@ -195,3 +195,22 @@ export function faultCheckName(item: Record<string, any>): string
 export function buildFaultReportSections(
   report: Record<string, any>, escapeHtml: (value: unknown) => string, badge: (value: unknown) => string
 ): { firstScreen: string; evidenceLayer: string }
+
+type ReportFormatting = {
+  escapeHtml(value: unknown): string
+  statusLabel(value: unknown): string
+  statusTone(value: unknown): 'danger' | 'warning' | 'normal' | 'neutral'
+}
+
+/** 根据调用方提供的安全投影生成交互与打印内容。 */
+export function buildFaultDocument(safeReport: unknown, formatting: ReportFormatting): {
+  kind: 'fault'
+  title: string
+  subtitle: string
+  runId: string
+  generatedAt: string
+  snapshot: Record<string, any>
+  content: string
+  printContent: string
+  interaction: 'fault'
+}

@@ -577,7 +577,8 @@ const faultCheckNames = {
 
 const faultMissing = '未记录'
 const faultPresent = value => value !== undefined && value !== null && value !== ''
-const faultRows = value => list(value).filter(item => obj(item) === item)
+const isFaultRecord = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const faultRows = value => list(value).filter(isFaultRecord)
 const faultEmpty = (escapeHtml, message) => `<p class="empty muted">${escapeHtml(message)}</p>`
 
 export function faultReportText(value, fallback = faultMissing) {
@@ -636,4 +637,203 @@ function faultEvidenceLayer(report, e, badge) {
 /** 交互页和全量打印页共用故障结论及证据分区。 */
 export function buildFaultReportSections(report, escapeHtml, badge) {
   return { firstScreen: firstFaultScreen(report, escapeHtml, badge), evidenceLayer: faultEvidenceLayer(report, escapeHtml, badge) }
+}
+
+const faultUncertain = new Set(['unknown', 'unavailable', 'failed', 'partial', 'incomplete'])
+
+function createFaultView({ escapeHtml: e, statusLabel, statusTone }) {
+  return {
+    e,
+    empty: message => faultEmpty(e, message),
+    pair: (label, value) => `<dt>${e(label)}</dt><dd>${e(faultReportText(value))}</dd>`,
+    safeJson: value => `<pre>${e(safeEvidenceJson(value))}</pre>`,
+    badge(value) {
+      const tone = statusTone(value)
+      const style = tone === 'warning' ? 'warn' : tone === 'danger' ? 'danger' : tone === 'normal' ? 'normal' : 'neutral'
+      return `<span class="pill ${style}">${e(faultPresent(value) ? statusLabel(value) : faultMissing)}</span>`
+    },
+  }
+}
+
+function faultEndpoint(value) {
+  if (!isFaultRecord(value)) return faultMissing
+  const parts = [faultPresent(value.ip) ? `IP ${faultReportText(value.ip)}` : '', faultPresent(value.assetId) ? `资产 ${faultReportText(value.assetId)}` : '', faultPresent(value.hostname) ? faultReportText(value.hostname) : ''].filter(Boolean)
+  return parts.length ? parts.join(' · ') : faultMissing
+}
+function faultEvidenceButton(view, evidence, label = '查看安全证据') {
+  const { e } = view
+  return `<button type="button" class="link" data-show-evidence="${e(evidence.id)}" aria-haspopup="dialog">${e(label)}</button>`
+}
+function faultReceiptRefs(view, item) {
+  const { e, empty } = view
+  const refs = faultRows(item.raw_receipt_refs)
+  if (!refs.length) return empty('未保存回执引用；不能据此推断未发生查询或查询成功。')
+  return `<ul class="tiny">${refs.map(ref => `<li>运行：${e(faultReportText(ref.run_id))} · 节点：${e(faultReportText(ref.node_id))} · 回执：${e(faultReportText(ref.receipt_id))}</li>`).join('')}</ul>`
+}
+function faultExecutionPoint(value) {
+  if (!isFaultRecord(value)) return faultReportText(value)
+  const kinds = { SOC_READONLY: 'SOC 只读查询', PLATFORM_ANALYSIS: '平台分析' }
+  const kind = Object.hasOwn(kinds, value.kind) ? kinds[value.kind] : faultReportText(value.kind)
+  const services = Array.isArray(value.services) ? value.services.map((entry) => faultReportText(entry)).join('、') : ''
+  return `${kind}${services ? ` · 来源服务：${services}` : ''}`
+}
+function faultExecution(view, item) {
+  const { e, badge } = view
+  const saved = faultPresent(item.execution_status) ? badge(item.execution_status) : e(faultMissing)
+  const declared = item.executed === false ? '明确记录：未执行' : item.executed === true ? '明确记录：已执行；不代表已完成或业务正常' : '是否执行：未记录'
+  return `${saved}<div class="tiny muted">${e(declared)}</div>`
+}
+function faultSummary(item) {
+  for (const key of ['message', 'reason', 'error']) if (faultPresent(item[key])) return faultReportText(item[key])
+  if (item.check === 'resolve' && isFaultRecord(item.exact_matches)) return `设备精确匹配数：${faultReportText(item.exact_matches.asset)}；观察源精确匹配数：${faultReportText(item.exact_matches.observer)}。不据候选数推断设备状态。`
+  if (faultPresent(item.online) || faultPresent(item.reported_state)) return `SOC 原状态：${faultReportText(item.reported_state ?? item.online)}；依据：${faultReportText(item.onlineBasis)}。不等于本次真实响应或业务正常。`
+  if (['alerts', 'source-alerts', 'target-alerts'].includes(item.check)) return `已存快照声明：告警组 ${faultReportText(item.totalGroups)}，告警条数 ${faultReportText(item.totalAlerts)}；完整性声明：${item.complete === true ? '已记录完整' : item.complete === false ? '不完整' : faultMissing}。告警事实不直接确定根因，空结果不排除故障。`
+  if (item.check === 'configuration-path') return '已有配置模型证据；不是本次真实业务路径、当前连接结果或故障因果链。'
+  if (item.executed === false) return '本项明确未执行；缺失结果不解释为正常。'
+  return '仅保留本项已保存事实；未记录独立摘要，不生成新判断。'
+}
+function faultFactDetail(view, evidence) {
+  const { e, badge, pair, safeJson } = view
+  const { item, index } = evidence
+  return `<article class="pane evidence-record"><h3>${e(`证据 ${index + 1} · ${faultCheckName(item)}`)}</h3>
+    <p>已存事实状态：${badge(item.status)}；业务结果：${e(faultReportText(item.business_result))}</p>
+    <dl class="kv">${pair('检查标识', item.check)}${pair('节点标识', item.node_id ?? item.id)}${pair('原运行', item.run_id)}${pair('记录时间（非源观测时间）', item.recorded_at)}${pair('源观测时间', item.observed_at)}${pair('源时区', item.source_timezone)}${pair('执行点', faultExecutionPoint(item.execution_point))}</dl>
+    <div>执行状态：${faultExecution(view, item)}</div><p>${e(faultSummary(item))}</p>
+    <h4>已保存证据引用</h4>${faultReceiptRefs(view, item)}
+    <p class="tiny muted">以下为保守已知字段的安全投影，非完整原始工具响应；未知字段、原始页与凭据不公开。记录时间、查询窗口和来源状态时间不替代本项源观测时间。</p>${safeJson(item)}</article>`
+}
+function faultFactCards(view, evidence) {
+  const { e, badge, empty } = view
+  if (!evidence.length) return empty('尚无已保存检查事实；没有事实不表示没有故障。')
+  return `<div class="grid">${evidence.map(entry => `<article class="pane"><div class="row"><h3>${e(`证据 ${entry.index + 1} · ${faultCheckName(entry.item)}`)}</h3>${badge(entry.item.status)}</div><p>${e(faultSummary(entry.item))}</p><p class="tiny muted">源观测：${e(faultReportText(entry.item.observed_at))} · 源时区：${e(faultReportText(entry.item.source_timezone))}<br>记录：${e(faultReportText(entry.item.recorded_at))}（非源观测时间）</p>${faultEvidenceButton(view, entry)}</article>`).join('')}</div>`
+}
+function faultProcessTable(view, evidence, interactive) {
+  const { e, badge, empty } = view
+  if (!evidence.length) return empty('未保存检查点记录；不能把流程定义当成本次已执行过程。')
+  return `<div class="table-wrap"><table><thead><tr><th>真实检查点 / 执行点</th><th>执行状态</th><th>已存事实状态 / 业务结果</th><th>时间边界</th><th>事实说明 / 引用</th></tr></thead><tbody>${evidence.map(entry => {
+    const item = entry.item
+    return `<tr><td><strong>${e(faultCheckName(item))}</strong><div class="tiny muted">检查：${e(faultReportText(item.check))}<br>节点：${e(faultReportText(item.node_id ?? item.id))}<br>执行点：${e(faultExecutionPoint(item.execution_point))}</div></td>
+      <td>${faultExecution(view, item)}</td><td>${badge(item.status)}<p class="tiny">业务结果：${e(faultReportText(item.business_result))}</p></td>
+      <td class="tiny">源观测：${e(faultReportText(item.observed_at))}<br>源时区：${e(faultReportText(item.source_timezone))}<br>记录：${e(faultReportText(item.recorded_at))}<br><span class="muted">记录时间不代表观测时间</span></td>
+      <td><p>${e(faultSummary(item))}</p>${interactive ? faultEvidenceButton(view, entry, '查看已保存检查证据') : faultReceiptRefs(view, item)}</td></tr>`
+  }).join('')}</tbody></table></div>`
+}
+function faultSavedEntries(view, value, absent) {
+  const { e, badge, empty, safeJson } = view
+  if (!Array.isArray(value)) return empty(absent)
+  if (!value.length) return empty('已保存列表为空；不代表范围外不存在相关记录。')
+  return `<div class="grid">${value.map((entry, index) => {
+    if (!isFaultRecord(entry)) return `<article class="pane"><h3>${e(`已存条目 ${index + 1}`)}</h3><p>${e(faultReportText(entry))}</p></article>`
+    return `<article class="pane"><div class="row"><h3>${e(faultReportText(entry.title ?? entry.name, `已存条目 ${index + 1}`))}</h3>${faultPresent(entry.status) ? badge(entry.status) : ''}</div>${faultPresent(entry.description ?? entry.message) ? `<p>${e(faultReportText(entry.description ?? entry.message))}</p>` : ''}${safeJson(entry)}</article>`
+  }).join('')}</div>`
+}
+function faultRenderScope(view, report) {
+  const { e, pair, empty } = view
+  const input = obj(report.input), scope = obj(report.scope)
+  const business = report.kind === 'business-access'
+  const objectRows = business
+    ? pair('请求源', faultEndpoint(input.source)) + pair('请求目标', faultEndpoint(input.target)) + pair('已存范围源', faultEndpoint(scope.source)) + pair('已存范围目标', faultEndpoint(scope.target))
+    : pair('请求设备', faultEndpoint(input.asset)) + pair('请求观察源', faultEndpoint(input.observer)) + pair('已存范围设备', faultEndpoint(scope.asset)) + pair('已存范围观察源', faultEndpoint(scope.observer))
+  const savedPath = report.report_path ?? report.saved_path
+  return `<section class="pane"><h3>本次真实对象与范围</h3><dl class="kv">${objectRows}${pair('协议', input.protocol)}${pair('端口', input.port)}${pair('查询窗口起点（非源观测）', input.from)}${pair('查询窗口终点（非源观测）', input.to)}${pair('范围冻结时间（非源观测）', scope.frozen_at)}${pair('原运行', report.run_id)}</dl><p class="tiny muted">请求对象与已存范围分别列示；scope 可在对象定位前保存，仅有范围字段不证明已唯一解析，核实依据见对象定位事实。不扩大到 NAT 候选、其他源或其他端口。</p><h4>已存报告保存路径</h4>${faultPresent(savedPath) ? `<p>${e(faultReportText(savedPath))}</p>` : empty('未记录报告保存路径；不从运行编号、附件名或检查节点路径推测。')}</section>`
+}
+function faultBoundaries(view, report) {
+  const { e } = view
+  const probes = report.active_checks_executed ?? report.active_probes_executed
+  const active = probes === false ? '明确记录：本次未执行主动检查（只读）。' : probes === true ? '已存字段声明执行过主动检查；具体范围与结果只以对应已存证据为准。' : '是否执行主动检查：未记录。'
+  return `<section class="pane"><h3>诊断边界</h3><p>${e(faultReportText(report.message, '未保存独立诊断总结；本报告不生成新结论。'))}</p><p class="alert warn">支持条件不是确认根因；未知不是反驳。SOC 在线不代表业务正常，无响应不直接判断断电，配置模型不代表本次实际响应。</p><p>${e(active)}</p><p class="tiny muted">只整理当前已保存结果，不发起查询、重新诊断、主动探测或修复；未保存恢复验收记录时不显示恢复通过。</p></section>`
+}
+function faultBusinessPaths(view, report) {
+  const paths = report.business_paths
+  return `<section class="pane"><h3>已保存业务访问路径与涉及设备</h3><p class="tiny muted">仅按已保存结构展开；顺序或连接不代表因果，不从组合流程图推导业务路径。</p>${faultSavedEntries(view, paths, '未保存结构化业务路径及设备顺序；不以流程图、节点执行路径或配置模型补造。')}</section>`
+}
+function faultChains(view, report) {
+  const { empty, safeJson } = view
+  const topology = report.topology
+  const topologyHtml = isFaultRecord(topology)
+    ? `<p class="tiny muted">仅呈现已存拓扑；可用性、完整性、陈旧性和观测时间沿原记录，不重新判断。</p>${safeJson(topology)}`
+    : Array.isArray(topology) ? faultSavedEntries(view, topology, '') : empty('未保存结构化拓扑关系；不能把工作流连线或配置查询结果当作本次真实业务拓扑。')
+  return `<div class="cols"><section class="pane"><h3>故障链与关联分析</h3><p class="tiny muted">共现、支持条件与拓扑相连均不能单独确认因果。</p>${faultSavedEntries(view, report.fault_chains, '未保存结构化故障链或共因结论；不据执行先后、流程连线或相同状态生成故障链。')}</section><section class="pane"><h3>本次保存的拓扑关系</h3>${topologyHtml}</section></div>${faultBusinessPaths(view, report)}`
+}
+function faultCauseSide(view, label, value) {
+  const { e, badge, empty, safeJson } = view
+  const block = obj(value)
+  return `<section class="pane"><div class="row"><h4>${e(label)}</h4>${faultPresent(block.status) ? badge(block.status) : ''}</div><p class="tiny muted">仅展示已存条件与结果，不重算条件真假；缺失或未知不解释为反驳，不把支持升级为确认。</p>${faultPresent(value) && !(Array.isArray(value) && value.length === 0) ? safeJson(value) : empty('未保存本侧结构化条件或判断；不从空值推断成立、不成立或根因。')}</section>`
+}
+function faultCauseDetail(view, cause, index) {
+  const { e, badge, safeJson } = view
+  return `<article class="pane"><div class="row"><h3>${e(faultReportText(cause.title ?? cause.name, `已存候选原因 ${index + 1}`))}</h3>${badge(cause.status)}</div>
+    ${faultPresent(cause.message) ? `<p>${e(faultReportText(cause.message))}</p>` : ''}
+    <p class="tiny muted">此为已存候选原因及其原判断，不是报告新确认的根因。</p><div class="cols">${faultCauseSide(view, '支持条件', cause.support ?? cause.support_conditions)}${faultCauseSide(view, '反驳条件', cause.refutation ?? cause.rebuttal ?? cause.rebuttal_conditions)}</div>
+    <h4>本原因完整安全判断记录</h4>${safeJson(cause)}</article>`
+}
+function faultCauses(view, report, interactive) {
+  const { e, empty } = view
+  const saved = faultRows(report.causes).filter(cause => [cause.id, cause.title, cause.name].some(value => typeof value === 'string' && value.trim() !== '' || typeof value === 'number' && Number.isFinite(value)))
+  if (!saved.length) return `<section class="pane"><h3>已保存候选原因 / 判断依据</h3>${empty('未保存真实结构化 causes；不生成原因选择器、候选原因、支持反驳结果或根因结论。')}</section>`
+  const notice = '<p class="alert warn">只复现已保存判断：支持不等于确认根因，未知不等于反驳；不以候选原因数量替代现象或附加异常数量。</p>'
+  if (!interactive) return `${notice}${saved.map((cause, index) => faultCauseDetail(view, cause, index)).join('')}`
+  return `<section class="pane"><h3>已保存候选原因与判断依据</h3>${notice}<div class="cols"><div role="tablist" aria-label="已保存候选原因" aria-orientation="vertical">${saved.map((cause, index) => `<button type="button" class="tab${index === 0 ? ' active' : ''}" data-cause-select="cause-${e(index)}" id="cause-select-${e(index)}" role="tab" aria-controls="cause-panel-${e(index)}" aria-selected="${index === 0 ? 'true' : 'false'}" tabindex="${index === 0 ? '0' : '-1'}">${e(faultReportText(cause.title ?? cause.name, `已存候选原因 ${index + 1}`))}</button>`).join('')}</div><div>${saved.map((cause, index) => `<section data-cause-panel="cause-${e(index)}" id="cause-panel-${e(index)}" role="tabpanel" aria-labelledby="cause-select-${e(index)}"${index === 0 ? '' : ' hidden'}>${faultCauseDetail(view, cause, index)}</section>`).join('')}</div></div></section>`
+}
+function faultClosure(view, report) {
+  const { e, empty } = view
+  const acceptance = faultRows(report.acceptance_records)
+  return `<div class="cols"><section class="pane"><h3>已保存处置记录</h3>${faultSavedEntries(view, report.actions, '未保存结构化处置记录；不展示演示操作、自动修复或已完成处置。')}</section>
+    <section class="pane"><h3>已保存恢复验收记录</h3>${acceptance.length ? `<p class="tiny muted">以下为原记录，不由检查完成、在线标签或候选原因状态推断验收通过。</p>${faultSavedEntries(view, acceptance, '')}` : empty('未保存恢复验收记录；业务是否恢复未验证，不显示验收通过。')}</section></div>
+    <section class="pane"><h3>已存后续建议（不表示已执行）</h3>${faultSavedEntries(view, report.recommendations, '未保存结构化后续建议；本报告不新增诊断或处置建议。')}${faultPresent(report.next_check) ? `<p><strong>已存下一步：</strong>${e(faultReportText(report.next_check))}</p>` : ''}${faultPresent(report.recovery) ? `<p><strong>已存运行恢复说明（不是业务恢复验收）：</strong>${e(faultReportText(report.recovery))}</p>` : ''}</section>`
+}
+function faultGaps(view, report, evidence) {
+  const { e, badge, empty, safeJson } = view
+  const rootGaps = Array.isArray(report.gaps) ? report.gaps : []
+  const itemGaps = evidence.filter(entry => (Array.isArray(entry.item.gaps) && entry.item.gaps.length) || faultUncertain.has(entry.item.status))
+  return `<section class="pane"><h3>已保存缺口与适用边界</h3>${rootGaps.length ? `<h4>运行缺口</h4>${safeJson(rootGaps)}` : empty('未保存额外运行缺口；不等于全部检查已完成或业务正常。')}
+    ${itemGaps.length ? `<h4>检查点缺口 / 未知状态</h4>${itemGaps.map(entry => `<article class="pane"><strong>${e(faultCheckName(entry.item))}</strong> ${badge(entry.item.status)}<p>${e(faultSummary(entry.item))}</p>${Array.isArray(entry.item.gaps) && entry.item.gaps.length ? safeJson(entry.item.gaps) : ''}</article>`).join('')}` : empty('没有其他已保存的检查点缺口记录；本报告不据此证明无缺口。')}
+    <p class="tiny muted">未执行、查询失败、部分结果、未知状态分别保留；不将缺字段解释为零、正常、不适用或已反驳。上游未保留的观测时间、时区、验收和因果关系均无法由报告补齐。</p></section>`
+}
+function faultSafeSources(view, report, evidence, includeSnapshot) {
+  const { empty, safeJson } = view
+  const references = evidence.map(entry => ({ check: entry.item.check, id: entry.item.id, node_id: entry.item.node_id, run_id: entry.item.run_id,
+    recorded_at: entry.item.recorded_at, observed_at: entry.item.observed_at, source_timezone: entry.item.source_timezone,
+    execution_point: entry.item.execution_point, raw_receipt_refs: entry.item.raw_receipt_refs }))
+  return `<section class="pane"><h3>安全来源与可追溯引用</h3><p>以下仅为安全投影及已保存引用，不是完整原始响应。原始工具载荷、原始页、请求头及未声明字段不公开；引用保留不表示来源已独立核实。</p>
+    ${references.length ? safeJson(references) : empty('未保存可展示的检查来源引用。')}
+    ${Array.isArray(report.source_appendix) && report.source_appendix.length ? `<h4>已存安全来源附录</h4>${faultSavedEntries(view, report.source_appendix, '')}` : empty('未保存额外结构化安全来源附录；不补造存储路径、快照摘要或来源记录。')}
+    ${includeSnapshot ? `<h4>本次完整安全投影</h4><p class="tiny muted">“完整”只指本报告获准展示的已知字段全量；不是完整上游回执，也不是原始响应摘要证明。</p>${safeJson(report)}` : ''}</section>`
+}
+function faultPrintChapter(view, number, title, content) {
+  const { e } = view
+  return `<section class="card print-chapter"><h2>${e(`${number}. ${title}`)}</h2>${content}</section>`
+}
+
+/** 只整理已保存安全事实；不修改输入、不执行诊断、不生成根因或恢复结论。 */
+export function buildFaultDocument(safeReport, formatting) {
+  const report = obj(safeReport)
+  const view = createFaultView(formatting)
+  const { e, badge, empty } = view
+  const evidence = faultRows(report.items).map((item, index) => ({ id: `fact-${index}`, item, index }))
+  const title = report.kind === 'business-access' ? '业务访问故障排查报告' : report.kind === 'device-offline' ? '设备不在线故障排查报告' : '故障排查报告'
+  const symptomContent = `<h2>故障现象与事实证据</h2><p class="muted">先看已存报障与真实对象，再看证据和原判断；不按检查结果新建故障现象。</p><section class="pane"><h3>已保存故障现象</h3>${faultSavedEntries(view, report.symptoms, '未保存独立结构化故障现象；本次排查类型和请求对象不替代用户原始报障描述。')}</section><section class="pane"><h3>独立附加异常</h3>${faultSavedEntries(view, report.additional_anomalies, '未保存独立附加异常；不把告警条数、检查点或候选原因数量当附加异常数。')}</section><div class="cols">${faultRenderScope(view, report)}${faultBoundaries(view, report)}</div>${faultBusinessPaths(view, report)}<section class="pane"><h3>本次已存事实证据</h3>${faultFactCards(view, evidence)}</section>${faultCauses(view, report, true)}`
+  const chainContent = `<h2>故障链与关联分析</h2>${faultChains(view, report)}`
+  const processContent = `<h2>排查过程与证据审计</h2><p class="muted">执行状态、已存事实状态、业务结果、源观测时间与记录时间分开呈现。未保存的执行状态不从检查记录存在与否推断。</p>${faultProcessTable(view, evidence, true)}${faultGaps(view, report, evidence)}<details class="pane"><summary>完整安全证据与来源附录</summary><p class="tiny muted">逐项安全证据可通过“查看已保存检查证据”离线打开；以下附录不含完整原始响应。</p>${faultSafeSources(view, report, evidence, true)}</details>`
+  const closureContent = `<h2>处置与恢复验收</h2>${faultClosure(view, report)}`
+  const { firstScreen, evidenceLayer } = buildFaultReportSections(report, e, badge)
+  const tabs = [
+    { key: 'first', label: '① 首屏结论', content: firstScreen },
+    { key: 'layers', label: '② 分层核对', content: evidenceLayer },
+    { key: 'symptoms', label: '③ 故障现象', content: symptomContent },
+    { key: 'chains', label: '④ 故障链与关联', content: chainContent },
+    { key: 'process', label: '⑤ 排查过程', content: processContent },
+    { key: 'closure', label: '⑥ 处置与恢复', content: closureContent },
+  ]
+  const content = `<section class="card"><div class="tabs" role="tablist" aria-label="故障报告页签">${tabs.map((tab, index) => `<button type="button" class="tab${index === 0 ? ' active' : ''}" data-tab="${e(tab.key)}" id="tab-${e(tab.key)}" role="tab" aria-controls="view-${e(tab.key)}" aria-selected="${index === 0 ? 'true' : 'false'}" tabindex="${index === 0 ? '0' : '-1'}">${e(tab.label)}</button>`).join('')}</div>${tabs.map((tab, index) => `<section data-view="${e(tab.key)}" id="view-${e(tab.key)}" role="tabpanel" aria-labelledby="tab-${e(tab.key)}" tabindex="0"${index === 0 ? '' : ' hidden'}>${tab.content}</section>`).join('')}</section>${evidence.map(entry => `<template id="evidence-content-${e(entry.id)}">${faultFactDetail(view, entry)}</template>`).join('')}`
+  const printContent = `${firstScreen}${evidenceLayer}${faultPrintChapter(view, 1, '现象', `<section class="pane"><h3>已保存故障现象</h3>${faultSavedEntries(view, report.symptoms, '未保存独立结构化故障现象；不补造原始报障。')}</section><section class="pane"><h3>附加异常</h3>${faultSavedEntries(view, report.additional_anomalies, '未保存独立附加异常；不以原因或告警数替代。')}</section>${faultRenderScope(view, report)}${faultBoundaries(view, report)}`)}
+    ${faultPrintChapter(view, 2, '链路', faultChains(view, report))}
+    ${faultPrintChapter(view, 3, '过程', faultProcessTable(view, evidence, false))}
+    ${faultPrintChapter(view, 4, '处置恢复', faultClosure(view, report))}
+    ${faultPrintChapter(view, 5, '完整判断依据', faultCauses(view, report, false))}
+    ${faultPrintChapter(view, 6, '完整安全证据', `<p class="tiny muted">以下全量展开本报告的全部安全事实；不是未裁剪上游响应。</p>${evidence.length ? evidence.map(entry => faultFactDetail(view, entry)).join('') : empty('没有已保存事实证据；不补造采集结果。')}`)}
+    ${faultPrintChapter(view, 7, '缺口边界', `${faultGaps(view, report, evidence)}${faultBoundaries(view, report)}`)}
+    ${faultPrintChapter(view, 8, '安全来源附录', faultSafeSources(view, report, evidence, true))}`
+  return { kind: 'fault', title, subtitle: '只读已存事实 · 支持不等于根因 · 未知不等于反驳 · 恢复验收独立记录',
+    runId: faultReportText(report.run_id), generatedAt: faultReportText(report.generated_at), snapshot: report, content, printContent, interaction: 'fault' }
 }
