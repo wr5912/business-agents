@@ -560,3 +560,80 @@ export function validateEcho(conclusion, text) {
     conclusion?.rootCause?.statusCode, conclusion?.rootCause?.status ?? '')
   return { ok: violations.length === 0, violations, fallback: violations.length ? structuredSummary(conclusion) : null }
 }
+
+const faultCheckNames = {
+  'unique-endpoints': '对象定位', resolve: '对象定位',
+  'source-soc-state': '源 SOC 状态依据', 'target-soc-state': '目标 SOC 状态依据', 'soc-state': 'SOC 状态依据',
+  'source-alerts': '源关联告警', 'target-alerts': '目标关联告警', alerts: '关联告警',
+  'configuration-path': '配置路径模型', 'current-source-tcp': '当前源端 TCP',
+  'application-response': '应用响应', 'target-current-listener': '目标当前监听', 'target-service': '服务与关联日志',
+  'current-source-route': '源当前路由', 'current-destination-observation': '目标当前观察',
+  'tcp-followup-not-executed': 'TCP 后继检查缺口', 'management-observation': '管理侧观察',
+  'collection-capability': '采集适用性', 'collection-binding': '采集绑定',
+  'collection-run-state': '采集运行态', 'collection-config': '采集配置',
+  'raw-heartbeat': '原始心跳', 'state-synchronization': '状态同步',
+  'unknown-management': '管理观察缺口', 'unanswered-observation': '无响应边界',
+}
+
+const faultMissing = '未记录'
+const faultPresent = value => value !== undefined && value !== null && value !== ''
+const faultRows = value => list(value).filter(item => obj(item) === item)
+const faultEmpty = (escapeHtml, message) => `<p class="empty muted">${escapeHtml(message)}</p>`
+
+export function faultReportText(value, fallback = faultMissing) {
+  if (!faultPresent(value)) return fallback
+  return typeof value === 'object' ? JSON.stringify(value) : String(value)
+}
+
+export function faultCheckName(item) {
+  return Object.hasOwn(faultCheckNames, item.check) ? faultCheckNames[item.check] : faultReportText(item.check, '未命名检查')
+}
+
+/** 首屏七项：一分钟内判断发生什么、影响哪里、根因到哪一步、现在做什么。 */
+function firstFaultScreen(report, e, badge) {
+  const c = obj(report.unified_conclusion)
+  if (!Object.keys(c).length) return `<section class="card"><h2>首屏结论</h2>${faultEmpty(e, '本报告未包含统一结论对象；请按后续事实与缺口章节阅读，不据此认定根因。')}</section>`
+  const root = obj(c.rootCause), impact = obj(c.impactLevel), scope = obj(c.impactScope)
+  const primary = obj(c.primaryRecommendation), escalation = obj(c.escalation)
+  const card = (no, label, body) => `<article class="pane"><h3>${e(no + '. ' + label)}</h3>${body}</article>`
+  return `<section class="card overview" id="first-screen"><div class="row"><h2>首屏结论</h2>${badge(faultReportText(c.stopStatusCode, 'UNKNOWN'))}</div>
+    <p class="headline">${e(faultReportText(c.incidentSummary, '未保存故障概况'))}</p>
+    <div class="cols">
+      ${card(1, '当前状态', `<p><b>${e(faultReportText(c.currentStatus, 'UNKNOWN(未知)'))}</b></p><p class="tiny muted">停止状态：${e(faultReportText(c.stopStatus, '—'))}</p>`)}
+      ${card(2, '影响等级', `<p><b>${e(faultReportText(impact.label, '—'))}</b></p><p class="tiny muted">依据：影响范围=${e(faultReportText(impact.basis?.scope, '—'))}，业务重要性=${impact.basis?.businessCritical === true ? '高' : '未确认'}，持续时间=${impact.basis?.durationHours == null ? '未知' : e(impact.basis.durationHours + ' 小时')}。与本条根因置信度分开。</p>`)}
+      ${card(3, '故障概况', `<p>${e(faultReportText(c.incidentSummary, '未保存'))}</p>`)}
+      ${card(4, '影响范围', `<p>${e(faultReportText(scope.text, '未确认影响范围'))}</p><p class="tiny muted">${e(faultReportText(scope.boundary, '边界未声明'))}</p>`)}
+      ${card(5, '当前根因判断', `<p><b>${e(faultReportText(root.title, '根因尚未确认'))}</b> ${badge(faultReportText(root.statusCode, 'UNKNOWN'))}</p><p class="tiny muted">支持事实 ${Array.isArray(root.supportingFacts) ? root.supportingFacts.length : 0} 项 · 反驳事实 ${Array.isArray(root.contradictingFacts) ? root.contradictingFacts.length : 0} 项 · 缺口 ${Array.isArray(root.gaps) ? root.gaps.length : 0} 项。${e(faultReportText(root.note, ''))}</p>`)}
+      ${card(6, '首要建议', `<p><b>${e(faultReportText(primary.title, '未保存建议'))}</b>（${e(faultReportText(primary.category, '—'))}）</p><p class="tiny muted">责任方：${e(faultReportText(primary.owner, '—'))} · 状态：${e(faultReportText(primary.stateLabel, '—'))}<br>前置：${e((primary.prerequisites ?? []).join('；') || '—')}<br>授权：${e(faultReportText(primary.authorization, '—'))}<br>完成标准：${e(faultReportText(primary.completionCriteria, '—'))}<br>复验：${e(faultReportText(primary.verificationMethod, '—'))}</p>`)}
+      ${card(7, '升级条件', `<p>${escalation.required === true ? `需要升级：${e(faultReportText(escalation.to, '二线'))}` : '当前无需升级'}</p><p class="tiny muted">触发：${e(faultReportText(escalation.trigger, '—'))}<br>条件：${e((escalation.conditions ?? []).join('；') || '—')}</p>`)}
+    </div>
+    <p class="tiny muted">根因状态非 CONFIRMED 时不使用“已确认根因”表述；无记录不写作未监听，旁路不作为源端实测，检查完成不等于根因确认。</p></section>`
+}
+
+/** 第二层：两端状态、连通、监听/防火墙、路径策略、日志告警、旁路佐证、时间窗、候选状态。 */
+function faultEvidenceLayer(report, e, badge) {
+  const c = obj(report.unified_conclusion)
+  const evidence = faultRows(report.items)
+  const rows = evidence.map(item => `<tr><td>${e(faultCheckName(item))}</td><td>${badge(item.status)}</td><td>${e(faultReportText(item.execution_status, 'unknown'))}</td><td>${e(faultReportText(item.observed_at, '未取得可核观测时间'))}</td><td>${e(faultReportText(item.source_query_window?.scope ?? '—'))}</td></tr>`).join('')
+  const side = faultRows(report.side_channels)
+  const sideBlock = side.length
+    ? side.map(item => `<article class="pane"><strong>${e(faultReportText(item.label, '旁路'))}</strong> ${badge(item.channel === 'PLATFORM_ONLY' ? 'PLATFORM_ONLY' : 'CORROBORATION')}<p>${e(faultReportText(item.summary, ''))}</p></article>`).join('')
+    : faultEmpty(e, '本次未取得旁路佐证；旁路缺失不影响直接结论，也不得用其他视角替代直接链路判断。')
+  const candidates = faultRows(report.causes).map(cause => `<tr><td>${e(faultReportText(cause.title, cause.id))}</td><td>${badge(cause.status)}</td><td>${e((cause.support?.evidence_ids ?? []).length + ' / ' + (cause.refutation?.evidence_ids ?? []).length)}</td></tr>`).join('')
+  return `<section class="card"><h2>分层核对（第二层）</h2>
+    <div class="pane"><h3>直接检查状态与时间窗</h3><table><thead><tr><th>检查</th><th>证据状态</th><th>动作状态</th><th>观测时间</th><th>来源窗口</th></tr></thead><tbody>${rows || `<tr><td colspan="5">未保存检查事实</td></tr>`}</tbody></table>
+      <p class="tiny muted">动作状态与证据状态分开保存：TIMEOUT/失败/部分结果可以与成功证据同时存在，不互相覆盖。</p></div>
+    <div class="pane"><h3>候选状态</h3><table><thead><tr><th>候选</th><th>状态</th><th>支持/反驳</th></tr></thead><tbody>${candidates || `<tr><td colspan="3">未保存候选</td></tr>`}</tbody></table></div>
+    <div class="pane"><h3>旁路佐证分区</h3><p class="tiny muted">直接链路（A-B）与旁路（A-C/B-C）分区呈现；CORROBORATION(旁路佐证) 只能旁证，PLATFORM_ONLY(仅平台视角) 不代表源端实测，均不得替代直接结论。</p>${sideBlock}</div>
+    <div class="pane"><h3>建议清单</h3>${[obj(c.primaryRecommendation), ...faultRows(c.followupRecommendations)].filter(item => Object.keys(item).length).map(item => `<article class="pane"><strong>${e(faultReportText(item.recommendationId, '—'))} ${e(faultReportText(item.title, ''))}</strong> ${badge(item.state ?? 'PENDING')}<p class="tiny muted">${e(faultReportText(item.category, ''))} · 责任方 ${e(faultReportText(item.owner, '—'))} · 授权 ${e(faultReportText(item.authorization, '—'))} · 风险 ${e(faultReportText(item.risk, '—'))}</p></article>`).join('') || faultEmpty(e, '未保存建议')}</div>
+    <div class="pane"><h3>部分失败与未覆盖</h3>${(() => {
+      const label = list => (list ?? []).map(item => typeof item === 'string' ? item : String(item?.check ?? '未命名检查')).join('、') || '无'
+      const pf = c.partialFailures ?? {}
+      return `<p>失败：${e(label(pf.failed))}<br>能力不可用：${e(label(pf.unavailable))}<br>未执行：${e(label(pf.notExecuted))}<br>无记录/成功无精确匹配：${e(label(pf.noData))}<br>有数据但证据不足：${e(label(pf.unknownEvidence))}</p>`
+    })()}<p class="tiny muted">保留未执行、未配置、不支持、权限失败、超时、部分结果与查询无匹配的具体原因；不以空结果推断正常。</p></div></section>`
+}
+
+/** 交互页和全量打印页共用故障结论及证据分区。 */
+export function buildFaultReportSections(report, escapeHtml, badge) {
+  return { firstScreen: firstFaultScreen(report, escapeHtml, badge), evidenceLayer: faultEvidenceLayer(report, escapeHtml, badge) }
+}

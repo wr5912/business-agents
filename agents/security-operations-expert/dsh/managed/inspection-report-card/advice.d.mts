@@ -189,3 +189,9 @@ export function validateEcho(conclusion: any, text: string): {
 }
 
 export function guardEchoViolations(conclusion: any, text: unknown): string[]
+
+export function faultReportText(value: any, fallback?: string): string
+export function faultCheckName(item: Record<string, any>): string
+export function buildFaultReportSections(
+  report: Record<string, any>, escapeHtml: (value: unknown) => string, badge: (value: unknown) => string
+): { firstScreen: string; evidenceLayer: string }
