@@ -10,7 +10,8 @@
     "./client": "./client.js",
     "./report-advice": "./advice.mjs",
     "./inspection-report-v1": "./inspection-report.mjs",
-    "./inspection-operations-v1": "./inspection-operations.mjs"
+    "./inspection-operations-v1": "./inspection-operations.mjs",
+    "./diagnostic-evidence-v1": "./diagnostic-evidence.mjs"
   },
   "files": [
     "index.mjs",
@@ -21,7 +22,9 @@
     "inspection-report.mjs",
     "inspection-report.d.mts",
     "inspection-operations.mjs",
-    "inspection-operations.d.mts"
+    "inspection-operations.d.mts",
+    "diagnostic-evidence.mjs",
+    "diagnostic-evidence.d.mts"
   ],
   "dsh": {
     "client": {
