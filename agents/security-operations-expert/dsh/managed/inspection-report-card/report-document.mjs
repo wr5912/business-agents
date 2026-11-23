@@ -185,3 +185,41 @@ export function renderDocument(options) {
   const csp = `default-src 'none'; script-src 'sha256-${scriptHash}'; style-src 'unsafe-inline'; img-src 'none'; font-src 'none'; connect-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'`
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta http-equiv="Content-Security-Policy" content="${csp}"><meta name="referrer" content="no-referrer"><title>${title}</title><style>${css}</style></head><body><header class="mast"><strong>安全运营 / ${title}</strong><span>已保存结果 · 单次报告 · 独立 HTML</span></header><main class="wrap report-${options.kind}" ${scope}>${heading}<div class="report-actions no-print"><button type="button" class="btn primary" id="open-print">打开独立打印版 / 保存 PDF</button><span role="status" id="print-error" class="action-error"></span></div>${options.content}${meta}${boundary}${footer}</main><dialog id="evidence-dialog" aria-labelledby="evidence-dialog-title"><div class="dialog-head"><h2 id="evidence-dialog-title">本次已保存安全证据</h2><button type="button" class="btn" data-close-dialog>关闭</button></div><div id="evidence-dialog-body"></div></dialog><script id="report-print-payload" type="application/octet-stream">${printPayload}</script><script>${script}</script></body></html>`
 }
+
+const dependencyLabels = {
+  configuration: '依赖配置异常',
+  discovery: '依赖工具发现失败',
+  decode: '依赖响应解析失败',
+  invocation: '依赖工具调用失败',
+  execution: '组合执行失败',
+}
+
+export function publicErrorText(value, fallback = '上游未提供可展示的错误详情') {
+  const projected = safeProjection({ error: value }).error
+  if (typeof projected === 'string' && projected) return projected.slice(0, 1000)
+  if (projected !== undefined) {
+    try { return JSON.stringify(projected).slice(0, 1000) } catch { return '上游错误详情无法安全展示' }
+  }
+  return fallback
+}
+
+export function dependencyError(stage, details) {
+  const parts = [dependencyLabels[stage]]
+  if (details.connection) parts.push(`连接=${details.connection}`)
+  parts.push(`阶段=${stage}`)
+  if (details.operation) parts.push(`操作=${details.operation}`)
+  if (Number.isInteger(details.status)) parts.push(`MCP调度状态=${details.status}`)
+  if (details.code) parts.push(`错误码=${details.code}`)
+  if (details.detail !== undefined) parts.push(`上游原因=${publicErrorText(details.detail)}`)
+  const error = details.cause === undefined
+    ? new Error(parts.join('；'))
+    : new Error(parts.join('；'), { cause: details.cause })
+  return Object.assign(error, {
+    ...(details.status === undefined ? {} : { status: details.status }),
+    ...(details.code === undefined ? {} : { code: details.code }),
+    ...(details.receipt === undefined ? {} : { receipt: safeProjection(details.receipt) }),
+    stage,
+    ...(details.connection === undefined ? {} : { serverId: details.connection }),
+    ...(details.operation === undefined ? {} : { operationId: details.operation }),
+  })
+}
