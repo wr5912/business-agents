@@ -28,8 +28,8 @@
       "agents/security-operations-expert/dsh/managed/test-threat-*.mjs",
       "agents/security-operations-expert/dsh/managed/test-source-tcp-runtime.mjs",
       "agents/security-operations-expert/dsh/managed/security-operations-ui/test-notification-*.mjs",
-      "agents/security-operations-expert/dsh/managed/security-operations-ui/test-ui.mjs",
-      "agents/security-operations-expert/dsh/managed/security-operations-ui/test-overview.mjs"
+      "agents/security-operations-expert/dsh/managed/security-operations-ui/ui.test.mjs",
+      "agents/security-operations-expert/dsh/managed/security-operations-ui/overview.test.mjs"
     ]
   }
 }
