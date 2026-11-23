@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.hep-lab.invalid/business/asset-contract/1.0.0/schema.json",
+  "$id": "https://schemas.hep-lab.invalid/business/asset-contract/1.1.0/schema.json",
   "title": "HEP 业务资产合同",
   "oneOf": [
     { "$ref": "#/$defs/harness" },
@@ -142,6 +142,28 @@
         "properties": { "evaluation_path": { "$ref": "#/$defs/relativePath" } }
       }
     },
+    "homeExample": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "agent_id", "case_id", "plugin_id", "source_kind", "label", "title", "description", "version_label",
+        "unavailable_message", "missing_case_message", "run_prompt", "build_prompt"
+      ],
+      "properties": {
+        "agent_id": { "$ref": "#/$defs/id" },
+        "case_id": { "type": "string", "pattern": "^U-[A-Z0-9]+(?:-[A-Z0-9]+)*$(?![\\s\\S])" },
+        "plugin_id": { "$ref": "#/$defs/id" },
+        "source_kind": { "type": "string", "pattern": "^[a-z0-9]+(?:[-_][a-z0-9]+)*$(?![\\s\\S])" },
+        "label": { "$ref": "#/$defs/text" },
+        "title": { "$ref": "#/$defs/text" },
+        "description": { "$ref": "#/$defs/text" },
+        "version_label": { "$ref": "#/$defs/text" },
+        "unavailable_message": { "$ref": "#/$defs/text" },
+        "missing_case_message": { "$ref": "#/$defs/text" },
+        "run_prompt": { "$ref": "#/$defs/text" },
+        "build_prompt": { "$ref": "#/$defs/text" }
+      }
+    },
     "manifest": {
       "type": "object",
       "additionalProperties": false,
@@ -149,7 +171,8 @@
       "properties": {
         "schema_version": { "const": 1 },
         "repository": { "$ref": "#/$defs/text" },
-        "agents": { "type": "array", "items": { "$ref": "#/$defs/manifestAgent" } }
+        "agents": { "type": "array", "items": { "$ref": "#/$defs/manifestAgent" } },
+        "home_example": { "$ref": "#/$defs/homeExample" }
       }
     },
     "releaseManifest": {

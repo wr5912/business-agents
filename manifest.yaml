@@ -1,5 +1,18 @@
 schema_version: 1
 repository: http://172.16.138.233/ai-soc/business-agents.git
+home_example:
+  agent_id: daily-inspection-assistant
+  case_id: U-ASSET-PAGES-001
+  plugin_id: task-example-tools
+  source_kind: basic_mock
+  label: 基础资产巡检体验示例
+  title: 基础资产台账巡检
+  description: 读取五台基础模拟资产，处理分页并生成报告。使用 Mock 台账数据，不代表连接或检测真实设备。
+  version_label: 巡检示例版本
+  unavailable_message: 当前工作区尚未安装带工具的巡检示例。可以先构建一个只整理用户给定模拟数据的智能体，或到智能体管理接入已有版本。
+  missing_case_message: 示例版本缺少完整分页与报告的业务测试，请先在评测中心核对。
+  run_prompt: 请体验当前工作区已经绑定的基础资产台账巡检示例：先核对实际来源和 Mock 服务，按约定业务测试读取全部分页，交付本轮实际生成的完整报告及下载。只使用基础模拟台账，不修改设备，也不称为真实设备健康检测；服务不可用时如实说明。
+  build_prompt: 帮我构建一个基础台账整理智能体。只整理用户提供的模拟资产清单，不连接外部设备：DEMO-01、DEMO-02、DEMO-03、DEMO-04、DEMO-05 的状态均为“台账已记录”。请生成包含全部设备和数量汇总的 Markdown 报告，明确它不是实时设备健康检测。先复用已有能力，配置业务测试，实际评测后交付可使用的实例与报告。
 agents:
 - agent_id: ai-proposal-document-generator
   path: agents/ai-proposal-document-generator

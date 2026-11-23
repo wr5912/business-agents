@@ -19,6 +19,7 @@ spec.loader.exec_module(checker)
     ("harness-invalid-unknown-field.yaml", "harness", "undeclared_label"),
     ("harness-invalid-type.yaml", "harness", "credential_environment_keys"),
     ("manifest.yaml", "manifest", None),
+    ("manifest-home-example.yaml", "manifest", None),
     ("manifest-invalid-status.yaml", "manifest", "status"),
     ("release-manifest.yaml", "releaseManifest", None),
     ("release-manifest-invalid-path.yaml", "releaseManifest", "include"),
@@ -41,6 +42,16 @@ def test_asset_validation_error_omits_value():
     with pytest.raises(ValueError, match="manifest.yaml#/agents/0/status") as failure:
         checker.require_asset_contract(manifest, "manifest", "manifest.yaml")
     assert "temporary-value" not in str(failure.value)
+
+
+def test_home_example_owner_must_be_active(tmp_path):
+    (tmp_path / "agents").mkdir()
+    path = checker.CONTRACT_PATH.parent / "fixtures" / "manifest-home-example.yaml"
+    manifest = yaml.safe_load(path.read_text(encoding="utf-8"))
+    manifest["agents"] = []
+    (tmp_path / "manifest.yaml").write_text(yaml.safe_dump(manifest), encoding="utf-8")
+    errors = checker.validate(tmp_path)["errors"]
+    assert errors == ["manifest.yaml#/home_example/agent_id 必须指向 active Agent"]
 
 
 class TestPath:

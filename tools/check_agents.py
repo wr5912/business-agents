@@ -81,6 +81,10 @@ def validate(root, *, active_only=False):
         require_asset_contract(manifest, "manifest", "manifest.yaml")
     except ValueError as exc:
         return {"valid": False, "agent_count": 0, "asset_count": 0, "file_count": 0, "errors": [str(exc)]}
+    expected_active = {item["agent_id"] for item in manifest["agents"] if item["status"] == "active"}
+    example = manifest.get("home_example")
+    if example is not None and example["agent_id"] not in expected_active:
+        errors.append("manifest.yaml#/home_example/agent_id 必须指向 active Agent")
     ids = set()
     assets = 0
     files = 0
@@ -165,7 +169,6 @@ def validate(root, *, active_only=False):
     if discovered != ids:
         errors.append("manifest.yaml 未完整列出所有 Agent")
     if release is not None:
-        expected_active = {item.get("agent_id") for item in manifest["agents"] if item.get("status") == "active"}
         if set(release.get("active_agent_ids") or []) != expected_active:
             errors.append("release-manifest.yaml active_agent_ids 必须与 manifest.yaml 的 active Agent 完全一致")
     return {"valid": not errors, "agent_count": len(ids), "asset_count": assets,

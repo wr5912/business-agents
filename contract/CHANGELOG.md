@@ -1,5 +1,9 @@
 # 业务资产合同变更记录
 
+## 1.1.0
+
+`manifest.yaml` 可声明一条 `home_example`。业务仓维护示例文案、入口提示词和所属智能体、原生插件、评测 Case。平台展示该声明，并在启动前通过既有原生接口核对安装与 Case。旧资产可省略此字段，文档内的 `schema_version` 保持为 `1`。
+
 ## 1.0.0
 
 首个版本化合同支持原生 Harness、仓库索引和发布清单。业务仓保存 [JSON Schema](asset-contract.v1.schema.json) 与 [合同样例](fixtures/)，平台从锁定的业务仓读取同一份 schema。
