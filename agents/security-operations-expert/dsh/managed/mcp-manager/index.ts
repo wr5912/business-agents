@@ -1,5 +1,5 @@
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
-import { runtimeRequire as resolveRuntimeRequire } from './runtime.mjs'
+import { runtimeRequire as resolveRuntimeRequire } from '../runtime-require.mjs'
 import { callOpenApiTool, loadOpenApi, readOpenApiResource, validateAuthHeader, validateSpecUrl } from './openapi.mjs'
 import { assertConnectionReady, connectionIssue } from './connection.mjs'
 export { assertConnectionReady } from './connection.mjs'

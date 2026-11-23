@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { runtimeRequire } from './mcp-manager/runtime.mjs';
+import { runtimeRequire } from './runtime-require.mjs';
 import { safeResourceId, selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs';
 import { renderInspectionChat } from './inspection-report-card/presentation.mjs';
 import { registerDeviceStatus } from './device-status-runtime.mjs';

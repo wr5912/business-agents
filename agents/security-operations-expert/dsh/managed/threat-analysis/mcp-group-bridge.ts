@@ -1,7 +1,7 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { createServer } from 'node:http'
 import { setTimeout as delay } from 'node:timers/promises'
-import { runtimeRequire as resolveRuntimeRequire } from '../mcp-manager/runtime.mjs'
+import { runtimeRequire as resolveRuntimeRequire } from '../runtime-require.mjs'
 
 type Target =
   | { kind: 'tool'; sourceId: string; rawName: string }

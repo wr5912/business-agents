@@ -1,4 +1,4 @@
-import { runtimeRequire } from '../dsh/managed/mcp-manager/runtime.mjs'
+import { runtimeRequire } from '../dsh/managed/runtime-require.mjs'
 import assert from 'node:assert/strict'
 import test, { after } from 'node:test'
 import { createServer } from 'node:http'

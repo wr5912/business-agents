@@ -1,7 +1,7 @@
 // 在锁定 Runtime 容器中执行，使用真实 SDK 生命周期和本地受控上游。
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
-import { runtimeRequire } from '../dsh/managed/mcp-manager/runtime.mjs'
+import { runtimeRequire } from '../dsh/managed/runtime-require.mjs'
 import { randomBytes } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'

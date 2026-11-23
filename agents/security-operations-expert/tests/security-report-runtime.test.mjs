@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { runtimeRequire } from '../dsh/managed/mcp-manager/runtime.mjs'
+import { runtimeRequire } from '../dsh/managed/runtime-require.mjs'
 import { apply, inject } from '../dsh/managed/security-report-runtime.mjs'
 import { buildInspectionCard, dispatchEventToInput, eventFor } from '../dsh/managed/inspection-report-card/model.mjs'
 
