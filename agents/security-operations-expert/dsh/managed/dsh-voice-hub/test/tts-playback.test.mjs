@@ -1,23 +1,14 @@
-/**
- * 输出链路健壮性测试（真机「AI 回复偶尔不朗读」排查，2026-09-18）。
- * 运行：tools/hep-lab test voice
- *
- * 覆盖三处「静默丢音」机制的修复：
- *   C1 单句合成重试耗尽后被静默跳过 → 现必须显式通知（onSkip → host tts-skip → 客户端提示）；
- *   C2 客户端因 SSE 丢帧丢弃坏句 → 留诊断（tts-drop-sentence）；
- *   C3 AudioContext 被浏览器挂起后「无声播放」→ 入队先 resume + 全局手势恢复。
- *
- * C1 用真实 TtsQueue 类 + stub 引擎跑行为断言；C2/C3 用源码结构守卫（客户端音频引擎
- * 未导出，无法直接驱动；结构守卫保证修复不被误删）。
- */
+// 以固定的 TTS 引擎和 Web Audio 桩验证跳句通知、坏帧隔离与恢复播放。
 import assert from 'node:assert/strict'
-import { build } from 'esbuild'
+import { EventEmitter, on } from 'node:events'
+import { build } from './build-fixture.mjs'
 import { mkdtempSync, rmSync, readFileSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { after, test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { runInNewContext } from 'node:vm'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const tmp = mkdtempSync(join(tmpdir(), 'dsh-vm-ttsq-'))
@@ -129,30 +120,163 @@ test('成功句不触发 onSkip（不误报）', async t => {
   assert.deepEqual(skipped, [], '正常句不应触发 onSkip')
 })
 
-// ---------------- C2/C3：源码结构守卫 ----------------
-const clientSrc = readFileSync(join(here, '..', 'src', 'client.tsx'), 'utf8')
-const queueSrc = readFileSync(join(here, '..', 'src', 'tts-queue.ts'), 'utf8')
-const indexSrc = readFileSync(join(here, '..', 'src', 'index.ts'), 'utf8')
-
-test('C1 链：tts-queue 通知 → index 广播 tts-skip → 客户端提示', () => {
-  assert.ok(/this\.onSkip\?\.\(sessionId, item\.text\)/.test(queueSrc), 'tts-queue 缺 onSkip 调用')
-  assert.ok(/broadcast\('tts-skip'/.test(indexSrc), 'index 缺 tts-skip 广播')
-  assert.ok(/case 'tts-skip':/.test(clientSrc), '客户端缺 tts-skip 处理')
-  assert.ok(/t\('ttsSkipNotice'\)/.test(clientSrc), '客户端缺 ttsSkipNotice 文案引用')
+// 宿主发送事件的守卫保留，下面覆盖接收到事件后的实际客户端行为。
+test('宿主将合成跳句转发到语音事件流', () => {
+  const indexSrc = readFileSync(join(here, '..', 'src', 'index.ts'), 'utf8')
+  assert.match(indexSrc, /broadcast\('tts-skip'/)
 })
 
-test('C2 坏句丢弃留诊断（tts-drop-sentence）', () => {
-  assert.ok(/tts-drop-sentence/.test(clientSrc), '坏句丢弃缺诊断日志')
+const { outputFiles: [client] } = await build({
+  entryPoints: [join(here, '..', 'src', 'client.tsx')],
+  bundle: true, write: false, format: 'cjs', platform: 'browser',
+  external: ['react'],
+  jsx: 'transform',
+  define: { __BUILD_TAG__: JSON.stringify('tts-test'), __AUDIO_WORKLET__: JSON.stringify('') },
 })
 
-test('C3 入队先 resume AudioContext（push → warm）', () => {
-  const pushIdx = clientSrc.indexOf('push(frame) {')
-  assert.ok(pushIdx > 0, '缺 audio engine push')
-  const head = clientSrc.slice(pushIdx, pushIdx + 400)
-  assert.ok(/warm\(\)/.test(head), 'push 未先 warm()/resume——挂起后无声播放会回归')
+const sessionId = 'session-playback'
+const tabId = 'tab-playback'
+const statusEvent = (event, data) => ({ type: 'voice-status', event, data })
+
+async function mountClient(t) {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const document = new EventTarget()
+  const diagnostics = [], transitions = [], contexts = []
+  class AudioContext {
+    state = 'suspended'
+    currentTime = 0
+    destination = {}
+    constructor() { contexts.push(this) }
+    createGain() { return { gain: { value: 0 }, connect() {} } }
+    resume() {
+      this.state = 'running'
+      transitions.push('resume')
+      return Promise.resolve()
+    }
+    createBuffer(_channels, length, sampleRate) {
+      const samples = new Float32Array(length)
+      return { duration: length / sampleRate, sampleRate, getChannelData: () => samples }
+    }
+    createBufferSource() {
+      return { connect() {}, start: () => transitions.push(this.state === 'running' ? 'start' : 'silent') }
+    }
+  }
+  const React = {
+    Fragment: Symbol('Fragment'),
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useEffect() {},
+  }
+  const module = { exports: {} }
+  runInNewContext(client.text, {
+    module, require: name => { assert.equal(name, 'react'); return React },
+    document, window: { AudioContext }, Audio: class { pause() {} },
+    localStorage: { getItem: key => key === 'dsh-voice-mode.telemetry' ? '1' : null },
+    sessionStorage: { getItem: () => tabId },
+    console: { error: console.error, log: (_, event, json) => { if (json) diagnostics.push([event, JSON.parse(json)]) } },
+    setTimeout, clearTimeout, queueMicrotask, performance, atob,
+  })
+  const events = new EventEmitter()
+  const abort = new AbortController()
+  const slots = new Map()
+  const ctx = {
+    inject: (_services, apply) => apply(ctx),
+    effect: setup => t.after(setup()),
+    slots: {
+      inject: (_name, register) => register(),
+      register: (config, view) => slots.set(config.id, { config, view }),
+    },
+    remote: {
+      $mount: async () => () => {},
+      $stream: ({ open }) => ({ [Symbol.asyncIterator]: () => open(abort.signal), dispose: () => events.emit('close') }),
+      voiceMode: {
+        async *follow(tab, signal) {
+          assert.equal(tab, tabId)
+          assert.equal(signal, abort.signal)
+          for await (const [frame] of on(events, 'frame', { close: ['close'] })) yield frame
+        },
+      },
+    },
+  }
+  await module.exports.apply(ctx)
+  const { config, view } = slots.get('voice-mode-status')
+  const { bus } = config.inject()
+  bus.setVisibleSession(sessionId)
+  return {
+    document, diagnostics, transitions, contexts, bus,
+    status: () => view({ bus, sessionId }),
+    async send(value) {
+      const accept = t.mock.fn()
+      events.emit('frame', { value, accept })
+      await setImmediate()
+      assert.equal(accept.mock.callCount(), 1, '客户端应消费并确认收到的语音事件')
+    },
+  }
+}
+
+const audioFrame = (sentenceId, chunkId, options = {}) => statusEvent('audio', {
+  targetTabId: tabId, sessionId, sentenceId, chunkId, final: false,
+  encoding: 'pcm-s16le', sampleRate: 24000, audio: 'AAA=', text: '例行提醒', ...options,
 })
 
-test('C3 全局手势恢复（pointerdown / keydown → warmAudio）', () => {
-  assert.ok(/addEventListener\('pointerdown', resumeAudio/.test(clientSrc), '缺 pointerdown 恢复')
-  assert.ok(/addEventListener\('keydown', resumeAudio/.test(clientSrc), '缺 keydown 恢复')
+test('收到当前会话的跳句事件后，状态条以可访问提示告知用户', async t => {
+  const { bus, send, status } = await mountClient(t)
+  const notices = []
+  t.after(bus.subscribe(({ ui }) => notices.push(ui.ttsNotice)))
+  await send(statusEvent('tts-skip', { sessionId: 'other-session', text: '其他会话的提醒' }))
+  assert.deepEqual(notices, [null])
+  assert.deepEqual(status().children, [])
+
+  await send(statusEvent('tts-skip', { sessionId, text: '本会话的提醒' }))
+  assert.match(notices.at(-1), /有一句播报失败，已跳过/)
+  const rendered = status()
+  assert.equal(rendered.props.role, 'status')
+  assert.equal(rendered.props['aria-live'], 'polite')
+  assert.deepEqual(rendered.children, [notices.at(-1)])
+
+  await send(audioFrame(1, 0))
+  await send(audioFrame(1, 1, { final: true }))
+  assert.equal(notices.at(-1), null, '恢复播放后应清除跳句提示')
+  assert.deepEqual(status().children, ['正在播报…'])
+})
+
+test('分块出现缺口时丢弃坏句并留下诊断，随后可播放完整新句', async t => {
+  const { diagnostics, transitions, send, bus } = await mountClient(t)
+  await send(audioFrame(1, 1))
+  assert.deepEqual(diagnostics.find(([event]) => event === 'tts-drop-sentence'), [
+    'tts-drop-sentence', { sessionId, sentenceId: 1, got: 1, have: 0 },
+  ])
+  await send(audioFrame(1, 0))
+  await send(audioFrame(1, 1, { final: true }))
+  assert.deepEqual(transitions, [])
+
+  await send(audioFrame(2, 0))
+  await send(audioFrame(2, 1, { final: true }))
+  assert.deepEqual(transitions, ['resume', 'start'])
+  assert.equal(bus.ui.playingCaption, '例行提醒')
+})
+
+test('恢复挂起的 AudioContext 后才调度新音频', async t => {
+  const { document, contexts, transitions, send } = await mountClient(t)
+  document.dispatchEvent(new Event('pointerdown'))
+  assert.equal(contexts.length, 1)
+  contexts[0].state = 'suspended'
+  transitions.length = 0
+
+  await send(audioFrame(1, 0))
+  assert.deepEqual(transitions, ['resume', 'start'])
+  assert.equal(contexts.length, 1)
+})
+
+test('页面点击与键盘手势均可恢复同一个 AudioContext', async t => {
+  const { document, contexts, transitions } = await mountClient(t)
+  document.dispatchEvent(new Event('pointerdown'))
+  assert.equal(contexts.length, 1)
+  assert.equal(contexts[0].state, 'running')
+
+  contexts[0].state = 'suspended'
+  document.dispatchEvent(new Event('keydown'))
+  assert.equal(contexts[0].state, 'running')
+  assert.equal(contexts.length, 1)
+  assert.deepEqual(transitions, ['resume', 'resume'])
 })
