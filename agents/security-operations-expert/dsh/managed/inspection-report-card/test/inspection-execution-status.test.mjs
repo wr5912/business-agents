@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { summary } from '../inspection-operations.mjs'
+import { applicableRule, matches, summary } from '../inspection-operations.mjs'
 import { renderInspectionChatMarkdown } from '../inspection-report.mjs'
 
 const context = () => ({ runId: 'run-44444444-4444-4444-8444-444444444444', shared: { scope: { all: true, count: 1 }, connection_fingerprints: { master: 'fp' } } })
@@ -31,4 +31,26 @@ test('缺少执行元数据时诚实unknown，不硬编码completed', () => {
   const text = renderInspectionChatMarkdown(result)
   assert.match(text, /unknown（未知）/)
   assert.doesNotMatch(text, /执行状态：completed（已完成）/)
+})
+
+const layers = [
+  ...['core', 'aggregation', 'access', 'unclassified'].map((code, index) => ({ id: index + 1, code, category: 'network_tier', type: 'built_in' })),
+  { id: 328, code: 'dept_100', category: 'dept', type: 'custom' },
+]
+const selector = networkTier => ({ scope: 'ASSETS', networkTiers: [networkTier] })
+const rules = [
+  { id: 1, enabled: true, builtIn: true, ruleType: 'FORBIDDEN', sourceSelector: selector('dmz'), destSelector: selector('core'), selectorIssues: [{ side: 'source', code: 'dmz', reason: 'LAYER_NOT_FOUND' }] },
+  { id: 2, enabled: true, builtIn: true, ruleType: 'FORBIDDEN', sourceSelector: selector('access'), destSelector: selector('core') },
+  { id: 3, enabled: true, builtIn: true, ruleType: 'FORBIDDEN', sourceSelector: selector('dmz'), destSelector: { scope: 'ASSETS', assetTypes: ['database'] }, selectorIssues: [{ side: 'source', code: 'dmz', reason: 'LAYER_NOT_FOUND' }] },
+]
+
+test('layerId仅通过冻结network_tier code匹配，不匹配部门或猜中文、不继承宿主', () => {
+  assert.equal(matches({ layerId: 3, networkTier: null }, selector('access'), layers), true)
+  assert.equal(matches({ layerId: 328 }, selector('dept_100'), layers), false)
+  assert.equal(matches({ layerId: 4, hostname: '接入层' }, selector('access'), layers), false)
+  assert.equal(matches({ hostAssetId: 9106 }, selector('core'), layers), false)
+  assert.equal(matches({ networkTier: 'access' }, selector('access'), layers), true)
+  assert.equal(matches({ layerId: 4 }, selector('dmz'), layers), false)
+  assert.throws(() => matches({ layerId: 3 }, selector('access')), /目录未成功冻结/)
+  for (const rule of rules) assert.doesNotThrow(() => applicableRule(rule))
 })

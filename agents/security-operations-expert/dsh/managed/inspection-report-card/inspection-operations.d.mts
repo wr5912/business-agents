@@ -2,6 +2,11 @@ import type { InspectionPlan } from './advice.mjs'
 
 type Data = Record<string, any>
 
+export function cidrMatch(ip: string, cidr: string): boolean
+export function selectedRuleTypes(input: { ruleTypes?: unknown }): string[]
+export function matches(asset: Data, selector?: Data | null, layers?: Data[]): boolean
+export function applicableRule(rule: Data): void
+
 export function classifyStatus(asset: Data): {
   status: 'normal' | 'abnormal' | 'unknown'
   message: string

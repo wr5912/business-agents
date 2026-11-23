@@ -1,8 +1,35 @@
-import { isIP } from 'node:net'
+import { BlockList, isIP } from 'node:net'
 import {
   buildAdvice, codeLabel as adviceCodeLabel, EXECUTION_BOUNDARY, failureReason, inspectionGapGuidance,
   safeEvidenceJson, safeText, selectInspectionPlans,
 } from './advice.mjs'
+
+export function cidrMatch(ip, cidr) {
+  const [address, prefix, extra] = cidr.split('/'), family = isIP(address), bits = family === 4 ? 32 : 128
+  if (!family || prefix === undefined || extra !== undefined || !/^\d+$/.test(prefix) || +prefix > bits) throw new Error(`CIDR 无效：${cidr}`)
+  const block = new BlockList(); block.addSubnet(address, +prefix, family === 4 ? 'ipv4' : 'ipv6')
+  return isIP(ip) === family && block.check(ip, family === 4 ? 'ipv4' : 'ipv6')
+}
+
+export function selectedRuleTypes(input) {
+  const types = input.ruleTypes ?? ['REQUIRED', 'FORBIDDEN']
+  if (!Array.isArray(types) || !types.length || types.some(type => !['REQUIRED', 'FORBIDDEN'].includes(type)) || new Set(types).size !== types.length) throw new Error('ruleTypes 须为不重复的 REQUIRED/FORBIDDEN 列表')
+  return [...types].sort()
+}
+
+export function matches(asset, selector, layers) {
+  if (!selector || selector.bizIds?.length || !['ASSETS', 'ALL', null, undefined].includes(selector.scope)) throw new Error('规则含当前无法解析的选择条件')
+  const hasCriteria = ['cidrs', 'networkTiers', 'assetTypes'].some(key => selector[key]?.length)
+  if (!hasCriteria && selector.scope !== 'ALL') throw new Error('规则没有明确的目标条件')
+  if (selector.networkTiers?.length && !Array.isArray(layers)) throw new Error('网络层目录未成功冻结，无法核对规则 networkTiers')
+  const layer = asset.layerId == null ? undefined : layers?.find(layer => layer.category === 'network_tier' && String(layer.id) === String(asset.layerId))
+  const networkTier = asset.networkTier ?? layer?.code
+  return (!selector.cidrs?.length || selector.cidrs.some(value => isIP(value) ? asset.ip === value : cidrMatch(asset.ip ?? '', value))) && (!selector.networkTiers?.length || selector.networkTiers.includes(networkTier)) && (!selector.assetTypes?.length || selector.assetTypes.includes(asset.assetType))
+}
+
+export function applicableRule(rule) {
+  if (rule.selectorIssues?.some(issue => issue?.reason !== 'LAYER_NOT_FOUND') || !['FORBIDDEN', 'REQUIRED'].includes(rule.ruleType) || rule.allowedPorts || rule.destPort && (!/^\d+$/.test(String(rule.destPort)) || Number(rule.destPort) < 1 || Number(rule.destPort) > 65535) || rule.protocol && !['tcp', 'udp', 'icmp'].includes(String(rule.protocol).toLowerCase())) throw new Error('当前证据无法解释该规则的选择条件或策略条件，未核查路径')
+}
 
 /** 巡检直接呈现SOC当前状态；来源证据保留，不在本端重新判定时效或覆盖状态。 */
 export function classifyStatus(asset) {
