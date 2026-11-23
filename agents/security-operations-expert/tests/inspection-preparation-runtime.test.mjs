@@ -88,7 +88,7 @@ test('business allow/isolation and traversal requests use reachability only', as
   assert.equal((await f.execute(routine, 'inspection_routine', 'routine')).isError, false)
 })
 
-test('native agent scope prepares routine/deep before guard admission and binds repeated calls to the same request', async t => {
+test('native agent scope prepares routine/deep and stops repeated starts in the same request', async t => {
   const f = await fixture(t), agent = f.agent('inspection-primary')
   assert.equal((await f.execute(agent, 'inspection_deep', 'unprepared')).isError, true)
   await assert.doesNotReject(f.prepare(agent))
@@ -97,7 +97,8 @@ test('native agent scope prepares routine/deep before guard admission and binds 
     assert.equal(first.isError, false)
     assert.equal(first.value.run_id, 'run-controlled-result')
     assert.match(first.value.requestIdentity, /^inspection-[a-f0-9]{64}$/)
-    assert.equal(first.value.requestIdentity, second.value.requestIdentity)
+    assert.equal(second.isError, true)
+    assert.match(second.content[0].text, /已发起|保留原运行/u)
   }
 })
 
@@ -128,6 +129,11 @@ test('native MCP group tools are prepared from the trusted directory even withou
   f.changeGroup()
   assert.equal((await f.execute(agent, 'inspection_deep', 'stale')).isError, true)
   await f.prepare(agent)
+  assert.equal((await f.execute(agent, 'inspection_deep', 'replay-after-refresh')).isError, true)
+  const earlier = agent.session.snapshotEvents()
+  agent.session.snapshotEvents = () => [...earlier, {type: 'user/message', data: {
+    id: 'new-user-request', source: {kind: 'user'}, content: [{type: 'text', text: '重新执行深度巡检'}],
+  }}]
   assert.equal((await f.execute(agent, 'inspection_deep', 'new-group')).isError, false)
 })
 

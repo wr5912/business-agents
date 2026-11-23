@@ -13,10 +13,10 @@ const publishedBindings = ['discover_assets', 'get_composition_run', 'get_compos
   .map(tool => [tool, 'platform-compositions'])
 
 async function compositionFixture({ single = false, request = single ? '帮我发现并纳管192.0.2.1的设备。' : '对192.0.2.1-192.0.2.3进行资产扫描和纳管，排除192.0.2.3',
+  scope = single ? { ranges: '192.0.2.1' } : { ranges: '192.0.2.1-192.0.2.3', excluded_ranges: '192.0.2.3' },
   bindings = publishedBindings, alterArtifact, startReplyLost = false, firstReadFails = false, registration = false, taskId = '2123781331989164033' } = {}) {
   const sid = `session-${randomUUID()}`, runId = `run-${randomUUID()}`
   const previewTaskId = '2123781279279345665', findingId = '2123781331989164061'
-  const scope = single ? { ranges: '192.0.2.1' } : { ranges: '192.0.2.1-192.0.2.3', excluded_ranges: '192.0.2.3' }
   const message = text => ({ id: randomUUID(), role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] })
   const user = message(request)
   const events = [{ type: 'turn/start', data: { turn: 1 } }]
@@ -258,11 +258,29 @@ test('an artifact with incomplete business evidence cannot create a preview even
   assert.equal(f.modelCalls, 0)
 })
 
-test('consultation is not admitted as an automatic discovery request', async () => {
-  const f = await compositionFixture({ request: '能否对192.0.2.1-192.0.2.3进行资产扫描和纳管？' })
-  await f.step(1, [f.user])
-  assert.deepEqual(f.calls, [])
-  assert.equal(f.modelCalls, 1)
+test('an explicit scoped asset onboarding command starts discovery without asking again', async () => {
+  const ranges = '192.0.2.1-192.0.2.4'
+  const f = await compositionFixture({ request: `对${ranges}执行资产纳管`, scope: { ranges, excluded_ranges: '' } })
+  const start = await f.step(1, [f.user])
+  assert.deepEqual(start.args, { action: 'discover', ranges })
+  assert.equal(start.value.autoAdopt, false)
+  assert.deepEqual(f.calls.map(call => call.name), ['discover_assets'])
+  assert.equal(f.modelCalls, 0)
+})
+
+test('consultation, preview-only and negative requests do not start discovery', async () => {
+  for (const request of [
+    '能否对192.0.2.1-192.0.2.3进行资产扫描和纳管？',
+    '能否对192.0.2.1-192.0.2.3执行资产纳管？',
+    '对192.0.2.1-192.0.2.3执行资产纳管，只预览',
+    '不要对192.0.2.1-192.0.2.3执行资产纳管',
+  ]) {
+    const f = await compositionFixture({ request })
+    await f.step(1, [f.user])
+    assert.deepEqual(f.calls, [])
+    assert.equal(f.modelCalls, 1)
+    assert.throws(() => runtime.validateDiscoveryIntent(request), /没有本轮明确探测授权/u)
+  }
 })
 
 test('continue after an unavailable run read uses the original run without another discovery call', async () => {

@@ -308,7 +308,11 @@ test('巡检默认报告仅绑定本轮有效启动，询问、取消和指定�
         f.events[3].data.turn = 0
       }
       if (label === '启动失败') f.events[3].data.message.isError = true
-      if (label !== '其他运行') assert.deepEqual(await f.step(2), [{ type: 'ordinary-model-stream' }])
+      if (label === '启动失败') {
+        const steps = await f.step(2)
+        assert.match(steps.find(entry => entry.type === 'text-delta').text, /未取得可核对回执/u)
+        assert.deepEqual(steps.at(-1), {type: 'finish', reason: {kind: 'stop'}})
+      } else if (label !== '其他运行') assert.deepEqual(await f.step(2), [{ type: 'ordinary-model-stream' }])
       const args = { kind: 'inspection', run_id: label === '其他运行' ? 'run-foreign-fixture' : runId }
       assert.equal((await f.execute(args)).results[0].result.isError, true)
       assert.deepEqual(f.readCalls, [])
@@ -487,6 +491,49 @@ test('普通故障排查默认交付同次Run的原报告，不要求用户追�
   assert.deepEqual(f.saved[0].data, Buffer.from(html))
   assert.equal(result.value.source.run_id, runId)
   assert.deepEqual(f.readCalls.map(x => x.raw), ['get_composition_run', 'get_composition_artifact'])
+})
+
+test('排故启动后由程序等同一Run并交付，模型不轮询或转抄产物', async t => {
+  const f = await fixture(t, 'fault', { request: '排查源资产访问目标主机 TCP/8834 为什么不通',
+    states: ['running', 'completed'] })
+  const dispatch = await f.step(2)
+  const call = dispatch.find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.equal(call?.name, 'export_security_report')
+  const args = JSON.parse(call.arguments)
+  assert.deepEqual(args, { kind: 'fault', run_id: runId })
+  const batch = await f.execute(args, call.name, call.id)
+  assert.equal(batch.results[0].result.isError, false, JSON.stringify(batch.results[0].result.content))
+  assert.deepEqual(f.readCalls, [
+    {raw: 'get_composition_run', args: {run_id: runId}},
+    {raw: 'get_composition_run', args: {run_id: runId}},
+    {raw: 'get_composition_artifact', args: {run_id: runId, artifactId: 'report'}},
+  ])
+  assert.deepEqual(batch.additionalContexts, [])
+  assert.equal(f.saved.length, 1)
+})
+
+test('排故状态读取停止后，继续排故只接续同一Run', async t => {
+  const f = await fixture(t, 'fault', { request: '排查源资产访问目标主机 TCP/8834 为什么不通',
+    states: [new Error('read permission denied'), 'completed'] })
+  const dispatch = await f.step(2)
+  const call = dispatch.find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.equal(call.name, 'export_security_report')
+  const batch = await f.execute(JSON.parse(call.arguments), call.name, call.id)
+  assert.equal(batch.results[0].result.isError, true)
+  assert.equal(f.saved.length, 0)
+  f.events.push(
+    {seq:4,type:'tool/call',data:{turn:1,step:2,callId:call.id,name:call.name,arguments:call.arguments}},
+    {seq:5,type:'tool/result',data:{turn:1,step:2,message:{role:'tool',isError:true,toolCallId:call.id,source:{kind:'tool',callId:call.id},content:batch.results[0].result.content}}},
+    {seq:6,type:'turn/end',data:{turn:1,reason:{kind:'completed'}}},
+    {seq:7,type:'turn/start',data:{turn:2}},
+    {seq:8,type:'user/message',data:{id:'continue-fault',source:{kind:'user'},content:[{type:'text',text:'继续排故'}]}},
+  )
+  const resumed = (await f.step(1, [], 2)).find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.deepEqual(JSON.parse(resumed.arguments), {kind:'fault',run_id:runId})
+  const result = await f.execute(JSON.parse(resumed.arguments), resumed.name, resumed.id)
+  assert.equal(result.results[0].result.isError, false, JSON.stringify(result.results[0].result.content))
+  assert.deepEqual(f.readCalls.map(call => call.args.run_id), [runId, runId, runId])
+  assert.equal(f.events.filter(event => event.type === 'tool/call' && event.data.name.endsWith('diagnose_business_access')).length, 1)
 })
 
 test('故障原运行执行中、失败或缺报告时只读状态，拒绝保存', async t => {
