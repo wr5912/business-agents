@@ -1,4 +1,3 @@
-/* 自动生成自 mcp/src/reports/inspection-advice.mjs；请勿直接编辑。 */
 /**
  * 巡检建议单一事实源：按 reasonCode/业务状态生成建议、验证标准、执行边界与证据摘要。
  * 只读纯函数，不访问网络、不执行任何动作。公共 Markdown/HTML 与报告卡共用。
