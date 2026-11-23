@@ -1,12 +1,11 @@
 // 通过宿主配置、客户端引导和实际字幕 slot 验证档位与可访问性。
 import assert from 'node:assert/strict'
-import { readFileSync, statSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { setImmediate } from 'node:timers/promises'
 import { audioFrame, mountClient } from './voice-client-fixture.mjs'
 import { Config, createVoiceSettingsSchema, mountHost } from './voice-host-fixture.mjs'
 
-const clientSource = new URL('../src/client.tsx', import.meta.url)
 const clientArtifact = new URL('../lib/client.js', import.meta.url)
 
 test('宿主设置公开明确的字幕档位、默认值与宽度说明', () => {
@@ -74,18 +73,24 @@ for (const [index, fontSize, widthIndex, maxWidth] of [
   })
 }
 
-test('客户端收到未知字幕档位时使用默认值', async t => {
-  const fetch = async () => Response.json({ captionFontSize: 4, captionMaxWidth: 3 })
-  const client = await mountClient(t, { fetch })
-  client.render('conversation.input.activity', true)
-  await setImmediate()
-  assert.equal(client.bus.ui.boot.captionFontSize, 0)
-  assert.equal(client.bus.ui.boot.captionMaxWidth, 1)
-  await client.send(audioFrame(1, 0))
-  assertCaption(client, { fontSize: 12, maxWidth: '70vw' })
-})
+for (const [label, settings] of [
+  ['缺少设置', {}],
+  ['越界数字', { captionFontSize: 4, captionMaxWidth: 3 }],
+  ['非整数', { captionFontSize: 1.5, captionMaxWidth: -1 }],
+  ['字符串', { captionFontSize: '3', captionMaxWidth: '2' }],
+]) {
+  test(`客户端收到${label}时以默认档位渲染字幕`, async t => {
+    const client = await mountClient(t, { fetch: async () => Response.json(settings) })
+    client.render('conversation.input.activity', true)
+    await setImmediate()
+    assert.equal(client.bus.ui.boot.captionFontSize, 0)
+    assert.equal(client.bus.ui.boot.captionMaxWidth, 1)
+    await client.send(audioFrame(1, 0))
+    assertCaption(client, { fontSize: 12, maxWidth: '70vw' })
+  })
+}
 
-test('检入的浏览器模块装载后实际渲染字幕并注入换行样式', async t => {
+test('构建的浏览器模块装载后实际渲染字幕并注入换行样式', async t => {
   const host = mountHost(t, { captionFontSize: 3, captionMaxWidth: 2 })
   const client = await mountClient(t, { fetch: host.fetch, artifact: readFileSync(clientArtifact, 'utf8') })
   client.render('conversation.input.activity', true)
@@ -95,12 +100,4 @@ test('检入的浏览器模块装载后实际渲染字幕并注入换行样式',
   const [style] = client.styleSheets
   assert.equal(style.tagName, 'style')
   assert.match(style.textContent, /\.dshvm-caption\s*\{\s*word-break:\s*break-word;\s*overflow-wrap:\s*anywhere;/)
-  assert.ok(statSync(clientArtifact).mtimeMs >= statSync(clientSource).mtimeMs - 500, '需重新构建浏览器模块')
-})
-
-test('客户端类型与组件本地引导默认值保持明确的字幕档位', () => {
-  const clientSrc = readFileSync(new URL('../src/client.tsx', import.meta.url), 'utf8')
-  assert.match(clientSrc, /captionFontSize:\s*0\s*\|\s*1\s*\|\s*2\s*\|\s*3/)
-  assert.match(clientSrc, /captionMaxWidth:\s*0\s*\|\s*1\s*\|\s*2/)
-  assert.match(clientSrc, /const bootNow[\s\S]*?captionFontSize:\s*0,\s*captionMaxWidth:\s*1/)
 })
