@@ -88,7 +88,7 @@ async function compositionFixture({ single = false, request = single ? '帮我�
           const result = { filename: artifact.filename, contentType: artifact.contentType,
             body: bytes.toString('utf8', args.offset, end), page: { offset: args.offset, next_offset: end === bytes.length ? null : end,
               total_bytes: bytes.length, sha256 } }
-          return { structuredContent: { ok: true, result: alterArtifactPage?.(result, args) ?? result } }
+          return { isError: false, content: [{ type: 'text', text: JSON.stringify({ ok: true, result: alterArtifactPage?.(result, args) ?? result }) }] }
         }
         if (name === 'list_soc_asset') return reply(inventoryPage ? inventoryPage(args) : { rows: [], total: 0 })
         if (manualRegistration && name === 'create_soc_asset') {
@@ -471,7 +471,7 @@ test('a mismatched native discovery artifact cannot render an adoption preview',
 })
 
 test('an oversized UTF-8 discovery artifact is verified page by page before preview', async () => {
-  const pageBytes = 32 * 1024, offsets = [], received = []
+  const pageBytes = 16 * 1024, offsets = [], received = []
   const f = await compositionFixture({ pageBytes,
     alterArtifact: artifact => ({ ...artifact, diagnostic: '设备🔧"\\'.repeat(65_000) }),
     alterArtifactPage(result) {
@@ -485,6 +485,7 @@ test('an oversized UTF-8 discovery artifact is verified page by page before prev
   assert.equal(value.evidence_complete, true)
   assert.equal(value.native_run_id, f.runId)
   assert.ok(offsets.length > 2)
+  assert.ok(received.slice(0, -1).some(body => Buffer.byteLength(body) < pageBytes))
   let bytes = 0
   for (const [index, offset] of offsets.entries()) {
     assert.equal(offset, bytes)
