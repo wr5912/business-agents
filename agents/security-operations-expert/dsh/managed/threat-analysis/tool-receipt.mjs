@@ -1,3 +1,13 @@
+export function isThreatToolCatalogFile(name) {
+  return /^\.current-ai_soc_.*-tools\.local\.json$/.test(name)
+}
+
+/** 固定目录保留 items 列表和早期按键存储的两种格式。 */
+export function* threatCatalogToolNames(document) {
+  const entries = document.items ?? Object.values(document)
+  for (const tool of entries) yield tool.name
+}
+
 function decodedTool(value, publicErrorText) {
   if (Array.isArray(value?.content)) {
     const text = value.content.find(item => item.type === 'text')?.text

@@ -4,7 +4,16 @@ import test from 'node:test'
 
 const packageRoot = new URL('../dsh/managed/threat-analysis/', import.meta.url)
 const { exports } = JSON.parse(await readFile(new URL('package.json', packageRoot), 'utf8'))
-const { threatToolEnvelope } = await import(new URL(exports['./tool-receipt-v1'], packageRoot).href)
+const { isThreatToolCatalogFile, threatCatalogToolNames, threatToolEnvelope } = await import(new URL(exports['./tool-receipt-v1'], packageRoot).href)
+
+test('固定研判目录按 SOC 文件名选取工具，并保留历史条目形态', () => {
+  const tool = { name: 'ai_soc_sample__read_asset' }
+  assert.equal(isThreatToolCatalogFile('.current-ai_soc_sample-tools.local.json'), true)
+  assert.equal(isThreatToolCatalogFile('.current-resources.local.json'), false)
+  assert.equal(isThreatToolCatalogFile('ai_soc_sample-tools.local.json'), false)
+  assert.deepEqual([...threatCatalogToolNames({ items: [tool] })], [tool.name])
+  assert.deepEqual([...threatCatalogToolNames({ sample: tool })], [tool.name])
+})
 const text = value => ({ type: 'text', text: JSON.stringify(value) })
 const display = (value, fallback) => typeof value === 'string' ? value : fallback
 
