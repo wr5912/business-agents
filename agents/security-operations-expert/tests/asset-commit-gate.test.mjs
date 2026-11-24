@@ -481,7 +481,7 @@ test('an oversized UTF-8 discovery artifact is verified page by page before prev
     },
   })
   await f.step(1, [f.user])
-  const { value } = await f.step(2)
+  const { value } = await f.nextTurn(`查${f.runId}的扫描进度。`)
   assert.equal(value.evidence_complete, true)
   assert.equal(value.native_run_id, f.runId)
   assert.ok(offsets.length > 2)
@@ -491,7 +491,8 @@ test('an oversized UTF-8 discovery artifact is verified page by page before prev
     bytes += Buffer.byteLength(received[index])
   }
   assert.ok(bytes > 512 * 1024)
-  assert.equal((await f.step(3)).value.kind, 'preview')
+  assert.equal((await f.step(2)).args, undefined)
+  assert.equal((await f.nextTurn(`核对${f.runId}那次发现，还有哪些没纳管？`)).value.kind, 'preview')
   assert.equal(f.calls.filter(call => call.name === 'discover_assets').length, 1)
   assert.equal(f.modelCalls, 0)
 })
