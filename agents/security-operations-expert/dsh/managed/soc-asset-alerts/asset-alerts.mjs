@@ -1,7 +1,19 @@
 const alertWindow = 2592000
 const failed = (code, message) => ({ code, message })
+const assetPattern = /^[1-9]\d*$/
 
 export const assetAlertsFlow = {
+  contract: {
+    assetSchema: { type: 'string', description: 'SOC 正整数资产 ID，例如 9106', pattern: assetPattern.source },
+    outputProperties: {
+      alertSummary: { type: 'object', description: 'SOC 告警分组的查询范围、总分组数及总告警数；alerts 为首页分组' },
+    },
+    validateAsset(asset) {
+      if (!assetPattern.test(asset) || !Number.isSafeInteger(Number(asset))) {
+        throw new Error('SOC 查询须填写有效的正整数资产 ID')
+      }
+    },
+  },
   steps: config => [
     { step: 'asset', title: '查询资产', connectionId: config.connectionId, operationId: 'get_soc_asset_by_asset_id', input: { assetId: '$input.asset' }, output: 'asset' },
     { step: 'alerts', title: '查询相关告警', connectionId: config.alertsConnectionId, operationId: 'list_detect_alert', input: { req: { assetId: '$state.assetId', pageNum: 1, pageSize: '$input.limit', windowSeconds: alertWindow } }, output: 'alerts' },

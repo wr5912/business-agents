@@ -4,6 +4,11 @@ type SourceReply = { ok: boolean; json?: { code?: number; data?: { assetId?: num
 type Failure = { code: string; message: string }
 
 export const assetAlertsFlow: {
+  contract: {
+    assetSchema: { type: string; description: string; pattern: string }
+    outputProperties: { alertSummary: { type: string; description: string } }
+    validateAsset(asset: string): void
+  }
   steps(config: QueryConfig): { step: string; title: string; connectionId?: string; operationId: string; input: Record<string, unknown>; output: string }[]
   assetArguments(input: QueryInput): { assetId: number }
   assetResult(reply: SourceReply, input: QueryInput):
