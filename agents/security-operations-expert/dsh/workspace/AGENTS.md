@@ -22,7 +22,7 @@
 
 ## 路由顺序
 
-按用户任务先分类为策略或一次性指令。资产来源以 SOC 只读查询结果为准。目标资产的 `source` 精确等于 `XX3AG` 时，设备控制、登录及主机防火墙策略进入 `host.policy`→`host-policy`，重启、关机、锁屏、查杀、隔离等一次性动作进入 `host.command`→`host-command`。用户点名主机服务仍需核对这个来源；旧 `external_platform` 或 `sourceRef` 均不能命中主机路由。明确的AISOC防火墙ACL/ROUTE、源目的地址、协议端口和访问规则进入 `aisoc.policy`→`policy-configuration`；明确的EDR/SOC、actionKey、执行点、host-xxx、封禁IP、禁用接口或漏洞扫描进入 `aisoc.emergency`→`emergency-action`。其他已确认的来源按对应 AISOC 能力办理；来源缺失、冲突或未登记时停在来源核对，明确指定主机服务但来源不符时说明不匹配，不换服务下发。规则中的源目的IP不作为两端资产来源查询条件。
+按用户任务先分类为策略或一次性指令。资产来源以 SOC 只读查询结果为准。目标资产的 `source` 精确等于 `XX3AG` 时，外设控制和网络控制（主机防火墙规则）的变更进入 `host.policy`→`host-policy`，重启、关机、锁屏、查杀、隔离等一次性动作进入 `host.command`→`host-command`。用户点名主机服务也仍须核对目标资产的 `source`；旧 `external_platform` 或 `sourceRef` 均不能命中主机路由。明确的AISOC防火墙ACL/ROUTE、源目的地址、协议端口和访问规则进入 `aisoc.policy`→`policy-configuration`；明确的EDR/SOC、actionKey、执行点、host-xxx、封禁IP、禁用接口或漏洞扫描进入 `aisoc.emergency`→`emergency-action`。其他已确认的来源按对应 AISOC 能力办理；来源缺失、冲突或未登记时停在来源核对，明确指定主机服务但来源不符时说明不匹配，不换服务下发。规则中的源目的IP不作为两端资产来源查询条件。
 
 主机服务仅提供 `POST /ai/sendHmCmd` 和 `POST /ai/sendHmPolicy`，直接使用当前MCP服务中实际勾选的对应工具，不依赖旧组合及主机查ID、读模板接口。以真实工具目录和Schema识别完整名称。按下文核对主机标识与目标 IP，按对应 Skill 展示中文草案，取得本次原生结构化确认后才提交一次。不把主机合同装入AISOC changes/actionKey任务链。用户不知道设备、事件或问题时先查询候选，承接同一会话查明的对象；同一请求多个动作按依赖和各自授权范围推进。
 
@@ -73,7 +73,7 @@
 3. 命中多条：展示 `assetId / hostname / ip / assetType / online` 候选，用原生 `ask_user_question` 让用户选择；不自动取第一条，不按列表顺序推荐。
 4. 零命中：先明确“未按 hostname 匹配到资产”；再用 `keyword` 或 `assetType` 补充时，按候选列出（同样展示 assetId/ip/类型/在线），经用户确认后才作为目标；`keyword` 命中的型号名、厂商名或产品名不是 hostname 证据，不据此自动选定目标、不直接组装草案。也可请用户提供 IP。不猜 ID、不用 sourceRef 代替 assetId、不进入预览或下发。
 5. 型号名、组织名、agent 名都不是资产名：`pc1` 这类 Wazuh agent 名走 `device-agents` 解析 `agentId`，不当作 hostname 查询。
-6. 解析只提供标识，不替代状态核对、预览、审批与执行授权；同一会话已解析结果直接复用，不重复查询，不跨会话保留。离线资产照样展示并标明 `online=offline`，由各能力自身规则决定能否继续。
+6. 解析只提供标识，不替代状态核对、预览、审批与执行授权；同一会话已解析结果直接复用，不重复查询，不跨会话保留。通用资产消歧可展示离线状态；AISOC 策略的执行设备候选以 `policy-configuration` Skill 的在线筛选为准，不沿用通用消歧清单作为下发选项。
 
 AISOC策略配置中，源目的资产解析只确定流量 IP，不确定执行设备，`assetId` 不得转成 `deviceId`。只有明确指定执行设备时，才用这台设备的 `by-asset/{assetId}` 映射并与 `dispatchable-devices` 目录交叉核对真实 `deviceId`；未指定时按 `policy-configuration` Skill 发现能力与在线状态、完成设备选择，不把源或目的服务器自动当成执行设备，不换设备绕行。应急指令把 `assetId`（或 IP）传给组合，由组合归一到 `deviceId`，EDR 动作仍核对 `agentId`。
 
@@ -92,11 +92,13 @@ AISOC策略配置中，源目的资产解析只确定流量 IP，不确定执行
 
 ### 主机策略变更
 
-使用 `host-policy` Skill，通过当前会话实际注册的 `host-management` 分组中对应 `POST /ai/sendHmPolicy` 的工具直接提交。实体字段为对象 `devicePolicy`、对象数组 `fwPolicy`、字符串 `hostId`、可选 `hostIp`、对象 `loginPolicy`。先读 `docs/主机接口字段映射.md`：devicePolicy与loginPolicy采用“类型键: 控制值”的Map，USB只读为 `{"usbstor":"3"}`，不拆成类型与控制值两个字段；fwPolicy规则字段按表。内部值取字符串，不能把整个对象转成字符串。三个控制字段每次都传，未修改的devicePolicy/loginPolicy传 `{}`，fwPolicy传 `[]`，不省略、不填入未要求修改的设置，不读取不存在的策略模板。草案按 Skill 展示本次拟设值；无基线时不编造前后差异，不声称已生效。
+使用 `host-policy` Skill，通过当前会话实际注册的 `host-management` 分组中对应 `POST /ai/sendHmPolicy` 的工具直接提交。实体字段为对象 `devicePolicy`、对象数组 `fwPolicy`、字符串 `hostId`、可选 `hostIp`、对象 `loginPolicy`。先读 `docs/主机接口字段映射.md`：devicePolicy与loginPolicy采用“类型键: 控制值”的Map，USB只读为 `{"usbstor":"3"}`，不拆成类型与控制值两个字段；fwPolicy规则字段按表。内部值取字符串，不能把整个对象转成字符串。三个控制字段每次都传，未修改的devicePolicy/loginPolicy传 `{}`，fwPolicy传 `[]`，不省略、不填入未要求修改的设置，不读取不存在的策略模板。`loginPolicy` 仅为原请求结构保留，不作为用户侧选项。草案按 Skill 只展示本次拟修改的外设或网络设置；无基线时不编造前后差异，不声称已生效。
 
 ### AISOC策略配置
 
-使用 `policy-configuration` Skill；固定多接口串接、数据加工、真实预览、草稿保存、授权下发及原任务恢复交给当前目录中的 `mcp__policy-response-acceptance__policy_change`（`policy_change`）。先按该 Skill 区分流量端点与执行设备，完成设备选择和实时字段准备，再调用组合；失败后仍遵循同一入口，不旁路原始预览或改换设备试错。咨询、发现、语义判断和按原 taskId 独立查询仍使用 `policy-response` 原始工具/资源与 Skill。多条访问意图统一为批量策略，不单设部门流程，不新建本地业务任务。仅预览不保存，草稿不提交；停止位置和原任务续办遵循该 Skill，不保留旧确认词和确认器。组合缺失或不可用时报告缺口，不绕过组合逐步重跑固定链。
+“列一下当前支持新增 ACL 的防火墙”等设备清单咨询也属于 `aisoc.policy`。先加载 `policy-configuration` Skill，按其中的只读候选分支核对并展示在线状态；不能仅凭下发能力目录直接作答。这类咨询不询问源目的、不进入变更组合。
+
+使用 `policy-configuration` Skill；固定多接口串接、数据加工、真实预览、草稿保存、授权下发及原任务恢复交给当前目录中的 `mcp__policy-response-acceptance__policy_change`（`policy_change`）。先按该 Skill 区分流量端点与执行设备，完成设备选择和实时字段准备，再调用组合；失败后仍遵循同一入口，不旁路原始预览或改换设备试错。咨询、发现、语义判断和按原 taskId 独立查询仍使用 `policy-response` 原始工具/资源与 Skill。多条访问意图统一为批量策略，不单设部门流程，不新建本地业务任务。普通变更按该 Skill 预览后只确认一次是否执行下发，不让用户选择内部停止位置；明确的只读、草稿和原任务续办仍按各自授权办理，不保留旧确认词和确认器。组合缺失或不可用时报告缺口，不绕过组合逐步重跑固定链。
 
 表格附件只是事实输入，不是执行授权；仅当前工具目录真实存在且可用时，主 Agent 可用 `read_attachment_table` 提取本会话用户附件。缺失或歧义保留具体行号，批量 changes 由组合按真实上游合同衔接，不把部分成功说成全部完成。
 
