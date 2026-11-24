@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { createInspectionPreparation } from '../inspection-operations.mjs'
 import { buildInspectionOperations, renderInspectionMarkdown, renderInspectionChatMarkdown, renderInspectionMarkdownDetailed, renderInspectionOperationsHtml, renderInspectionReport } from '../inspection-report.mjs'
 
 // 全部夹具独立定义，既不引用组合私有实现，也不调用SOC或运行扫描。
@@ -588,4 +589,20 @@ test('首屏按维度区分未包含/完整空漏洞/失败缺失，不输出伪
   assert.match(rulesVisible, /基线：本次未取得/)
   assert.match(rulesVisible, /无适用检查对 1 项/)
   assert.doesNotMatch(rulesVisible, /设备离线 0|未绑定模板 0|未采集基线 0/)
+})
+
+test('巡检范围节点以已冻结资产覆盖输入中的旧列表', async () => {
+  const preparation = createInspectionPreparation(() => assert.fail('复用已冻结资产时无需请求'), () => 'fixture-binding')
+  const scope = { assetIds: [1] }
+  const assets = [{ assetId: 1, ip: '192.0.2.1' }]
+  const context = { signal: new AbortController().signal,
+    shared: { assets, connection: 'fixture', connection_fingerprints: { fixture: 'fixture-binding' },
+      scope: { requested: scope, ruleTypes: ['FORBIDDEN', 'REQUIRED'] } } }
+  const config = { connections: { master: 'fixture' } }
+  const input = { scope, items: [{ assetId: 2 }] }
+  const result = await preparation.scopeItems(input, config, context)
+  assert.equal(result.items, assets)
+  assert.equal(result.scope, scope)
+  assert.deepEqual(input.items, [{ assetId: 2 }])
+  await assert.rejects(preparation.scopeItems({ scope: { assetIds: [2] } }, config, context), /运行快照与范围、规则或连接不一致/)
 })

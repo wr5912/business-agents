@@ -227,7 +227,12 @@ export function createInspectionPreparation(request, fingerprint) {
     }
     return shared
   }
-  return { prepare, snapshot }
+  async function scopeItems(input, config, context, withRules = false) {
+    const frozen = await snapshot(input, config, context, withRules)
+    return { ...input, items: frozen.assets }
+  }
+
+  return { prepare, snapshot, scopeItems }
 }
 
 /** 巡检直接呈现SOC当前状态；来源证据保留，不在本端重新判定时效或覆盖状态。 */

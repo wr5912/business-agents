@@ -14,6 +14,7 @@ export function reachabilityGap(ruleTypes: string[]): Error & { code: string; re
 export function createInspectionPreparation(request: InspectionRequest, fingerprint: (connection: string) => string | undefined): {
   prepare(input: Data, config: InspectionConfig, signal: AbortSignal, withRules?: boolean, context?: PreparationContext): Promise<Data>
   snapshot(input: Data, config: InspectionConfig, context: PreparationContext & { signal: AbortSignal }, withRules?: boolean): Promise<Data>
+  scopeItems(input: Data, config: InspectionConfig, context: PreparationContext & { signal: AbortSignal }, withRules?: boolean): Promise<Data>
 }
 
 export function cidrMatch(ip: string, cidr: string): boolean
