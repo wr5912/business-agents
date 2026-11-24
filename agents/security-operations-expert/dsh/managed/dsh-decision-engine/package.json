@@ -79,9 +79,23 @@
     "@deepseek-ai/schemastery": "*"
   },
   "scripts": {
+    "build": "node scripts/build.mjs",
     "test": "node --test test/",
     "verify:endpoint": "node scripts/verify-endpoint.mjs",
     "verify:wiring": "node scripts/verify-wiring.mjs",
     "verify": "node --test test/ && node scripts/verify-wiring.mjs"
+  },
+  "hep": {
+    "build": {
+      "inputs": [
+        "package.json",
+        "package-lock.json",
+        "scripts/build.mjs",
+        "src/credential-refs.js"
+      ],
+      "outputs": [
+        "lib/credentials.js"
+      ]
+    }
   }
 }

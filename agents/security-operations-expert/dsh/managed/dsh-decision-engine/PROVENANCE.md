@@ -4,7 +4,9 @@
 
 **Host 源码相对导入闭包已在文本层面补齐；完整 Client 入口仍缺失，插件未激活、未安装或验证生效。** 新增客户端纯策略模块尚未接入，不是完整 UI。两个运行实例均未因本任务重启。当前本地工作稿未声明为已冻结、已发布或完整可恢复的业务版本。
 
-截至本次记录，已保存并回读二十四个与固定上游摘要一致的文件，以及六个本地适配或说明文件；不含本记录。二十个 Host JavaScript 模块、一个未接入的客户端纯策略模块和一个仅作来源保留的迁移脚本通过平台草稿语法检查。保存、语法检查和 AI 静态审查都不证明实际装载或业务效果。本轮没有执行插件代码、上游脚本、测试、依赖准备、决策模型请求或实例生命周期操作。
+2026-11-24 复核发现，历史稿记录了 `lib/credentials.js` 的摘要，但 Git 从未包含该文件。现从固定上游恢复为 `src/credential-refs.js`，拆分原文本变换的分支以通过研发复杂度检查。已有托管制品准备入口按 `hep.build` 生成 `lib/credentials.js`，由版本化制品覆盖到容器内的 Host 导入路径。完整 Client 与实际实例运行验证仍待独立完成。
+
+历史稿在平台草稿中对二十个 Host JavaScript 模块、一个未接入的客户端纯策略模块和一个仅作来源保留的迁移脚本执行了语法检查。当时未执行插件代码、上游脚本、测试、依赖准备、决策模型请求或实例生命周期操作。
 
 ## 固定上游
 
@@ -16,7 +18,6 @@
 以下为机器核对清单：每行依次为相对本目录路径、SHA-256。仅这些文件声明与固定上游字节一致。
 
 ```text
-package.json 0003ef17038bf09cd1c72429fc216c5102474031e73578badc3de229b1981873
 cordis.patch.yml 4d10b2cae606a6fc2ea0b2127d041f61ce99690eab78fd53c07b1ee14d644076
 LICENSE 5ed998a7ea4b40df59c4b4849bdde7739bffc1870900ab67c4d3f8c6bee53e1e
 icon.svg bf8a477072418b9dd0983445ebd083d54a670d3cdee8badaeedcbeda5236c50a
@@ -25,7 +26,6 @@ locale/zh.json 6f9ea5fec0f5ce11d42cc94986ceee10d5f15b984d96008ace0a6198c3a7556d
 lib/home-paths.js d59f30d75f7803c847a26711d661abab599deb05e816b37c1b7ad0960bdbf251
 lib/config-file.js 87aebd383f4c3e7285b4e5b47688e6d8c83a002e06b2528eb9e1c8fc51be089b
 lib/tokenizer.js 5b68c5abb246be1b7b00bd07a8ee31bd7d11d3b1bfd0abbf7b7358b729bf1c20
-lib/credentials.js 22ea07ef1e1d4892e1dd10a19fafaf5f1f86585caf8f4f3ce7de812bf4330499
 lib/decision-cache.js fcd13f9f6fd32ecd9549769af57e5c008b0de08240b60bac5f0f2031d3514689
 lib/endpoint-fallback.js cfdc743e7393bbe962d67c12f63d3607331f4af8e045ae07352bf462bbd7a9a4
 lib/engine.js 005d156fbdeff49790de44a5902d57d66baec21726b8f7234eac67c5dd9ddbdd
@@ -49,6 +49,10 @@ scripts/migrate-profile.mjs f40e0389df36afd7e65fc26d3fb1a264ca535ce3fbf92319a2cb
 机器核对清单：
 
 ```text
+package.json 8210cf8884854f45bdee67980310c717ff59b4dbd66ee8527dc0b66a74a503be
+package-lock.json 3e7c140c3e10c2ee47a5aeecd94aeb35ba1500d5bf48c7fa5fcb1aca544d2f40
+scripts/build.mjs 0a4437f03d39039b7138c47c5bf6799162e2b7ddde40bde1ce7926ea8e43c9bb
+src/credential-refs.js eca123870844bca3f0a74c75804c74ddd5360b130548f1ef8b458445552426dc
 lib/index.js 8f2e333e3d4601f397d2b9e99902e52fbc1561b3d87b02a039876b9717d10342
 lib/managed-deployment.js 15e5f64d2160711c135c2e66637a2b94177b42fb002783ecd15e2e0f70a97354
 lib/providers.js 4982d80e1223e92461893e2bacbeba833737853d776d6fb5534546f0da06ecc6
@@ -56,6 +60,8 @@ lib/managed-client-policy.js f527b878aab7a8b63cb2efee5bd9598bd8990955515d06b7519
 README.md b5cf9331268bc3937c767ec24ac822ad8271092fbb4a3e0429aadd766c345033
 config.example.yml 28597197255683ca8f941dccdb382eedfb6f1bf5032a5b89ba8529283ce24dde
 ```
+
+上游 `package.json` 的 SHA-256 为 `0003ef17038bf09cd1c72429fc216c5102474031e73578badc3de229b1981873`。上游 `lib/credentials.js` 的 SHA-256 为 `22ea07ef1e1d4892e1dd10a19fafaf5f1f86585caf8f4f3ce7de812bf4330499`。本地生成的 `lib/credentials.js` 与本地 `src/credential-refs.js` 使用同一摘要。
 
 原始入口摘要：`30b3501bbb5217430d883c8f02a8254072559f4b7fefed7329a07f3b099860ed`。本地入口精简了长注释及部分 Schema 说明并实现以下约束；不是上游原样副本，也没有全面语义等效认证。
 
