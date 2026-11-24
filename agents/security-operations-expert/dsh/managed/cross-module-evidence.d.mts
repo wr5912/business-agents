@@ -1,3 +1,5 @@
+export function assetPreviewDigest(sessionId: string, preview: Record<string, unknown>): string
+
 export type InventoryGapHandoff =
   | {
     state: 'candidate'

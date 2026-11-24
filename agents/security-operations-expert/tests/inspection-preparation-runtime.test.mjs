@@ -273,6 +273,32 @@ test('a whole batch requires a complete verified preview and readbacks for all p
   assert.deepEqual(f.calls, [{ raw: 'inspection_routine', args: { scope: { assetIds: [21, 22], ips: [first.ip, reused.ip] } } }])
 })
 
+test('a fully managed batch with a bound inventory target admits only the original preview digest', async t => {
+  const f = await fixture(t), session = 'whole-bound-batch'
+  const previewUser = { type: 'user/message', data: { id: 'preview-user', source: { kind: 'user' },
+    content: [{ type: 'text', text: '预览资产纳管' }] } }
+  const source = { kind: 'manual' }, route = 'manual', assets = [], inventory_target_digest = 'b'.repeat(64)
+  const preview_digest = createHash('sha256').update(JSON.stringify([
+    'asset-management', session, previewUser.data.id, assets, source, route, null, inventory_target_digest,
+  ])).digest('hex')
+  const preview = { preview_digest, preview_user_message_id: previewUser.data.id, source, route, taskId: null,
+    assets, inventory_target_digest, blocked: false, conflicts: [],
+    summary: { candidates: 2, pending: 0, already_managed: 2, conflicts: 0, baseline_unknown: 0 },
+    skipped: [first, reused].map(({ ip, assetId }) => ({ ip, assetId, lookup_verified: true })) }
+  const args = { scope: { assetIds: [21, 22] } }
+  const tampered = f.agent(session, 0, '对这批全部设备做一次常规巡检，只检查该批设备。',
+    [previewUser, ...assetResult(session, 'preview', { ...preview, inventory_target_digest: 'c'.repeat(64) })])
+  await f.prepare(tampered)
+  assert.equal((await f.execute(tampered, 'inspection_routine', 'tampered', args)).isError, true)
+  assert.equal(f.calls.length, 0)
+  const valid = f.agent(session, 0, '对这批全部设备做一次常规巡检，只检查该批设备。',
+    [previewUser, ...assetResult(session, 'preview', preview)])
+  await f.prepare(valid)
+  const result = await f.execute(valid, 'inspection_routine', 'valid', args)
+  assert.equal(result.isError, false, result.content[0]?.text)
+  assert.deepEqual(f.calls, [{ raw: 'inspection_routine', args: { scope: { assetIds: [21, 22], ips: [first.ip, reused.ip] } } }])
+})
+
 test('a scoped status request uses only verified asset identities through the existing read route', async t => {
   const f = await fixture(t, { nativeGroup: true }), session = 'batch-status'
   const agent = f.agent(session, 0, '看一下刚纳管成功的设备在线状态', originalReceipt(session))

@@ -52,6 +52,45 @@ test('inspection handoff keeps the observed asset, prior scope, time and detail 
   })
 })
 
+test('offline follow-up reads the completed run declared status node with its original frozen scope', async () => {
+  const { inspectionOfflineHandoff } = await import(moduleUrl)
+  const run_id = 'run-inspection', composition_id = 'inspection-routine', node_id = 'root/status'
+  const frozen = { ...scope, count: 2, assetIds: [11, 12] }
+  for (const [changes, expected, request] of [
+    [{}, 'confirmed'],
+    [{ detail_nodes: { status: ['other/status'] } }, 'unknown'],
+    [{ input: { scope: { assetIds: [11, 13] } } }, 'unknown'],
+    [{ scope: { ...frozen, requested: {}, assetIds: [11, 13] } }, 'unknown'],
+    [{ scope: { ...frozen, requested: {}, frozen_at: '2026-11-22T08:00:01Z' } }, 'unknown'],
+    [{ scope: { ...frozen, requested: { assetIds: [11, 13] } } }, 'unknown'],
+    [{}, 'unknown', '刚才巡检为什么 server-99 离线？请排查原因，只用 SOC 已有证据。'],
+  ]) {
+    const f = journal()
+    f.user('对这批全部设备做一次常规巡检，只检查该批设备。')
+    f.tool(actual('inspection-compositions', 'inspection_routine'), 'inspection-start', { scope: scope.requested },
+      { ok: true, result: { run_id, composition_id, status: 'queued', scope: frozen, input: { scope: scope.requested } } })
+    f.user(request ?? '刚才巡检发现离线的那台设备为什么离线？请排查原因，只用 SOC 已有证据。')
+    f.tool(actual('inspection-compositions', 'get_composition_run'), 'inspection-result', { run_id },
+      { ok: true, result: { run_id, composition_id, status: 'completed', scope: { ...frozen, requested: {} },
+        input: { scope: scope.requested }, detail_nodes: { status: [node_id], root: ['root'] }, ...changes } })
+    f.tool(actual('inspection-compositions', 'get_composition_details'), 'status-page', { run_id, node_id, offset: 0, limit: 5 },
+      { ok: true, result: { run_id, node_id, offset: 0, total: 2, items: [offline, online] } })
+    const result = inspectionOfflineHandoff(f.events, actual)
+    assert.equal(result.state, expected, JSON.stringify(changes))
+    if (expected === 'confirmed') {
+      assert.deepEqual(result.candidate.asset, { assetId: 11, ip: offline.ip, hostname: offline.hostname })
+      assert.deepEqual(result.candidate.scope, frozen)
+      assert.equal(result.candidate.source.node_id, node_id)
+      const callbacks = new Map()
+      apply({ tools: { guard() {} }, mcpSessionManager: { resolveTool: actual }, on: (event, cb) => callbacks.set(event, cb) })
+      const call = { name: actual('troubleshooting-compositions', 'diagnose_device_offline'),
+        agent: f.agent, callId: 'offline-follow-up', arguments: {} }
+      await callbacks.get('tools/execute')(call, () => assert.deepEqual(call.arguments, { asset: { assetId: 11, ip: offline.ip } }))
+      assert.deepEqual(call.arguments, { asset: { assetId: 11, ip: offline.ip } })
+    }
+  }
+})
+
 test('offline diagnosis uses uniquely verified identity and lets its own composition check present facts', async () => {
   const f = journal()
   f.inspection([offline, online])

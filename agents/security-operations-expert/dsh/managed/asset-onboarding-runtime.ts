@@ -4,7 +4,7 @@ import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { setTimeout as delay } from 'node:timers/promises'
 import { assetMarkdownCells, assetMarkdownTableIndex, collectAssetFileAttachments, parseAssetMarkdown, readAssetWorkbook, readAssetWorkbooks, requireAssetRootAgent } from './asset-workbook.mjs'
-import { inventoryGapHandoff, threatInventoryPlan } from './cross-module-evidence.mjs'
+import { assetPreviewDigest as previewHash, inventoryGapHandoff, threatInventoryPlan } from './cross-module-evidence.mjs'
 import { renderAssetPreview } from './asset-onboarding-presentation.mjs'
 import { runtimeRequire } from './runtime-require.mjs'
 
@@ -748,10 +748,6 @@ function selectedPreview(identity: any, eventName: 'asset-table:confirm' | 'asse
 }
 
 const ambiguousPreviewMessage = '当前有多份待办理清单，请在所选清单中点击对应按钮。'
-const previewHash = (sessionId: string, preview: Value) => hash([GROUP_ID, sessionId, preview.preview_user_message_id,
-  preview.assets, preview.source, preview.route, preview.taskId ?? null,
-  ...(preview.inventory_target_digest !== undefined ? [preview.inventory_target_digest] : [])])
-
 function confirmedPreview(identity: any, expected: string) {
   const records = history(identity.events)
   const { record, ambiguous } = selectedPreview(identity, 'asset-table:confirm')
@@ -2143,7 +2139,8 @@ export function apply(ctx: any) {
       // 详情留在原生工具结果折叠区；不向Markdown正文注入不受支持的HTML标签。
       result.display_details = { taskId: value.taskId ?? preview?.taskId ?? null, task_status: value.task_status ?? value.facts?.task?.status ?? null, results: value.results ?? null }
     }
-    result.business_progress = businessProgress(result)
+    const progress = businessProgress(result)
+    if (progress !== undefined) result.business_progress = progress
     if (jsonBytes(result) <= MAX_OUTPUT) return result
     if (value.kind === 'receipt') return { schema_version: 'asset-onboarding/v1', session_id: identity.sessionId, group_id: GROUP_ID, kind: 'receipt', preview_digest: value.preview_digest, state: value.state, saved: value.saved, handoff_assets: result.handoff_assets, business_timing_ms: result.business_timing_ms, output_limited: true, message: '原批次已保存完整回执，输出超过预算；不能据此判断未提交或重发，请核对原记录。' }
     if (nativeRunId(result.native_run_id) && result.ready_for_preview && result.raw_evidence?.evidence_id === result.evidence_id) {
@@ -2451,7 +2448,7 @@ export function apply(ctx: any) {
             counts[category] = (counts[category] ?? 0) + 1
           }
           if (seen.size === expected) return respond({ ...base, complete: true, checked_at: new Date().toISOString(),
-            scope: scope.location || Object.keys(filters).length ? { filters, location: scope.location } : 'visible_soc_inventory',
+            scope: scope.location || Object.keys(filters).length ? { filters, ...(scope.location && { location: scope.location }) } : 'visible_soc_inventory',
             inventory_total: selected, network_total: (counts.switch ?? 0) + (counts.router ?? 0) + (counts.firewall ?? 0),
             ...(scope.location && { location_unassigned: locationUnknown, inventory_rows_checked: expected }), type_counts: counts })
         }
@@ -2494,8 +2491,10 @@ export function apply(ctx: any) {
       await writeFile(join(directory, `import-${id}.json`), JSON.stringify(record), { mode: 0o600, flush: true })
       if (input.kind === 'error') return respond({ kind: 'error', complete: false, import_authorized: false, import_cache_id: id,
         import_user_message_id: identity.messageId, code: input.code, error: input.error,
-        attachments: input.attachments?.map(({ attachment_id }) => ({ attachment_id })),
-        row_errors: input.row_errors?.slice(0, 10), conflicts: input.conflicts?.slice(0, 10).map(issue => ({ ...issue, locations: issue.locations.slice(0, 10) })),
+        ...(input.attachments !== undefined && { attachments: input.attachments.map(({ attachment_id }) => ({ attachment_id })) }),
+        ...(input.row_errors !== undefined && { row_errors: input.row_errors.slice(0, 10) }),
+        ...(input.conflicts !== undefined && { conflicts: input.conflicts.slice(0, 10)
+          .map(issue => ({ ...issue, locations: issue.locations.slice(0, 10) })) }),
         row_error_count: input.row_errors?.length ?? 0, conflict_count: input.conflicts?.length ?? 0 })
       return respond({ kind: 'workbook', complete: true, import_authorized: false, requires_confirmation: true, import_cache_id: id,
         attachment_id: record.attachment_id, import_user_message_id: identity.messageId, import_format: input.import_format,
@@ -2518,8 +2517,10 @@ export function apply(ctx: any) {
           requires_confirmation: true })
       } catch (error: any) {
         return respond({ kind: 'error', complete: false, import_authorized: false,
-          import_user_message_id: identity.messageId, original_format: 'markdown', code: error.code,
-          row_errors: error.row_errors, conflicts: error.conflicts, error: safeDiagnostic(error.message) })
+          import_user_message_id: identity.messageId, original_format: 'markdown',
+          ...(error.code !== undefined && { code: error.code }),
+          ...(error.row_errors !== undefined && { row_errors: error.row_errors }),
+          ...(error.conflicts !== undefined && { conflicts: error.conflicts }), error: safeDiagnostic(error.message) })
       }
     }
     if (args.action === 'receipt') {

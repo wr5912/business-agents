@@ -55,7 +55,7 @@ async function fixture(t, {denied = false, showError = false, discovery, taskCon
       })) : []), ...(start ? [{name: 'start_soc_discovery_tasks',
         inputSchema: {type: 'object', properties: {taskId: taskContract}},
         _meta: {'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'start_soc_discovery_tasks', kind: 'tool'}},
-      }] : []), {name: 'list_soc_asset', _meta: {
+      }] : []), {name: 'list_soc_asset', inputSchema: {type: 'object', properties: {deptId: {type: 'integer'}}}, _meta: {
         'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'list_soc_asset', kind: 'tool'},
       }}], _meta: {'io.deepseek.dsh/mcp-group-target': {version: 2, digest: 'a'.repeat(64)}}} },
       async callGroupTool(_group, _version, name, args, _meta, exec) {
@@ -151,6 +151,43 @@ async function fixture(t, {denied = false, showError = false, discovery, taskCon
     } finally {toolSet.dispose()}
   }}
 }
+
+test('native SDK accepts onboarding status and inventory without optional business progress', async t => {
+  const f = await fixture(t, { inventory: { undefined: [{ assetId: '21', assetType: 'switch' }] },
+    compositionReplies: { discover_assets: {}, get_composition_run: {}, get_composition_artifact: {} } })
+  const status = (await f.execute({ action: 'status' })).results[0].result
+  assert.equal(status.value?.kind, 'status', JSON.stringify(status.content))
+  assert.equal(status.value.backend.discovery_composition.ready, true)
+  assert.equal(Object.hasOwn(status.value, 'business_progress'), false)
+
+  f.appendUser('现在网络中有多少网络设备？')
+  const inventory = (await f.execute({ action: 'inventory' })).results[0].result
+  assert.equal(inventory.value?.kind, 'inventory', JSON.stringify(inventory.content))
+  assert.equal(inventory.value.complete, true)
+  assert.equal(inventory.value.network_total, 1)
+  assert.equal(Object.hasOwn(inventory.value, 'business_progress'), false)
+
+  f.appendUser('部门编号 7 的网络设备有多少台？', 3)
+  const scoped = (await f.execute({ action: 'inventory' })).results[0].result
+  assert.equal(scoped.value?.complete, true, JSON.stringify(scoped.content))
+  assert.deepEqual(scoped.value.scope, { filters: { deptId: 7 } })
+})
+
+test('native SDK retains the original Markdown row error for explicit skip and preview', async t => {
+  const f = await fixture(t)
+  f.appendUser('预览资产纳管，先不登记。\n\n| IP | 名称 |\n| --- | --- |\n| 地址错误 | 坏行 |\n| 192.0.2.21 | 有效设备 |')
+  const rejected = (await f.execute({ action: 'read_markdown' })).results[0].result
+  assert.equal(rejected.value?.kind, 'error', JSON.stringify(rejected.content))
+  assert.equal(rejected.value.row_errors[0].row, 5)
+  assert.equal(rejected.value.import_authorized, false)
+  f.recordResult(rejected.value, { id: 'bad-import' })
+
+  f.appendUser('跳过错误行，继续预览清单。', 3)
+  const retried = (await f.execute({ action: 'read_markdown' })).results[0].result
+  assert.equal(retried.value?.kind, 'workbook', JSON.stringify(retried.content))
+  assert.deepEqual(retried.value.import_candidates.map(row => row.ip), ['192.0.2.21'])
+  assert.equal(retried.value.import_authorized, false)
+})
 
 test('continuing a completed native discovery delivers its candidates through the DSH output validator', async t => {
   const runId = 'run-' + randomUUID()

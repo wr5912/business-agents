@@ -76,7 +76,7 @@ asset_builds:
       - path: dsh/managed/asset-onboarding-presentation.mjs
         sha256: 68d50039638533364d070ffd829feb1666c9ee68e78041af32f1542c345c5a95
       - path: dsh/managed/asset-onboarding-runtime.ts
-        sha256: 745779cdba510b61c60cc1e5ba9beb23ec2750417b21bba7223edf3436582e46
+        sha256: ec1104d9d49e27d5151773ab6ee1251c284f2e29823cbad9df7f80a13cf05270
       - path: dsh/managed/asset-workbook.d.mts
         sha256: bd91b85f63710774867fa5ed766cab1f8545ed6f3778d1136fed5461f2ba287a
       - path: dsh/managed/asset-workbook.mjs
@@ -90,16 +90,16 @@ asset_builds:
       - path: dsh/managed/business-html.mjs
         sha256: 9f2c1d7cb80b9f04700925667d1a86a4f76abf508519b3e6799faedbc4100dbf
       - path: dsh/managed/cross-module-evidence.d.mts
-        sha256: 704b9b87f838390efe7e9e5b66b8bdddbec8d01d1c0cb3c4eaf2ff09d5e92f27
+        sha256: b81f5c681af4f45785c16b4483c7fe2e1e63bab25735aed9b9ca5d1b7602f133
       - path: dsh/managed/cross-module-evidence.mjs
-        sha256: a17ce5b2765a4e879780dbfa15a20f1383b219f0fc5da53f1f39f4cba6290e30
+        sha256: 930015474c1e815f1d4b52b3109488f22e644b50cfaea3a582b2439e11e5f570
       - path: dsh/managed/runtime-require.d.mts
         sha256: 8be7c25b2f091a160eb1202d2c7aabb989e747c801069b07a8704a6ed2aca334
       - path: dsh/managed/runtime-require.mjs
         sha256: 32a1475016b9fa2abbba93ac326e02afcb94b95cda1a2f3852f92034a98d5665
       - path: dsh/managed/security-report-source.mjs
         sha256: 9ece44f9612b5684ecdaa4f0156605ceebf7e709a45082db1db9d94398f58172
-    source_sha256: 503f73712c9309d5cf53f377c578d500c13af756d6dbecdca483adf92fd7dc67
+    source_sha256: 9330471823dc1cfd70140e34d063fda1af4563007aaa9b7a638acd0858706e7a
     platform_sources:
       - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
         sha256: c3d4718333809081e677a75e0b25809f34bae272e5a5d4c55833f99f5fd8d3d4
@@ -116,5 +116,5 @@ asset_builds:
       - node:zlib
       - node:fs
       - node:module
-    build_digest: e9c89ef167ad76db1fff211b87e3fcbd86f58140ae0b4e3ef97a571aa4de98b1
-    esm_sha256: e37ec6876afaa8b98b7127fcd10d87eb2e9b818a372a2470832f794c4325a1e3
+    build_digest: f9ff89d517316924333c1adab7b6408f9a0584190541f545a5abba20cfcd1716
+    esm_sha256: d6cae6cfe5b1b61892ca66dbba19e11e2ae1b13648cb0a954f1a7b5c09f3b6a4

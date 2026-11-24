@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
 import { selectInspectionRuns } from './security-report-source.mjs'
 
@@ -17,6 +18,13 @@ const correlate = 'ai-soc-correlate'
 const incidentOperation = 'get_correlate_incident_by_incident_id'
 const digestPattern = /^[a-f0-9]{64}$/u
 const incidentIds = request => [...new Set(request.match(/\bINC-\d{8}-\d{6}\b/gu) ?? [])]
+
+export function assetPreviewDigest(sessionId, preview) {
+  const fields = ['asset-management', sessionId, preview.preview_user_message_id,
+    preview.assets, preview.source, preview.route, preview.taskId ?? null]
+  if (preview.inventory_target_digest !== undefined) fields.push(preview.inventory_target_digest)
+  return createHash('sha256').update(JSON.stringify(fields)).digest('hex')
+}
 
 function ipIdentity(ip) {
   if (isIP(ip) !== 6) return ip
@@ -121,10 +129,10 @@ const observTime = record => {
   }
 }
 
-function inspectionPage(record, runId) {
+function inspectionPage(record, runId, statusNode) {
   const value = record.value?.ok === true && record.value.result
   const { node_id: node, offset = 0 } = record.args
-  if (!object(value) || value.run_id !== runId || value.node_id !== node || !['status', 'root'].includes(node)
+  if (!object(value) || value.run_id !== runId || value.node_id !== node || ![statusNode, 'root'].includes(node)
     || value.offset !== offset || !Number.isSafeInteger(offset) || offset < 0 || !Number.isSafeInteger(value.total)
     || value.total < 0 || !Array.isArray(value.items) || offset + value.items.length > value.total) return
   return { node, offset, total: value.total, items: value.items, callId: record.callId }
@@ -159,34 +167,51 @@ function byCurrentTarget(candidates, request, getAsset, implicit, nameWords) {
   return names.length ? names : implicit ? candidates : []
 }
 
-const implicitOfflineWords = /你刚才报的|刚才发现的|上一轮|刚才|本次|本轮|巡检里面的|巡检中的|巡检里的|巡检的|巡检发现|巡检|哪台设备|哪一台设备|那台设备|这台设备|目标设备|一台设备|设备|为什么|为何|帮我|排查|排故|诊断|查原因|查一下|查查|离线|不在线|请/u
+const implicitOfflineWords = /你刚才报的|刚才发现的|上一轮|刚才|本次|本轮|巡检里面的|巡检中的|巡检里的|巡检的|巡检发现(?:的)?|巡检|哪台设备|哪一台设备|那台设备|这台设备|目标设备|一台设备|设备|为什么|为何|帮我|排查原因|排查|排故|诊断|查原因|查一下|查查|(?:离线|不在线)(?:的)?|(?:只用|仅用)\s*SOC\s*已有证据(?=[\s\p{P}]*$)|请/iu
 const implicitInventoryWords = /这个\s*IP|该\s*IP|该设备|这台设备|那台设备|这个设备|帮我|看看|看一下|看下|核实|核对|能不能纳管|能否纳管|是否已纳管|是否纳管|台账缺口|台账情况|有无纳管|可否纳管|确认|查一下|查下|查查|请/iu
 
 function requestSubject(request, words) {
   return request.replace(new RegExp(words.source, `${words.flags}g`), '').replace(/^[\s\p{P}]+|[\s\p{P}]+$/gu, '')
 }
 
-function completedInspectionScope(own, names, run, origin) {
+function stableScope(scope) {
+  return JSON.stringify(Object.fromEntries(Object.keys(scope).sort().map(key => {
+    const items = scope[key]
+    return [key, Array.isArray(items) ? [...items].sort() : items]
+  })))
+}
+
+function frozenAssetIds(scope) {
+  if (!Array.isArray(scope?.assetIds) || !scope.assetIds.length || !scope.assetIds.every(assetId)
+    || scope.count !== scope.assetIds.length) return
+  const ids = scope.assetIds.map(String)
+  if (new Set(ids).size === ids.length) return ids.sort().join(',')
+}
+
+function completedInspectionEvidence(own, names, run, origin) {
   if (!origin) return
   const start = origin.value?.result ?? origin.value
   const originalScope = start?.scope ?? (object(origin.args.scope) ? { requested: origin.args.scope } : undefined)
   const latest = records(own, name => names.get(name) === 'get_composition_run')
     .findLast(record => record.call.seq > origin.call.seq && record.args.run_id === run.run_id)
   const value = latest?.value?.ok === true ? latest.value.result : undefined
-  if (value?.status === 'completed') {
-    if (value.run_id !== run.run_id || value.composition_id !== run.workflow || !object(value.scope)) return
-    const before = start?.scope?.requested ?? start?.input?.scope ?? originalScope?.requested
-    const after = value.scope.requested
-    if (object(before) && object(after)) {
-      const stable = scope => JSON.stringify(Object.fromEntries(Object.keys(scope).sort().map(key => {
-        const items = scope[key]
-        return [key, Array.isArray(items) ? [...items].sort() : items]
-      })))
-      if (stable(before) !== stable(after)) return
-    }
-    return value.scope
+  if (value?.status !== 'completed') return { scope: originalScope, statusNode: 'status' }
+  if (value.run_id !== run.run_id || value.composition_id !== run.workflow || !object(value.scope)) return
+  const before = start?.scope?.requested ?? start?.input?.scope ?? originalScope?.requested
+  const after = value.scope.requested
+  const declaredStatus = value.detail_nodes?.status
+  const statusNode = Array.isArray(declaredStatus) && declaredStatus.includes('root/status') ? 'root/status' : 'status'
+  if (object(before) && (object(after) ? stableScope(before) !== stableScope(after)
+    : after !== undefined || Object.keys(before).length > 0)) {
+    // Completed runs may project away requested filters. Recover them only for the same frozen batch.
+    const originalIds = frozenAssetIds(originalScope), completedInput = value.input?.scope
+    if ((after !== undefined && (!object(after) || Object.keys(after).length)) || !Object.keys(before).length
+      || !object(completedInput) || stableScope(before) !== stableScope(completedInput)
+      || !originalIds || originalIds !== frozenAssetIds(value.scope) || !time(originalScope.frozen_at)
+      || value.scope.frozen_at !== originalScope.frozen_at) return
+    return { scope: { ...value.scope, requested: before }, statusNode }
   }
-  return originalScope
+  return { scope: value.scope, statusNode }
 }
 
 function inInspectionScope(item, scope) {
@@ -240,14 +265,14 @@ export function inspectionOfflineHandoff(events, resolveTool, acceptsOrdinal = t
   } catch { return { state: 'unknown' } }
   const origin = records(prior, name => names.get(name)?.startsWith('inspection_'))
     .find(record => record.value?.result?.run_id === run.run_id || record.value?.run_id === run.run_id)
-  const scope = completedInspectionScope(own, names, run, origin)
+  const { scope, statusNode } = completedInspectionEvidence(own, names, run, origin) ?? {}
   if (!object(scope)) return { state: 'unknown', run_id: run.run_id }
 
   const details = records(own, name => names.get(name) === detailsTool).filter(record => record.args.run_id === run.run_id)
-  const pages = details
-    .map(record => inspectionPage(record, run.run_id)).filter(Boolean)
-  const node = completePages(pages, 'status') ? 'status' : 'root'
-  const rows = completePages(pages, node)
+  const pages = details.map(record => inspectionPage(record, run.run_id, statusNode)).filter(Boolean)
+  const statusRows = completePages(pages, statusNode)
+  const node = statusRows ? statusNode : 'root'
+  const rows = statusRows ?? completePages(pages, node)
   if (!rows) return { state: 'unknown', run_id: run.run_id }
   const observed = new Map()
   for (const { item, callId } of rows) {
