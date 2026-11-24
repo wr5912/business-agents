@@ -4,9 +4,12 @@
   "private": true,
   "type": "module",
   "exports": {
-    "./prompt-v1": "./prompt.mjs"
+    "./prompt-v1": "./prompt.mjs",
+    "./selection-v1": "./selection.mjs"
   },
   "files": [
-    "prompt.mjs"
+    "prompt.mjs",
+    "selection.mjs",
+    "selection.d.mts"
   ]
 }
