@@ -2,6 +2,20 @@ import type { InspectionPlan } from './advice.mjs'
 
 type Data = Record<string, any>
 
+type PreparationContext = { call<T>(operation: () => Promise<T>): Promise<T>; shared?: Data }
+type InspectionConfig = { connections?: Record<string, string> }
+type InspectionRequest = (
+  connection: string, operation: string, args: Data, signal: AbortSignal, context?: PreparationContext,
+) => Promise<Data>
+
+export const inputSchema: Record<string, unknown>
+export function rows(value: Data): Data[]
+export function reachabilityGap(ruleTypes: string[]): Error & { code: string; reasonCode: string; details: Data }
+export function createInspectionPreparation(request: InspectionRequest, fingerprint: (connection: string) => string | undefined): {
+  prepare(input: Data, config: InspectionConfig, signal: AbortSignal, withRules?: boolean, context?: PreparationContext): Promise<Data>
+  snapshot(input: Data, config: InspectionConfig, context: PreparationContext & { signal: AbortSignal }, withRules?: boolean): Promise<Data>
+}
+
 export function cidrMatch(ip: string, cidr: string): boolean
 export function selectedRuleTypes(input: { ruleTypes?: unknown }): string[]
 export function matches(asset: Data, selector?: Data | null, layers?: Data[]): boolean
