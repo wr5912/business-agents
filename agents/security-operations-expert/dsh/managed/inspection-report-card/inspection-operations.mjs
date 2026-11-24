@@ -63,97 +63,168 @@ export function reachabilityGap(ruleTypes) {
   return preparationError('REACHABILITY_INPUT_REQUIRED', '没有适用于冻结范围和所选类型的可达性规则；须补充实际连接参数，本次未创建运行', { missingFields: ['reachability.srcIp', 'reachability.dstIp'], ruleTypes })
 }
 
+function stableAssetTotal(reply, expected) {
+  const total = reply.total ?? reply.data?.total
+  if (!Number.isSafeInteger(total) || total < 0 || expected !== undefined && expected !== total) {
+    throw new Error('资产分页总数缺失或运行期间变化，请重新提交')
+  }
+  return total
+}
+
+function addAssetPage(assets, page) {
+  for (const asset of page) {
+    if (!Number.isSafeInteger(asset.assetId) || asset.assetId <= 0) throw new Error('资产记录缺少稳定 ID')
+    assets.set(String(asset.assetId), asset)
+  }
+}
+
+async function listAssets(request, connection, signal, deptId, context) {
+  const assets = new Map()
+  let expected
+  for (let pageNum = 1; ; pageNum++) {
+    signal.throwIfAborted()
+    const reply = await request(connection, 'list_soc_asset', { pageNum, pageSize: 200, includeUnits: true, ...(deptId ? { deptId } : {}) }, signal, context)
+    const page = rows(reply)
+    expected = stableAssetTotal(reply, expected)
+    const before = assets.size
+    addAssetPage(assets, page)
+    if (assets.size > expected) throw new Error('资产分页结果超过声明总数，请重新提交')
+    if (assets.size === expected) return [...assets.values()]
+    if (!page.length || assets.size === before) throw new Error('资产分页未完整返回，未创建运行')
+  }
+}
+
+function validateScope(scope) {
+  if (!scope || !Object.keys(scope).length || scope.all && Object.keys(scope).length > 1) {
+    throw new Error('须提供明确范围；全部资产不能与其他筛选混用')
+  }
+  for (const ip of scope.ips ?? []) if (!isIP(ip)) throw new Error(`IP 无效：${ip}`)
+  for (const cidr of scope.cidrs ?? []) cidrMatch('', cidr)
+}
+
+function validateReachability(reachability, ruleTypes) {
+  if (!reachability) return
+  const missingFields = ['srcIp', 'dstIp'].filter(key => !reachability[key]).map(key => `reachability.${key}`)
+  if (reachability.mode === 'MUST_PASS' && !reachability.via?.length) missingFields.push('reachability.via')
+  if (missingFields.length) throw preparationError('REACHABILITY_INPUT_REQUIRED', '可达性连接参数缺失，本次未创建运行', { missingFields })
+  if (!isIP(reachability.srcIp) || !isIP(reachability.dstIp)) throw new Error('可达性源、目的必须为有效 IP')
+  if (!ruleTypes.includes('REQUIRED')) throw preparationError('REACHABILITY_RULE_TYPE_CONFLICT', '显式连接检查为 REQUIRED，不能使用排除 REQUIRED 的规则筛选', { ruleTypes })
+}
+
+async function readScopeAssets(request, scope, connection, signal, context) {
+  if (scope.assetIds && !scope.deptIds) {
+    return Promise.all(scope.assetIds.map(async assetId => {
+      const reply = await request(connection, 'get_soc_asset_by_asset_id', { assetId }, signal, context)
+      if (reply.data?.assetId !== assetId) throw new Error('指定资产不存在或返回身份不一致；请核对 ID，本次未创建运行')
+      return reply.data
+    }))
+  }
+  const groups = []
+  // 部门列表包含下级部门，保留上游范围语义。
+  for (const deptId of scope.deptIds ?? [undefined]) groups.push(await listAssets(request, connection, signal, deptId, context))
+  return groups.flat()
+}
+
+function assetMatchesScope(asset, scope) {
+  return (!scope.assetIds || scope.assetIds.includes(asset.assetId))
+    && (!scope.ips || scope.ips.includes(asset.ip))
+    && (!scope.cidrs || scope.cidrs.some(cidr => cidrMatch(asset.ip ?? '', cidr)))
+    && (!scope.assetTypes || scope.assetTypes.includes(asset.assetType))
+    && (!scope.layerIds || scope.layerIds.includes(String(asset.layerId)))
+    && (!scope.networkTiers || scope.networkTiers.includes(asset.networkTier))
+}
+
+const snapshotAssetFields = ['assetId', 'ip', 'hostname', 'assetType', 'hostAssetId', 'deptId', 'layerId', 'networkTier', 'status', 'online', 'onlineBasis', 'lastSeenAt', 'lastProbeAt', 'probeState', 'onlineWindowMinutes', 'heartbeatWindowSeconds', 'stateEvidence']
+function projectSnapshotAsset(asset) {
+  return Object.fromEntries(snapshotAssetFields.filter(key => Object.hasOwn(asset, key)).map(key => [key, asset[key]]))
+}
+
+function selectScopeAssets(loaded, scope) {
+  const unique = new Map(loaded.map(asset => [asset.assetId, asset]))
+  const inventory = [...unique.values()]
+  const assets = inventory.filter(asset => assetMatchesScope(asset, scope)).sort((a, b) => a.assetId - b.assetId)
+  if (!assets.length) throw new Error('所选范围没有资产；请核对范围，本次未创建运行')
+  if (scope.assetIds?.some(id => !unique.has(id))) throw new Error('部分指定资产不存在或不在部门范围内；请核对 ID')
+  if (scope.ips?.some(ip => !inventory.some(asset => asset.ip === ip))) throw new Error('部分指定 IP 没有对应资产；请核对 IP')
+  const ambiguities = scope.assetIds ? [] : (scope.ips ?? []).map(ip => ({ ip, candidates: assets.filter(asset => asset.ip === ip).map(projectSnapshotAsset) })).filter(item => item.candidates.length > 1)
+  if (ambiguities.length) throw preparationError('AMBIGUOUS_ASSET_IP', 'IP 对应多个真实资产，请使用 assetIds 或其他范围条件消歧，本次未创建运行', { ambiguities })
+  return assets
+}
+
+async function prepareScope(request, input, config, signal, context) {
+  const scope = input.scope
+  validateScope(scope)
+  const ruleTypes = selectedRuleTypes(input)
+  validateReachability(input.reachability, ruleTypes)
+  const connection = config.connections?.master
+  if (!connection) throw new Error('未绑定资产连接')
+  const loaded = await readScopeAssets(request, scope, connection, signal, context)
+  const assets = selectScopeAssets(loaded, scope)
+  return { connection, scope: { requested: scope, frozen_at: new Date().toISOString(), count: assets.length, assetIds: assets.map(asset => asset.assetId), ruleTypes }, assets: assets.map(projectSnapshotAsset) }
+}
+
+async function readRules(request, config, signal, context) {
+  try {
+    const rules = rows(await request(config.connections.graph, 'get_graph_compliance_rules', {}, signal, context))
+    if (rules.some(rule => !rule || typeof rule !== 'object' || Array.isArray(rule))) throw new Error('规则列表包含无效记录，不能作为零规则')
+    return { rules, rules_error: undefined }
+  } catch (error) {
+    signal.throwIfAborted()
+    return { rules: [], rules_error: error.message }
+  }
+}
+
+async function readLayers(request, connection, signal, context) {
+  let layers
+  try {
+    const directory = rows(await request(connection, 'list_soc_layer', {}, signal, context))
+    if (directory.some(layer => !layer || layer.id == null || typeof layer.code !== 'string' || typeof layer.category !== 'string')) {
+      throw new Error('网络层目录记录缺少 id/code/category，不能作为完整映射')
+    }
+    layers = directory.map(layer => ({ id: layer.id, code: layer.code, category: layer.category }))
+    return { layers, layers_error: undefined, layers_observed_at: new Date().toISOString() }
+  } catch (error) {
+    signal.throwIfAborted()
+    return { layers, layers_error: error.message, layers_observed_at: undefined }
+  }
+}
+
+function assertFrozenConnections(fingerprints, fingerprint) {
+  for (const [id, value] of Object.entries(fingerprints)) {
+    if (value !== fingerprint(id)) throw new Error('准备期间连接已变化，请重新提交')
+  }
+}
+
 export function createInspectionPreparation(request, fingerprint) {
-  async function listAssets(connection, signal, deptId, context) {
-    const assets = new Map()
-    let expected
-    for (let pageNum = 1; ; pageNum++) {
-      signal.throwIfAborted()
-      const reply = await request(connection, 'list_soc_asset', { pageNum, pageSize: 200, includeUnits: true, ...(deptId ? { deptId } : {}) }, signal, context)
-      const page = rows(reply), total = reply.total ?? reply.data?.total
-      if (!Number.isSafeInteger(total) || total < 0 || expected !== undefined && expected !== total) throw new Error('资产分页总数缺失或运行期间变化，请重新提交')
-      expected = total
-      const before = assets.size
-      for (const asset of page) {
-        if (!Number.isSafeInteger(asset.assetId) || asset.assetId <= 0) throw new Error('资产记录缺少稳定 ID')
-        assets.set(String(asset.assetId), asset)
-      }
-      if (assets.size > total) throw new Error('资产分页结果超过声明总数，请重新提交')
-      if (assets.size === total) return [...assets.values()]
-      if (!page.length || assets.size === before) throw new Error('资产分页未完整返回，未创建运行')
-    }
-  }
-  async function prepareScope(input, config, signal, context) {
-    const scope = input.scope
-    if (!scope || !Object.keys(scope).length || scope.all && Object.keys(scope).length > 1) throw new Error('须提供明确范围；全部资产不能与其他筛选混用')
-    for (const ip of scope.ips ?? []) if (!isIP(ip)) throw new Error(`IP 无效：${ip}`)
-    for (const cidr of scope.cidrs ?? []) cidrMatch('', cidr)
-    const ruleTypes = selectedRuleTypes(input)
-    if (input.reachability) {
-      const missingFields = ['srcIp', 'dstIp'].filter(key => !input.reachability[key]).map(key => `reachability.${key}`)
-      if (input.reachability.mode === 'MUST_PASS' && !input.reachability.via?.length) missingFields.push('reachability.via')
-      if (missingFields.length) throw preparationError('REACHABILITY_INPUT_REQUIRED', '可达性连接参数缺失，本次未创建运行', { missingFields })
-      if (!isIP(input.reachability.srcIp) || !isIP(input.reachability.dstIp)) throw new Error('可达性源、目的必须为有效 IP')
-      if (!ruleTypes.includes('REQUIRED')) throw preparationError('REACHABILITY_RULE_TYPE_CONFLICT', '显式连接检查为 REQUIRED，不能使用排除 REQUIRED 的规则筛选', { ruleTypes })
-    }
-    const connection = config.connections?.master
-    if (!connection) throw new Error('未绑定资产连接')
-    const groups = []
-    if (scope.assetIds && !scope.deptIds) {
-      groups.push(await Promise.all(scope.assetIds.map(async assetId => {
-        const reply = await request(connection, 'get_soc_asset_by_asset_id', { assetId }, signal, context)
-        if (reply.data?.assetId !== assetId) throw new Error('指定资产不存在或返回身份不一致；请核对 ID，本次未创建运行')
-        return reply.data
-      })))
-    } else {
-      // 部门列表包含下级部门，保留上游范围语义。
-      for (const deptId of scope.deptIds ?? [undefined]) groups.push(await listAssets(connection, signal, deptId, context))
-    }
-    const unique = new Map(groups.flat().map(asset => [asset.assetId, asset]))
-    const assets = [...unique.values()].filter(asset => (!scope.assetIds || scope.assetIds.includes(asset.assetId)) && (!scope.ips || scope.ips.includes(asset.ip)) && (!scope.cidrs || scope.cidrs.some(cidr => cidrMatch(asset.ip ?? '', cidr))) && (!scope.assetTypes || scope.assetTypes.includes(asset.assetType)) && (!scope.layerIds || scope.layerIds.includes(String(asset.layerId))) && (!scope.networkTiers || scope.networkTiers.includes(asset.networkTier))).sort((a, b) => a.assetId - b.assetId)
-    if (!assets.length) throw new Error('所选范围没有资产；请核对范围，本次未创建运行')
-    if (scope.assetIds?.some(id => !unique.has(id))) throw new Error('部分指定资产不存在或不在部门范围内；请核对 ID')
-    if (scope.ips?.some(ip => ![...unique.values()].some(asset => asset.ip === ip))) throw new Error('部分指定 IP 没有对应资产；请核对 IP')
-    const fields = ['assetId', 'ip', 'hostname', 'assetType', 'hostAssetId', 'deptId', 'layerId', 'networkTier', 'status', 'online', 'onlineBasis', 'lastSeenAt', 'lastProbeAt', 'probeState', 'onlineWindowMinutes', 'heartbeatWindowSeconds', 'stateEvidence']
-    const project = asset => Object.fromEntries(fields.filter(key => Object.hasOwn(asset, key)).map(key => [key, asset[key]]))
-    const ambiguities = scope.assetIds ? [] : (scope.ips ?? []).map(ip => ({ ip, candidates: assets.filter(asset => asset.ip === ip).map(project) })).filter(item => item.candidates.length > 1)
-    if (ambiguities.length) throw preparationError('AMBIGUOUS_ASSET_IP', 'IP 对应多个真实资产，请使用 assetIds 或其他范围条件消歧，本次未创建运行', { ambiguities })
-    return { connection, scope: { requested: scope, frozen_at: new Date().toISOString(), count: assets.length, assetIds: assets.map(asset => asset.assetId), ruleTypes }, assets: assets.map(project) }
-  }
   async function prepare(input, config, signal, withRules = false, context) {
     const fingerprints = Object.fromEntries([...new Set(Object.values(config.connections ?? {}))].map(id => [id, fingerprint(id)]))
-    const snapshot = { ...await prepareScope(input, config, signal, context), connection_fingerprints: fingerprints }
-    const verify = () => { for (const [id, value] of Object.entries(fingerprints)) if (value !== fingerprint(id)) throw new Error('准备期间连接已变化，请重新提交') }
-    verify()
-    if (withRules && !input.reachability) {
-      let rules = [], rules_error
-      try {
-        rules = rows(await request(config.connections.graph, 'get_graph_compliance_rules', {}, signal, context))
-        if (rules.some(rule => !rule || typeof rule !== 'object' || Array.isArray(rule))) throw new Error('规则列表包含无效记录，不能作为零规则')
-      } catch (error) { signal.throwIfAborted(); rules = []; rules_error = error.message }
-      verify()
-      const ruleTypes = snapshot.scope.ruleTypes
-      rules = rules.filter(rule => ruleTypes.includes(rule.ruleType) || input.ruleTypes === undefined && !['REQUIRED', 'FORBIDDEN'].includes(rule.ruleType))
-      const enabledRules = rules.filter(rule => rule.enabled === true || rule.enabled === 1)
-      if (!rules_error && !enabledRules.length) throw reachabilityGap(ruleTypes)
-      let layers, layers_error, layers_observed_at
-      if (!rules_error && enabledRules.some(rule => rule.sourceSelector?.networkTiers?.length || rule.destSelector?.networkTiers?.length)) {
-        try {
-          const directory = rows(await request(snapshot.connection, 'list_soc_layer', {}, signal, context))
-          if (directory.some(layer => !layer || layer.id == null || typeof layer.code !== 'string' || typeof layer.category !== 'string')) throw new Error('网络层目录记录缺少 id/code/category，不能作为完整映射')
-          layers = directory.map(layer => ({ id: layer.id, code: layer.code, category: layer.category }))
-          layers_observed_at = new Date().toISOString()
-        } catch (error) { signal.throwIfAborted(); layers_error = error.message }
-      }
-      verify()
-      return { ...snapshot, rules, rules_error, rules_frozen_at: new Date().toISOString(), graphConnection: config.connections.graph, layers, layers_error, layers_observed_at }
-    }
-    return snapshot
+    const snapshot = { ...await prepareScope(request, input, config, signal, context), connection_fingerprints: fingerprints }
+    assertFrozenConnections(fingerprints, fingerprint)
+    if (!withRules || input.reachability) return snapshot
+
+    const { rules: incoming, rules_error } = await readRules(request, config, signal, context)
+    assertFrozenConnections(fingerprints, fingerprint)
+    const ruleTypes = snapshot.scope.ruleTypes
+    const rules = incoming.filter(rule => ruleTypes.includes(rule.ruleType) || input.ruleTypes === undefined && !['REQUIRED', 'FORBIDDEN'].includes(rule.ruleType))
+    const enabledRules = rules.filter(rule => rule.enabled === true || rule.enabled === 1)
+    if (!rules_error && !enabledRules.length) throw reachabilityGap(ruleTypes)
+    const needsLayers = !rules_error && enabledRules.some(rule => rule.sourceSelector?.networkTiers?.length || rule.destSelector?.networkTiers?.length)
+    const layers = needsLayers ? await readLayers(request, snapshot.connection, signal, context)
+      : { layers: undefined, layers_error: undefined, layers_observed_at: undefined }
+    assertFrozenConnections(fingerprints, fingerprint)
+    return { ...snapshot, rules, rules_error, rules_frozen_at: new Date().toISOString(), graphConnection: config.connections.graph, ...layers }
   }
+
   async function snapshot(input, config, context, withRules = false) {
     const shared = context.shared
     if (!shared) return prepare(input, config, context.signal, withRules, context)
-    if (shared.connection !== config.connections.master || JSON.stringify(shared.scope?.requested) !== JSON.stringify(input.scope) || JSON.stringify(shared.scope?.ruleTypes) !== JSON.stringify(selectedRuleTypes(input)) || !Object.values(config.connections ?? {}).every(id => Object.hasOwn(shared.connection_fingerprints ?? {}, String(id)) && shared.connection_fingerprints[id] === fingerprint(String(id))) || withRules && !input.reachability && (!Array.isArray(shared.rules) || shared.graphConnection !== config.connections.graph)) throw new Error('运行快照与范围、规则或连接不一致；保留原范围，本次不重新准备')
+    if (shared.connection !== config.connections.master
+      || JSON.stringify(shared.scope?.requested) !== JSON.stringify(input.scope)
+      || JSON.stringify(shared.scope?.ruleTypes) !== JSON.stringify(selectedRuleTypes(input))
+      || !Object.values(config.connections ?? {}).every(id => Object.hasOwn(shared.connection_fingerprints ?? {}, String(id)) && shared.connection_fingerprints[id] === fingerprint(String(id)))
+      || withRules && !input.reachability && (!Array.isArray(shared.rules) || shared.graphConnection !== config.connections.graph)) {
+      throw new Error('运行快照与范围、规则或连接不一致；保留原范围，本次不重新准备')
+    }
     return shared
   }
   return { prepare, snapshot }
