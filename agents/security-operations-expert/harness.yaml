@@ -92,14 +92,14 @@ asset_builds:
       - path: dsh/managed/cross-module-evidence.d.mts
         sha256: b81f5c681af4f45785c16b4483c7fe2e1e63bab25735aed9b9ca5d1b7602f133
       - path: dsh/managed/cross-module-evidence.mjs
-        sha256: 930015474c1e815f1d4b52b3109488f22e644b50cfaea3a582b2439e11e5f570
+        sha256: 6bab8657ff2989fcf1c3c2a0a422ed93bcffd568833e1a4e58ed454944aad0da
       - path: dsh/managed/runtime-require.d.mts
         sha256: 8be7c25b2f091a160eb1202d2c7aabb989e747c801069b07a8704a6ed2aca334
       - path: dsh/managed/runtime-require.mjs
         sha256: 32a1475016b9fa2abbba93ac326e02afcb94b95cda1a2f3852f92034a98d5665
       - path: dsh/managed/security-report-source.mjs
         sha256: 9ece44f9612b5684ecdaa4f0156605ceebf7e709a45082db1db9d94398f58172
-    source_sha256: 9330471823dc1cfd70140e34d063fda1af4563007aaa9b7a638acd0858706e7a
+    source_sha256: 2af25c956371c77d7154b6bc312fcc14a4613e10ddd184041855039a7f91f0a8
     platform_sources:
       - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
         sha256: c3d4718333809081e677a75e0b25809f34bae272e5a5d4c55833f99f5fd8d3d4
@@ -116,5 +116,5 @@ asset_builds:
       - node:zlib
       - node:fs
       - node:module
-    build_digest: f9ff89d517316924333c1adab7b6408f9a0584190541f545a5abba20cfcd1716
+    build_digest: 5a3b5a023ab42dfc8b9c6d7aefa986213a427d99519b51041847ae7de11fc464
     esm_sha256: d6cae6cfe5b1b61892ca66dbba19e11e2ae1b13648cb0a954f1a7b5c09f3b6a4

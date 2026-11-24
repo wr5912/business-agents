@@ -16,6 +16,7 @@ export const inject = ['tools', 'mcpSessionManager']
 
 const WORKSPACE_ROOT = '/work/harness/workspace'
 const CROSS_MODULE_EVIDENCE = 'read_cross_module_evidence'
+const inspectionReadInstruction = read => `请使用巡检分组的 ${read.tool} 读取原运行，参数 ${JSON.stringify(read.arguments)}。`
 export const TOOL_ROUTES = Object.freeze({
   workspace: Object.freeze([
     'read',
@@ -687,7 +688,7 @@ export function apply(ctx, _config, dependencies = {}) {
   }
   ctx.tools.register?.({
     name: CROSS_MODULE_EVIDENCE,
-    description: '只读核对本会话原巡检异常、台账缺口或纳管背景的工具回执与当前明确请求。返回实际资产、范围、观测时间和证据引用。',
+    description: '只读核对本会话原巡检异常、台账缺口或纳管背景的工具回执与当前明确请求。返回实际资产、范围、观测时间和证据引用。若有 next_read，按其指定的工具和参数继续读取原巡检证据。',
     parameters: { type: 'object', properties: { domain: { type: 'string', enum: Object.keys(evidenceReaders) } },
       required: ['domain'], additionalProperties: false },
     output: { schema: { type: 'object', additionalProperties: true },
@@ -789,6 +790,17 @@ export function apply(ctx, _config, dependencies = {}) {
       const { limit } = exec.arguments
       if (limit === undefined || limit > 5) exec.arguments = { ...exec.arguments, limit: limit === undefined ? 1 : 5 }
     }
+    if (!exec.parent && ['mcp__troubleshooting-compositions__get_composition_run',
+      'mcp__troubleshooting-compositions__get_composition_details'].includes(tool)) {
+      const turn = activeUserTurn(exec.agent)
+      if (turn) {
+        const evidence = inspectionOfflineHandoff(turn.events, resolveEvidenceTool(exec.agent))
+        if (evidence.next_read && exec.arguments?.run_id === evidence.run_id) {
+          const message = inspectionReadInstruction(evidence.next_read)
+          return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+        }
+      }
+    }
     if (tool !== 'mcp__troubleshooting-compositions__diagnose_business_access'
       && tool !== 'mcp__troubleshooting-compositions__diagnose_device_offline') return next()
     const agent = exec.agent
@@ -816,7 +828,8 @@ export function apply(ctx, _config, dependencies = {}) {
       const message = handoff.state === 'disallowed' ? '本轮缺少明确的巡检离线排故请求。'
         : !offlineTool ? '巡检离线接续须使用设备离线诊断。'
           : handoff.state === 'ambiguous' ? '巡检发现多台离线设备，请从原巡检对象中明确一台。'
-            : handoff.state === 'unknown' ? '未取得原巡检运行的同次完整状态明细或唯一离线资产。请先核对原运行明细。'
+            : handoff.state === 'unknown' ? handoff.next_read ? inspectionReadInstruction(handoff.next_read)
+              : '未取得原巡检运行的同次完整状态明细或唯一离线资产。请先核对原运行明细。'
               : undefined
       if (message) return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
       const { assetId, ip } = handoff.candidate.asset

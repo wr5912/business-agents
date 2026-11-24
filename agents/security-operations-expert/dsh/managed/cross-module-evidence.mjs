@@ -141,16 +141,17 @@ function inspectionPage(record, runId, statusNode) {
 function completePages(pages, node) {
   const offsets = new Map(pages.filter(page => page.node === node).map(page => [page.offset, page]))
   const first = offsets.get(0)
-  if (!first) return
+  if (!first) return { nextOffset: 0 }
   const rows = []
   let offset = 0
   do {
     const page = offsets.get(offset)
-    if (!page || page.total !== first.total || !page.items.length && offset < first.total) return
+    if (!page) return { nextOffset: offset }
+    if (page.total !== first.total || !page.items.length && offset < first.total) return {}
     rows.push(...page.items.map(item => ({ item, callId: page.callId })))
     offset += page.items.length
   } while (offset < first.total)
-  return rows
+  return { rows }
 }
 
 function byCurrentTarget(candidates, request, getAsset, implicit, nameWords) {
@@ -188,6 +189,14 @@ function frozenAssetIds(scope) {
   if (new Set(ids).size === ids.length) return ids.sort().join(',')
 }
 
+function matchesProjectedInspectionInput(requested, input) {
+  if (!object(input)) return false
+  const actual = stableScope(input)
+  if (actual === stableScope(requested)) return true
+  return Array.isArray(requested.assetIds) && Object.keys(requested).every(key => ['assetIds', 'ips'].includes(key))
+    && actual === stableScope({ assetIds: requested.assetIds })
+}
+
 function completedInspectionEvidence(own, names, run, origin) {
   if (!origin) return
   const start = origin.value?.result ?? origin.value
@@ -195,7 +204,7 @@ function completedInspectionEvidence(own, names, run, origin) {
   const latest = records(own, name => names.get(name) === 'get_composition_run')
     .findLast(record => record.call.seq > origin.call.seq && record.args.run_id === run.run_id)
   const value = latest?.value?.ok === true ? latest.value.result : undefined
-  if (value?.status !== 'completed') return { scope: originalScope, statusNode: 'status' }
+  if (value?.status !== 'completed') return { scope: originalScope, statusNode: 'status', completed: false }
   if (value.run_id !== run.run_id || value.composition_id !== run.workflow || !object(value.scope)) return
   const before = start?.scope?.requested ?? start?.input?.scope ?? originalScope?.requested
   const after = value.scope.requested
@@ -206,12 +215,17 @@ function completedInspectionEvidence(own, names, run, origin) {
     // Completed runs may project away requested filters. Recover them only for the same frozen batch.
     const originalIds = frozenAssetIds(originalScope), completedInput = value.input?.scope
     if ((after !== undefined && (!object(after) || Object.keys(after).length)) || !Object.keys(before).length
-      || !object(completedInput) || stableScope(before) !== stableScope(completedInput)
+      || !matchesProjectedInspectionInput(before, completedInput)
       || !originalIds || originalIds !== frozenAssetIds(value.scope) || !time(originalScope.frozen_at)
       || value.scope.frozen_at !== originalScope.frozen_at) return
-    return { scope: { ...value.scope, requested: before }, statusNode }
+    return { scope: { ...value.scope, requested: before }, statusNode, completed: true }
   }
-  return { scope: value.scope, statusNode }
+  return { scope: value.scope, statusNode, completed: true }
+}
+
+function pendingInspectionRead(run_id, names, operation, args) {
+  const tool = [...names].find(([, raw]) => raw === operation)?.[0]
+  return { state: 'unknown', run_id, ...(tool && { next_read: { tool, arguments: { run_id, ...args } } }) }
 }
 
 function inInspectionScope(item, scope) {
@@ -265,15 +279,20 @@ export function inspectionOfflineHandoff(events, resolveTool, acceptsOrdinal = t
   } catch { return { state: 'unknown' } }
   const origin = records(prior, name => names.get(name)?.startsWith('inspection_'))
     .find(record => record.value?.result?.run_id === run.run_id || record.value?.run_id === run.run_id)
-  const { scope, statusNode } = completedInspectionEvidence(own, names, run, origin) ?? {}
+  const { scope, statusNode, completed } = completedInspectionEvidence(own, names, run, origin) ?? {}
   if (!object(scope)) return { state: 'unknown', run_id: run.run_id }
 
   const details = records(own, name => names.get(name) === detailsTool).filter(record => record.args.run_id === run.run_id)
   const pages = details.map(record => inspectionPage(record, run.run_id, statusNode)).filter(Boolean)
-  const statusRows = completePages(pages, statusNode)
-  const node = statusRows ? statusNode : 'root'
-  const rows = statusRows ?? completePages(pages, node)
-  if (!rows) return { state: 'unknown', run_id: run.run_id }
+  const status = completePages(pages, statusNode)
+  const node = status.rows ? statusNode : 'root'
+  const rows = status.rows ?? completePages(pages, node).rows
+  if (!rows) {
+    if (!completed) return pendingInspectionRead(run.run_id, names, 'get_composition_run', {})
+    if (status.nextOffset !== undefined) return pendingInspectionRead(run.run_id, names, detailsTool,
+      { node_id: statusNode, offset: status.nextOffset, limit: 5 })
+    return { state: 'unknown', run_id: run.run_id }
+  }
   const observed = new Map()
   for (const { item, callId } of rows) {
     if (typeof item?.ip !== 'string' || !isIP(item.ip) || !assetId(item.assetId) || !time(item.observed_at)

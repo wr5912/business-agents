@@ -91,6 +91,41 @@ test('offline follow-up reads the completed run declared status node with its or
   }
 })
 
+test('offline evidence points to the exact inspection getters instead of allowing a same-name fault getter', async () => {
+  const { inspectionOfflineHandoff } = await import(moduleUrl)
+  const f = journal(), registered = new Map(), callbacks = new Map()
+  apply({ tools: { register: tool => registered.set(tool.name, tool), guard() {} },
+    mcpSessionManager: { resolveTool: actual }, on: (event, callback) => callbacks.set(event, callback) })
+  const run_id = 'run-inspection', composition_id = 'inspection-routine', node_id = 'root/status'
+  const requested = { ...scope.requested, ips: [offline.ip, online.ip] }
+  const frozen = { ...scope, requested, assetIds: [11, 12], count: 2 }
+  const runTool = actual('inspection-compositions', 'get_composition_run')
+  const detailTool = actual('inspection-compositions', 'get_composition_details')
+  const available = { ok: true, result: { run_id, composition_id, status: 'completed', scope: { ...frozen, requested: {} },
+    input: { scope: scope.requested }, detail_nodes: { status: [node_id] } } }
+  f.user('对这批设备做常规巡检')
+  f.tool(actual('inspection-compositions', 'inspection_routine'), 'original', { scope: requested },
+    { ok: true, result: { run_id, composition_id, status: 'accepted', scope: frozen } })
+  f.user('刚才巡检发现离线的那台设备为什么离线？请排查原因，只用 SOC 已有证据。')
+  const evidence = () => registered.get('read_cross_module_evidence').execute({ domain: 'inspection-offline' }, { agent: f.agent })
+  assert.deepEqual((await evidence()).next_read, { tool: runTool, arguments: { run_id } })
+  const wrongRun = { name: actual('troubleshooting-compositions', 'get_composition_run'),
+    agent: f.agent, callId: 'wrong-getter', arguments: { run_id } }
+  const denied = await callbacks.get('tools/execute')(wrongRun, () => assert.fail('inspection evidence must use its original group'))
+  assert.equal(denied.isError, true)
+  assert.ok(denied.content[0].text.includes(runTool))
+  f.tool(runTool, 'completed', { run_id }, available)
+  assert.deepEqual((await evidence()).next_read, { tool: detailTool, arguments: { run_id, node_id, offset: 0, limit: 5 } })
+  const page = (row, offset) => f.tool(detailTool, 'canonical-page-' + offset, { run_id, node_id, offset, limit: 1 },
+    { ok: true, result: { run_id, node_id, offset, total: 2, items: [row] } })
+  page(offline, 0)
+  assert.deepEqual((await evidence()).next_read, { tool: detailTool, arguments: { run_id, node_id, offset: 1, limit: 5 } })
+  page(online, 1)
+  const { candidate } = inspectionOfflineHandoff(f.events, actual)
+  assert.equal(candidate.asset.assetId, 11)
+  assert.deepEqual(candidate.scope.requested, requested)
+})
+
 test('offline diagnosis uses uniquely verified identity and lets its own composition check present facts', async () => {
   const f = journal()
   f.inspection([offline, online])
