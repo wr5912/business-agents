@@ -25,3 +25,16 @@ export function seedThreatCompositions(connectionId, catalog, bindings) {
     catalog.compositions.push({ id: 'threat-analysis', draft })
   }
 }
+
+/** 由上一阶段的业务回执决定续跑，并阻止同一运行重复派发业务阶段。 */
+export const compositionSequencePolicy = {
+  conditions: {
+    five_source: latest => latest?.route === 'five_source' && latest?.status !== 'claim_failed' && latest?.status !== 'evidence_failed',
+    claimed: latest => Boolean(latest?.judgement_id),
+    completed: latest => latest?.status === 'completed',
+  },
+  validate(selected) {
+    const stages = selected.filter(item => item.kind === 'threat-stage').map(item => item.stage)
+    if (new Set(stages).size !== stages.length) throw new Error('同一威胁分析运行的业务阶段不能重复执行')
+  },
+}
