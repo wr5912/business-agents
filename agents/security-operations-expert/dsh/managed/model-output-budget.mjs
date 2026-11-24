@@ -14,7 +14,7 @@ function position(events) {
     if (tool === 'skill' && ['security-inspection', 'fault-analysis', 'asset-onboarding'].includes(args.name)) {
       module = args.name; operation = 'skill'
     } else if (tool === 'asset_onboarding') {
-      module = 'asset-onboarding'; operation = ['status', 'attachments', 'read_excel', 'discover', 'resume', 'query', 'preview', 'ui_event', 'commit', 'receipt', 'cancel'].includes(args.action) ? args.action : null
+      module = 'asset-onboarding'; operation = ['status', 'inventory', 'inventory_lookup', 'inventory_evidence', 'attachments', 'read_excel', 'read_files', 'read_markdown', 'discover', 'resume', 'query', 'compound_review', 'preview', 'ui_event', 'commit', 'receipt', 'cancel'].includes(args.action) ? args.action : null
     } else if (tool.startsWith('mcp__inspection-compositions__') || tool === 'inspect_device_status') {
       module = 'security-inspection'; operation = tool.split('__').at(-1)
     } else if (tool.startsWith('mcp__troubleshooting-compositions__')) {
