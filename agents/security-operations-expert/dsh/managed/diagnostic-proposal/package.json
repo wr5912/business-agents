@@ -1,0 +1,12 @@
+{
+  "name": "diagnostic-proposal",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./prompt-v1": "./prompt.mjs"
+  },
+  "files": [
+    "prompt.mjs"
+  ]
+}
