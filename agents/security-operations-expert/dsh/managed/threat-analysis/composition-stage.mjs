@@ -162,3 +162,23 @@ export function threatStageAdmission(stage, state) {
   }
   return 'run'
 }
+
+/** 首次取证使用的分析期限与初始业务回执。 */
+export function initialThreatRun(runId, incidentId, startedAt) {
+  return {
+    analysis_deadline: startedAt + 30 * 60,
+    result: { schema_version: '1.0', run_id: runId, incident_id: incidentId, model: null, llm_invoked: false, status: 'claim_failed' },
+  }
+}
+
+export function threatStageTimeout(stage, deadline, now) {
+  if (stage === 'collect' || stage === 'infer') {
+    return Math.max(1000, Math.ceil((deadline - now) * 1000) + 120_000)
+  }
+  return 150_000
+}
+
+export function threatStageFailureStatus(stage, judgementId) {
+  if (stage === 'collect' && judgementId) return 'evidence_failed'
+  if (stage === 'infer') return 'model_failed'
+}

@@ -7,7 +7,7 @@ import test from 'node:test'
 
 const pkg = new URL('../dsh/managed/threat-analysis/', import.meta.url)
 const { exports } = JSON.parse(await readFile(new URL('package.json', pkg), 'utf8'))
-const { threatPython, threatStageAdmission } = await import(new URL(exports['./composition-stage-v1'], pkg).href)
+const { initialThreatRun, threatPython, threatStageAdmission, threatStageFailureStatus, threatStageTimeout } = await import(new URL(exports['./composition-stage-v1'], pkg).href)
 const fixtureRun = {
   schema_version: '1.0', run_id: 'run-11111111-1111-4111-8111-111111111111',
   incident_id: 'INC-20261015-000001', status: 'claim_failed', model: null, llm_invoked: false,
@@ -54,4 +54,18 @@ test('阶段准入沿用取证、推理和回写的先后约束', () => {
   assert.equal(threatStageAdmission('infer', collected), 'skipped')
   assert.equal(threatStageAdmission('infer', { ...collected, inference_attempted: true }), 'unknown')
   assert.equal(threatStageAdmission('infer', { ...collected, result: { ...collected.result, route: 'five_source' } }), 'run')
+})
+
+test('初始回执、剩余分析预算与进程失败保留既有研判口径', () => {
+  assert.deepEqual(initialThreatRun(fixtureRun.run_id, fixtureRun.incident_id, 100.125),
+    { analysis_deadline: 1900.125, result: fixtureRun })
+  assert.equal(threatStageTimeout('collect', 10.125, 10), 120_125)
+  assert.equal(threatStageTimeout('infer', 10, 130), 1000)
+  assert.equal(threatStageTimeout('writeback', 10, 130), 150_000)
+  assert.equal(threatStageTimeout('report', 10, 130), 150_000)
+  assert.equal(threatStageFailureStatus('collect', 'fixture-id'), 'evidence_failed')
+  assert.equal(threatStageFailureStatus('collect', undefined), undefined)
+  assert.equal(threatStageFailureStatus('infer', undefined), 'model_failed')
+  assert.equal(threatStageFailureStatus('writeback', 'fixture-id'), undefined)
+  assert.equal(threatStageFailureStatus('report', 'fixture-id'), undefined)
 })

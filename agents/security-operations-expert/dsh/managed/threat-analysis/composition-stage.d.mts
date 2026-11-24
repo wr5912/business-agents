@@ -25,3 +25,10 @@ type ThreatStageAdmissionState = {
 }
 
 export function threatStageAdmission(stage: ThreatStage, state: ThreatStageAdmissionState): 'run' | 'unknown' | 'skipped'
+
+export function initialThreatRun(runId: string, incidentId: string, startedAt: number): {
+  analysis_deadline: number
+  result: { schema_version: '1.0'; run_id: string; incident_id: string; model: null; llm_invoked: false; status: 'claim_failed' }
+}
+export function threatStageTimeout(stage: ThreatStage, deadline: number, now: number): number
+export function threatStageFailureStatus(stage: ThreatStage, judgementId: unknown): 'evidence_failed' | 'model_failed' | undefined
