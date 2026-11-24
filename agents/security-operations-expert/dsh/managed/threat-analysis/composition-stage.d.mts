@@ -17,6 +17,21 @@ export interface ThreatStageProgramOutput<Run> {
 
 export const threatPython: string
 
+type ThreatRunBindings = {
+  socConnectionId: string
+  reportConnectionId: string
+  model?: { provider: string; model: string; reasoningEffort?: string }
+}
+type FrozenThreatBindings = {
+  bindings: ThreatRunBindings
+  result: { incident_id: string }
+  inference_attempted?: boolean
+}
+export function threatRunBindings(value: unknown): ThreatRunBindings
+export function assertNewThreatIncident(incidentId: unknown): asserts incidentId is string
+export function assertThreatRunBinding(stage: ThreatStage, bindings: ThreatRunBindings, input: { incident_id?: unknown }, frozen: FrozenThreatBindings): void
+export function assertThreatModelBinding(stage: ThreatStage, bindings: ThreatRunBindings, frozen: Pick<FrozenThreatBindings, 'bindings' | 'inference_attempted'>): void
+
 type ThreatStage = ThreatStageProgramInput<unknown>['stage']
 type ThreatStageAdmissionState = {
   readonly phases: Readonly<Partial<Record<ThreatStage, string>>>

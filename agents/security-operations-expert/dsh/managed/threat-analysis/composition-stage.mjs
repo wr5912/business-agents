@@ -151,6 +151,35 @@ finally:
 print(json.dumps({'result':run, 'phase_status':phase_status}, ensure_ascii=False))
 `
 
+export function threatRunBindings(value) {
+  if (!value || ![value.socConnectionId, value.reportConnectionId].every(id => typeof id === 'string' && /^[a-zA-Z0-9_.-]{1,128}$/.test(id))) {
+    throw new Error('invalid_threat_bindings')
+  }
+  if (value.model && ![value.model.provider, value.model.model].every(id => typeof id === 'string' && id.length > 0 && id.length <= 200)) {
+    throw new Error('invalid_threat_model')
+  }
+  return { socConnectionId: value.socConnectionId, reportConnectionId: value.reportConnectionId,
+    ...(value.model ? { model: { provider: value.model.provider, model: value.model.model,
+      ...(value.model.reasoningEffort === undefined ? {} : { reasoningEffort: value.model.reasoningEffort }) } } : {}) }
+}
+
+export function assertNewThreatIncident(incidentId) {
+  if (typeof incidentId !== 'string' || !/^INC-\d{8}-\d{6}$/.test(incidentId)) throw new Error('invalid_threat_incident_id')
+}
+
+export function assertThreatRunBinding(stage, bindings, input, frozen) {
+  if (bindings.socConnectionId !== frozen.bindings.socConnectionId || bindings.reportConnectionId !== frozen.bindings.reportConnectionId) {
+    throw new Error('threat_binding_conflict')
+  }
+  if (stage === 'collect' && input.incident_id !== frozen.result.incident_id) throw new Error('threat_incident_conflict')
+}
+
+export function assertThreatModelBinding(stage, bindings, frozen) {
+  if (stage !== 'infer' || !frozen.inference_attempted || !bindings.model) return
+  const original = frozen.bindings.model
+  if (original && Object.entries(bindings.model).some(([key, value]) => value !== original[key])) throw new Error('threat_model_conflict')
+}
+
 /** 新阶段由业务合同决定是否可以继续，已有阶段回执由调用方先处理。 */
 export function threatStageAdmission(stage, state) {
   if (stage !== 'collect' && !state.phases.collect) throw new Error('threat_collect_required')
