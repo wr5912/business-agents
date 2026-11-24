@@ -16,3 +16,12 @@ export interface ThreatStageProgramOutput<Run> {
 }
 
 export const threatPython: string
+
+type ThreatStage = ThreatStageProgramInput<unknown>['stage']
+type ThreatStageAdmissionState = {
+  readonly phases: Readonly<Partial<Record<ThreatStage, string>>>
+  readonly result: { readonly status: string; readonly route?: string }
+  readonly inference_attempted?: boolean
+}
+
+export function threatStageAdmission(stage: ThreatStage, state: ThreatStageAdmissionState): 'run' | 'unknown' | 'skipped'

@@ -150,3 +150,15 @@ finally:
     checkpoint()
 print(json.dumps({'result':run, 'phase_status':phase_status}, ensure_ascii=False))
 `
+
+/** 新阶段由业务合同决定是否可以继续，已有阶段回执由调用方先处理。 */
+export function threatStageAdmission(stage, state) {
+  if (stage !== 'collect' && !state.phases.collect) throw new Error('threat_collect_required')
+  if (stage === 'writeback' && state.result.status === 'evidence_ready') throw new Error('threat_inference_required')
+  if (stage === 'report' && !state.phases.writeback) throw new Error('threat_writeback_required')
+  if (stage === 'infer') {
+    if (state.inference_attempted) return 'unknown'
+    if (state.result.route !== 'five_source') return 'skipped'
+  }
+  return 'run'
+}
