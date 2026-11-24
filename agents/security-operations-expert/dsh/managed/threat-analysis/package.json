@@ -8,6 +8,7 @@
   },
   "exports": {
     "./composition-templates-v1": "./composition-templates.mjs",
-    "./replay-artifacts-v1": "./replay-artifacts.mjs"
+    "./replay-artifacts-v1": "./replay-artifacts.mjs",
+    "./composition-source-v1": "./composition-v1/source.json"
   }
 }
