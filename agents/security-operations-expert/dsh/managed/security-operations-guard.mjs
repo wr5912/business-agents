@@ -12,6 +12,7 @@ import { guardEchoViolations as echoViolations, structuredSummary as structuredE
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager']
+export const standaloneProjection = 'native-v1'
 
 const WORKSPACE_ROOT = '/work/harness/workspace'
 export const TOOL_ROUTES = Object.freeze({

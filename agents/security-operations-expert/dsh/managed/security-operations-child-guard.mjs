@@ -2,6 +2,7 @@ import { TOOL_ROUTES } from './security-operations-guard.mjs'
 
 export const name = 'security-operations-child-guard'
 export const inject = ['tools', 'mcpSessionManager']
+export const standaloneProjection = 'native-v1'
 
 const faultCapabilities = TOOL_ROUTES.faultAnalysis.map(name => name.slice('mcp__sec-ops__'.length))
 const roles = new Set(['fault', 'threat', 'response'])
