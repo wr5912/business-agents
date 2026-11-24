@@ -5,6 +5,22 @@ const stages = [
   { stage: 'report', title: '威胁分析：报告保存与交付', description: '保存已生成的报告，返回实际下载地址及固定交付摘要。' },
 ]
 
+export const compositionStageContract = {
+  input(config, runIdPattern) {
+    if (config.kind === 'composite' || config.stage === 'collect') {
+      return { key: 'incident_id', description: 'SOC 事件 ID，例如 INC-20261015-000001', pattern: '^INC-\\d{8}-\\d{6}$' }
+    }
+    return { key: 'run_id', description: '前序阶段返回的运行 ID', pattern: runIdPattern }
+  },
+  output: {
+    properties: {
+      run_id: { type: 'string' }, incident_id: { type: 'string' }, status: { type: 'string' }, phase_status: { type: 'string' },
+      route: { type: 'string' }, judgement_id: { type: 'string' }, artifacts: { type: 'array', items: { type: 'object' } },
+    },
+    required: ['run_id', 'incident_id', 'status', 'phase_status', 'artifacts'],
+  },
+}
+
 /** 生成尚未存在的业务编排草稿，保留目录中的既有条目。 */
 export function seedThreatCompositions(connectionId, catalog, bindings) {
   for (const { stage, title, description } of stages) {
