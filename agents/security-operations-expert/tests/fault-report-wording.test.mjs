@@ -201,10 +201,10 @@ test('短依据直接显示，多条依据按同次证据和设备逐条列出',
   const next = html.match(/<section[^>]+id="next-section"[^]*?<\/section>/u)?.[0]
   assert.ok(next)
   assert.doesNotMatch(next, /<details|查看本项依据|\[F4\]/u)
-  assert.match(next, /依据<\/span><div>.*该端口.*<\/div>/u)
+  assert.match(next, /依据<\/span><div>还没查到这个端口的监听记录，先核对目标主机上的服务 [^]*?\[F1\]/u)
   assert.match(next, /<li><strong[^>]*>防火墙 A（192\.0\.2\.1）<\/strong>.*<\/li><li><strong[^>]*>防火墙 B（192\.0\.2\.2）<\/strong>/u)
   assert.doesNotMatch(next, /另一防火墙|另一台设备的记录/u)
-  assert.match(next, /<li>首跳还没查到<\/li><li>回程还没查到<\/li><li>.*该端口/u)
+  assert.match(next, /<li>首跳还没查到 [^]*?\[F3\][^]*?<\/li><li>回程还没查到<\/li><li>还没查到这个端口/u)
   assert.match(html, /目标服务监听状态（198\.51\.100\.20:8080\/TCP）/u)
   assert.doesNotMatch(html, /目标服务未监听（198\.51\.100\.20:8080\/TCP）/u)
   assert.match(html, /<div class="observation">[^]*?<ul class="evidence-rows"><li>[^]*?<\/li><li>/u)
@@ -216,6 +216,43 @@ test('候选路由说清查到什么，保留实际路径待核实', () => {
     items: [{ id: 'route', check: 'routeEvidence', run_id: runId, execution_status: 'completed',
       evidence: { status: 'CANDIDATES', candidates: [{ id: 1 }, { id: 2 }] } }],
   })
-  assert.match(html, /查到 2 条候选路由，实际走哪一条还要核实/u)
+  assert.match(html, /查到候选路由，实际走哪一条还要核实（共 2 条）/u)
   assert.doesNotMatch(html, /CANDIDATES（未定义状态）/u)
+})
+
+test('设备排故概况区分 SOC 记录与业务影响，核查依据分开保留来源和每条缺口', () => {
+  const run_id = 'run-offline-render-fixture'
+  const asset = { assetId: 42, ip: '192.0.2.42' }
+  const base = { run_id, ...asset, execution_status: 'completed' }
+  const html = render({
+    kind: 'device-offline', run_id, scope: { asset },
+    items: [
+      { ...base, id: 'resolve', check: 'resolve' },
+      { ...base, id: 'status', check: 'soc-state', reported_state: 'OFFLINE' },
+      {
+        ...base, id: 'alerts', check: 'alerts', message: '读取了 SOC 告警记录',
+        gaps: [
+          { reason: '告警保留期未经核对' },
+          { reason: '应用值班交接记录尚未读取' },
+          { reason: '缺少该业务的可用性回执' },
+        ],
+      },
+      { ...base, id: 'management', check: 'management-observation', execution_status: 'unavailable' },
+      { ...base, id: 'old', run_id: 'older', check: 'soc-state', reported_state: 'ONLINE' },
+    ],
+    unified_conclusion: {
+      impactScope: { confirmedImpact: false },
+      primaryRecommendation: { title: '核对这台设备的现状', evidenceRefs: ['status', 'alerts', 'management', 'old'] },
+    },
+  })
+  const overview = html.match(/<section[^>]+id="overview-section"[^]*?<\/section>/u)?.[0]
+  assert.match(overview, /SOC 设备状态 OFFLINE（离线） · 业务影响待核实/u)
+  const next = html.match(/<section[^>]+id="next-section"[^]*?<\/section>/u)?.[0]
+  assert.match(next, /<li>[^<]*OFFLINE（离线）[^<]*<button[^>]*data-evidence-ref="F2"/u)
+  assert.match(next, /<li>[^<]*读取了 SOC 告警记录[^<]*<button[^>]*data-evidence-ref="F3"/u)
+  assert.match(next, /<li>管理侧观察 · 能力不可用，未取得结果 <button[^>]*data-evidence-ref="F4"/u)
+  for (const gap of ['告警保留期未经核对', '应用值班交接记录尚未读取', '缺少该业务的可用性回执']) {
+    assert.ok(next.includes('<li>' + gap + '</li>'))
+  }
+  assert.doesNotMatch(next, /data-evidence-ref="F5"/u)
 })
