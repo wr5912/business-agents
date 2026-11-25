@@ -525,7 +525,8 @@ if(rows.length)applyFilter();
     if (check === "collectionCapability") return Array.isArray(ev.groups) ? `\u91C7\u96C6\u80FD\u529B\u5206\u7EC4 ${ev.groups.length} \u9879` : "\u91C7\u96C6\u80FD\u529B\u6570\u636E\u672A\u63D0\u4F9B";
     const gaps = includeGaps ? evidenceGaps(item) : [];
     const gapText = gaps.length ? `\uFF1B\u7F3A\u53E3\uFF1A${gaps.slice(0, 2).join("\uFF1B")}` : "";
-    const timeText = `\u89C2\u6D4B\u65F6\u95F4 ${item.observed_at ?? "\u672A\u63D0\u4F9B"}\uFF08\u65F6\u533A ${item.source_timezone ?? "unknown"}\uFF09`;
+    const timezone = item.source_timezone && item.source_timezone !== "unknown" ? item.source_timezone : "未标明";
+    const timeText = `观测时间 ${item.observed_at ?? "未提供"}（时区 ${timezone}）`;
     const online = onlineValue(item), signals = ev.stateEvidence?.signals ?? item.stateEvidence?.signals;
     if (online !== void 0) return `SOC 在线记录为 ${onlineEvidence(item)}，信号 ${Array.isArray(signals) ? signals.length : "未提供"} 条；${timeText}${gapText}`;
     if (typeof item.message === "string" && item.message.trim()) return socStateInEvidence(item.message) + gapText;
@@ -735,7 +736,7 @@ if(rows.length)applyFilter();
       const evidenceObjects = records(step.evidenceObjects);
       const rows = refs.flatMap(entry => {
         const path = pathGaps(entry);
-        const gaps = entry.item.check === "portEvidence" ? [] : evidenceGaps(entry.item);
+        const gaps = ["portEvidence", "routeEvidence"].includes(entry.item.check) ? [] : evidenceGaps(entry.item);
         let facts = (path.length ? path : [observationSummary(entry, false), ...gaps]).map(line => escapeHtml(line));
         const candidates = records(entry.item.candidate_policy_checks).filter(check =>
           typeof check.object === "string" && check.object.trim() && typeof check.message === "string" && check.message.trim());
