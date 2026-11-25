@@ -4,14 +4,14 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="dsh-ui-presentation" content="embedded"><title>{{TITLE}}</title>
 <style>
 :root { color-scheme:light dark; }
-html[data-fault-rendered],html[data-fault-rendered] body { margin:0; background:light-dark(#fff,#182230); }
+html[data-fault-rendered],html[data-fault-rendered] body { margin:0; background:light-dark(#fff,#1c241f); }
 html[data-fault-rendered] body > :is(header.mast,main.report-fault) { display:none; }
 main.fault-answer {
-  --paper:light-dark(#fff,#182230); --ink:light-dark(#172b40,#e5edf6); --muted:light-dark(#4d647a,#acc0d5);
-  --line:light-dark(#d7e1eb,#3a4e64); --tint:light-dark(#eff5fb,#233448);
-  --accent:light-dark(#245e91,#9ac7f1); --outline:light-dark(#72a3ce,#729dca);
-  --number-width:30px; --number-gap:6px; --title-inset:calc(var(--number-width) + var(--number-gap));
-  box-sizing:border-box; width:100%; max-width:1040px; min-width:0; margin:0 auto; padding:12px 16px 18px;
+  --paper:light-dark(#fff,#1c241f); --ink:light-dark(#202e25,#e7efe9); --muted:light-dark(#69766d,#a4b1a7);
+  --line:light-dark(#e0e6e0,#354239); --tint:light-dark(#f5f8f4,#252e28);
+  --accent:light-dark(#247343,#9ad5aa); --outline:#78a988;
+  --chapter-number-width:10px; --number-width:21px; --number-gap:5px; --title-inset:calc(var(--number-width) + var(--number-gap));
+  box-sizing:border-box; width:100%; max-width:1040px; min-width:0; margin:0 auto; padding:12px 12px 18px;
   background:var(--paper); color:var(--ink); font:13px/1.65 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;
   font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
 }
@@ -22,7 +22,7 @@ main.fault-answer {
 .fault-answer :is(button,a):focus-visible { outline:2px solid var(--outline); outline-offset:2px; }
 .fault-answer a { color:var(--accent); text-underline-offset:3px; }
 .fault-answer .report-heading { padding-bottom:12px; border-bottom:1px solid var(--line); }
-.fault-answer .report-heading h1 { margin:0 0 4px; font-size:21px; line-height:1.42; font-weight:700; }
+.fault-answer .report-heading h1 { margin:0 0 4px; font-size:20px; line-height:1.5; font-weight:650; }
 .fault-answer .report-heading p { margin:0; font-size:12px; color:var(--muted); }
 .fault-answer .report-toc { display:flex; flex-wrap:wrap; gap:4px 14px; margin-top:8px; font-size:12px; }
 .fault-answer .print-reference { display:none; }
@@ -30,9 +30,13 @@ main.fault-answer {
 .fault-answer :is(.reply-section-title,.check-heading,.next-heading) {
   display:grid; grid-template-columns:var(--number-width) minmax(0,1fr); column-gap:var(--number-gap); align-items:baseline;
 }
-.fault-answer .reply-section-title { margin:0 0 9px; font-size:15px; line-height:1.45; font-weight:700; }
-.fault-answer :is(.section-number,.item-number) { color:var(--muted); font:500 12px/1.7 ui-monospace,Consolas,monospace; white-space:nowrap; }
-.fault-answer .overall-verdict { margin:0 0 8px; padding:8px 10px; background:var(--tint); border-left:3px solid var(--accent); border-radius:3px; }
+.fault-answer .reply-section-title {
+  grid-template-columns:var(--chapter-number-width) minmax(0,1fr);
+  margin:0 0 9px; font-size:14px; line-height:1.65; font-weight:600;
+}
+.fault-answer :is(.section-number,.item-number) { color:var(--ink); font:inherit; text-align:start; font-variant-numeric:tabular-nums; white-space:nowrap; }
+.fault-answer :is(.check-heading,.next-heading) { font-weight:600; }
+.fault-answer .overall-verdict { margin:0 0 8px; padding:8px 10px; background:var(--tint); border-radius:3px; }
 .fault-answer .judgement-lead { display:block; font-size:14px; font-weight:700; }
 .fault-answer .reading-note,.fault-answer .root-evidence { margin:3px 0 0; color:var(--muted); }
 .fault-answer .overview-facts { margin:0; border-top:1px solid var(--line); }
@@ -45,7 +49,7 @@ main.fault-answer {
 .fault-answer .check-item { border-bottom:1px solid var(--line); padding:14px 0; }
 .fault-answer .check-item:first-child { padding-top:0; }
 .fault-answer .check-heading { grid-template-columns:var(--number-width) minmax(0,1fr) auto; }
-.fault-answer .check-heading h3,.fault-answer .next-heading h3 { min-width:0; margin:0; font-size:14px; line-height:1.75; font-weight:650; }
+.fault-answer .check-heading h3,.fault-answer .next-heading h3 { min-width:0; margin:0; font-size:13px; line-height:1.65; font-weight:600; }
 .fault-answer .check-state,.fault-answer .evidence-state { color:var(--muted); font-size:12px; text-align:end; }
 .fault-answer .check-state[data-state=confirmed] { color:var(--accent); font-weight:750; }
 .fault-answer .check-body { margin-inline-start:var(--title-inset); font-size:12px; }
@@ -58,23 +62,28 @@ main.fault-answer {
 .fault-answer .ref { display:inline; padding:0 3px; border:0; border-radius:3px; background:transparent; color:var(--accent); cursor:pointer; font:12px/1.6 ui-monospace,Consolas,monospace; }
 .fault-answer .ref:hover { background:var(--tint); text-decoration:underline; }
 .fault-answer .section-note { margin:0 0 7px; font-size:12px; }
-.fault-answer .next-list { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:8px; padding:0; margin:0; list-style:none; }
-.fault-answer .next-item { min-width:0; padding:8px 9px; border:1px solid var(--line); border-top:2px solid var(--outline); border-radius:5px; }
-.fault-answer .next-heading h3 { font-size:13px; line-height:1.48; }
-.fault-answer .next-fields { display:grid; gap:3px; margin:5px 0 0 var(--title-inset); font-size:12px; }
-.fault-answer .next-fields > div { display:grid; grid-template-columns:54px minmax(0,1fr); gap:5px; }
-.fault-answer .next-fields dt { font-weight:700; color:var(--muted); }
+.fault-answer .next-list { margin:0; padding:0; list-style:none; }
+.fault-answer .next-item { min-width:0; padding:6px 0 8px; }
+.fault-answer .next-item + .next-item { border-top:1px solid var(--line); }
+.fault-answer .next-fields { display:grid; gap:1px; margin:2px 0 0 var(--title-inset); font-size:12px; }
+.fault-answer .next-fields > div { display:grid; grid-template-columns:4.1em minmax(0,1fr); gap:7px; align-items:baseline; }
+.fault-answer .next-fields dt { font-weight:500; color:var(--muted); }
 .fault-answer .next-fields dd { margin:0; }
+.fault-answer .next-evidence { margin:2px 0 0 var(--title-inset); font-size:12px; color:var(--muted); }
+.fault-answer .next-evidence summary { width:fit-content; cursor:pointer; color:var(--accent); }
+.fault-answer .next-evidence p { margin:3px 0; }
 .fault-answer .recovery-note { margin-top:7px; padding:5px 8px; background:var(--tint); }
 .fault-answer .report-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; margin-top:18px; padding-top:9px; border-top:1px solid var(--line); }
 .fault-answer .report-identity { min-width:0; color:var(--muted); font-size:12px; }
 .fault-answer .report-identity strong { color:var(--ink); margin-right:6px; }
 .fault-answer :is(.report-actions,.preview-tools,.evidence-panel-actions) { display:flex; flex-wrap:wrap; gap:5px; }
 .fault-answer :is(.report-actions,.preview-tools,.evidence-panel-actions,.evidence-panel-head,.print-control) button {
-  min-height:32px; padding:3px 8px; border:1px solid var(--line); border-radius:4px;
-  background:var(--paper); color:var(--accent); font-size:12px; white-space:nowrap; cursor:pointer;
+  min-height:36px; padding:4px 10px; border:1px solid var(--line); border-radius:6px;
+  background:var(--paper); color:var(--ink); font-size:12px; font-weight:500; white-space:nowrap; cursor:pointer;
 }
 .fault-answer :is(.report-actions,.preview-tools,.evidence-panel-actions,.evidence-panel-head,.print-control) button:hover { background:var(--tint); }
+.fault-answer .report-footer [data-report-preview] { background:#247343; border-color:#247343; color:#fff; font-weight:600; }
+.fault-answer .report-footer [data-report-preview]:hover { background:#1e6238; }
 .fault-answer .resource-status { margin:0; color:var(--muted); font-size:12px; }
 .fault-answer .resource-status:empty { display:none; }
 .fault-answer .evidence-panel {
@@ -103,12 +112,12 @@ main.fault-answer {
   border-radius:4px; font:11px/1.65 ui-monospace,Consolas,monospace; white-space:pre-wrap; overflow-wrap:anywhere;
 }
 .fault-answer .preview-dialog {
-  inset:0; width:min(980px,calc(100vw - 22px)); max-width:none; max-height:min(85vh,690px);
+  inset:0; width:min(760px,calc(100vw - 20px)); max-width:none; max-height:min(80vh,625px);
   margin:auto; padding:0; color:var(--ink); background:var(--paper); border:1px solid var(--line);
-  border-radius:7px; box-shadow:0 12px 36px #12243838;
+  border-radius:8px;
 }
 .fault-answer .preview-dialog[open] { display:flex; flex-direction:column; overflow:hidden; }
-.fault-answer .preview-dialog::backdrop { background:#152b4666; }
+.fault-answer .preview-dialog::backdrop { background:#172d2259; }
 .fault-answer .preview-dialog[data-embedded] { position:fixed; bottom:auto; margin:0 auto; }
 .fault-answer .preview-toolbar { flex:none; background:var(--tint); border-bottom:1px solid var(--line); padding:8px 11px; }
 .fault-answer .preview-head { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 9px; }
@@ -118,9 +127,8 @@ main.fault-answer {
 .fault-answer .report-print-evidence article { border-top:1px solid var(--line); margin:9px 0; padding:7px 0; }
 .fault-answer .report-print-evidence h2,.fault-answer .report-print-evidence h3 { margin:0 0 4px; }
 .fault-answer .empty { color:var(--muted); font-size:12px; }
-@media(max-width:760px) { .fault-answer .next-list { grid-template-columns:1fr; } }
 @media(max-width:560px) {
-  main.fault-answer { --number-width:28px; --number-gap:5px; padding:10px 12px 15px; }
+  main.fault-answer { padding:10px 12px 15px; }
   .fault-answer .report-heading h1 { font-size:18px; }
   .fault-answer .reply-section-title { font-size:14px; }
   .fault-answer .overview-facts > div { grid-template-columns:64px minmax(0,1fr); }
@@ -128,7 +136,7 @@ main.fault-answer {
   .fault-answer .check-state { max-width:92px; }
   .fault-answer .observation,.fault-answer .check-reason { grid-template-columns:28px minmax(0,1fr); gap:6px; }
 }
-html[data-dsh-file-action=print] .fault-answer :is(.report-toc a,.ref,[data-evidence-index]) { display:none; }
+html[data-dsh-file-action=print] .fault-answer :is(.report-toc a,.ref,[data-evidence-index],.next-evidence) { display:none; }
 html[data-dsh-file-action=print] .fault-answer .print-reference { display:inline; }
 html[data-dsh-file-action=print] .fault-answer .report-heading {
   display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:10px; align-items:start;
@@ -142,7 +150,7 @@ html[data-dsh-file-action=print] .fault-answer .report-heading > :is(h1,p,nav) {
 .fault-answer .print-control input { margin:0; accent-color:var(--accent); cursor:pointer; }
 @media print {
   html[data-dsh-file-action=print] .fault-answer .report-heading { display:block; }
-  .fault-answer :is(.report-toc a,.ref) { display:none !important; }
+  .fault-answer :is(.report-toc a,.ref,.next-evidence) { display:none !important; }
   .fault-answer .print-reference { display:inline; }
   main.fault-answer { max-width:none; padding:0; }
   .fault-answer :is(.report-actions,.preview-dialog,.evidence-panel,.resource-status,.print-control) { display:none !important; }
@@ -192,8 +200,9 @@ html[data-dsh-file-action=print] .fault-answer .report-heading > :is(h1,p,nav) {
 <template data-fault-part="reference"><button type="button" class="ref" data-evidence-ref="{{ALIAS}}" aria-haspopup="dialog" aria-expanded="false" aria-label="查看证据 {{ALIAS}} {{CHECK}}">[{{ALIAS}}]</button><span class="print-reference">[{{ALIAS}}]</span></template>
 <template data-fault-part="path"><div><dt>业务路径</dt><dd>{{NODES}} {{REFERENCE}}</dd></div></template>
 <template data-fault-part="related"><div><dt>相关设备</dt><dd>{{DEVICES}}<small>以上为已查询的相关设备，经过顺序待路径确认。</small></dd></div></template>
-<template data-fault-part="next-section"><section class="answer-section" id="next-section"><h2 class="reply-section-title"><span class="section-number">3</span><span>{{NEXT_TITLE}}</span></h2><p class="section-note">以下为建议动作，尚未执行。</p><ol class="next-list">{{NEXT_STEPS}}</ol>{{RECOVERY}}</section></template>
-<template data-fault-part="next"><li class="next-item"><div class="next-heading"><span class="item-number">3.{{INDEX}}</span><h3>{{TITLE}} {{REFERENCES}}</h3></div><dl class="next-fields">{{FIELDS}}</dl></li></template>
+<template data-fault-part="next-section"><section class="answer-section" id="next-section"><h2 class="reply-section-title"><span class="section-number">3</span><span>{{NEXT_TITLE}}</span></h2><p class="section-note">{{NEXT_NOTE}}</p><ol class="next-list">{{NEXT_STEPS}}</ol>{{RECOVERY}}</section></template>
+<template data-fault-part="next"><li class="next-item"><div class="next-heading"><span class="item-number">3.{{INDEX}}</span><h3>{{TITLE}} {{REFERENCES}}</h3></div><dl class="next-fields">{{FIELDS}}</dl>{{DETAIL}}</li></template>
+<template data-fault-part="next-evidence"><details class="next-evidence"><summary>查看本项依据</summary><p>{{VALUE}}</p></details></template>
 <template data-fault-part="next-field"><div><dt>{{LABEL}}</dt><dd>{{VALUE}}</dd></div></template>
 <template data-fault-part="source-field"><div class="source-field"><dt>{{LABEL}}</dt><dd>{{VALUE}}</dd></div></template>
 <template data-fault-part="receipt"><div class="receipt-block">{{CAPTION}}<pre class="receipt-code">{{CONTENT}}</pre></div></template>
@@ -750,21 +759,31 @@ if(rows.length)applyFilter();
       "configuration-path": "需要判断本次连接的实际首跳或经过设备时核查。",
       pathEvidence: "确认候选设备与本次连接有关时核查相应规则。"
     };
+    function commonRecommendation(field) {
+      const first = nextSteps[0]?.[field];
+      return nextSteps.length > 1 && typeof first === "string" && first.trim()
+        && nextSteps.every((item) => typeof item[field] === "string" && item[field].trim() === first.trim())
+        ? first.trim() : "";
+    }
+    const commonScope = commonRecommendation("authorization");
+    const commonVerification = commonRecommendation("verificationMethod");
+    const commonNote = [commonScope, commonVerification].filter(Boolean).join(" · ");
     const nextHtml = nextSteps.map((item, index) => {
       const refs = resolvableFacts(item.evidenceRefs);
       const firstCheck = refs[0]?.item.check;
       const condition = [item.conditions, item.trigger, item.prerequisites].find((value) => typeof value === "string" && value.trim())
         ?? (Object.hasOwn(conditionsByCheck, firstCheck) ? conditionsByCheck[firstCheck] : undefined);
       const terms = [
-        ["适用条件", condition], ["核查依据", refs[0] ? observationSummary(refs[0]) : undefined],
-        ["责任方", item.owner], ["完成标准", item.completionCriteria],
-        ["复验方式", item.verificationMethod], ["操作范围", item.authorization]
+        ["适用条件", condition], ["责任方", item.owner], ["完成标准", item.completionCriteria],
+        ["复验方式", commonVerification ? undefined : item.verificationMethod],
+        ["操作范围", commonScope ? undefined : item.authorization]
       ];
       const fields = terms.filter(([, value]) => typeof value === "string" && value.trim())
         .map(([label, value]) => faultFill("next-field", { LABEL: label, VALUE: value })).join("");
       return faultFill("next", {
         INDEX: index + 1, TITLE: item.title, REFERENCES: fragment(refs.map((entry) => cite(entry)).join(" ")),
-        FIELDS: fragment(fields)
+        FIELDS: fragment(fields),
+        DETAIL: fragment(refs[0] ? faultFill("next-evidence", { VALUE: observationSummary(refs[0]) }) : "")
       });
     }).join("");
     const chapters = [
@@ -798,7 +817,8 @@ if(rows.length)applyFilter();
       OVERVIEW_TITLE: chapters[0].title,
       CHECKS_TITLE: chapters[1].title,
       NEXT_SECTION: fragment(nextHtml ? faultFill("next-section", {
-        NEXT_TITLE: chapters[2].title, NEXT_STEPS: fragment(nextHtml), RECOVERY: fragment(recovery)
+        NEXT_TITLE: chapters[2].title, NEXT_NOTE: "以下为建议动作，尚未执行。" + commonNote,
+        NEXT_STEPS: fragment(nextHtml), RECOVERY: fragment(recovery)
       }) : ""),
       EVIDENCE_COUNT: evidence.length,
       EVIDENCE_ROWS: fragment(evidenceRows(report, evidence, receipts, receiptChars))
@@ -925,19 +945,20 @@ if(rows.length)applyFilter();
   }
 
   function positionEmbeddedPreview() {
+    const maximum = 625;
     const { visibleTop, visibleBottom, maxHeight } = window.dsh?.layout ?? {};
     if (Number.isFinite(visibleTop) && Number.isFinite(visibleBottom) && visibleBottom >= visibleTop) {
       // The host reports the unoccluded chat area in iframe viewport coordinates.
       const top = Math.max(0, Math.min(innerHeight, visibleTop));
       const bottom = Math.max(top, Math.min(innerHeight, visibleBottom));
-      const height = Math.min(690, Math.max(0, bottom - top - 16));
+      const height = Math.min(maximum, Math.max(0, bottom - top - 16));
       preview.style.maxHeight = height + 'px';
       preview.style.top = (top + bottom - height) / 2 + 'px';
       if (preview.open && preview.clientHeight <= previewToolbar.offsetHeight) preview.close();
       return true;
     }
-    const hostLimit = Number.isFinite(maxHeight) && maxHeight > 0 ? maxHeight : 690;
-    const height = Math.min(innerHeight * 0.85, 690, hostLimit);
+    const hostLimit = Number.isFinite(maxHeight) && maxHeight > 0 ? maxHeight : maximum;
+    const height = Math.min(innerHeight * 0.8, maximum, hostLimit);
     const lastTop = Math.max(8, innerHeight - height - 8);
     const expectedTop = previewTrigger.getBoundingClientRect().top - Math.min(220, height / 2);
     preview.style.maxHeight = height + 'px';

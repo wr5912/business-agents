@@ -233,6 +233,143 @@ main .resource-status:empty{display:none}
 main [hidden]{display:none!important}
 .report-fault>.report-actions.no-print{display:none}
 @media(max-width:599px){main .report-actions button{min-height:44px;height:auto;padding:6px 10px}main .report-heading h1,main.answer .report-title{font-size:18px}main .evidence-heading{align-items:flex-start;flex-wrap:wrap;gap:6px}main .evidence-total{white-space:normal}main .evidence-label{display:block}}
+main.answer {
+  --section-inset: 12px; --number-width: 30px; --number-gap: 8px;
+  padding: 0 0 12px; background: var(--paper); font: 13px/1.65 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+main.answer > :is(header,section) {margin: 0; padding: 12px var(--section-inset); border: 0;}
+main.answer > :is(header,section) + section {border-top: 1px solid var(--line);}
+main.answer .report-heading .report-title {margin: 0 0 2px; line-height: 1.5;}
+main.answer .report-identity {margin: 0; color: var(--muted); line-height: 1.65;}
+main.answer :is(.section-heading,.priority-heading,.check-heading) {
+  display: grid; grid-template-columns: var(--number-width) minmax(0, 1fr);
+  column-gap: var(--number-gap); justify-content: start; align-items: baseline;
+  min-width: 0; padding: 0; margin: 0 0 6px; border: 0;
+  font: 600 14px/1.65 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink); letter-spacing: 0;
+}
+body[data-mode=b] main.answer .section-heading {
+  display: grid; align-items: baseline; gap: var(--number-gap); margin: 0 0 6px;
+  font: 600 14px/1.65 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+}
+main.answer :is(.priority-heading,.check-heading) {font-size: 13px;}
+main.answer :is(.section-number,.item-number) {
+  display: block; min-width: 0; width: auto; height: auto; padding: 0; margin: 0;
+  color: var(--muted); font: 500 12px/1.65 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  border-radius: 0; background: none; letter-spacing: 0;
+}
+main.answer .heading-title {min-width: 0; overflow-wrap: anywhere;}
+main.answer .overall-verdict {display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0 2px;}
+main.answer .overall-verdict > :is(strong,span) {margin: 0; font-size: 13px; line-height: 1.65; color: var(--ink);}
+main.answer .overall-verdict > strong {
+  padding: 2px 6px; border: 0; border-radius: 4px; font-size: 11px; font-weight: 600;
+  color: light-dark(#247343,#9ad5aa); background: light-dark(#eaf4ec,#263d2d);
+}
+main.answer .overall-verdict[data-tone=warning] > strong {
+  color: light-dark(#885c1e,#e5bd7e); background: light-dark(#fff6e6,#3d3221);
+}
+main.answer .result-intro {display: block; margin: 4px 0 0; font-size: 12px; color: var(--muted);}
+main.answer .dimension-summaries {margin: 8px 0 0; border: 0;}
+main.answer .summary-line {
+  display: grid; grid-template-columns: clamp(5.6rem, 24%, 8.4rem) minmax(0, 1fr);
+  align-items: start; gap: 5px 10px; margin: 0; padding: 3px 0; border: 0; font-size: 13px; line-height: 1.65;
+}
+main.answer .summary-line + .summary-line {border-top: 1px solid var(--line);}
+main.answer .summary-name {font-weight: 500; color: var(--muted);}
+main.answer .summary-value {min-width: 0; color: var(--ink);}
+main.answer .summary-metric {display: inline; white-space: normal;}
+main.answer .summary-value .metric-neutral,
+main.answer .summary-value :is(.metric-warning,.metric-risk,.metric-good)[data-zero] {font-weight: 500; color: var(--ink);}
+main.answer .summary-value .metric-risk {color: light-dark(#ae4036,#f0a299);}
+main.answer .summary-value .metric-warning {color: light-dark(#885c1e,#e5bd7e);}
+main.answer .summary-value .metric-good {color: var(--green);}
+main.answer .priority-item {margin: 0; padding: 4px 0 8px; border: 0;}
+main.answer .priority-item + .priority-item {padding-top: 9px; border-top: 1px solid var(--line);}
+main.answer .priority-list .no-priority {margin: 0; padding: 3px 0; color: var(--muted);}
+main.answer .check-section {padding: 8px 0; border: 0; margin: 0;}
+main.answer .check-section + .check-section {border-top: 1px solid var(--line);}
+main.answer .check-section :is(.check-conclusion,.check-note,.full-results) {margin: 2px 0 0 calc(var(--number-width) + var(--number-gap));}
+main.answer .check-conclusion {font-size: 13px; color: var(--ink);}
+main.answer .check-note {font-size: 12px; color: var(--muted);}
+main.answer .full-results > summary {width: fit-content; min-height: 28px; padding: 4px 0; font-size: 12px;}
+main.answer .disclosure {margin: 4px 0 0; border: 0;}
+main.answer .disclosure :is(.source-heading,.source-copy) {padding-inline: 0;}
+main.answer .report-actions {margin: 8px 0 0;}
+main.answer :is(.result-host,.record-host) :is(th,td) {border-color: var(--line); padding-inline: 8px;}
+main.answer :is(.result-host,.record-host) th {font-size: 11px; font-weight: 500; color: var(--muted);}
+main.answer :is(.result-host,.record-host) th,main.answer .nested-table th {background: var(--soft);}
+main.answer .result-host :is(.table-scroll,.nested-scroll) {max-width: 100%; min-width: 0;}
+@media (max-width: 599px) {
+  main.answer {--number-width: 25px; --number-gap: 7px;}
+  main.answer .check-section .full-results {margin-inline-start: 0;}
+  main.answer .summary-line {grid-template-columns: minmax(0,1fr); gap: 1px;}
+  main.answer .issue-evidence-link {min-height: 36px;}
+}
+
+/* Match the typography, numbering and actions of the other security operations reports. */
+:root { --chapter-number-width:10px; --subheading-number-width:21px; --heading-gap:5px; }
+main.answer { --number-width:var(--subheading-number-width); --number-gap:var(--heading-gap); }
+main.answer :is(.section-heading,.priority-heading,.check-heading),
+body[data-mode=b] main.answer .section-heading {
+  display:grid; grid-template-columns:var(--subheading-number-width) minmax(0,1fr);
+  column-gap:var(--heading-gap); align-items:baseline;
+}
+body[data-mode=b] main.answer .section-heading { grid-template-columns:var(--chapter-number-width) minmax(0,1fr); }
+main.answer :is(.section-number,.item-number) {
+  display:block; min-width:0; width:auto; height:auto; padding:0; margin:0;
+  color:var(--ink); background:none; font:inherit; font-variant-numeric:tabular-nums; text-align:start;
+}
+.issue-fields {display:grid; gap:3px; margin:0 0 0 calc(var(--subheading-number-width) + var(--heading-gap));}
+.issue-fields > div {display:grid; grid-template-columns:4.35em minmax(0,1fr); gap:8px; align-items:baseline;}
+.issue-fields dt {color:var(--muted); font-size:12px; font-weight:500;}
+.issue-fields dd {margin:0; min-width:0; overflow-wrap:anywhere;}
+main.answer .issue-evidence-link {
+  width:auto; min-height:28px; margin:2px 0 0 calc(var(--subheading-number-width) + var(--heading-gap));
+  padding:2px 0; border:0; background:transparent; color:var(--green); font:inherit; font-size:12px;
+  text-align:start; white-space:normal; text-decoration:underline; text-underline-offset:3px;
+}
+main.answer .report-footer {
+  display:flex; flex-wrap:wrap; justify-content:space-between; align-items:center; gap:7px 10px;
+  margin:10px 0 0; padding:10px 0 0; border-top:1px solid var(--line);
+}
+main.answer .report-footer .report-identity {margin:0; font-size:12px;}
+main.answer .report-footer .report-actions {margin:0 0 0 auto; gap:6px;}
+main.answer .report-footer .preview-trigger {background:#247343; border-color:#247343; color:#fff; font-weight:600;}
+main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#fff;}
+.report-dialog {
+  position:fixed; inset:0; margin:auto; width:min(calc(100% - 20px),760px); height:min(80vh,625px);
+  padding:0; border:1px solid var(--line); border-radius:8px; background:var(--paper); color:var(--ink);
+  overflow:hidden; font:13px/1.65 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;
+}
+.report-dialog[open] {display:flex; flex-direction:column;}
+.report-dialog::backdrop {background:#172d2259;}
+.report-dialog .dialog-heading {
+  flex:none; display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 12px;
+  padding:8px 12px; background:var(--soft); border-bottom:1px solid var(--line);
+}
+.report-dialog .dialog-heading h2 {margin:0; font-size:14px; font-weight:600;}
+.report-dialog .dialog-actions,.print-toolbar {display:flex; flex-wrap:wrap; align-items:center; gap:6px;}
+.report-dialog .dialog-actions button,.print-toolbar button {
+  min-height:36px; padding:4px 10px; border:1px solid var(--line); border-radius:6px;
+  background:var(--paper); color:var(--ink); font:500 12px/1.65 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;
+}
+.report-dialog .dialog-content {min-height:0; overflow:auto; overscroll-behavior:contain;}
+.report-dialog .dialog-content > .resource-status {padding-inline:12px;}
+.report-dialog .evidence-directory {margin:0; padding:8px 12px; list-style:none;}
+.report-dialog .evidence-directory li + li {border-top:1px solid var(--line);}
+.report-dialog .evidence-directory button {min-height:36px; color:var(--green); text-align:start; text-decoration:underline;}
+.print-toolbar {justify-content:flex-end; padding:8px 12px; font:13px/1.65 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;}
+.print-report .print-table {width:100%; border-collapse:collapse; margin:8px 0 14px; font-size:11px;}
+.print-report .print-table :is(td,th) {padding:5px; border-bottom:1px solid var(--line); text-align:start; overflow-wrap:anywhere;}
+.print-report .print-table td :is(small,strong) {display:block;}
+.print-report .print-source pre {white-space:pre-wrap; overflow-wrap:anywhere; font-size:11px;}
+@media(max-width:599px){.report-dialog .dialog-actions button,.print-toolbar button{min-height:44px;}}
+@media print {
+  .print-toolbar {display:none;}
+  main.print-report h2,main.print-report h3 {break-after:avoid;}
+  main.print-report tr {break-inside:avoid;}
+  main.print-report .nested-scroll {max-height:none; overflow:visible;}
+}
 </style></head><body data-mode="b"><main class="answer" id="answer"></main><script id="inspection-data" type="application/json">__SECURITY_INSPECTION_DATA__</script><script>(function () {
   'use strict';
   const snapshot = JSON.parse(document.getElementById('inspection-data').textContent);
@@ -288,6 +425,7 @@ main [hidden]{display:none!important}
       if (value.childNodes.length) value.append(el('span', 'metric-separator', ' · '));
       const part = el('span', 'summary-metric');
       append(part, el('span', '', label + ' '), el('strong', 'metric-' + (tone || 'neutral'), number));
+      if (number === 0) part.querySelector('strong').dataset.zero = '';
       if (unit) part.append(el('span', '', ' ' + unit));
       value.append(part);
     }
@@ -295,7 +433,7 @@ main [hidden]{display:none!important}
     else if (dim === 'baseline') {
       value.classList.add('baseline-summary');
       baselineMetrics().forEach(function ([label, number, tone]) { metric(label, number, tone, '台'); });
-    } else if (dim === 'reachability') { metric('待核实规则', count(current.rules, 'incomplete'), 'warning'); metric('无适用对象', count(current.rules, 'not_applicable')); }
+    } else if (dim === 'reachability') { metric('不符合要求', count(current.rules, 'abnormal'), 'risk', '条'); metric('待核实规则', count(current.rules, 'incomplete'), 'warning'); metric('无适用对象', count(current.rules, 'not_applicable')); }
     else { metric('有历史记录设备', count(current.vulnerabilityAssets, 'has_records'), 'risk'); metric('完整读取为空', count(current.vulnerabilityAssets, 'empty')); }
     return value;
   }
@@ -355,11 +493,31 @@ main [hidden]{display:none!important}
     if(!current.data.checks?.[dim])return '本项结果未返回，无法判定';
     if (dim === 'status') return '离线 ' + count(current.status, 'offline') + ' 台 · 在线 ' + count(current.status, 'online') + ' 台';
     if (dim === 'baseline') return baselineMetrics().map(function ([label, number]) { return label + ' ' + number + ' 台'; }).join(' · ');
-    if (dim === 'reachability') return '待核实 ' + count(current.rules, 'incomplete') + ' 条规则 · 无适用对象 ' + count(current.rules, 'not_applicable') + ' 条';
+    if (dim === 'reachability') return '不符合规则 ' + count(current.rules, 'abnormal') + ' 条 · 待核实 ' + count(current.rules, 'incomplete') + ' 条规则 · 无适用对象 ' + count(current.rules, 'not_applicable') + ' 条';
     return '有历史记录 ' + count(current.vulnerabilityAssets, 'has_records') + ' 台 · 完整读取为空 ' + count(current.vulnerabilityAssets, 'empty') + ' 台';
   }
   function deviceExamples(rows, limit) {
-    return rows.slice(0, limit || 2).map(function (r) { const a = r.raw || r.asset; return nameOf(a) + '（' + a.ip + '）'; }).join('、');
+    return rows.slice(0, limit || 2).map(function (r) { const a = r.raw || r.asset; return nameOf(a) + (a.ip ? '（' + a.ip + '）' : ''); }).join('、');
+  }
+  function observedAt(value) {
+    return value ? ' · 观测时间 '+String(value).replace('T',' ').replace(/Z$/, ' UTC') : '';
+  }
+  function scopeSummary() {
+    const scope = current.data.scope || {};
+    const identities = Array.isArray(scope.assetIds) ? new Set(scope.assetIds.map(String)) : null;
+    const states = new Map();
+    current.status.forEach(function (row) {
+      const id = row.raw.assetId;
+      if ((typeof id !== 'number' && typeof id !== 'string') || !String(id).trim()
+        || identities && !identities.has(String(id)) || !['online','offline'].includes(row.category)) return;
+      const key = String(id);
+      states.set(key, states.has(key) && states.get(key) !== row.category ? 'conflict' : row.category);
+    });
+    const checked = Array.from(states.values()).filter(function (state) { return state !== 'conflict'; }).length;
+    const pending = Number.isSafeInteger(scope.count) && scope.count >= checked ? scope.count - checked : null;
+    const frozen = scope.frozen_at ? String(scope.frozen_at).replace('T',' ').replace(/Z$/, ' UTC') : '未返回';
+    return '本次范围 '+(scope.count ?? '未返回')+' 台设备 · 已核实在线状态 '+checked+' 台'
+      +(pending === null ? '' : '，'+pending+' 台待核实')+' · 范围冻结时间 '+frozen;
   }
   function severityCount(level) { return current.records.filter(function (r) { return r.category === level; }).length; }
   function priorityIssues() {
@@ -368,48 +526,80 @@ main [hidden]{display:none!important}
     if (scenario === 'deep' && current.records.length) {
       const assets = new Map(); current.records.filter(function (r) { return !(critical+high) || r.category === 'critical' || r.category === 'high'; }).forEach(function (r) { assets.set(r.asset.assetId, r); });
       result.push({dimension:'vulnerabilities',filter:critical+high?'priority':'all',records:true,title:critical+high?critical+' 条严重、'+high+' 条高危历史漏洞记录待复核':current.records.length+' 条历史漏洞记录待复核',
-        fact:'涉及 '+assets.size+' 台受检设备，包括 '+deviceExamples(Array.from(assets.values()),1)+'。',
+        objects:deviceExamples(Array.from(assets.values()))+'，共 '+assets.size+' 台设备。',
+        fact:'已有 SOC 历史漏洞记录。示例 '+(current.records[0].record.cve_id || '未返回漏洞标识')
+          + (current.records[0].record.source ? ' · 来源 '+current.records[0].record.source : '')
+          + observedAt(current.records[0].record.observed_at || current.records[0].record.last_seen_at)+'。当前适用性待复核。',
         advice:'先核对版本与历史处置记录，再依据来源建议确认修复方案。',
         verify:'复核适用性及处置状态；已有历史记录不能直接当作当前漏洞。',action:critical+high?'查看严重／高危记录 '+(critical+high)+' 条':'查看历史漏洞记录 '+current.records.length+' 条'});
     }
     if (offline.length) result.push({dimension:'status',filter:'offline',title:offline.length+' 台设备在 SOC 中显示离线',
-      fact:deviceExamples(offline)+'等，共 '+offline.length+' 台。',
+      objects:deviceExamples(offline)+(offline.length>2?'，共 '+offline.length+' 台设备。':''),
+      fact:'SOC 状态记录标明离线'+observedAt(offline[0].raw.observed_at)+'。业务通断尚待核实。',
       advice:'先核对维护记录和最近观测，区分计划下线与异常离线，再安排恢复。',
       verify:'以更新后的设备状态复核；本次数据尚不能证明业务中断。',action:'查看离线设备 '+offline.length+' 台'});
+    const abnormalRules = current.rules.filter(function (r) { return r.category === 'abnormal'; });
+    if (abnormalRules.length) {
+      const first = abnormalRules[0];
+      const record = first.items.find(function (item) { return item.status === 'abnormal'; });
+      const requirement = first.rule.ruleType || record.ruleType;
+      const expected = requirement === 'FORBIDDEN' ? '规则要求隔离' : requirement === 'REQUIRED' ? '规则要求互通' : '';
+      const conclusion = record.message || '同次巡检记录判定不符合要求。';
+      result.push({dimension:'reachability',filter:'abnormal',title:abnormalRules.length+' 条业务互联规则不符合要求',
+        objects:first.name+(record.srcIp && record.dstIp ? ' · '+record.srcIp+' → '+record.dstIp : '')
+          +(abnormalRules.length>1?'，共 '+abnormalRules.length+' 条规则。':''),
+        fact:(expected && !conclusion.startsWith(expected) ? expected+'。' : '')+conclusion+observedAt(record.observed_at),
+        advice:'核对该规则的实际业务影响和来源证据，优先复核对应通断或隔离检查对。',
+        verify:'用同一源地址、目的地址和规则复核，保存复核时的通断依据。',
+        action:'查看不符合要求的规则 '+abnormalRules.length+' 条'});
+    }
     const pending = current.rules.filter(function (r) { return r.category === 'incomplete'; });
     if (pending.length) {
       const rows = current.data.checks?.reachability?.items || [], failed = rows.filter(function (r) { return r.status === 'failed'; }).length, unknown = rows.filter(function (r) { return r.status === 'unknown'; }).length;
       result.push({dimension:'reachability',filter:'incomplete',title:pending.length+' 条业务互联规则尚不能判断是否符合要求',
-        fact:'包括“'+pending[0].name+'”等；'+failed+' 条记录读取失败'+(unknown?'、'+unknown+' 条证据不足':'')+'。',
+        objects:pending[0].name+(pending.length>1?'，共 '+pending.length+' 条规则。':''),
+        fact:failed+' 条记录读取失败，'+unknown+' 条记录证据不足。'+(failed+unknown===0?'已返回的检查记录仍不完整。':''),
         advice:'先核查路径查询与策略证据来源，补齐证据后再判断规则符合性。',
         verify:'逐条取得明确依据；读取失败不能当作业务不通或已阻断。',action:'查看待核实规则 '+pending.length+' 条'});
     }
     const abnormalBaseline=count(current.baseline,'abnormal');
     const conflict = current.baseline.filter(function (r) { return r.category === 'conflict'; }), failures = count(current.baseline,'failed');
+    const baselineIssues = current.baseline.filter(function (row) { return ['abnormal','no_template','no_data','conflict','failed'].includes(row.category); });
     if (abnormalBaseline || conflict.length || failures || count(current.baseline,'no_template') || count(current.baseline,'no_data')) result.push({dimension:'baseline',filter:'all',
       title:(abnormalBaseline?abnormalBaseline+' 台设备基线不达标':'基线覆盖不足')+(conflict.length?'，'+conflict.length+' 台设备存在证据冲突':''),
-      fact:(abnormalBaseline?abnormalBaseline+' 台不达标；':'')+count(current.baseline,'no_template')+' 台未绑定模板、'+count(current.baseline,'no_data')+' 台未采集数据'+(failures?'、'+failures+' 台读取失败':'')+(conflict.length?'；'+nameOf(conflict[0].raw)+' 的报告结论冲突':'')+'。',
+      objects:deviceExamples(baselineIssues)+(baselineIssues.length>2?'，共 '+baselineIssues.length+' 台设备。':''),
+      fact:(abnormalBaseline?abnormalBaseline+' 台不达标；':'')+count(current.baseline,'no_template')+' 台未绑定模板、'+count(current.baseline,'no_data')+' 台未采集数据'+(failures?'、'+failures+' 台读取失败':'')+(conflict.length?'；'+nameOf(conflict[0].raw)+' 的报告结论冲突':'')+observedAt(baselineIssues[0]?.raw.observed_at)+'。',
       advice:abnormalBaseline?'对照本次报告的检查项、实际值与要求值制定整改方案，再复核有效报告。':conflict.length?'先核对 '+nameOf(conflict[0].raw)+' 的报告与通过标志，再核对模板绑定和采集覆盖。':'按设备类型核对模板绑定和采集覆盖，再评估基线符合性。',
-      verify:'冲突及读取失败单列；未绑定、未采集不等于基线不达标。',action:'查看基线结果 '+current.baseline.length+' 台'});
+      verify:abnormalBaseline?'整改后复核同一设备、同一模板的实际值和要求值。'
+        :conflict.length||failures?'重新读取原设备和模板的报告，核对观测时间、结论及冲突字段。'
+        :'补齐模板绑定和采集后，核对每台设备是否生成可核对的基线结果。',
+      action:'查看基线结果 '+current.baseline.length+' 台'});
     const unverified=current.status.filter(function(r){return ['failed','unknown','missing'].includes(r.category);});
-    if(unverified.length)result.push({dimension:'status',filter:'all',title:unverified.length+' 台设备状态未完整取得',fact:deviceExamples(unverified)+'等；逐条保留失败、未采集或未返回的原始结论。',advice:'核对已有SOC状态来源、权限与最近观测，不按未知状态推断在线或离线。',verify:'取得明确状态或保留具体读取失败原因。',action:'查看全部设备状态'});
-    availableDimensions().forEach(function(d){if(!current.data.checks?.[d.id])result.push({dimension:d.id,filter:'all',title:d.title+'结果未返回',fact:'本次未取得该检查维度的完整明细，不能按零异常处理。',advice:'核对本Run对应检查与产物读取状态，保留现有结论。',verify:'同一Run应返回完整原始检查结果。',action:'查看本项结果状态'});});
+    if(unverified.length)result.push({dimension:'status',filter:'all',title:unverified.length+' 台设备状态未完整取得',
+      objects:deviceExamples(unverified)+(unverified.length>2?'，共 '+unverified.length+' 台设备。':''),
+      fact:'设备状态读取失败 '+count(unverified,'failed')+' 台，未采集 '+count(unverified,'unknown')+' 台，未返回 '+count(unverified,'missing')+' 台。',
+      advice:'核对 SOC 状态来源、权限与最近观测。',verify:'取得明确状态或保留具体读取失败原因。',action:'查看全部设备状态'});
+    availableDimensions().forEach(function(d){if(!current.data.checks?.[d.id])result.push({dimension:d.id,filter:'all',title:d.title+'结果未返回',objects:'本次检查范围内的对象，明细待核实。',fact:'本次未取得该检查维度的完整明细，不能按零异常处理。',advice:'核对本Run对应检查与产物读取状态，保留现有结论。',verify:'同一Run应返回完整原始检查结果。',action:'查看本项结果状态'});});
     return result;
   }
-  function revealDimension(issue) {
-    const section = document.querySelector('[data-result-dimension="'+issue.dimension+'"]');
+  function revealDimension(issue, target) {
+    const section = target.querySelector('[data-result-dimension="'+issue.dimension+'"]');
     section.querySelector('.full-results').open = true;
     let host = section.querySelector('.result-host');
     if (issue.records) { host.querySelector('.vulnerability-records').open = true; host = host.querySelector('.record-host'); }
     const select = host.querySelector('select'); select.value = issue.filter; select.dispatchEvent(new Event('change'));
+    if (issue.filter === 'abnormal' && issue.dimension === 'reachability') {
+      const matches = host.querySelectorAll('[data-details-key]');
+      if (matches.length === 1) matches[0].click();
+    }
     host.scrollIntoView({block:'start'});
   }
-  function renderReport() {
-    answer.replaceChildren();
+  function renderReport(target = answer, { actions = true, interactiveResults = true } = {}) {
+    target.replaceChildren();
     const reportHeading = el('header', 'report-heading');
     append(reportHeading, el('h1', 'report-title', scenario === 'routine' ? '常规安全巡检报告' : '深度安全巡检报告'));
     const identity = el('p', 'report-identity'); append(identity, el('span', 'identity-label', '报告编号'), el('code', 'report-id', current.data.run_id));
-    reportHeading.append(identity); answer.append(reportHeading);
+    reportHeading.append(identity); target.append(reportHeading);
     const overview = el('section','operator-overview'); overview.setAttribute('aria-label','系统整体概览');
     overview.append(numberedHeading(2, '1', '系统整体概览'));
     const verdict = el('p','overall-verdict');
@@ -419,39 +609,49 @@ main [hidden]{display:none!important}
     if(count(current.baseline,'abnormal'))messages.push('基线不达标');
     if(count(current.rules,'abnormal'))messages.push('互联规则异常');
     const gaps=current.data.complete!==true || availableDimensions().some(function(d){return !current.data.checks?.[d.id];});
+    const limited = [
+      [count(current.baseline,'no_template'), ' 台设备未绑定基线模板'],
+      [count(current.baseline,'no_data'), ' 台设备未采集基线数据'],
+    ].filter(function (entry) { return entry[0] > 0; });
     const judgment=messages.length?'存在'+messages.join('及')+(gaps?'，部分检查待核实。':'。'):gaps?'部分检查结果尚不能判定。':'本次已取得的检查结果未发现明确异常。';
-    append(verdict,el('strong','',messages.length?'需关注':gaps?'待核实':'已核对'),el('span','',judgment));
-    append(overview,verdict,el('p','result-intro','覆盖 '+(current.data.scope?.count ?? '未返回')+' 台设备 · '+availableDimensions().length+' 项检查 · 本次读取已结束'));
+    const baselineNote = limited.length ? ' '+limited.map(function (item) { return item.join(''); }).join('，')+'，这些设备的基线符合性待核实。' : '';
+    verdict.dataset.tone = messages.length || gaps || limited.length ? 'warning' : 'good';
+    append(verdict,el('strong','',messages.length?'需关注':gaps||limited.length?'待核实':'已核对'),el('span','',judgment+baselineNote));
+    append(overview,verdict,el('p','result-intro',scopeSummary()));
     const summaries = el('dl','dimension-summaries');
     availableDimensions().forEach(function (d) {
       const row=el('div','summary-line'); row.dataset.summaryDimension=d.id;
       append(row,el('dt','summary-name',d.title),overviewValue(d.id)); summaries.append(row);
     });
-    overview.append(summaries); answer.append(overview);
+    overview.append(summaries); target.append(overview);
     const priorities = el('section','priority-section'); priorities.setAttribute('aria-label','优先关注与处理建议');
     priorities.append(numberedHeading(2, '2', '优先问题与修复建议'));
     const list=el('ol','priority-list');
     priorityIssues().forEach(function(issue,index){
       const item=el('li','priority-item'); item.dataset.issueDimension=issue.dimension;
       const heading=numberedHeading(3, '2.' + (index + 1), issue.title, 'priority-heading');
-      append(item,heading,el('p','issue-fact',issue.fact));
-      const action=el('p','issue-advice'); append(action,el('strong','','建议：'),el('span','',issue.advice)); item.append(action);
-      const detail=el('details','issue-followup'); append(detail,el('summary','','验证方式与相关对象'),el('p','',issue.verify),button(issue.action,function(){revealDimension(issue);}));
-      item.append(detail); list.append(item);
+      const fields = el('dl', 'issue-fields');
+      const rows = [['相关对象',issue.objects],['判断依据',issue.fact],['处理建议',issue.advice],['验证方式',issue.verify]];
+      rows.forEach(function ([label, value]) { fields.append(append(el('div'),el('dt','',label),el('dd','',value))); });
+      append(item, heading, fields, button(issue.action, function () { revealDimension(issue, target); }, 'issue-evidence-link'));
+      list.append(item);
     });
     if(!list.children.length)list.append(el('li','no-priority','本次未发现需要优先处理的明确异常；各项结论及适用范围见下方完整结果。'));
-    append(priorities,list); answer.append(priorities);
+    append(priorities,list); target.append(priorities);
     const complete = el('section','complete-section'); append(complete,numberedHeading(2, '3', '全部巡检结果'),el('p','section-note','所有检查结果已包含在本次回复中；展开明细不会重新巡检。'));
     availableDimensions().forEach(function(d,index){
       const section=el('section','check-section'); section.dataset.resultDimension=d.id;
       append(section,numberedHeading(3, '3.' + (index + 1), d.title, 'check-heading'),el('p','check-conclusion',dimensionSummary(d.id)));
       if(d.id==='vulnerabilities')section.append(el('p','check-note',current.records.length+' 条历史记录：严重 '+severityCount('critical')+'、高危 '+severityCount('high')+'、中危 '+severityCount('medium')+'、低危 '+severityCount('low')+'、信息 '+severityCount('informational')+'。仅核查已有记录，未执行新扫描。'));
       if(d.id==='reachability')section.append(el('p','check-note','保留 '+(current.data.checks?.reachability?.items || []).length+' 条来源记录；无适用对象单列，未执行主动连通探测。'));
-      const details=el('details','full-results'), host=el('div','result-host');
-      append(details,el('summary','','查看全部 '+(d.id==='reachability'?current.rules.length+' 条业务规则':dimensionRows(d.id).length+' 台设备')+'明细'),host);
-      renderResult(host,d.id); section.append(details); complete.append(section);
+      if (interactiveResults) {
+        const details=el('details','full-results'), host=el('div','result-host');
+        append(details,el('summary','','查看全部 '+(d.id==='reachability'?current.rules.length+' 条业务规则':dimensionRows(d.id).length+' 台设备')+'明细'),host);
+        renderResult(host,d.id); section.append(details);
+      }
+      complete.append(section);
     });
-    answer.append(complete);
+    target.append(complete);
     const reportBasis = el('section', 'report-basis'); reportBasis.append(numberedHeading(2, '4', '报告与依据'));
     const sources = el('div', 'disclosure');
     sources.append(el('p', 'source-heading', '本次范围、统计口径与来源'));
@@ -462,15 +662,99 @@ main [hidden]{display:none!important}
       el('p', '', '数据来自本Run冻结范围内的原始明细；观测时间保留来源原值。所有维度已包含在本页，筛选和展开不产生新的查询或运行。'),
       el('p', 'run-source', '来源 Run：' + current.data.run_id));
     append(sources, body); reportBasis.append(sources);
+    if (actions) reportActions(target, reportBasis);
+    reportBasis.append(el('p','prototype-footnote','本次未执行扫描、修复、配置变更或处置；建议尚未执行。'));
+    target.append(reportBasis);
+  }
+
+  function reportActions(target, basis) {
+    const footer = el('footer', 'report-footer');
     const actions = el('div', 'report-actions');
-    function resource(action) {
-      if (!window.dsh?.requestResource) return;
-      const status=reportBasis.querySelector('.resource-status'); status.textContent='正在核对报告文件…';
-      window.dsh.requestResource(action,'report').then(function(){status.textContent='';},function(error){status.textContent=error.message || '文件操作未完成，请使用本条回复的文件入口。';});
+    const directory = button('完整证据目录', openDirectory, 'secondary');
+    const preview = button('预览报告', openPreview, 'preview-trigger');
+    for (const trigger of [directory, preview]) trigger.setAttribute('aria-haspopup', 'dialog');
+    append(footer, el('span', 'report-identity', '报告信息 · Run '+current.data.run_id), append(actions, directory, preview));
+    basis.append(footer);
+
+    function openDialog(title, trigger) {
+      const dialog = el('dialog', 'report-dialog');
+      dialog.setAttribute('aria-label', title);
+      let focusBack = trigger;
+      const heading = el('header', 'dialog-heading');
+      const controls = el('div', 'dialog-actions');
+      const body = el('div', 'dialog-content');
+      append(dialog, append(heading, el('h2', '', title), controls), body);
+      document.body.append(dialog);
+      function position() {
+        if (parent === window) return;
+        const { visibleTop, visibleBottom, maxHeight } = window.dsh?.layout ?? {};
+        const top = Math.max(0, Math.min(innerHeight, Number.isFinite(visibleTop) ? visibleTop : 0));
+        const bottom = Math.max(top, Math.min(innerHeight, Number.isFinite(visibleBottom) ? visibleBottom : innerHeight));
+        const height = Math.min(625, maxHeight > 0 ? maxHeight : 625, Math.max(0, bottom - top - 16));
+        dialog.style.height = height+'px';
+        dialog.style.top = (top + bottom - height) / 2+'px';
+        if (dialog.open && dialog.clientHeight <= heading.offsetHeight) dialog.close();
+      }
+      function show() {
+        position();
+        dialog.showModal();
+        if (parent !== window) position();
+      }
+      dialog.addEventListener('close', function () {
+        window.removeEventListener('dsh:layout', position);
+        window.removeEventListener('resize', position);
+        dialog.remove();
+        focusBack.focus({preventScroll:true});
+      }, {once:true});
+      window.addEventListener('dsh:layout', position);
+      window.addEventListener('resize', position);
+      return {dialog, controls, body, show, close: function (focus = trigger) { focusBack = focus; dialog.close(); }};
     }
-    if (snapshot.mode==='chat') append(actions,button('原始 HTML 预览',function(){resource('preview');}),button('下载原始 HTML',function(){resource('download');}));
-    append(actions,button('全量打印预览',openPrint));
-    append(reportBasis,actions,el('p','resource-status'),el('p','prototype-footnote','本次未执行扫描、修复、配置变更或处置；建议尚未执行。')); answer.append(reportBasis);
+    function openDirectory() {
+      const view = openDialog('完整证据目录', directory);
+      const list = el('ul', 'evidence-directory');
+      target.querySelectorAll('[data-result-dimension]').forEach(function (section) {
+        const details = section.querySelector('.full-results');
+        const title = section.querySelector('.heading-title').textContent;
+        const label = details.querySelector('summary').textContent.replace(/^查看全部\s*/, '');
+        list.append(append(el('li'), button(title+' · '+label, function () {
+          details.open = true;
+          view.close(details.querySelector('summary'));
+          details.scrollIntoView({block:'start'});
+        })));
+      });
+      view.controls.append(button('关闭', function () { view.dialog.close(); }));
+      view.body.append(list);
+      view.show();
+    }
+    function openPreview() {
+      const view = openDialog('报告预览', preview);
+      const copy = el('main', 'answer');
+      renderReport(copy, {actions:false});
+      const status = el('p', 'resource-status');
+      status.setAttribute('role', 'status');
+      async function fileAction(action, control) {
+        if (!window.dsh?.requestResource) {
+          if (action === 'print') openPrint();
+          return;
+        }
+        control.disabled = true;
+        status.textContent = '正在核对报告文件…';
+        try {
+          await window.dsh.requestResource(action, 'report');
+          status.textContent='';
+        } catch (error) {
+          status.textContent=error?.message || '文件操作未完成，请使用本条回复的文件入口。';
+        } finally {
+          control.disabled = false;
+        }
+      }
+      if (window.dsh?.requestResource) view.controls.append(button('下载原始 HTML', function (event) { void fileAction('download', event.currentTarget); }));
+      append(view.controls, button('打印', function (event) { void fileAction('print', event.currentTarget); }),
+        button('关闭预览', function () { view.dialog.close(); }));
+      append(view.body, status, copy);
+      view.show();
+    }
   }
 
   function filterOptions(dimension, vulnerabilityView) {
@@ -594,42 +878,75 @@ main [hidden]{display:none!important}
     }
     const original = el('details', 'raw-details'); append(original, el('summary', '', '展开本条原始证据'), el('pre', '', JSON.stringify(source, null, 2))); section.append(original); return section;
   }
-  function printDocument() {
-    const root = el('main');
-    ['.report-heading', '.operator-overview', '.priority-section'].forEach(function(selector) {
-      const section = document.querySelector(selector).cloneNode(true);
-      section.querySelectorAll('details').forEach(function(detail) { detail.open = true; });
-      section.querySelectorAll('button').forEach(function(button) { button.remove(); });
-      root.append(section);
+  function renderPrint() {
+    renderReport(answer, {actions:false, interactiveResults:false});
+    const summary = ['.report-heading', '.operator-overview', '.priority-section'].map(function (selector) {
+      const section = answer.querySelector(selector);
+      section.querySelectorAll('button, a').forEach(function (control) { control.remove(); });
+      return section;
     });
-    root.append(numberedHeading(2, '3', '全部巡检结果'));
-    availableDimensions().forEach(function (d, index) {
-      root.append(numberedHeading(3, '3.' + (index + 1), d.title, 'check-heading'));
-      const views = d.id === 'vulnerabilities' ? ['assets', 'records'] : ['assets'];
+    const results = el('section','complete-section');
+    results.append(numberedHeading(2, '3', '全部巡检结果'));
+    availableDimensions().forEach(function (dim, index) {
+      const check = el('div', 'check-section');
+      append(check, numberedHeading(3, '3.' + (index + 1), dim.title, 'check-heading'),
+        el('p', 'check-conclusion', dimensionSummary(dim.id)));
+      const views = dim.id === 'vulnerabilities' ? ['assets', 'records'] : ['assets'];
       views.forEach(function (view) {
-        const list = dimensionRows(d.id, view), table = el('table', 'print-table'); table.dataset.printKind = d.id + (d.id === 'vulnerabilities' ? '-' + view : '');
-        const head = el('thead'), tr = el('tr'); headers(d.id, view).slice(0, 3).forEach(function (s) { tr.append(el('th', '', s)); }); head.append(tr); table.append(head);
+        const table = el('table', 'print-table');
+        table.dataset.printKind = dim.id + (dim.id === 'vulnerabilities' ? '-' + view : '');
+        const header = el('tr');
+        headers(dim.id, view).slice(0, 3).forEach(function (value) { header.append(el('th', '', value)); });
+        table.append(append(el('thead'), header));
         const body = el('tbody');
-        list.forEach(function (r) {
+        dimensionRows(dim.id, view).forEach(function (row) {
           const line = el('tr');
-          cells(r, d.id, view).forEach(function (v) { const td = el('td'); td.append(v); line.append(td); }); body.append(line);
-        }); table.append(body); root.append(table);
-        if (d.id === 'reachability') root.append(nestedTable(['规则', '源 → 目的', '结论 / 说明'], (current.data.checks?.reachability?.items || []).map(function (i) { return [i.ruleName, i.srcIp && i.dstIp ? i.srcIp + ' → ' + i.dstIp : '无适用检查对', (recordLabels[i.status] || i.status) + '：' + i.message]; }), 'print-reach-record'));
+          cells(row, dim.id, view).forEach(function (value) { line.append(append(el('td'), value)); });
+          body.append(line);
+        });
+        table.append(body);
+        check.append(table);
+        if (dim.id === 'reachability') check.append(nestedTable(['规则','源 → 目的','核查结论 / 来源说明'],
+          (current.data.checks?.reachability?.items || []).map(function (item) {
+            return [item.ruleName, item.srcIp && item.dstIp ? item.srcIp+' → '+item.dstIp : '本次范围无匹配检查对',
+              (recordLabels[item.status] || item.status)+' · '+(item.message || '未返回')];
+          }), 'print-reachability'));
       });
+      results.append(check);
     });
-    root.append(numberedHeading(2, '4', '报告与依据'));
-    append(root, el('h3', '', '完整结构化来源（保留一次）'));
-    const pre = el('pre', '', JSON.stringify(current.data, null, 2)); pre.id = 'print-source'; root.append(pre);
-    const css = 'body{font:13px/1.7 "Noto Sans CJK SC",system-ui,sans-serif;color:#283544;margin:30px}h1{font-size:24px;color:#203b57}h2{font-size:17px;margin:28px 0 14px;color:#254a71}h3{font-size:14px;margin:18px 0 9px}table{border-collapse:collapse;width:100%;margin:15px 0;font-size:11px}td,th{border-bottom:1px solid #ddd;text-align:left;padding:8px;vertical-align:top;overflow-wrap:anywhere}td small,td strong{display:block}small{color:#617083}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:10px/1.6 monospace}.section-number,.item-number{font-variant-numeric:tabular-nums;margin-right:10px;color:#42698b}.report-identity{font-size:11px;overflow-wrap:anywhere}.identity-label{margin-right:12px}.overall-verdict{font-weight:550}.overall-verdict>strong{color:#a34439;margin-right:12px}.summary-line{display:flex;gap:20px;padding:5px 0;border-bottom:1px solid #e5e9ee}.summary-name{width:140px;flex:none}.summary-value{margin:0}.priority-list{list-style:none;padding:0}.priority-item{margin-bottom:20px}.priority-heading{display:flex;gap:4px}.issue-advice{color:#234568}.issue-followup summary{display:none}.nested-scroll{max-height:none;overflow:visible}.print-action{padding:10px 15px}.report-heading{border-bottom:1px solid #dce4ed;padding-bottom:12px}@media print{.print-action{display:none}tr{break-inside:avoid}h2,h3{break-after:avoid}}';
-    const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>安全巡检 · 全量打印预览</title><style>' + css + '</style><body><button class="print-action" onclick="window.print()">打印 / 保存PDF</button>' + root.outerHTML + '</body></html>';
-    return html;
+    const basis = answer.querySelector('.report-basis');
+    const appendix = el('div', 'print-source');
+    const raw = el('pre');
+    raw.id = 'print-source';
+    appendix.hidden = true;
+    append(appendix, el('h3', '', '原始证据'), raw);
+    basis.append(appendix);
+    answer.replaceChildren(...summary, results, basis);
+    answer.classList.add('print-report');
+    const toolbar = el('div', 'print-toolbar');
+    const label = el('label');
+    const checkbox = el('input');
+    checkbox.type = 'checkbox';
+    label.append(checkbox, ' 含原始证据');
+    checkbox.addEventListener('change', function () {
+      if (checkbox.checked && !raw.textContent) raw.textContent = JSON.stringify(current.data, null, 2);
+      appendix.hidden = !checkbox.checked;
+    });
+    append(toolbar, label, button('打印', function () { window.print(); }, 'secondary'));
+    answer.before(toolbar);
   }
   function openPrint() {
-    if(window.dsh?.requestResource){window.dsh.requestResource('print','report').catch(function(error){document.querySelector('.resource-status').textContent=error.message;});return;}
-    const url = URL.createObjectURL(new Blob([printDocument()], { type: 'text/html' })); window.open(url, '_blank'); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    const clone = document.documentElement.cloneNode(true);
+    clone.dataset.dshFileAction = 'print';
+    clone.querySelector('#answer').replaceChildren();
+    clone.querySelectorAll('.report-dialog').forEach(function (view) { view.remove(); });
+    const url = URL.createObjectURL(new Blob(['<!doctype html>',clone.outerHTML], {type:'text/html;charset=utf-8'}));
+    window.open(url, '_blank', 'noopener');
+    setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
   }
-  current = prepare(scenario); renderReport();
-  document.getElementById('answer').dataset.runId=current.data.run_id;
-  if(document.documentElement.dataset.dshFileAction==='print')setTimeout(function(){const html=printDocument();document.open();document.write(html);document.close();},0);
+  current = prepare(scenario);
+  answer.dataset.runId=current.data.run_id;
+  if (document.documentElement.dataset.dshFileAction === 'print') renderPrint();
+  else renderReport();
 })();
 </script></body></html>
