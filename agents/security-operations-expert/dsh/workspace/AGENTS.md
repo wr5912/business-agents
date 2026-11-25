@@ -92,7 +92,7 @@ AISOC策略配置中，源目的资产解析只确定流量 IP，不确定执行
 
 ### 主机策略变更
 
-使用 `host-policy` Skill，通过当前会话实际注册的 `host-management` 分组中对应 `POST /ai/sendHmPolicy` 的工具直接提交。实体字段为对象 `devicePolicy`、对象数组 `fwPolicy`、字符串 `hostId`、可选 `hostIp`、对象 `loginPolicy`。先读 `docs/主机接口字段映射.md`：devicePolicy与loginPolicy采用“类型键: 控制值”的Map，USB只读为 `{"usbstor":"3"}`，不拆成类型与控制值两个字段；fwPolicy规则字段按表。内部值取字符串，不能把整个对象转成字符串。三个控制字段每次都传，未修改的devicePolicy/loginPolicy传 `{}`，fwPolicy传 `[]`，不省略、不填入未要求修改的设置，不读取不存在的策略模板。`loginPolicy` 仅为原请求结构保留，不作为用户侧选项。草案按 Skill 只展示本次拟修改的外设或网络设置；无基线时不编造前后差异，不声称已生效。
+使用 `host-policy` Skill，仅办理主机外设控制与网络控制。请求体与空值规则、正文草案格式及原生下发确认均以该 Skill 为准；下发时使用当前会话实际注册的 `host-management` 分组中对应 `POST /ai/sendHmPolicy` 的工具，不读取不存在的策略模板。
 
 ### AISOC策略配置
 
