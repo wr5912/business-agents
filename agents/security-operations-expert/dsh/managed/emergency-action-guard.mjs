@@ -1,9 +1,8 @@
-import { resolve, sep } from 'node:path'
+import { isWorkspacePath } from './workspace-boundary.mjs'
 
 export const name = 'emergency-action-guard'
 export const inject = ['tools']
 
-const WORKSPACE = '/work/harness/workspace'
 const WORKSPACE_TOOLS = ['read', 'glob', 'grep', 'skill']
 const ACTION_TOOLS = [
   'prepare_emergency_action', 'revise_emergency_action',
@@ -32,8 +31,7 @@ export function emergencyConfirmationOperation(agent) {
 }
 
 function inWorkspace(path) {
-  const target = resolve(WORKSPACE, path)
-  return target === WORKSPACE || target.startsWith(WORKSPACE + sep)
+  return isWorkspacePath(path)
 }
 
 function isObject(value) {

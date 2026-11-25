@@ -1,9 +1,8 @@
-import { resolve, sep } from 'node:path'
+import { isWorkspacePath } from './workspace-boundary.mjs'
 
 export const name = 'policy-configuration-guard'
 export const inject = ['tools']
 
-const WORKSPACE = '/work/harness/workspace'
 export const TOOL_ROUTES = Object.freeze({
   workspace: Object.freeze(['read', 'glob', 'grep', 'skill']),
   policy: Object.freeze([
@@ -240,8 +239,7 @@ function depthOf(exec) {
 }
 
 function insideWorkspace(path) {
-  const target = resolve(WORKSPACE, path)
-  return target === WORKSPACE || target.startsWith(WORKSPACE + sep)
+  return isWorkspacePath(path)
 }
 
 export function visibleToolsForDepth(depth) {

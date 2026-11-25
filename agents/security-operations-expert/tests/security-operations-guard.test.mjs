@@ -2,6 +2,29 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { createSecurityOperationsGuard, visibleToolsForDepth } from '../dsh/managed/security-operations-guard.mjs'
 
+test('开发实例的受信项目工作区允许写入，验证工作区和受保护路径仍拒绝', () => {
+  const agent = { session: { header: { delegationDepth: 0 } } }
+  const guard = createSecurityOperationsGuard({ environment: {
+    DSH_WORKSPACE_PATH: '/work/project', DSH_PERMISSION_MODE: 'workspace-write',
+  } })
+  const decide = (name, path) => guard.decide({ agent, name, arguments: { path } })
+  assert.equal(decide('write', '/work/project/report.md'), undefined)
+  assert.equal(decide('edit', 'report.md'), undefined)
+  assert.match(decide('write', '/work/harness/workspace/report.md'), /当前 Candidate workspace/)
+  assert.match(decide('write', '/work/project/../harness/workspace/report.md'), /当前 Candidate workspace/)
+  assert.match(decide('write', '/work/project/.env'), /不得访问 DSH 数据、凭据/)
+  assert.match(decide('write', '/opt/dsh-managed/guard.mjs'), /不得访问 DSH 数据、凭据/)
+})
+
+test('默认验证工作区保持只读，不能把运行模式改成 authoring 绕过受信权限', () => {
+  const agent = { session: { header: { delegationDepth: 0 } } }
+  const guard = createSecurityOperationsGuard({ environment: {
+    DSH_WORKSPACE_PATH: '/work/harness/workspace', DSH_PERMISSION_MODE: 'read-only',
+  } })
+  assert.match(guard.decide({ agent, name: 'write', arguments: { path: 'report.md' } }), /当前运行工作区为只读/)
+  assert.equal(guard.decide({ agent, name: 'read', arguments: { path: 'report.md' } }), undefined)
+})
+
 test('主会话的 Skill 切换不阻断已注册 MCP、定时任务及用户后续问题', () => {
   const registered = new Set(['mcp__inspection__list_executable_inspections', 'mcp__new-service__query'])
   const guard = createSecurityOperationsGuard({ registeredMcp: exec => registered.has(exec.name) })

@@ -6,15 +6,14 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
-import { isAbsolute, resolve, sep } from 'node:path'
 import { canonicalToolName } from './mcp-tool-identity.mjs'
 import { guardEchoViolations as echoViolations, structuredSummary as structuredEchoSummary } from './inspection-report-card/advice.mjs'
+import { canWriteWorkspace, isWorkspacePath, resolveWorkspacePath } from './workspace-boundary.mjs'
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager']
 export const standaloneProjection = 'native-v1'
 
-const WORKSPACE_ROOT = '/work/harness/workspace'
 export const TOOL_ROUTES = Object.freeze({
   workspace: Object.freeze([
     'read',
@@ -331,13 +330,12 @@ function pathArguments(args) {
     .filter(value => typeof value === 'string')
 }
 
-function outsideWorkspace(value) {
-  const target = resolve(WORKSPACE_ROOT, value)
-  return target !== WORKSPACE_ROOT && !target.startsWith(WORKSPACE_ROOT + sep)
+function outsideWorkspace(value, environment = process.env) {
+  return !isWorkspacePath(value, environment)
 }
 
-function sensitivePath(value) {
-  const normalized = isAbsolute(value) ? resolve(value) : resolve(WORKSPACE_ROOT, value)
+function sensitivePath(value, environment = process.env) {
+  const normalized = resolveWorkspacePath(value, environment).target
   return normalized === '/var/lib/dsh'
     || normalized.startsWith('/var/lib/dsh/')
     || normalized === '/opt/dsh-managed'
@@ -441,6 +439,7 @@ export function createSecurityOperationsGuard(options = {}) {
   const trustedRuntime = options.trustedRuntime ?? (() => false)
   const registeredMcp = options.registeredMcp ?? (() => false)
   const mode = environment.DSH_HARNESS_MODE === 'authoring' ? 'authoring' : 'verification'
+  const writableWorkspace = canWriteWorkspace(environment)
   const responseInputs = new WeakMap()
   const beginTurn = () => {}
 
@@ -455,10 +454,10 @@ export function createSecurityOperationsGuard(options = {}) {
 
     if (WORKSPACE_TOOLS.has(tool)) {
       const paths = pathArguments(exec.arguments)
-      if (paths.some(sensitivePath)) return '不得访问 DSH 数据、凭据或 managed/preset 平面'
-      if (paths.some(outsideWorkspace)) return '文件能力仅限当前 Candidate workspace'
+      if (paths.some(path => sensitivePath(path, environment))) return '不得访问 DSH 数据、凭据或 managed/preset 平面'
+      if (paths.some(path => outsideWorkspace(path, environment))) return '文件能力仅限当前 Candidate workspace'
       if (tool === 'write' || tool === 'edit') {
-        if (mode !== 'authoring') return '验证或 Release 模式中的 Harness 为只读'
+        if (mode !== 'authoring' && !writableWorkspace) return '当前运行工作区为只读，只有开发实例的受信项目工作区允许写入'
         if (paths.length === 0) return '写操作缺少可验证的 workspace 路径'
       }
       return undefined

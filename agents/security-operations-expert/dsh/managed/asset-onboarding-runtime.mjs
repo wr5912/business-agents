@@ -3,6 +3,7 @@ import { createHash as createHash2 } from "node:crypto";
 import { isIP } from "node:net";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { workspaceRoot } from "./workspace-boundary.mjs";
 
 // assets/managed/asset-workbook.mjs
 import { createHash } from "node:crypto";
@@ -690,7 +691,7 @@ function readBusinessTemplate(relative) {
   const local = import.meta.url.startsWith("file:") ? dirname(fileURLToPath(import.meta.url)) : null;
   const workspaces = [
     ...root ? [resolve(root, "assets/workspace"), resolve(root, "dsh/workspace")] : [],
-    "/work/harness/workspace",
+    workspaceRoot(),
     ...local ? [resolve(local, "../workspace")] : []
   ];
   for (const workspace of new Set(workspaces)) {

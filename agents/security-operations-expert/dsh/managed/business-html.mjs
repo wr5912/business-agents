@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { workspaceRoot } from './workspace-boundary.mjs'
 
 /** Read an owned business template; callers supply the fixed relative path. */
 export function readBusinessTemplate(relative) {
@@ -8,7 +9,7 @@ export function readBusinessTemplate(relative) {
   const local = import.meta.url.startsWith('file:') ? dirname(fileURLToPath(import.meta.url)) : null
   const workspaces = [
     ...(root ? [resolve(root, 'assets/workspace'), resolve(root, 'dsh/workspace')] : []),
-    '/work/harness/workspace',
+    workspaceRoot(),
     ...(local ? [resolve(local, '../workspace')] : []),
   ]
   for (const workspace of new Set(workspaces)) {
