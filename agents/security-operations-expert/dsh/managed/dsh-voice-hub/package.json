@@ -97,6 +97,7 @@
   },
   "hep": {
     "build": {
+      "identity": "inputs",
       "inputs": [
         "build.mjs",
         "package.json",

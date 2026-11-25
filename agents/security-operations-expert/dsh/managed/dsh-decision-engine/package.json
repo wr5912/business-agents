@@ -87,6 +87,7 @@
   },
   "hep": {
     "build": {
+      "identity": "inputs",
       "inputs": [
         "package.json",
         "package-lock.json",

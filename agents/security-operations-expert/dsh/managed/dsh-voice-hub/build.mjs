@@ -12,12 +12,12 @@ import { WorkspaceAnalyzer, FaceModelEmitter } from '@deepseek-ai/dsh-typert-gen
 
 const PKG_ID = '@aisoc/dsh-voice-hub'
 
-// 构建版本号：git 短哈希（进入语音模式时打到控制台，供确认运行版本）。
+// 托管构建版本使用插件输入摘要，手工构建继续显示工作树的 Git 信息。
 const pluginVersion = JSON.parse(readFileSync('package.json', 'utf8')).version
-const frozenCommit = process.env.HEP_BUSINESS_BUILD_COMMIT
-if (frozenCommit && !/^[a-f0-9]{40}$/.test(frozenCommit)) throw new Error('业务构建提交必须是完整 Git SHA')
+const inputSha256 = process.env.HEP_BUSINESS_BUILD_INPUT_SHA256
+if (inputSha256 && !/^[a-f0-9]{64}$/.test(inputSha256)) throw new Error('业务构建输入摘要必须是完整 SHA-256')
 let BUILD_TAG = `${pluginVersion}+unknown`
-if (frozenCommit) BUILD_TAG = `${pluginVersion}+${frozenCommit.slice(0, 7)}`
+if (inputSha256) BUILD_TAG = `${pluginVersion}+inputs.${inputSha256.slice(0, 12)}`
 else try {
   const hash = execSync('git rev-parse --short HEAD', { encoding: 'utf8' }).trim()
   const dirty = execSync('git status --porcelain -- .', { encoding: 'utf8' }).trim() !== ''
