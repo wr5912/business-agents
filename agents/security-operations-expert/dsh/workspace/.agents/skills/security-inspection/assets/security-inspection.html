@@ -371,9 +371,9 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
   main.print-report .nested-scroll {max-height:none; overflow:visible;}
 }
 @media screen {
-  main.answer .complete-section :is(.full-results,.vulnerability-records) > summary {
+  main.answer .complete-section details:is(.full-results,.vulnerability-records) > summary {
     position: relative; display: block; box-sizing: border-box;
-    width: 100%; min-height: 28px; padding-inline-end: 20px; list-style: none;
+    width: auto; min-height: 28px; margin-inline: 0; padding-inline-end: 20px; list-style: none;
   }
   main.answer .complete-section :is(.full-results,.vulnerability-records) > summary::marker { content: ""; }
   main.answer .complete-section :is(.full-results,.vulnerability-records) > summary::-webkit-details-marker { display: none; }

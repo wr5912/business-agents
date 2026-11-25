@@ -141,7 +141,7 @@ main.fault-answer {
   .fault-answer .check-state { max-width:92px; }
   .fault-answer .observation,.fault-answer .check-reason { grid-template-columns:28px minmax(0,1fr); gap:6px; }
 }
-html[data-dsh-file-action=print] .fault-answer :is(.report-toc a,.ref,[data-evidence-index],.next-evidence) { display:none; }
+html[data-dsh-file-action=print] .fault-answer :is(.report-toc a,.ref,[data-evidence-index]) { display:none; }
 html[data-dsh-file-action=print] .fault-answer .print-reference { display:inline; }
 html[data-dsh-file-action=print] .fault-answer .report-heading {
   display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:10px; align-items:start;
@@ -155,7 +155,7 @@ html[data-dsh-file-action=print] .fault-answer .report-heading > :is(h1,p,nav) {
 .fault-answer .print-control input { margin:0; accent-color:var(--accent); cursor:pointer; }
 @media print {
   html[data-dsh-file-action=print] .fault-answer .report-heading { display:block; }
-  .fault-answer :is(.report-toc a,.ref,.next-evidence) { display:none !important; }
+  .fault-answer :is(.report-toc a,.ref) { display:none !important; }
   .fault-answer .print-reference { display:inline; }
   main.fault-answer { max-width:none; padding:0; }
   .fault-answer :is(.report-actions,.preview-dialog,.evidence-panel,.resource-status,.print-control) { display:none !important; }
@@ -175,7 +175,7 @@ html[data-dsh-file-action=print] .fault-answer .report-heading > :is(h1,p,nav) {
     <section class="answer-section" id="overview-section">
       <h2 class="reply-section-title"><span class="section-number">1</span><span>{{OVERVIEW_TITLE}}</span></h2>
       <div class="overall-verdict"><strong class="judgement-lead">{{ROOT_TITLE}}</strong>{{ROOT_EVIDENCE}}<p class="reading-note">{{ROOT_NOTE}}</p></div>
-      <dl class="overview-facts"><div><dt>{{OBJECT_LABEL}}</dt><dd>{{CONNECTION}}</dd></div>{{PATH}}{{RELATED}}<div><dt>排查进展</dt><dd class="progress-counts"><span><b>{{EXCLUDED}}</b> 项已排除</span><span><b>{{REMAINING_COUNT}}</b> 项待核查</span><span><b>{{UNCOVERED}}</b> 项尚未覆盖</span></dd></div></dl>
+      <dl class="overview-facts"><div><dt>{{OBJECT_LABEL}}</dt><dd>{{CONNECTION}}</dd></div>{{IMPACT}}{{PATH}}{{RELATED}}<div><dt>排查进展</dt><dd class="progress-counts"><span><b>{{EXCLUDED}}</b> 项已排除</span><span><b>{{REMAINING_COUNT}}</b> 项待核查</span><span><b>{{UNCOVERED}}</b> 项尚未覆盖</span></dd></div></dl>
     </section>
     <section class="answer-section" id="checks-section"><h2 class="reply-section-title"><span class="section-number">2</span><span>{{CHECKS_TITLE}}</span></h2><div class="check-list">{{CHECKS}}</div></section>
     {{NEXT_SECTION}}
@@ -206,7 +206,7 @@ html[data-dsh-file-action=print] .fault-answer .report-heading > :is(h1,p,nav) {
 <template data-fault-part="path"><div><dt>业务路径</dt><dd>{{NODES}} {{REFERENCE}}</dd></div></template>
 <template data-fault-part="related"><div><dt>相关设备</dt><dd>{{DEVICES}}<small>以上为已查询的相关设备，经过顺序待路径确认。</small></dd></div></template>
 <template data-fault-part="next-section"><section class="answer-section" id="next-section"><h2 class="reply-section-title"><span class="section-number">3</span><span>{{NEXT_TITLE}}</span></h2><p class="section-note">{{NEXT_NOTE}}</p><ol class="next-list">{{NEXT_STEPS}}</ol>{{RECOVERY}}</section></template>
-<template data-fault-part="next"><li class="next-item"><div class="next-heading"><span class="item-number">3.{{INDEX}}</span><h3>{{TITLE}} {{REFERENCES}}</h3></div><dl class="next-fields">{{FIELDS}}</dl>{{DETAIL}}</li></template>
+<template data-fault-part="next"><li class="next-item"><div class="next-heading"><span class="item-number">3.{{INDEX}}</span><h3>{{TITLE}}</h3></div><dl class="next-fields">{{FIELDS}}</dl>{{DETAIL}}</li></template>
 <template data-fault-part="next-evidence"><div class="next-evidence"><span class="evidence-caption">依据</span><div>{{ROWS}}</div></div></template>
 <template data-fault-part="next-field"><div><dt>{{LABEL}}</dt><dd>{{VALUE}}</dd></div></template>
 <template data-fault-part="source-field"><div class="source-field"><dt>{{LABEL}}</dt><dd>{{VALUE}}</dd></div></template>
@@ -216,7 +216,7 @@ html[data-dsh-file-action=print] .fault-answer .report-heading > :is(h1,p,nav) {
 <script data-fault-renderer>
 (() => {
   // mcp/src/reports/common.ts
-  var fields = new Set(`related_devices candidate_policy_checks object observation_mode policy_checks link_checks flow_summary deviceName deviceIp managementIp interface devices kind status executionStatus execution_status completeness result_status conclusion business_conclusion business_status businessStatus run_id runId id node_id nodeId path check title name label description message reason error summary recommendation recommendations next_check recovery terminal active_checks_executed executed completed response_verified source_timezone recorded_at observed_at received_at started_at finished_at completed_at checked_at generated_at generatedAt frozen_at from to timestamp timeBasis evaluatedAt observedAt receivedAt validUntil expiresAt validity supportsOnline reasonCode type source connections connection_fingerprints graphConnection version publishedVersion report_id reportId source_sha256 snapshot_sha256 projection_sha256 content_sha256 templateId templateName templateVersion template_id template_name template_version reportTime report_time checkedAt checkTime check_time baselineType reportType reportSubject subject reportVersion baselineTemplateId baselineTemplateName baselineTemplateVersion baselineReportId template release_version items item_count count total totalGroups totalAlerts totalMembers affectedAssets findings vulnerabilities severity cve cveId riskLevel result normal abnormal unknown not_applicable failed partial incomplete unavailable observed unknown_count failed_count not_checked coverage passed_count failed_count checked_count unchecked_count not_applicable_count missing_report_count scope requested checks counts facts stateEvidence signals sourceEvidence input target asset observer assetId asset_id assetRef hostAssetId hostname asset_name assetName ip primary_ip srcIp dstIp sourceIp targetIp address vid uniqueKey assetType status source_id source_session_id parent_session_id user_message_id endpoint protocol port mode ruleId rule_id ruleName rule_name connectionId layerId networkTier deptId assetIds ips cidrs assetTypes layerIds networkTiers deptIds all online onlineBasis onlineWindowMinutes heartbeatWindowSeconds lastSeenAt lastProbeAt probeState current state applicable applicable_count passed failed normalCount abnormalCount unknownCount notApplicableCount failedCount totalCount coverageCount collection_count intakeMode collectionState collectionStatus collectionBindings collectionConfigs hasCollectionBinding groups modelId deviceId response observation response_status management_status binding_count plugins metrics ownershipVerified consistency addressIdentity execution_point services service raw_receipt_refs receipt_id run_id node_id operation operationId capability capability_version capabilityVersion observerAssetId targetAssetId sourceAssetId model evidence notes gaps resultGap sourceRef source_ref evidence_ref evidence_refs reference references reference_id original_ref snapshot_id snapshotId receipt_ref report_ref source_uri sourceUri authority identity source_type source_kind event_id issue_id impact priority owner assigned_to reviewed_at reviewed_by review review_status manual_review symptoms symptom symptom_id symptoms_count additional_anomalies additional_anomaly_count located_count partially_located_count pending_count recovery_passed_count diagnosis_count location_status recovery_status causes cause_id causeId hypotheses hypothesis support refutation supporting refuting conditions condition_groups conditionGroups conjunction logic field field_name fieldName operator expected actual expected_value actual_value value value_type valueType expected_type actual_type outcome explanation matched supported contradicted conflict cause status_label business_path businessPath business_paths path_nodes pathNodes nodes edges links chains fault_chains faultChains correlations common_causes commonCauses topology dispositions disposition recovery_records recoveryRecords verifications verification actions action action_status advice suggestions records environment details_count normalized_status executionPoint code sourceTime source_time sourceTimeZone response_time observed_time execution_time report_generated_at blocked complete unverified skipped not_executed available execution_records process audit evidence_count evidenceCount asset_count assetCount evidence_until_utc receipt_hash_scope source_snapshot_sha256 status_summary result_complete first_seen last_seen original_timezone raw_status rendered_at reviewed publication_version template_version snapshot_version releaseVersion business_result reported_state exact_matches member_count memberCount complete source_observations source_time_evidence groupMemberResponses located partially_located pending_verification support_conditions rebuttal rebuttal_conditions acceptance_records source_appendix report run readiness passFlag notCheckedReason templateScopeMatched applicableCount coverageReason itemId applicabilityReason conditionError consistency observations record vulnerabilityId sourceAssetIds sources errors ruleType via reachable verdict natApplied viaSrcIp viaDstIp routeOnlyPath policy hops policy_error path_observed_at policy_observed_at rules_frozen_at report_path saved_path time query_window applicability atom object_id predicate provenance_verified atoms exact trafficEvidence sameSessionConfirmed candidatePolicies destination candidates truncated sinceEpochMs logQueryAttempts probeWindowRequested collectedPolicySearch evidence_ids unknownEvidence inconclusive active_probes_executed activeProbes unavailable successNoMatch unified_conclusion conclusionVersion currentStatus currentStatusCode impactLevel basis businessCritical durationHours confirmedImpact note incidentSummary impactScope rootCause statusCode supportingFacts contradictingFacts primaryRecommendation followupRecommendations escalation required conditions trigger recommendationLifecycle stopStatus failed notExecuted noData partialFailures stopStatusCode verificationMethod evidenceRefs partialFailures sideChannelPolicy corroboration platformOnly recommendationId category completionCriteria stateLabel prerequisites authorization risk objects boundary text factId actionStatus evidenceStatus observedAt rawReceiptRefs`.split(/\s+/));
+  var fields = new Set(`related_devices candidate_policy_checks object observation_mode policy_checks link_checks flow_summary deviceName deviceIp managementIp interface devices kind status executionStatus execution_status completeness result_status conclusion business_conclusion business_status businessStatus run_id runId id node_id nodeId path check title name label description message reason error summary recommendation recommendations next_check recovery terminal active_checks_executed executed completed response_verified source_timezone recorded_at observed_at received_at started_at finished_at completed_at checked_at generated_at generatedAt frozen_at from to timestamp timeBasis evaluatedAt observedAt receivedAt validUntil expiresAt validity supportsOnline reasonCode type source connections connection_fingerprints graphConnection version publishedVersion report_id reportId source_sha256 snapshot_sha256 projection_sha256 content_sha256 templateId templateName templateVersion template_id template_name template_version reportTime report_time checkedAt checkTime check_time baselineType reportType reportSubject subject reportVersion baselineTemplateId baselineTemplateName baselineTemplateVersion baselineReportId template release_version items item_count count total totalGroups totalAlerts totalMembers affectedAssets findings vulnerabilities severity cve cveId riskLevel result normal abnormal unknown not_applicable failed partial incomplete unavailable observed unknown_count failed_count not_checked coverage passed_count failed_count checked_count unchecked_count not_applicable_count missing_report_count scope requested checks counts facts stateEvidence signals sourceEvidence input target asset observer assetId asset_id assetRef hostAssetId hostname asset_name assetName ip primary_ip srcIp dstIp sourceIp targetIp address vid uniqueKey assetType status source_id source_session_id parent_session_id user_message_id endpoint protocol port mode ruleId rule_id ruleName rule_name connectionId layerId networkTier deptId assetIds ips cidrs assetTypes layerIds networkTiers deptIds all online onlineBasis onlineWindowMinutes heartbeatWindowSeconds lastSeenAt lastProbeAt probeState current state applicable applicable_count passed failed normalCount abnormalCount unknownCount notApplicableCount failedCount totalCount coverageCount collection_count intakeMode collectionState collectionStatus collectionBindings collectionConfigs hasCollectionBinding groups modelId deviceId response observation response_status management_status binding_count plugins metrics ownershipVerified consistency addressIdentity execution_point services service raw_receipt_refs receipt_id run_id node_id operation operationId capability capability_version capabilityVersion observerAssetId targetAssetId sourceAssetId model evidence notes gaps resultGap sourceRef source_ref evidence_ref evidence_refs reference references reference_id original_ref snapshot_id snapshotId receipt_ref report_ref source_uri sourceUri authority identity source_type source_kind event_id issue_id impact priority owner assigned_to reviewed_at reviewed_by review review_status manual_review symptoms symptom symptom_id symptoms_count additional_anomalies additional_anomaly_count located_count partially_located_count pending_count recovery_passed_count diagnosis_count location_status recovery_status causes cause_id causeId hypotheses hypothesis support refutation supporting refuting conditions condition_groups conditionGroups conjunction logic field field_name fieldName operator expected actual expected_value actual_value value value_type valueType expected_type actual_type outcome explanation matched supported contradicted conflict cause status_label business_path businessPath business_paths path_nodes pathNodes nodes edges links chains fault_chains faultChains correlations common_causes commonCauses topology dispositions disposition recovery_records recoveryRecords verifications verification actions action action_status advice suggestions records environment details_count normalized_status executionPoint code sourceTime source_time sourceTimeZone response_time observed_time execution_time report_generated_at blocked complete unverified skipped not_executed available execution_records process audit evidence_count evidenceCount asset_count assetCount evidence_until_utc receipt_hash_scope source_snapshot_sha256 status_summary result_complete first_seen last_seen original_timezone raw_status rendered_at reviewed publication_version template_version snapshot_version releaseVersion business_result reported_state exact_matches member_count memberCount complete source_observations source_time_evidence groupMemberResponses located partially_located pending_verification support_conditions rebuttal rebuttal_conditions acceptance_records source_appendix report run readiness passFlag notCheckedReason templateScopeMatched applicableCount coverageReason itemId applicabilityReason conditionError consistency observations record vulnerabilityId sourceAssetIds sources errors ruleType via reachable verdict natApplied viaSrcIp viaDstIp routeOnlyPath policy hops policy_error path_observed_at policy_observed_at rules_frozen_at report_path saved_path time query_window applicability atom object_id predicate provenance_verified atoms exact trafficEvidence sameSessionConfirmed candidatePolicies destination candidates truncated sinceEpochMs logQueryAttempts probeWindowRequested collectedPolicySearch evidence_ids unknownEvidence inconclusive active_probes_executed activeProbes unavailable successNoMatch unified_conclusion conclusionVersion currentStatus currentStatusCode impactLevel basis businessCritical durationHours confirmedImpact note incidentSummary impactScope rootCause statusCode supportingFacts contradictingFacts primaryRecommendation followupRecommendations escalation required conditions trigger recommendationLifecycle stopStatus failed notExecuted noData partialFailures stopStatusCode verificationMethod evidenceRefs evidenceObjects partialFailures sideChannelPolicy corroboration platformOnly recommendationId category completionCriteria stateLabel prerequisites authorization risk objects boundary text factId actionStatus evidenceStatus observedAt rawReceiptRefs`.split(/\s+/));
   function safeText(value) {
     return value.replace(/-----BEGIN [^-]*(?:PRIVATE KEY|SECRET)[^-]*-----[\s\S]*?-----END [^-]+-----/g, "[\u5DF2\u9690\u85CF\u654F\u611F\u5185\u5BB9]").replace(/\b(Bearer\s+)[^\s"'<>]+/gi, "$1[\u5DF2\u9690\u85CF]").replace(/((?:password|passwd|access[_-]?token|refresh[_-]?token|token|api[_-]?key|secret)\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&<>]+)/gi, "$1[\u5DF2\u9690\u85CF]");
   }
@@ -407,7 +407,7 @@ if(rows.length)applyFilter();
     "current-source-route": "\u6E90\u5F53\u524D\u8DEF\u7531",
     "current-destination-observation": "\u76EE\u6807\u5F53\u524D\u89C2\u5BDF",
     "tcp-followup-not-executed": "TCP \u540E\u7EE7\u68C0\u67E5\u7F3A\u53E3",
-    "management-observation": "\u7BA1\u7406\u4FA7\u89C2\u5BDF",
+    "management-observation": "管理侧观测",
     "collection-capability": "\u91C7\u96C6\u9002\u7528\u6027",
     "collection-binding": "\u91C7\u96C6\u7ED1\u5B9A",
     "collection-run-state": "\u91C7\u96C6\u8FD0\u884C\u6001",
@@ -444,7 +444,7 @@ if(rows.length)applyFilter();
       (_match, field, raw) => field + socState(raw));
   }
   function onlineValue(item) {
-    return item.online ?? item.evidence?.online ?? item.evidence?.status
+    return item.online ?? item.evidence?.online ?? item.reported_state ?? item.evidence?.status
       ?? (["NO_RECORD", "UNKNOWN", "NOT_COLLECTED"].includes(String(item.status).toUpperCase()) ? item.status : undefined);
   }
   function onlineEvidence(item) {
@@ -494,37 +494,41 @@ if(rows.length)applyFilter();
     return gaps.map(gap => typeof gap === "string" ? gap : gap?.reason)
       .filter(reason => typeof reason === "string" && reason.trim());
   }
-  function observationSummary(entry) {
+  function observationSummary(entry, includeGaps = true) {
     const item = entry?.item ?? {}, ev = item.evidence ?? {}, check = String(item.check ?? "");
     const action = String(item.execution_status ?? "unknown");
     if (action === "failed") return `\u8BFB\u53D6\u5931\u8D25${item.error ? `\uFF08${text(item.error).slice(0, 60)}\uFF09` : ""}`;
-    if (action === "not_executed") return "\u672C\u8F6E\u672A\u6267\u884C";
+    if (action === "not_executed") return typeof item.message === "string" && item.message.trim()
+      ? "本轮未执行。 " + socStateInEvidence(item.message) : "本轮未执行";
     if (action === "unavailable") return "\u80FD\u529B\u4E0D\u53EF\u7528\uFF0C\u672A\u53D6\u5F97\u7ED3\u679C";
     if (check === "unique-endpoints") {
       const identity = ev.identity ?? item.identity;
       return identity ? `\u8EAB\u4EFD ${JSON.stringify(identity)}` : "\u8EAB\u4EFD\u7ED3\u679C\u672A\u63D0\u4F9B";
     }
     if (/soc-state$/.test(check) && item.observation_mode === "SOC_LATEST") return endpointObservation(item);
-    if (item.observation_mode === "SOC_LATEST" && item.message) return socStateInEvidence(item.message);
-    if (check === "portEvidence") return /NO_RECORD/i.test(String(ev.status)) ? "SOC\u6682\u65E0\u8BE5\u7AEF\u53E3\u8BB0\u5F55\uFF0C\u5F85\u6838\u67E5\u76D1\u542C\u72B6\u6001" : "\u5F85\u6838\u67E5\u76EE\u6807\u670D\u52A1\u76D1\u542C\u72B6\u6001";
+    if (check === "portEvidence") return String(ev.status).toUpperCase() === "NO_RECORD"
+      ? "还没查到这个端口的监听记录，先核对目标主机上的服务"
+      : "待核实目标服务的监听状态";
     if (check === "policyEvidence") return "\u5DF2\u4FDD\u5B58\u4E1A\u52A1\u6D41\u91CF\u8BB0\u5F55\uFF1B\u7B56\u7565\u68C0\u67E5\u6309\u5177\u4F53\u8BBE\u5907\u53E6\u5217";
     if (check === "routeEvidence") {
       if (!Array.isArray(ev.candidates)) return "SOC 没有返回路由数据";
       if (String(ev.status).toUpperCase() === "CANDIDATES" && ev.candidates.length) {
-        return "查到 " + ev.candidates.length + " 条候选路由，实际走哪一条还要核实";
+        return "查到候选路由，实际走哪一条还要核实（共 " + ev.candidates.length + " 条）";
       }
       return "SOC 返回 " + ev.candidates.length + " 条候选路由，状态为 " + socState(ev.status);
     }
+    if (item.observation_mode === "SOC_LATEST" && item.message) return socStateInEvidence(item.message);
     if (check === "pathEvidence") {
       const tv = ev.trafficEvidence ?? {};
       return Array.isArray(tv.hops) ? `路径状态为 ${socState(ev.status)}，${ev.sameSessionConfirmed === true ? "已确认同一会话" : "同一会话待确认"}，日志跳数 ${tv.hops.length}，候选策略 ${Array.isArray(ev.candidatePolicies) ? ev.candidatePolicies.length + " 项" : "未提供"}` : "待补齐实际经过的设备";
     }
     if (check === "collectionCapability") return Array.isArray(ev.groups) ? `\u91C7\u96C6\u80FD\u529B\u5206\u7EC4 ${ev.groups.length} \u9879` : "\u91C7\u96C6\u80FD\u529B\u6570\u636E\u672A\u63D0\u4F9B";
-    const gaps = evidenceGaps(item);
+    const gaps = includeGaps ? evidenceGaps(item) : [];
     const gapText = gaps.length ? `\uFF1B\u7F3A\u53E3\uFF1A${gaps.slice(0, 2).join("\uFF1B")}` : "";
     const timeText = `\u89C2\u6D4B\u65F6\u95F4 ${item.observed_at ?? "\u672A\u63D0\u4F9B"}\uFF08\u65F6\u533A ${item.source_timezone ?? "unknown"}\uFF09`;
-    const online = ev.online ?? item.online, signals = ev.stateEvidence?.signals ?? item.stateEvidence?.signals;
+    const online = onlineValue(item), signals = ev.stateEvidence?.signals ?? item.stateEvidence?.signals;
     if (online !== void 0) return `SOC 在线记录为 ${onlineEvidence(item)}，信号 ${Array.isArray(signals) ? signals.length : "未提供"} 条；${timeText}${gapText}`;
+    if (typeof item.message === "string" && item.message.trim()) return socStateInEvidence(item.message) + gapText;
     return `\u672A\u53D6\u5F97\u53EF\u6838\u89C2\u6D4B\u6458\u8981\uFF1B${timeText}${gapText}`;
   }
   var trustedFragments = /* @__PURE__ */ new WeakSet();
@@ -728,19 +732,25 @@ if(rows.length)applyFilter();
       })));
     }
     function recommendationEvidence(step, refs) {
+      const evidenceObjects = records(step.evidenceObjects);
       const rows = refs.flatMap(entry => {
+        const path = pathGaps(entry);
+        const gaps = entry.item.check === "portEvidence" ? [] : evidenceGaps(entry.item);
+        let facts = (path.length ? path : [observationSummary(entry, false), ...gaps]).map(line => escapeHtml(line));
         const candidates = records(entry.item.candidate_policy_checks).filter(check =>
           typeof check.object === "string" && check.object.trim() && typeof check.message === "string" && check.message.trim());
         if (candidates.length) {
-          const named = candidates.filter(check => step.title.includes(check.object));
-          return (named.length ? named : candidates).map(check =>
+          const objects = new Set(evidenceObjects.filter(ref =>
+            ref.kind === "candidate_policy_checks" && ref.factId === entry.item.id).map(ref => ref.object));
+          const matched = candidates.filter(check => objects.has(check.object));
+          const selected = !evidenceObjects.length && candidates.length === 1 ? candidates : matched;
+          if (selected.length) facts = selected.map(check =>
             '<strong class="evidence-object">' + escapeHtml(check.object) + '</strong> · ' + escapeHtml(socStateInEvidence(check.message)));
         }
-        const gaps = pathGaps(entry);
-        return (gaps.length ? gaps : [observationSummary(entry)]).map(line => escapeHtml(line));
+        const source = offline && Object.hasOwn(checkNames, entry.item.check) ? escapeHtml(checkName(entry.item)) + " · " : "";
+        return [...new Set(facts)].map((row, index) => index === 0 ? source + row + " " + cite(entry) : row);
       });
-      const unique = [...new Set(rows.filter(Boolean))];
-      return unique.length ? faultFill("next-evidence", { ROWS: fragment(renderInlineEvidenceList(unique)) }) : "";
+      return rows.length ? faultFill("next-evidence", { ROWS: fragment(renderInlineEvidenceList(rows)) }) : "";
     }
     const checks = ordered.map((cause, index) => {
       const facts = factsFor(cause);
@@ -825,7 +835,7 @@ if(rows.length)applyFilter();
       const fields = terms.filter(([, value]) => typeof value === "string" && value.trim())
         .map(([label, value]) => faultFill("next-field", { LABEL: label, VALUE: value })).join("");
       return faultFill("next", {
-        INDEX: index + 1, TITLE: item.title, REFERENCES: fragment(refs.map((entry) => cite(entry)).join(" ")),
+        INDEX: index + 1, TITLE: item.title,
         FIELDS: fragment(fields),
         DETAIL: fragment(recommendationEvidence(item, refs))
       });
@@ -842,12 +852,21 @@ if(rows.length)applyFilter();
       }).join("");
     const recovery = !offline && sourceIp && targetIp && present(port)
       ? '<p class="section-note recovery-note"><strong>恢复复验</strong>　后续处置完成后，从原源端复测同一连接，记录建连、业务响应和时间。</p>' : "";
+    const asset = asObject(frozen.asset);
+    const offlineState = offline && present(asset.assetId) ? evidence.find(entry =>
+      entry.item.check === "soc-state" && sameRun(entry) && entry.item.execution_status === "completed"
+      && String(entry.item.assetId) === String(asset.assetId)
+      && (!present(entry.item.ip) || entry.item.ip === asset.ip)
+      && present(onlineValue(entry.item))) : undefined;
+    const offlineStatus = offlineState ? " · SOC 设备状态 " + onlineEvidence(offlineState.item) : "";
+    const businessImpact = scope.confirmedImpact === true ? "已核实有业务影响" : "待评估，尚未核实设备离线是否影响业务";
     return faultFill("main", {
       RUN_ID: text(report.run_id),
       TITLE: title,
       SUBTITLE: offline ? "\u8BBE\u5907\u5728\u7EBF\u5F02\u5E38 \xB7 \u53EA\u8BFB\u8BB0\u5F55" : `\u4E1A\u52A1\u8BBF\u95EE\u6392\u67E5 \xB7 ${protocol}/${text(port, "?")} \xB7 \u53EA\u8BFB\u8BB0\u5F55`,
       OBJECT_LABEL: offline ? "\u5F02\u5E38\u5BF9\u8C61" : "\u8BBF\u95EE\u5BF9\u8C61",
-      CONNECTION: offline ? `\u8BBE\u5907 ${text(objects.asset ?? frozen.asset?.ip, "\u672A\u6838")}` : `${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")} \xB7 ${protocol}/${text(port, "?")} \xB7 ${connectionStatus}`,
+      CONNECTION: offline ? `设备 ${text(objects.asset ?? asset.ip, "未核")}${offlineStatus}` : `${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")} \xB7 ${protocol}/${text(port, "?")} \xB7 ${connectionStatus}`,
+      IMPACT: fragment(offline ? "<div><dt>业务影响</dt><dd>" + escapeHtml(businessImpact) + "</dd></div>" : ""),
       PATH: fragment(pathOverview),
       RELATED: fragment(relatedText),
       EXCLUDED: excluded.length,
