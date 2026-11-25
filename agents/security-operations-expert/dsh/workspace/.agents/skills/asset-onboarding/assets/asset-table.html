@@ -95,6 +95,15 @@
       </table>
     </div>
   </details>
+  <details class="managed-list" id="review" hidden>
+    <summary class="preview-heading">身份冲突与待核实（不提交）</summary>
+    <div class="managed-scroll">
+      <table class="managed-table" aria-label="身份冲突与待核实">
+        <thead><tr><th scope="col">IP 地址</th><th scope="col">资产名称</th><th scope="col">原因</th></tr></thead>
+        <tbody id="review-body"></tbody>
+      </table>
+    </div>
+  </details>
   <h2 class="preview-heading pending-heading">待纳管清单</h2>
   <div class="preview-status">
     <div class="status-line"><span class="hint" id="hint" role="status" aria-live="polite" aria-atomic="true">等待交互通道就绪…</span><button class="secondary locate" id="locate" type="button" hidden>定位缺项</button></div>
@@ -146,6 +155,18 @@
     }
     document.getElementById('managed').hidden = false;
   }
+  if (Array.isArray(data.review) && data.review.length) {
+    const reviewBody = document.getElementById('review-body');
+    for (const asset of data.review) {
+      const row = reviewBody.insertRow();
+      for (const [label, value] of [['IP 地址', asset.ip], ['资产名称', asset.name || '未提供'], ['原因', asset.reason]]) {
+        const cell = row.insertCell();
+        cell.dataset.label = label;
+        cell.textContent = value;
+      }
+    }
+    document.getElementById('review').hidden = false;
+  }
   const emit = (name, payload) => {
     if (window.dsh && window.dsh.ready === true && typeof window.dsh.emit === 'function') return window.dsh.emit(name, payload);
     throw new Error('bridge unavailable');
@@ -185,7 +206,9 @@
   const PAGE_SIZE = 10;
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   let page = 0;
-  const rowComplete = row => row[1].trim() && row[2].trim() && row[4].trim();
+  const requiresDeployForm = data.requires_deploy_form !== false;
+  const requiredColumn = col => col === 2 || col === 3 || (col === 5 && requiresDeployForm);
+  const rowComplete = row => row[1].trim() && row[2].trim() && (!requiresDeployForm || row[4].trim());
   const complete = () => draftRows.length > 0 && pending > 0 && !blocked && !baselineBlocked && !overLimit && draftRows.every(rowComplete);
   const head = document.getElementById('head');
   displayLabels.forEach(name => { const th = document.createElement('th'); th.scope = 'col'; th.textContent = name; head.appendChild(th); });
@@ -216,7 +239,7 @@
     locate.hidden = !incomplete;
     locate.disabled = unavailable;
     const missingIndex = draftRows.findIndex(row => !rowComplete(row));
-    const missingLabels = [...new Set(draftRows.flatMap(row => [!row[1].trim() && '资产名称', !row[2].trim() && '设备类型', !row[4].trim() && '部署形态'].filter(Boolean)))];
+    const missingLabels = [...new Set(draftRows.flatMap(row => [!row[1].trim() && '资产名称', !row[2].trim() && '设备类型', requiresDeployForm && !row[4].trim() && '部署形态'].filter(Boolean)))];
     locate.setAttribute('aria-label', `定位第${Math.floor(missingIndex / PAGE_SIZE) + 1}页缺项：${missingLabels.join('、')}`);
     document.getElementById('confirm-count').textContent = `（${draftRows.length}）`;
     if (typeof window.dsh?.setDraft === 'function') window.dsh.setDraft({ ...payloadBase(), complete: complete(), draft_rows: draftRows });
@@ -226,8 +249,9 @@
     else if (pendingAction === 'confirm') hint.textContent = '确认请求已发送，请等待服务端结果。';
     else if (bridgeSending) hint.textContent = '请求处理中，请等待服务端结果。';
     else if (!bridgeReady()) hint.textContent = '交互通道未就绪，暂不可操作。';
-    else if (blocked || baselineBlocked || overLimit) hint.textContent = `本批 ${draftRows.length} 台暂不可提交，请核对提示。`;
-    else if (!pending) hint.textContent = '没有待纳管设备。';
+    else if (blocked || baselineBlocked) hint.textContent = '本批暂不可提交，请先核对冲突或登记状态待核实的设备。';
+    else if (overLimit) hint.textContent = '超过单批上限，请拆分后重新预览。';
+    else if (!pending) hint.textContent = '本清单没有确认待纳管项。';
     else if (incomplete) hint.textContent = `本批待纳管 ${draftRows.length} 台，${incomplete} 台信息待补全。`;
     else hint.textContent = `${draftRows.length} 台必填信息已补齐，可点击或在聊天中回复“确认纳管”。`;
   };
@@ -277,13 +301,13 @@
         if (col === 4) input.placeholder = '未识别';
         if (col === 2) td.className = 'col-name';
         if (col === 5) { input.setAttribute('list', 'deploy-options'); input.placeholder = '请选择'; }
-        if (col !== 4) { input.required = true; input.classList.toggle('is-missing', !input.value.trim()); }
+        if (requiredColumn(col)) { input.required = true; input.classList.toggle('is-missing', !input.value.trim()); }
         const normalized = () => col === 3 ? typeEmit(input.value) : col === 5 ? DEPLOY_VALUE[input.value.trim()] || input.value.trim() : input.value.trim();
         const updateDraft = () => {
           if (!bridgeReady() || settled || pendingAction || bridgeSending) return;
           draftRows[index][col - 1] = normalized();
           dirty++;
-          if (col !== 4) input.classList.toggle('is-missing', !input.value.trim());
+          if (requiredColumn(col)) input.classList.toggle('is-missing', !input.value.trim());
           const ready = rowComplete(draftRows[index]);
           const pill = tr.querySelector('.pill');
           if (pill) { pill.textContent = ready ? '可提交' : '待补全'; pill.className = `pill ${ready ? 'p-green' : 'p-yellow'}`; }
@@ -314,7 +338,8 @@
   });
   if (blocked || baselineBlocked || overLimit) {
     notice.hidden = false;
-    notice.textContent = overLimit ? '单批最多 200 台，请明确分批后重新预览；当前数据未截断。' : blocked ? '存在同 IP 冲突，整批已阻断，请先核对。' : '暂时无法核对SOC已有资产，请稍后重试';
+    notice.textContent = overLimit ? '单批最多 200 台，请明确分批后重新预览；当前数据未截断。'
+      : [conflicts > 0 ? '存在身份冲突' : '', baselineBlocked ? '存在登记状态待核实项' : ''].filter(Boolean).join('、') + '，整批不可提交，请核对后重新预览。';
   }
   cancel.addEventListener('click', () => { if (!cancel.disabled) deliver('cancel', () => emit('asset-table:cancel', payloadBase())); });
   confirm.addEventListener('click', () => { if (!confirm.disabled) deliver('confirm', () => emit('asset-table:confirm', { ...payloadBase(), complete: complete(), draft_rows: draftRows })); });

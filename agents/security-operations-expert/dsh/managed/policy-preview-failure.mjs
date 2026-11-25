@@ -83,7 +83,10 @@ function aclDevice(change) {
 
 function compositionFailure({ args, receipt, isError }) {
   const { result } = receipt
-  const changes = Array.isArray(args.changes) ? args.changes : []
+  if (args.aclAdd !== undefined && (args.changes !== undefined || args.taskId !== undefined)) return undefined
+  const changes = args.aclAdd && typeof args.aclAdd === 'object' && !Array.isArray(args.aclAdd)
+    ? [{ deviceId: args.aclAdd.deviceId, configKind: 'ACL', operation: 'ADD' }]
+    : Array.isArray(args.changes) ? args.changes : []
   if (!['preview', 'draft', 'apply'].includes(args.stop)) return undefined
   if (!isError && receipt.ok === true && args.stop === 'apply' && result?.stop === args.stop
     && ['observed', 'execute-unknown'].includes(result.stage) && result.taskId != null

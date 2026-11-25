@@ -1,8 +1,32 @@
 # SOC ACL match 合同
 
-先确定执行设备，再读取该设备、配置类型、操作及适用配置键对应的实时 input-fields；同一有效合同直接复用。payload 顶层键逐字采用 fieldName，类型、必填项和枚举以实时合同为准。下例只说明层级，不提供默认业务决定；设备、配置键、地址、方向、作用域或插入位置必须来自本轮明确输入、选择或真实合同，不能照搬示例。
+先确定执行设备。以下示例只说明形状，不提供默认业务决定；设备、地址、动作、方向、作用域、启用状态和插入位置必须符合本次意图及实时合同，不能照搬占位值。
+
+## 单条 ACL 新增：简化输入
+
+当前组合 Schema 提供 `aclAdd`，且规则符合单源、单目的 IPv4、任意源端口、TCP/UDP 单目的端口、不取反、全局、FIRST 时，使用该对象。组合读取所选设备的实时配置和字段合同并生成完整结构。预览确认后原样带回同一 `aclAdd` 和 `aclPreviewFingerprint`，不让模型重写渲染结构；另有风险时仍按 Skill 传 `riskAck`。
+
+```json
+{
+  "stop": "preview",
+  "aclAdd": {
+    "deviceId": "dev-example-selected",
+    "sourceIp": "192.0.2.1",
+    "destinationIp": "192.0.2.2",
+    "protocol": "tcp",
+    "destinationPort": 443,
+    "enabled": "1",
+    "action": "permit",
+    "bindingScope": "global",
+    "direction": "inbound",
+    "positionMode": "FIRST"
+  }
+}
+```
 
 ## 完整组合输入
+
+复杂规则先读取该设备、配置类型、操作及适用配置键对应的实时 input-fields；同一有效合同直接复用。payload 顶层键逐字采用 fieldName，类型、必填项和枚举以实时合同为准。
 
 changes 是数组，不是包含 JSON 的字符串；payload 是对象。deviceId 只取可下发能力目录中选定设备的真实标识，不能填源/目的服务器的 assetId 或 IP。所有策略字段都放在 payload 内，不与 payload 并列。示例 deviceId 是占位符，不能直接发送。
 

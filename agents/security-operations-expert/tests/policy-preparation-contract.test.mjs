@@ -22,11 +22,23 @@ test('先读参考和实时合同，复用有效合同，保留组合执行时�
   assert.ok(!skill.includes('```json'), '完整示例只在包内参考维护')
 })
 
-function example() {
-  const blocks = [...reference.matchAll(/```json\n([\s\S]*?)\n```/g)]
-  assert.equal(blocks.length, 1)
-  return JSON.parse(blocks[0][1])
+function example(branch) {
+  const inputs = [...reference.matchAll(/```json\n([\s\S]*?)\n```/g)].map(block => JSON.parse(block[1]))
+  const matches = inputs.filter(input => Object.hasOwn(input, branch))
+  assert.equal(matches.length, 1)
+  return matches[0]
 }
+
+test('单条 ACL 优先使用声明的简化入口，并在确认后原样复用', () => {
+  const input = example('aclAdd')
+  assert.equal(input.stop, 'preview')
+  assert.deepEqual(Object.keys(input).sort(), ['aclAdd', 'stop'])
+  assert.ok(Number.isInteger(input.aclAdd.destinationPort))
+  assert.ok(Object.values(input.aclAdd).every(value => ['string', 'number'].includes(typeof value)))
+  assert.match(skill, /当前组合 Schema 实际提供 `aclAdd`/)
+  assert.match(skill, /复用同一份 `aclAdd` 和当次 `aclPreviewFingerprint`，不抄写展开后的 `changes`/)
+  assert.match(skill, /`aclAdd`、`changes`、`taskId` 三者只传一个/)
+})
 function checkShape(input) {
   assert.ok(Array.isArray(input.changes), 'changes 必须为数组')
   for (const change of input.changes) {
@@ -41,7 +53,7 @@ function checkShape(input) {
   }
 }
 test('完整组合示例是数组和对象，策略字段全部位于 payload 内', () => {
-  const input = example()
+  const input = example('changes')
   assert.equal(input.stop, 'preview')
   checkShape(input)
   const stringChanges = structuredClone(input)
@@ -79,11 +91,18 @@ test('普通变更只有一次下发确认，取消不写入；保留原任务�
   assert.match(skill, /不让用户在预览、草稿、执行之间选择/)
   assert.match(skill, /先以 `stop=preview` 做真实预览，不保存任务/)
   assert.match(skill, /只问一次“是否执行下发？”，两个选项为“执行下发”和“取消”/)
-  assert.match(skill, /同一设备和同一批完整 changes.{0,80}stop=apply/)
+  assert.match(skill, /取得对应本次预览的有效确认后，才用 `stop=apply`/)
+  assert.match(skill, /完整入口复用同一设备和同一批完整 changes/)
   assert.match(skill, /取消、关闭、跳过、自由输入未作有效选择、工具不可用或回执不明，一律不写入/)
   assert.match(skill, /用户明确只要求预览或不要下发时，只按授权办理，不主动问是否下发/)
   assert.match(instructions, /普通变更按该 Skill 预览后只确认一次/)
-  assert.match(skill, /已有 taskId 时按组合恢复合同续办同一任务/)
+  assert.match(skill, /已有 taskId 时只续办同一任务，不重建/)
+  assert.match(skill, /只放\*\*一个单选问题\*\*/)
+  assert.match(skill, /不设置理由题，不要求用户输入文字/)
+  assert.match(skill, /同一问题明确单选「接受上述风险并提交审批」且没有 `custom` 文本时，才传 `riskAck: \{fingerprint, reason\}`/)
+  assert.match(skill, /系统记录：用户已确认接受本次展示的预检风险并同意提交审批。/)
+  assert.doesNotMatch(skill, /中放两个问题|第二项返回用户填写/)
+  assert.match(skill, /风险分支一并传真实 `riskAck`，无风险不传/)
   assert.match(skill, /items\[\]\.status=blocked 不等于风险待确认/)
   assert.match(skill, /设备生效须有执行与回读证据/)
   assert.ok(instructions.includes('hostIds=[String(sourceSoftwareId)]'))

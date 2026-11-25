@@ -108,6 +108,15 @@ test('草稿或下发请求实际停在 INCOMPLETE 预览时，报告设备侧�
   assert.equal(previewFailure(eventsWith({ ...outcome, stop: 'preview' }, { stop: 'apply' }), 1, 9, toolName), undefined)
 })
 
+test('简化 ACL 预览阻断仍按同设备回执归因，混传或身份漂移不归因', () => {
+  const outcome = blockedItem({ preview: { success: true, submissionDecision: { status: 'INCOMPLETE', blocked: true } } })
+  const input = { changes: undefined, aclAdd: { deviceId } }
+  assert.match(previewFailure(eventsWith(outcome, input), 1, 9, toolName), /^\*\*设备侧问题 · ACL 规则归一或语义数据不完整\*\*/)
+  for (const invalid of [{ aclAdd: { deviceId } }, { ...input, taskId: '42' }, { ...input, aclAdd: { deviceId: 'dev-other' } }]) {
+    assert.equal(previewFailure(eventsWith(outcome, invalid), 1, 9, toolName), undefined)
+  }
+})
+
 test('参考规则查询按采集证据归因，记录实际停点', () => {
   const receipt = { code: 601, success: false, traceId: 'test-trace',
     msg: '参考规则加载失败：归一策略快照未就绪：策略没有当前验证成功的完整批次：本批采集范围未完整成功；运行规则快照未完整发布' }

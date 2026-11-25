@@ -24,9 +24,12 @@ description: 在 routeKey=aisoc.policy 后办理 AISOC ACL/ROUTE 新增、修改
 
 先校验 TCP/UDP 单端口是 1 到 65535 的整数；遇到 `443d` 等含义不明的端口先澄清，再查询变更资产或预览。保留多条请求的完整范围，组织名称只作候选筛选条件。
 
-执行设备已确定后，办理 ACL 时先读 [ACL match 合同与完整输入](references/acl-match.md)，取得结果后再使用；不要把读取参考与依赖该参考的调用放在同一次模型响应中。ROUTE 按自身实时合同构造参数，不套用 ACL 的 match 示例。按已选 deviceId、configKind、operation 和适用 policyConfigKey 读取实时 `input-fields`；同一完整身份的有效合同直接复用，不逐条重复读。配置键不唯一时读取配置目录并明确选择；设备、操作、配置类型、配置键或已知合同版本变化时重新核对，不复用其他配置的合同。
+执行设备已确定后，办理 ACL 时先读 [ACL 输入与 match 合同](references/acl-match.md)，取得结果后再使用；不要把读取参考与依赖该参考的调用放在同一次模型响应中。
 
-按当前 `fieldName`、类型、必填项和枚举构造 payload；缺少业务决定或无有效默认时只问该缺项，不照搬示例值。发送前自行核对，不发调用试错：
+- 当前组合 Schema 实际提供 `aclAdd`，且本次是单条 IPv4 ACL 新增（单源 IP、单目的 IP、TCP/UDP 单目的端口、任意源端口、不取反、全局、FIRST）时，优先只传 `aclAdd` 对象，由 `policy_change` 核对配置目录、实时字段和枚举并组装 `changes`。传本次已经明确的业务值，不照抄示例，不为适配简化入口缩窄或扩大用户范围。设备未确定、作用域、方向、动作、启用状态或位置没有明确取值或已核实默认时，只问必要缺项。组合报告合同不匹配时说明停点，不补猜参数或改设备绕行。
+- 批量、网段、接口级、引用插入、复杂匹配、修改、删除及 ROUTE 保留 `changes` 完整入口；当前工具目录未提供 `aclAdd` 时只使用实际已公布的合同。`aclAdd`、`changes`、`taskId` 三者只传一个。完整入口按已选 deviceId、configKind、operation 和适用 policyConfigKey 读取实时 `input-fields`；同一完整身份的有效合同直接复用，不逐条重复读。配置键不唯一时读取配置目录并明确选择；设备、操作、配置类型、配置键或已知合同版本变化时重新核对，不复用其他配置的合同。ROUTE 不套用 ACL 的 match 示例。
+
+使用完整入口时，按当前 `fieldName`、类型、必填项和枚举构造 payload；缺少业务决定或无有效默认时只问该缺项，不照搬示例值。发送前自行核对，不发调用试错：
 
 1. changes 必须是 JSON 数组，元素是对象，payload 必须是对象，不得转成 JSON 字符串；缩短或去空格不能解决数组类型错误。
 2. 变更项外层仅放 Schema 允许的 deviceId、configKind、operation、policyConfigKey、targetExternalId、payload。enabled、action、binding_scope、direction、address_family、position_mode、match 等策略字段全部放在 payload 内，不与 payload 并列。
@@ -39,10 +42,11 @@ description: 在 routeKey=aisoc.policy 后办理 AISOC ACL/ROUTE 新增、修改
 ### 3. 预览后只问是否执行下发
 
 - **正常策略变更不让用户在预览、草稿、执行之间选择。** 设备和参数齐全后，先以 `stop=preview` 做真实预览，不保存任务。初始请求中的“执行”以及选设备的回答都不替代看过这次预览后的确认。
-- 预览明确可继续时，用当次回执展示所选设备、实际规则范围和影响，再使用原生 `ask_user_question` 只问一次“是否执行下发？”，两个选项为“执行下发”和“取消”。确认问题中保留可辨认的设备、规则范围和关键影响摘要，不把它们只放在可能折叠的工具前文字里。如果预览返回可确认且不阻断的风险，在这一次提问中说明具体影响；预览失败、阻断或完整性不足时不发下发确认。
-- 只有当前会话取得对这份预览的原生“执行下发”选择，才用**同一设备和同一批完整 changes** 调一次 `policy_change`，仅将办理阶段切为 `stop=apply`。不在确认后额外调用一次独立预览；保留组合自身的重新校验、预览和 SOC 预检、提交、审批、下发及回读。取消、关闭、跳过、自由输入未作有效选择、工具不可用或回执不明，一律不写入；取消后原确认失效。设备、规则、范围或风险变化时，旧确认不得用于新变更。
+- 预览明确可继续且无风险待确认时，用当次回执展示所选设备、实际规则范围和影响，再使用原生 `ask_user_question` 只问一次“是否执行下发？”，两个选项为“执行下发”和“取消”。确认问题中保留设备和规则摘要，不把它们只放在可能折叠的工具前文字里。预览失败、阻断或完整性不足时不发下发确认；`aclAdd` 的预览没有返回 `aclPreviewFingerprint` 时也不发确认。
+- 预览返回可确认风险且有 `riskReview.fingerprint` 时，不使用普通下发按钮。用一次原生 `ask_user_question`，只放**一个单选问题**，在问题中展示具体设备、规则及可能的影响，选项仅为「接受上述风险并提交审批」和「取消」。不设置理由题，不要求用户输入文字。只有该次原生回执针对同一问题明确单选「接受上述风险并提交审批」且没有 `custom` 文本时，才传 `riskAck: {fingerprint, reason}`：`fingerprint` 原样取当次风险回执，`reason` 固定为「系统记录：用户已确认接受本次展示的预检风险并同意提交审批。」。此说明只记录点击事实，不冒充用户自述或业务理由；不能自行改写，也不能用它代替真实确认。普通下发同意、自由输入、取消、关闭和跳过均不授权提交。没有指纹时由系统报告停点，不让用户找预检报告或填写指纹。
+- 只有当前会话取得对应本次预览的有效确认后，才用 `stop=apply` 调一次 `policy_change`。简化入口原样复用同一份 `aclAdd` 和当次 `aclPreviewFingerprint`，不抄写展开后的 `changes`；缺失指纹则停止。完整入口复用同一设备和同一批完整 changes。风险分支一并传真实 `riskAck`，无风险不传。若返回 `preview-confirmation-required`，说明原预览无法复用、未建单；不自动提交。取消、关闭、跳过、自由输入未作有效选择、工具不可用或回执不明，一律不写入；取消后原确认失效。设备、规则、范围或风险变化时，旧确认不得用于新变更。确认后不再单独跑一次预览，组合会复核并按 SOC 流程办理。
 - 用户明确只要求预览或不要下发时，只按授权办理，不主动问是否下发。明确要求保存 SOC 草稿时才用 `stop=draft`，不提交或执行；草稿不是默认交互选项。多条合格变更按 changes 合同保存同一任务，保留排除原因和覆盖范围；附件和候选选择都不是执行授权。
-- 已有 taskId 时按组合恢复合同续办同一任务，不重新预览建任务。只查状态或跟踪结果时按原号查询，不续办写入。run_id 不是 taskId，也不能推导审批 workflow instanceId；审批只按真实 ID 与明确授权办理。
+- 已有 taskId 时只续办同一任务，不重建。用户明确续办草稿的风险提交时，按本节同样的一次单选确认展示该草稿的真实预检；确认后，用 `stop=apply`、原 `taskId` 和带固定说明的新 `riskAck` 续办，不再传 changes。若组合的通用文案仍提示填写理由，按本节用系统确认说明，不增加文字输入。只查状态或跟踪结果时按原号查询，不发确认、不续办写入。run_id 不是 taskId，也不能推导审批 workflow instanceId；审批只按真实 ID 与明确授权办理。
 
 ## 失败恢复
 
@@ -59,7 +63,7 @@ description: 在 routeKey=aisoc.policy 后办理 AISOC ACL/ROUTE 新增、修改
 
 预览先看 submissionDecision.blocked/status，再看 precheck.status，最后看外层 success。blocked=true 或 INCOMPLETE 必须停止，HTTP 200、success=true 或组合 completed 均不能覆盖业务阻断。items[].status=blocked 不等于风险待确认；stage=preview、proceed=false、task 为空且无 taskId 时，尚未进入草稿、提交或下发。
 
-只有 submissionDecision.reviewRequired=true 或 status=REVIEW_REQUIRED 且 blocked=false、预检无阻断才是可确认风险。预览时把已知风险并入同一次确认，不再发第二个普通确认。若确认后组合返回 stage=risk-confirmation-required、发现风险或草稿已变化，报告停点和原 taskId，不将旧确认套用到新风险，不自加 riskAck、不重建任务；需要续办时按原任务和真实 SOC 合同处理。
+SOC 有明确硬阻断或分析不完整时，风险确认不能放行。组合返回 `stage=risk-confirmation-required` 时，区分首次风险预览、风险已变化和缺少可用指纹。若后续要继续，展示该次真实风险并取得新的明确确认；有 `taskId` 就只以同一个 `taskId` 续办，不重建，不沿用旧确认。已有草稿需要读取最新预检时，使用同一组合传 `stop=preview` 与原 `taskId`，不写入。普通的提交失败或回执未知仍按原任务查证，不自动重提。
 
 任务终态优先于较早 EXECUTING。审批通过只证明审批；设备生效须有执行与回读证据。ACL 新增核对可见 addRule、应用、回读阶段，区分任务 SUCCESS 与设备效果。批量部分失败不得称全部完成。acl-hit 仅用于现有规则命中调查，entity-data 仅在配置确实依赖时读取，均非准备必经步骤。
 

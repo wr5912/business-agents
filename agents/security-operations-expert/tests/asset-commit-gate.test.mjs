@@ -34,7 +34,7 @@ async function compositionFixture({ single = false, request = single ? '帮我�
   const response = status => ({ ok: true, result: { run_id: runId, composition_id: 'asset-discovery', status,
     ...(status === 'completed' && { artifacts: [artifact] }) } })
   const reply = data => ({ structuredContent: { contents: [{ text: JSON.stringify({ code: 200, data }) }] } })
-  const socTools = ['list_soc_asset', ...(registration ? ['create_soc_discovery_tasks_adopt', 'get_soc_asset_by_asset_id'] : [])]
+  const socTools = ['list_soc_asset', ...(registration ? [single ? 'create_soc_asset' : 'create_soc_discovery_tasks_adopt', 'get_soc_asset_by_asset_id'] : [])]
   const assetId = '321'
   let registeredAsset
   let tool, modelCalls = 0, turn = 1, runReads = 0
@@ -57,10 +57,20 @@ async function compositionFixture({ single = false, request = single ? '帮我�
         }
         if (name === 'get_composition_artifact') return { structuredContent: { ok: true, result: { ...artifact, body } } }
         if (name === 'list_soc_asset') return reply({ rows: [], total: 0 })
+        if (registration && single && name === 'create_soc_asset') {
+          assert.equal(args.body.ip, scope.ranges)
+          assert.equal(args.body.hostname, 'fixture-host')
+          assert.equal(args.body.assetType, 'host')
+          assert.deepEqual(Object.keys(args.body).sort(), ['assetType', 'hostname', 'ip'])
+          registeredAsset = { ...args.body, assetId }
+          return { structuredContent: { code: 200, data: { assetId, created: true } } }
+        }
         if (registration && name === 'create_soc_discovery_tasks_adopt') {
           assert.equal(args.taskId, taskId)
           assert.equal(args.body.length, 1)
           assert.equal(args.body[0].findingId, findingId)
+          assert.deepEqual(Object.keys(args.body[0]).sort(), ['assetType', 'deployForm', 'findingId', 'hostname', 'ip', 'modelId'])
+          assert.equal(args.body[0].modelId, -1)
           registeredAsset = { ...args.body[0], assetId }
           return { structuredContent: { code: 200, data: { adopted: 1, failed: 0, results: [{ findingId, assetId }] } } }
         }
@@ -89,6 +99,7 @@ async function compositionFixture({ single = false, request = single ? '帮我�
     return { value, args }
   }
   return { sid, user, scope, calls, runId, taskId, findingId, step, get modelCalls() { return modelCalls },
+    previewFrom: evidence_id => tool.execute({action: 'preview', source: {kind: 'discovery', evidence_id}, assets: [{ip: scope.ranges, hostname: 'fixture-host', assetType: 'host'}]}, {agent, signal, callId: 'direct-preview-fixture'}),
     showPreview(markdown) {
       events.push({ type: 'assistant/message', data: { content: [{ type: 'text', text: markdown }] } })
     },
@@ -128,6 +139,7 @@ test('a complete discovery directory supports confirmed adoption and readback wi
   assert.equal(receipt.state, 'completed', JSON.stringify(receipt.results))
   assert.equal(receipt.readback_verified, true)
   assert.equal(receipt.results[0].registration_effect, 'newly_observed')
+  assert.match(receipt.display_markdown, /未能确认由本次创建/u)
   assert.deepEqual(f.calls.slice(4).map(call => call.name), ['list_soc_asset', 'create_soc_discovery_tasks_adopt', 'get_soc_asset_by_asset_id'])
   assert.equal(f.modelCalls, 0)
 })
@@ -319,14 +331,61 @@ test('explicit single IP discovery uses the published composition and preserves 
   assert.equal(f.modelCalls, 0)
 })
 
-async function fixture(t, { baseline, previewBaseline, excel = false, adopt = false, nativeCard = false, assetCount = 1 } = {}) {
+test('single device registration is verified independently of discovery adoption', async () => {
+  const f = await compositionFixture({ single: true, registration: true, alterArtifact(artifact) {
+    artifact.facts.identification.assetType = 'host'
+    return artifact
+  } })
+  await f.step(1, [f.user])
+  await f.step(2)
+  const { value: preview } = await f.step(3)
+  assert.equal(preview.route, 'manual')
+  assert.equal(preview.saved, false)
+  assert.deepEqual(f.calls.map(call => call.name), ['discover_assets', 'get_composition_run', 'get_composition_artifact', 'list_soc_asset'])
+  f.showPreview(preview.markdown)
+  const { value: receipt } = await f.nextTurn('确认纳管')
+  assert.equal(receipt.readback_verified, true)
+  assert.equal(receipt.results[0].registration_effect, 'newly_created')
+  assert.deepEqual(f.calls.slice(4).map(call => call.name), ['list_soc_asset', 'create_soc_asset', 'get_soc_asset_by_asset_id'])
+  assert.equal(f.modelCalls, 0)
+})
+
+test('single discovery terminal result does not treat absent or contradictory connectivity as a candidate', async t => {
+  for (const [label, connectivity, identification, state, reason] of [
+    ['no response', {reachable: false}, {}, 'no_response', /未取得该地址的响应/u],
+    ['missing connectivity judgement', {observed: 'fixture'}, {}, 'unknown', /未能核实/u],
+    ['contradictory connectivity', {reachable: true, alive: 0}, {}, 'unknown', /未能核实/u],
+    ['identification of another IP', {reachable: true}, {ip: '192.0.2.2'}, 'unknown', /未能核实/u],
+  ]) await t.test(label, async () => {
+    const f = await compositionFixture({ single: true, alterArtifact(artifact) {
+      artifact.facts.connectivity = connectivity
+      Object.assign(artifact.facts.identification, identification)
+      return artifact
+    } })
+    await f.step(1, [f.user])
+    const { value } = await f.step(2)
+    assert.equal(value.ready_for_preview, false)
+    assert.equal(value.next_action, 'none')
+    assert.equal(value.single_connectivity, state)
+    assert.match(value.display_markdown, /## 2 纳管结果/u)
+    assert.match(value.display_markdown, reason)
+    assert.doesNotMatch(value.display_markdown, /核对清单并确认/u)
+    await assert.rejects(f.previewFrom(value.evidence_id), /没有所选来源的实际设备记录/u)
+    const end = await f.step(3)
+    assert.ok(end.blocks.every(block => block.type !== 'tool-call'))
+    assert.deepEqual(f.calls.map(call => call.name), ['discover_assets', 'get_composition_run', 'get_composition_artifact'])
+    assert.equal(f.modelCalls, 0)
+  })
+})
+
+async function fixture(t, { baseline, previewBaseline, excel = false, adopt = false, nativeCard = false, assetCount = 1, inventorySnapshot, readback, submit, noDeployForm = false, legacyWorkbook = false, showMarkdown = value => value, alterCard, showUiOnly = false, cardStatus = 'presented' } = {}) {
   const sid = `session-${randomUUID()}`
   const batch = Array.from({ length: assetCount }, (_, index) => ({ ip: `192.0.2.${index + 1}`,
-    hostname: `fixture-${index + 1}`, assetType: 'host', deployForm: 'physical', ...(adopt && { findingId: String(10 + index) }) }))
+    hostname: `fixture-${index + 1}`, assetType: 'host', ...(!noDeployForm && { deployForm: 'physical' }), ...(adopt && { findingId: String(10 + index) }) }))
   const taskId = '4321'
   const events = [{ type: 'turn/start' }]
-  function user(text, source = {}) {
-    events.push({ type: 'user/message', data: { id: randomUUID(), source: { kind: 'user', ...source }, content: [{ type: 'text', text }] } })
+  function user(text, source = {}, extra = []) {
+    events.push({ type: 'user/message', data: { id: randomUUID(), source: { kind: 'user', ...source }, content: [{ type: 'text', text }, ...extra] } })
   }
   function result(value, callId, meta) {
     events.push({ type: 'tool/call', data: { name: 'asset_onboarding', callId } },
@@ -337,9 +396,11 @@ async function fixture(t, { baseline, previewBaseline, excel = false, adopt = fa
   user(excel ? '预览本次的附件' : '预览已完成的发现结果')
   result({ schema_version: 'asset-onboarding/v1', group_id: runtime.GROUP_ID, session_id: sid,
     kind: excel ? 'workbook' : adopt ? 'discovery-result' : 'discovery', evidence_id, evidence_complete: true, state: 'completed',
-    ...(excel && { attachment_id: source.attachment_id, rows: batch }),
+    ...(excel && { attachment_id: source.attachment_id, complete: true, attachment: { digest_verified: true },
+      sheets: [{ name: '合成清单', rows: [{ row: 1, cells: [{ index: 0, value: '设备IP' }] }, ...batch.map((asset, index) => ({ row: index + 2, cells: [{ index: 0, value: asset.ip }] }))] }] }),
     ...(adopt && { taskId, candidate_complete: true, completion_contract_verified: true }),
-    facts: { findings: batch.map(asset => ({ ...asset, alive: 1, identifyStatus: 'done' })) } }, 'discovery')
+    facts: adopt ? { findings: batch.map(asset => ({ ...asset, alive: 1, identifyStatus: 'done' })) }
+      : { ip: batch[0].ip, connectivity: { reachable: true }, identification: { hostname: batch[0].hostname } } }, 'discovery')
   const exec = { callId: 'fixture', signal: new AbortController().signal, agent: { id: sid,
     session: { id: sid, header: { id: sid, version: 4, createdAt: 0, isSeeded: false }, snapshotEvents: () => events } } }
   const names = ['list_soc_asset', 'create_soc_asset', 'create_soc_discovery_tasks_adopt', 'get_soc_asset_by_asset_id']
@@ -357,32 +418,56 @@ async function fixture(t, { baseline, previewBaseline, excel = false, adopt = fa
       },
       async callGroupTool(_group, _version, name, args) {
         if (name === 'list_soc_asset') {
+          if (inventorySnapshot && !args.ip) { reads.push(args); return readReply(inventorySnapshot(args.assetType)) }
           reads.push(args.ip)
-          return readReply(confirming && baseline ? baseline(args.ip, user) :
+          return readReply(confirming && baseline ? await baseline(args.ip, user) :
             !confirming && previewBaseline ? await previewBaseline(args.ip) : { rows: [], total: 0 })
         }
-        if (name === 'get_soc_asset_by_asset_id') return readReply({ ...batch[0], assetId: '321' })
+        if (name === 'get_soc_asset_by_asset_id') return readReply(readback ? await readback(batch[0], args) : { ...batch[0], assetId: '321' })
         assert.ok(['create_soc_asset', 'create_soc_discovery_tasks_adopt'].includes(name))
         writes.push(name)
+        if (submit) return submit(name, args)
         return { structuredContent: { code: 200, data: adopt
           ? { adopted: 1, failed: 0, results: [{ findingId: batch[0].findingId, assetId: '321' }] }
           : { assetId: '321', created: true } } }
       },
     },
   })
-  const preview = await tool.execute({ action: 'preview', source, assets: batch }, exec)
-  if (previewBaseline) return { preview, reads, writes }
+  let preview = await tool.execute({ action: 'preview', source, assets: batch }, exec)
+  if (legacyWorkbook) {
+    assert.equal(preview.source.kind, 'excel')
+    const {workbook_scope: _scope, ...summary} = preview.summary
+    const {workbook_rows: _rows, ...legacy} = preview
+    const inputs = [runtime.GROUP_ID, sid, legacy.preview_user_message_id, legacy.assets, legacy.source, legacy.route, legacy.taskId ?? null,
+      legacy.skipped, legacy.conflicts, legacy.unverified]
+    preview = {...legacy, summary, preview_digest: createHash('sha256').update(JSON.stringify(inputs)).digest('hex')}
+    preview.markdown = preview.markdown.replace(/本次选中[^\n]*\n/u, '')
+  }
   const digest = preview.preview_digest
   const uiId = 'asset-preview'
+  const html = nativeCard || showUiOnly ? renderAssetPreview(preview, runtime.scanOverviewRows(preview)) : null
+  const shown = html && alterCard ? html.replace(/(<script[^>]*id="asset-preview-data"[^>]*>)([\s\S]*?)(<\/script>)/u,
+    (_whole, start, json, end) => `${start}${JSON.stringify(alterCard(JSON.parse(json)))}${end}`) : html
   const meta = nativeCard ? tool.output.presentationMeta({}, { ...preview,
-    presentation: { schema: 'asset-preview/v1', status: 'presented', ui_id: uiId, html: renderAssetPreview(preview) } }) : undefined
+    presentation: { schema: 'asset-preview/v1', status: cardStatus, ui_id: uiId, html: shown } }) : undefined
   result(preview, uiId, meta)
-  if (!nativeCard) events.push({ type: 'assistant/message', data: { content: [{ type: 'text', text: preview.markdown }] } })
+  if (showUiOnly) events.push({ type: 'tool/call', data: { name: 'show_ui', callId: 'unbound-ui' } },
+    { type: 'tool/result', data: { meta: {status: 'presented', ui_id: 'unbound-ui', html: shown}, message: { source: { kind: 'tool', callId: 'unbound-ui' } } } })
+  if (!nativeCard && !showUiOnly) events.push({ type: 'assistant/message', data: { content: [{ type: 'text', text: showMarkdown(preview.markdown) }] } })
   events.push({ type: 'turn/end' }, { type: 'turn/start' })
   confirming = true
 
   return {
-    writes, reads, confirmText: user,
+    preview, writes, reads, confirmText: user,
+    async rePreview(update = assets => assets) {
+      const next = await tool.execute({ action: 'preview', source, assets: update(structuredClone(batch)) }, exec)
+      result(next, randomUUID())
+      events.push({ type: 'assistant/message', data: { content: [{ type: 'text', text: next.markdown }] } }, { type: 'turn/end' }, { type: 'turn/start' })
+      return { preview: next, commit: () => tool.execute({ action: 'commit', preview_digest: next.preview_digest }, exec),
+        receipt: () => tool.execute({ action: 'receipt', preview_digest: next.preview_digest }, exec) }
+    },
+    inventory: (inventory_view) => tool.execute({ action: 'inventory', inventory_view }, exec),
+    receipt: () => tool.execute({ action: 'receipt', preview_digest: digest }, exec),
     async executeCurrentAction(expected) {
       const { agent, signal } = exec
       const messages = [events.at(-1).data]
@@ -398,6 +483,12 @@ async function fixture(t, { baseline, previewBaseline, excel = false, adopt = fa
         }
       }
       assert.fail('the runtime did not dispatch the requested action')
+    },
+    async seedLegacyReceipt() {
+      assert.equal(legacyWorkbook, true)
+      const dir = join(state, createHash('sha256').update(JSON.stringify([runtime.GROUP_ID, sid])).digest('hex'))
+      await fs.mkdir(dir, {recursive: true})
+      await fs.writeFile(join(dir, `${digest}.json`), JSON.stringify({preview_digest: digest, state: 'partial_or_unknown', saved: false, results: [{ip: batch[0].ip, status: 'unknown'}]}), {flag: 'wx'})
     },
     async hasJournal() {
       const session = createHash('sha256').update(JSON.stringify([runtime.GROUP_ID, sid])).digest('hex')
@@ -421,6 +512,20 @@ async function fixture(t, { baseline, previewBaseline, excel = false, adopt = fa
   }
 }
 
+test('historical workbook preview is readable but cannot start a new registration', async t => {
+  const f = await fixture(t, {excel: true, legacyWorkbook: true})
+  f.confirmText('确认纳管')
+  await assert.rejects(f.commit(), /旧版 Excel 清单未冻结/u)
+  assert.equal(await f.hasJournal(), false)
+  assert.deepEqual(f.reads, ['192.0.2.1'])
+  assert.deepEqual(f.writes, [])
+  await f.seedLegacyReceipt()
+  assert.equal((await f.receipt()).results[0].status, 'unknown')
+  assert.equal((await f.commit()).replayed, true)
+  assert.deepEqual(f.reads, ['192.0.2.1'])
+  assert.deepEqual(f.writes, [])
+})
+
 test('a 12-row workbook preview bounds readonly concurrency, preserves order and records failed baselines as unknown', async t => {
   let pending = 0, peak = 0
   const { preview, reads, writes } = await fixture(t, { assetCount: 12, excel: true, async previewBaseline(ip) {
@@ -433,14 +538,35 @@ test('a 12-row workbook preview bounds readonly concurrency, preserves order and
   } })
   assert.equal(peak, 4)
   assert.deepEqual(reads, Array.from({ length: 12 }, (_, index) => `192.0.2.${index + 1}`))
-  assert.deepEqual(preview.assets.map(asset => asset.ip), reads)
+  assert.deepEqual(preview.assets.map(asset => asset.ip), reads.filter(ip => !ip.endsWith('.5')))
+  assert.deepEqual(preview.unverified.map(asset => asset.ip), ['192.0.2.5'])
+  assert.equal(preview.summary.pending, 11)
   assert.equal(preview.summary.baseline_unknown, 1)
+  assert.equal(preview.blocked, true)
   assert.match(preview.display_markdown, /附件导入未执行网络扫描/)
   assert.deepEqual(writes, [])
 })
 
+test('mixed inventory reconciliation splits four outcomes and blocks the whole batch before writing', async t => {
+  const f = await fixture(t, { assetCount: 5, excel: true, previewBaseline(ip) {
+    const suffix = ip.split('.').at(-1)
+    if (suffix === '1') return { rows: [], total: 0 }
+    const row = { ip, assetId: '123', hostname: `测试设备${suffix}`, assetType: 'host' }
+    if (suffix === '2') return { total: 2, rows: [row, { ...row, assetId: '124' }] }
+    if (suffix === '3') return { total: 1, rows: [] }
+    if (suffix === '5') return { total: 1, rows: [{ ...row, hostname: 'fixture-5' }] }
+    return { total: 1, rows: [{ ip, assetId: '125' }] }
+  } })
+  assert.deepEqual([f.preview.summary.already_managed, f.preview.summary.pending, f.preview.summary.conflicts, f.preview.summary.baseline_unknown], [1, 1, 1, 2])
+  assert.equal(f.preview.table.rows.length, 1)
+  f.confirmText('确认纳管')
+  await assert.rejects(f.commit(), /登记状态待核实/)
+  assert.deepEqual(f.writes, [])
+  assert.equal(await f.hasJournal(), false)
+})
+
 test('the entire text-confirmed batch stops when a later asset baseline cannot be read', async t => {
-  const f = await fixture(t, { assetCount: 2, baseline(ip) {
+  const f = await fixture(t, { assetCount: 2, excel: true, baseline(ip) {
     if (ip.endsWith('.2')) throw new Error('Fixture SOC unavailable')
     return { rows: [], total: 0 }
   } })
@@ -501,6 +627,125 @@ test('an explicit text confirmation with an empty SOC baseline commits once and 
   assert.equal(f.reads.length, 2)
 })
 
+test('explicit standalone confirmation phrases in the golden cases bind the current preview', async t => {
+  for (const request of ['确认，按更新后的清单纳管。', '确认导入刚才的清单。']) {
+    const f = await fixture(t, { excel: true })
+    f.confirmText(request)
+    const value = await f.executeCurrentAction('commit')
+    assert.equal(value.results[0].status, 'registered')
+    assert.equal(value.readback_verified, true)
+    assert.deepEqual(f.writes, ['create_soc_asset'])
+  }
+})
+
+test('Markdown confirmation requires the full frozen scope and table before any write', async t => {
+  for (const [name, showMarkdown] of [
+    ['omits scope', text => text.replace(/本次选中[^\n]*\n/u, '')],
+    ['changes scope', text => text.replace('未选 0 行', '未选 1 行')],
+    ['adds misleading row', text => text + '\n|2|192.0.2.99|别的设备|host|未识别||可提交|'],
+    ['wraps the preview in a code block', text => '\x60\x60\x60markdown\n' + text + '\n\x60\x60\x60'],
+  ]) await t.test(name, async t => {
+    const f = await fixture(t, {excel: true, showMarkdown})
+    f.confirmText('确认纳管')
+    await assert.rejects(f.commit(), /尚未在确认前完整呈现/u)
+    assert.deepEqual(f.reads, ['192.0.2.1'])
+    assert.deepEqual(f.writes, [])
+    assert.equal(await f.hasJournal(), false)
+  })
+  const f = await fixture(t, {excel: true, showMarkdown: text => '当前表格交互通道不可用，以下为完整清单。\n\n' + text})
+  f.confirmText('确认纳管')
+  assert.equal((await f.commit()).readback_verified, true)
+  assert.deepEqual(f.writes, ['create_soc_asset'])
+})
+
+test('confirmation rejects incomplete or unbound card delivery even with otherwise correct rows', async t => {
+  for (const [name, options] of [
+    ['scope absent', {alterCard: data => ({...data, overview: data.overview.filter(([label]) => label !== '发现结果')})}],
+    ['scope changed', {alterCard: data => ({...data, overview: data.overview.map(([label, detail]) => [label, detail.replace('未选 0 行','未选 1 行')])})}],
+    ['wrong session', {alterCard: data => ({...data, session_id: 'session-other'})}],
+    ['not presented', {cardStatus: 'unavailable'}],
+    ['unbound show_ui', {nativeCard: false, showUiOnly: true}],
+  ]) await t.test(name, async t => {
+    const f = await fixture(t, {excel: true, nativeCard: true, ...options})
+    f.confirmText('确认纳管')
+    await assert.rejects(f.commit(), /尚未在确认前完整呈现/u)
+    if (options.alterCard) {
+      f.confirmUi('asset-preview', {withDraft: true})
+      await assert.rejects(f.stageUi(), /必须完整展示/u)
+      await assert.rejects(f.commit(), /确认/u)
+    }
+    assert.deepEqual(f.reads, ['192.0.2.1'])
+    assert.deepEqual(f.writes, [])
+    assert.equal(await f.hasJournal(), false)
+  })
+})
+
+test('editing a workbook preview binds confirmation and receipt to only the updated name and digest', async t => {
+  let persisted
+  const f = await fixture(t, { excel: true, submit(name, args) {
+    assert.equal(name, 'create_soc_asset')
+    assert.equal(args.body.ip, '192.0.2.1')
+    assert.equal(args.body.hostname, '测试设备甲')
+    assert.equal(args.body.assetType, 'host')
+    assert.deepEqual(Object.keys(args.body).sort(), ['assetType', 'deployForm', 'hostname', 'ip'])
+    assert.equal(persisted, undefined, 'the receiver must see only one submission')
+    persisted = { ...args.body, assetId: '876' }
+    return { structuredContent: { code: 200, data: { assetId: persisted.assetId, created: true } } }
+  }, readback: () => persisted })
+  f.confirmText('把刚才第一台的设备名称改成“测试设备甲”，更新预览，仍然不要导入。')
+  const updated = await f.rePreview(([asset]) => [{ ...asset, hostname: '测试设备甲' }])
+  assert.notEqual(updated.preview.preview_digest, f.preview.preview_digest)
+  assert.equal(updated.preview.assets[0].ip, f.preview.assets[0].ip)
+  assert.deepEqual(updated.preview.workbook_rows, f.preview.workbook_rows)
+  assert.deepEqual(f.writes, [])
+  f.confirmText('确认，按更新后的清单纳管。')
+  await assert.rejects(f.commit(), /没有匹配的本会话最新待导入清单/u)
+  assert.deepEqual(f.writes, [])
+  const confirmed = await updated.commit()
+  assert.equal(confirmed.readback_verified, true)
+  assert.equal(confirmed.results[0].assetId, '876')
+  assert.equal(confirmed.results[0].readback.facts.hostname, '测试设备甲')
+  f.confirmText('刚才的确认再发一次：确认纳管。查看原来的导入结果，不要重新登记。')
+  await assert.rejects(updated.commit(), /请单独回复/u)
+  const readCount = f.reads.length
+  const original = await updated.receipt()
+  assert.equal(original.preview_digest, confirmed.preview_digest)
+  assert.deepEqual(original.results, confirmed.results)
+  assert.equal(f.reads.length, readCount)
+  assert.deepEqual(f.writes, ['create_soc_asset'])
+})
+
+test('quoted, conditional, mixed or attachment-bearing messages cannot authorize a write', async t => {
+  for (const [request, extra] of [
+    ['刚才的确认再发一次：确认纳管。查看原来的导入结果，不要重新登记。'],
+    ['确认处理剩余可明确办理的项，不要重复登记已经成功或结果还没查清的设备。'],
+    ['如果没重复的话，确认导入刚才的清单。'], ['“确认纳管”'], ['确认纳管，请把设备名改为乙。'],
+    ['确认纳管', [{ type: 'file', attachment: { name: '另一清单.xlsx' } }]],
+    ['确认', [{ type: 'text', text: '纳管' }]],
+  ]) {
+    const f = await fixture(t)
+    f.confirmText(request, {}, extra)
+    await assert.rejects(f.commit(), /请单独回复/u)
+    assert.deepEqual(f.writes, [])
+    assert.equal(await f.hasJournal(), false)
+  }
+})
+
+test('a request for the prior receipt reads the original result without a SOC call', async t => {
+  const f = await fixture(t)
+  f.confirmText('确认纳管')
+  const first = await f.commit()
+  const before = [...f.reads]
+  f.confirmText('刚才的确认再发一次：确认纳管。查看原来的导入结果，不要重新登记。')
+  await assert.rejects(f.commit(), /请单独回复/u)
+  const old = await f.receipt()
+  assert.equal(old.replayed, true)
+  assert.equal(old.preview_digest, first.preview_digest)
+  assert.deepEqual(old.results, first.results)
+  assert.deepEqual(f.reads, before)
+  assert.deepEqual(f.writes, ['create_soc_asset'])
+})
+
 test('a native button confirmation with its own draft can commit directly', async t => {
   const f = await fixture(t, { nativeCard: true, adopt: true })
   const receipt = f.confirmUi('asset-preview', { withDraft: true })
@@ -511,7 +756,7 @@ test('a native button confirmation with its own draft can commit directly', asyn
 
 test('explicit cancellation disables the original draft and confirmation makes no SOC write', async t => {
   const f = await fixture(t, { nativeCard: true })
-  f.confirmText('取消纳管')
+  f.confirmText('先取消这次纳管，不要登记。')
   const result = await f.executeCurrentAction('cancel')
   assert.equal(result.kind, 'cancelled')
   f.confirmText('确认纳管')
@@ -532,4 +777,181 @@ test('cancel binds the latest preview and rejects stale cards and foreign sessio
   f.confirmText('确认纳管')
   await assert.rejects(f.commit(), /已取消/)
   assert.deepEqual(f.writes, [])
+})
+
+
+test('inventory uses only fixed exact counts, returns compact totals, and refuses false completeness', async t => {
+  for (const [label, override, expected, status] of [
+    ['historical counts', {}, 29, 'complete'],
+    ['misapplied type filter', { firewall: { total: 1, rows: [{ assetType: 'host' }] } }, 28, 'partial'],
+    ['inconsistent snapshot', { switch: { total: 110, rows: [{ assetType: 'switch' }] } }, null, 'partial'],
+  ]) await t.test(label, async t => {
+    const byType = { switch: 27, firewall: 1, router: 1 }
+    const f = await fixture(t, { inventorySnapshot(type) {
+      return override[type] ?? { total: type ? byType[type] : 108, rows: [{ assetType: type ?? 'host', ip: '192.0.2.1' }] }
+    } })
+    f.confirmText('现在网络中有多少网络设备')
+    const start = f.reads.length
+    const value = await f.inventory('network_devices')
+    assert.equal(value.status, status)
+    assert.equal(value.registered_total, 108)
+    assert.equal(value.verified_subtotal, expected)
+    assert.equal(value.registration_performed, false)
+    assert.equal(value.scan_performed, false)
+    assert.doesNotMatch(JSON.stringify(value), /192\.0\.2\.1/u)
+    assert.deepEqual(f.reads.slice(start).map(x => [x.pageNum, x.pageSize, x.assetType]), [[1, 1, undefined], [1, 1, 'switch'], [1, 1, 'firewall'], [1, 1, 'router']])
+    assert.deepEqual(f.writes, [])
+  })
+  const f = await fixture(t, { inventorySnapshot: () => ({ total: 9, rows: [{ assetType: 'host' }] }) })
+  f.confirmText('SOC 台账有多少资产？')
+  const start = f.reads.length
+  const value = await f.inventory('registry')
+  assert.equal(value.registered_total, 9)
+  assert.deepEqual(f.reads.slice(start), [{ pageNum: 1, pageSize: 1 }])
+})
+
+test('deployment form is optional for manual registration, but required for adopting a discovery', async t => {
+  for (const adopt of [false, true]) {
+    const f = await fixture(t, { nativeCard: true, adopt, noDeployForm: true })
+    const html = renderAssetPreview(f.preview)
+    const card = JSON.parse(html.match(/id="asset-preview-data"[^>]*>([\s\S]*?)<\/script>/)[1])
+    assert.equal(card.requires_deploy_form, adopt)
+    assert.equal(f.preview.rows[0].status, adopt ? '待补全' : '可提交')
+    assert.deepEqual(f.writes, [])
+  }
+})
+
+test('a successful registration with mismatched readback is not a verified closed loop', async t => {
+  const f = await fixture(t, { readback: asset => ({ ...asset, assetId: '321', hostname: 'other-fixture' }) })
+  f.confirmText('确认纳管')
+  const value = await f.commit()
+  assert.equal(value.results[0].status, 'registered')
+  assert.equal(value.results[0].readback.verified, false)
+  assert.equal(value.results[0].registration_effect, 'unknown')
+  assert.equal(value.readback_verified, false)
+  assert.match(value.display_markdown, /1 台尚未通过读回核验/u)
+  assert.equal((await f.commit()).replayed, true)
+  assert.deepEqual(f.writes, ['create_soc_asset'])
+})
+
+
+test('simultaneous confirmations in two sessions distinguish creation from receiver-side reuse', async t => {
+  const received = []
+  let bothSnapshots, snapshots = 0, registered
+  const ready = new Promise(resolve => { bothSnapshots = resolve })
+  const atReceiver = session => ({
+    async baseline() {
+      if (++snapshots === 2) bothSnapshots()
+      await ready
+      return { rows: [], total: 0 }
+    },
+    submit(name) {
+      assert.equal(name, 'create_soc_asset')
+      const created = !registered
+      registered ??= { assetId: '321', ip: '192.0.2.1', hostname: 'fixture-1', assetType: 'host' }
+      received.push({ session, created })
+      return { structuredContent: { code: 200, data: { assetId: registered.assetId, created } } }
+    },
+    readback: () => registered,
+  })
+  const sessions = [await fixture(t, atReceiver('first')), await fixture(t, atReceiver('second'))]
+  assert.notEqual(sessions[0].preview.session_id, sessions[1].preview.session_id)
+  assert.deepEqual(received, [])
+  sessions.forEach(f => f.confirmText('确认纳管'))
+  const receipts = await Promise.all(sessions.map(f => f.commit()))
+  assert.deepEqual(received.map(row => row.created), [true, false])
+  assert.equal(new Set(received.map(row => row.session)).size, 2)
+  assert.deepEqual(receipts.map(value => value.results[0].registration_effect).sort(), ['newly_created', 'reused'])
+  assert.ok(receipts.every(value => value.readback_verified && value.results[0].assetId === '321'))
+  assert.match(receipts.find(value => value.results[0].registration_effect === 'reused').display_markdown, /复用或沿用原回执 1 台/u)
+  assert.equal(receipts.filter(value => /已核验本次新增 1 台/u.test(value.display_markdown)).length, 1)
+  assert.ok((await Promise.all(sessions.map(f => f.commit()))).every(value => value.replayed))
+  assert.equal(received.length, 2, 'each request reached the isolated endpoint once; no harness-wide guarantee is implied')
+})
+
+test('batch adoption correlates each receipt without claiming duplicate, contradictory or wrongly attributed IDs', async t => {
+  const dispatched = [], detailed = []
+  const f = await fixture(t, { adopt: true, assetCount: 6, submit(name, args) {
+    assert.equal(name, 'create_soc_discovery_tasks_adopt')
+    dispatched.push(args.body.map(row => row.findingId))
+    return { structuredContent: { code: 200, data: { adopted: 6, failed: 0, results: [
+      {findingId: '10', assetId: '321', created: true}, null,
+      {findingId: '11', assetId: '322'}, {findingId: '12', assetId: '322'},
+      {findingId: '13', assetId: '323', error: 'inconsistent result'},
+      {findingId: '14', ip: '192.0.2.99', error: 'wrong target'},
+      {findingId: '15', error: '字段无效 apiKey=fixture-secret'},
+    ] } } }
+  }, readback(asset, args) {
+    detailed.push(args.assetId)
+    return {...asset, assetId: '321'}
+  } })
+  f.confirmText('确认纳管')
+  const receipt = await f.commit()
+  assert.deepEqual(dispatched, [['10','11','12','13','14','15']])
+  assert.deepEqual(receipt.results.map(row => row.status), ['registered','unknown','unknown','unknown','unknown','failed'])
+  assert.equal(receipt.results[0].readback.verified, true)
+  assert.deepEqual(detailed, [321])
+  assert.equal(receipt.readback_verified, false)
+  assert.doesNotMatch(JSON.stringify(receipt), /fixture-secret/u)
+  assert.deepEqual((await f.receipt()).results, receipt.results)
+  assert.deepEqual(f.writes, ['create_soc_discovery_tasks_adopt'])
+})
+
+test('a positive batch count alone does not prove registration', async t => {
+  const f = await fixture(t, { adopt: true, submit: () => ({ structuredContent: { code: 200, data: {adopted: 1, failed: 0} } }),
+    readback: () => assert.fail('no asset identity to read') })
+  f.confirmText('确认纳管')
+  const receipt = await f.commit()
+  assert.equal(receipt.adopt_summary.adopted, 1)
+  assert.equal(receipt.saved, false)
+  assert.equal(receipt.results[0].status, 'unknown')
+  assert.deepEqual(f.writes, ['create_soc_discovery_tasks_adopt'])
+})
+
+test('explicit SOC rejection and lost registration reply stay distinct; an unknown target never resends from a new batch', async t => {
+  await t.test('explicit rejection', async t => {
+    const f = await fixture(t, { submit: () => ({ structuredContent: { code: 422, msg: '固定回执：设备字段校验被拒绝' } }) })
+    f.confirmText('确认纳管')
+    const result = await f.commit()
+    assert.equal(result.state, 'rejected')
+    assert.equal(result.results[0].status, 'failed')
+    assert.equal(result.readback_verified, false)
+    assert.equal(result.results[0].submission, 'rejected')
+    assert.match(result.display_markdown, /失败 1 台，写入待核实 0 台/u)
+    assert.equal((await f.commit()).replayed, true)
+    assert.deepEqual(f.writes, ['create_soc_asset'])
+  })
+  await t.test('business timeout is not proof of rejection and cannot be resent', async t => {
+    const f = await fixture(t, { submit: () => ({ structuredContent: { code: 408, msg: '固定回执：处理超时' } }) })
+    f.confirmText('确认纳管')
+    const first = await f.commit()
+    assert.equal(first.results[0].status, 'unknown')
+    assert.equal(first.results[0].submission, 'acceptance_unknown')
+    f.confirmText('请更新预览，不写入')
+    const next = await f.rePreview()
+    f.confirmText('确认纳管')
+    assert.equal((await next.commit()).results[0].status, 'blocked_unknown')
+    assert.deepEqual(f.writes, ['create_soc_asset'])
+  })
+  await t.test('one success and one reply lost', async t => {
+    let requests = 0
+    const f = await fixture(t, { assetCount: 2, excel: true, submit() {
+      if (++requests === 2) throw Error('固定回执：接收后回复中断')
+      return { structuredContent: { code: 200, data: { assetId: '321', created: true } } }
+    } })
+    f.confirmText('确认纳管')
+    const initial = await f.commit()
+    assert.deepEqual(initial.results.map(item => item.status), ['registered', 'unknown'])
+    assert.equal(initial.state, 'partial_or_unknown')
+    assert.equal(initial.readback_verified, false)
+    assert.equal((await f.commit()).replayed, true)
+    f.confirmText('重看相同清单，先不要登记')
+    const second = await f.rePreview()
+    f.confirmText('确认纳管')
+    const replay = await second.commit()
+    assert.deepEqual(replay.results.map(item => item.status), ['previously_registered', 'blocked_unknown'])
+    assert.match(replay.display_markdown, /沿用原回执 1 台/u)
+    assert.deepEqual(f.writes, ['create_soc_asset', 'create_soc_asset'])
+    assert.equal(requests, 2)
+  })
 })
