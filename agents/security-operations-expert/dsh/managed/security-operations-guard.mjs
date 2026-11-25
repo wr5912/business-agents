@@ -9,11 +9,13 @@ import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, resolve, sep } from 'node:path'
 import { canonicalToolName } from './mcp-tool-identity.mjs'
 import { inspectionIntent } from './inspection-preparation-runtime.mjs'
+import { assetOnboardingBackground, businessAccessRequest, inspectionOfflineHandoff, inventoryGapHandoff, readThreatInventoryTarget, THREAT_INVENTORY_TARGET } from './cross-module-evidence.mjs'
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager']
 
 const WORKSPACE_ROOT = '/work/harness/workspace'
+const CROSS_MODULE_EVIDENCE = 'read_cross_module_evidence'
 export const TOOL_ROUTES = Object.freeze({
   workspace: Object.freeze([
     'read',
@@ -61,6 +63,7 @@ export const TOOL_ROUTES = Object.freeze({
     'read_mcp_resource',
   ]),
   assetOnboarding: Object.freeze(['asset_onboarding']),
+  crossModuleEvidence: Object.freeze([CROSS_MODULE_EVIDENCE]),
   // 分组和直连来源均保留给受信纳管运行时，主会话只调用 asset_onboarding。
   assetOnboardingSoc: Object.freeze(['asset-management', 'ai-soc-master'].flatMap(source => [
     'create_soc_asset_probe',
@@ -156,6 +159,7 @@ const ROOT_VISIBLE_TOOLS = Object.freeze([
   ...TOOL_ROUTES.workspace,
   ...TOOL_ROUTES.attachment,
   ...TOOL_ROUTES.assetOnboarding,
+  ...TOOL_ROUTES.crossModuleEvidence,
   ...TOOL_ROUTES.readonly,
   ...TOOL_ROUTES.policyResponse,
   ...TOOL_ROUTES.schedule,
@@ -614,6 +618,9 @@ export function createSecurityOperationsGuard(options = {}) {
       if (depth !== 0) return '资产纳管只允许主 Agent 调用'
       return undefined
     }
+    if (tool === CROSS_MODULE_EVIDENCE) {
+      return depth === 0 ? undefined : '跨模块会话证据只允许主 Agent 读取'
+    }
     if (FAULT_TOOLS.has(tool)) {
       if (depth !== 1) return 'SOC 故障取证工具只能由故障分析子 Agent 调用'
       return undefined
@@ -655,7 +662,43 @@ export function createSecurityOperationsGuard(options = {}) {
   return { decide, validateResponseResult, beginTurn, mode }
 }
 
-export function apply(ctx) {
+export function apply(ctx, _config, dependencies = {}) {
+  const resolveEvidenceTool = agent => (group, raw) => {
+    const manager = ctx.mcpSessionManager
+    const direct = manager?.resolveTool?.(group, raw)
+    if (direct) return direct
+    const candidate = `mcp__${group}__${raw}`
+    if (group === 'inspection-compositions' && manager?.currentGroup?.(group, 2)?.targetDigest
+      && ctx.tools.get?.(candidate, agent)?.[Symbol.for('security-operations.inspection.runtime')] === true) return candidate
+  }
+  const evidenceReaders = {
+    'inspection-offline': ({ events }, agent) => inspectionOfflineHandoff(events, resolveEvidenceTool(agent)),
+    'inventory-gap': ({ events }, agent) => inventoryGapHandoff(events, resolveEvidenceTool(agent)),
+    'asset-background': ({ events }, agent) => assetOnboardingBackground(events, agent.id),
+    [THREAT_INVENTORY_TARGET]: ({ events }, agent, { signal }) => readThreatInventoryTarget(events, async incidentId => {
+      const manager = ctx.mcpSessionManager, group = 'threat-analysis-runtime'
+      const sessionId = agent.session?.id
+      if (!sessionId || typeof manager?.groupUrl !== 'function' || typeof manager?.groupFetch !== 'function') throw Error('incident source unavailable')
+      const open = dependencies.createIncidentReader ?? (await import('./threat-analysis/mcp-group-bridge.mjs')).createIncidentResourceReader
+      const reader = await open({ groupUrl: manager.groupUrl(group), fetch: manager.groupFetch(group, sessionId), signal })
+      try { return { value: await reader.read(incidentId), digest: reader.targetDigest } }
+      finally { await reader.close() }
+    }),
+  }
+  ctx.tools.register?.({
+    name: CROSS_MODULE_EVIDENCE,
+    description: '只读核对本会话原巡检异常、台账缺口或纳管背景的工具回执与当前明确请求。返回实际资产、范围、观测时间和证据引用。',
+    parameters: { type: 'object', properties: { domain: { type: 'string', enum: Object.keys(evidenceReaders) } },
+      required: ['domain'], additionalProperties: false },
+    output: { schema: { type: 'object', additionalProperties: true },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    execute({ domain }, exec) {
+      const { agent } = exec
+      if ((agent?.session?.header?.delegationDepth ?? 0) !== 0 || !Object.hasOwn(evidenceReaders, domain)) return { state: 'disallowed' }
+      const turn = activeUserTurn(agent)
+      return turn ? evidenceReaders[domain](turn, agent, exec) : { state: 'disallowed' }
+    },
+  })
   const known = [
     ...Object.values(TOOL_ROUTES).flat(),
     ...PERMANENTLY_DENIED,
@@ -763,6 +806,29 @@ export function apply(ctx) {
       return { isError: true, error: { message }, content: [{ type: 'text', text: `Error: ${message}` }],
         meta: { fault_start: { state: 'blocked_duplicate', first_call_id: first.callId } } }
     }
+    const offlineTool = tool.endsWith('__diagnose_device_offline')
+    if (offlineTool && businessAccessRequest(userText(user))) {
+      const message = '本轮是业务访问异常，请按原端点和服务使用访问诊断。'
+      return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+    }
+    const handoff = inspectionOfflineHandoff(events, resolveEvidenceTool(agent))
+    if (handoff.state !== 'unrelated') {
+      const message = handoff.state === 'disallowed' ? '本轮缺少明确的巡检离线排故请求。'
+        : !offlineTool ? '巡检离线接续须使用设备离线诊断。'
+          : handoff.state === 'ambiguous' ? '巡检发现多台离线设备，请从原巡检对象中明确一台。'
+            : handoff.state === 'unknown' ? '未取得原巡检运行的同次完整状态明细或唯一离线资产。请先核对原运行明细。'
+              : undefined
+      if (message) return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+      const { assetId, ip } = handoff.candidate.asset
+      const selected = exec.arguments?.asset
+      const numericId = Number(assetId)
+      if (!Number.isSafeInteger(numericId) || (selected && (selected.ip !== ip
+        || selected.assetId !== undefined && String(selected.assetId) !== String(assetId)))) {
+        const message = '请求的资产与原巡检观测不一致，请核对原资产标识和 IP。'
+        return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+      }
+      exec.arguments = { ...exec.arguments, asset: { assetId: numericId, ip } }
+    }
     let window
     try {
       window = relativeFaultWindow(user)
@@ -776,7 +842,9 @@ export function apply(ctx) {
     }
     if (window) exec.arguments = { ...exec.arguments, ...window }
     faultStarts.set(agent, { turnSeq: boundary.seq, userId, callId: exec.callId })
-    return next()
+    const result = await next()
+    return handoff.state === 'confirmed' && isRecord(result)
+      ? { ...result, meta: { ...result.meta, cross_module_evidence: handoff.candidate } } : result
   })
   // 两类故障回显：本轮结束前校验，违规时注入结构化摘要要求更正；不拦截工具、不改 Run/HTML/证据。
   const echoChecked = new WeakMap()
