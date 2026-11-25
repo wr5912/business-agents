@@ -66,15 +66,12 @@ function resultsFor(events, ids, turn) {
   })
 }
 
-function reportLink(value) {
-  const url = value?.delivery?.storage?.report?.download_url
-  if (typeof url !== 'string' || /[\s<>"'()\\]/.test(url)) return undefined
-  try {
-    const parsed = new URL(url, 'http://same-origin.invalid')
-    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password
-      || parsed.search || parsed.hash || !parsed.pathname.endsWith(`/threat-analysis/reports/${value.run_id}/download`)) return undefined
-    return url
-  } catch { return undefined }
+export function threatReportAction(value) {
+  const report = value?.delivery?.storage?.report
+  if (value?.status !== 'completed' || report?.download_ready !== true || report.id !== value.run_id
+    || !/^INC-\d{8}-\d{6}$/.test(value.incident_id ?? '')
+    || !/^run-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.run_id ?? '')) return undefined
+  return ['```soc-threat-report', `${value.incident_id} ${value.run_id}`, '```'].join('\n')
 }
 
 function renderResults(rows) {
@@ -88,14 +85,16 @@ function renderResults(rows) {
     return `${counts}\n\n事件：${row.id} · ${row.status}\n\n${row.value?.delivery.markdown ?? '未取得可核验的研判结果，请查看任务详情；不据此判断事件性质。'}`
   }
   const table = ['| 事件 ID | 执行状态 | 研判结论 | 置信度 | 报告 |', '| --- | --- | --- | --- | --- |']
+  const actions = []
   for (const row of rows) {
     const result = row.status === '完成' ? row.value?.result : undefined
     const confidence = result?.confidence_score
-    const link = reportLink(row.value)
-    table.push(`| ${row.id} | ${row.status} | ${quote(result?.verdict ?? '—')} | ${Number.isFinite(confidence) && confidence >= 0 && confidence <= 1 ? confidence : '—'} | ${link ? `[下载 HTML 报告](${link})` : '暂无可用报告'} |`)
+    const action = threatReportAction(row.value)
+    if (action) actions.push(action)
+    table.push(`| ${row.id} | ${row.status} | ${quote(result?.verdict ?? '—')} | ${Number.isFinite(confidence) && confidence >= 0 && confidence <= 1 ? confidence : '—'} | ${action ? '可下载' : '暂无可用报告'} |`)
   }
   const failures = rows.filter(row => row.status !== '完成').map(row => `**${row.id} · ${row.status}**\n\n${row.value?.delivery.markdown ?? '未取得可核验的研判结果，请查看任务详情。'}`)
-  return `${counts}\n\n${table.join('\n')}\n\n置信度表示结论可信程度，非恶意概率。逐事件证据、推理与运行信息见各自报告；无报告的事件请查看任务详情。${failures.length ? `\n\n${failures.join('\n\n')}` : ''}`
+  return `${counts}\n\n${table.join('\n')}${actions.length ? `\n\n报告下载：\n\n${actions.join('\n\n')}` : ''}\n\n置信度表示结论可信程度，非恶意概率。逐事件证据、推理与运行信息见各自报告；无报告的事件请查看任务详情。${failures.length ? `\n\n${failures.join('\n\n')}` : ''}`
 }
 
 export function startedThreatMarkdown(events, turn) {

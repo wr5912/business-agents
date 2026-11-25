@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { apply } from './threat-analysis.mjs'
-import { incidentIds, manualThreatDelivery, settledThreatMarkdown, startedThreatMarkdown, threatTaskGroups } from './threat-task-delivery.mjs'
+import { incidentIds, manualThreatDelivery, settledThreatMarkdown, startedThreatMarkdown, threatTaskGroups, threatReportAction } from './threat-task-delivery.mjs'
 
 const ids = ['INC-20261020-000183', 'INC-20261020-000184', 'INC-20261020-000185']
 const content = text => [{ type: 'text', text }]
@@ -13,10 +13,11 @@ function ledger() {
 }
 function result(id, status = 'completed') {
   const run = `run-${randomUUID()}`
-  return { incident_id: id, run_id: run, status, ...(status === 'claim_failed' ? { error_code: 409 } : {}),
+  const value = { incident_id: id, run_id: run, status, ...(status === 'claim_failed' ? { error_code: 409 } : {}),
     result: { verdict: '可疑', confidence_score: 0.55 },
-    delivery: { markdown: status === 'completed' ? `已核验的原始摘要：${id}\n\n[下载 HTML 报告](http://192.0.2.1/assistant/api/threat-analysis/reports/${run}/download)` : `原始失败原因：${status}`,
-      storage: { report: { download_url: `http://192.0.2.1/assistant/api/threat-analysis/reports/${run}/download` } } } }
+    delivery: { storage: { report: { id: run, download_ready: status === 'completed' } } } }
+  value.delivery.markdown = status === 'completed' ? `已核验的原始摘要：${id}\n\n${threatReportAction(value)}` : `原始失败原因：${status}`
+  return value
 }
 function toolResult(log, id, value, turn = 1, error = false) {
   const callId = randomUUID()
@@ -116,10 +117,10 @@ test('未知通知不读其他会话；身份、事件或调用链不匹配时�
   assert.doesNotMatch(markdown, /可疑|run-/)
   f.snapshot.session.parentSession = 'parent'
   f.values[0].incident_id = ids[2]
-  f.values[1].delivery.storage.report.download_url = f.values[0].delivery.storage.report.download_url
+  f.values[1].delivery.storage.report.id = f.values[0].run_id
   markdown = await settled(f)
   assert.ok(markdown.includes(`| ${ids[0]} | 结果待核验 | — | — |`))
-  assert.doesNotMatch(markdown, /\[下载 HTML 报告\]/)
+  assert.doesNotMatch(markdown, /```soc-threat-report/)
 })
 
 test('多事件按原顺序继续且不重试已失败事件，主会话不触发子角色续跑', () => {
@@ -141,7 +142,7 @@ test('百事件保持一个结果消息，每个完成事件均有独立报告�
   const f = fixture(many)
   const markdown = await settled(f)
   assert.match(markdown, /共 100 个事件：完成 100/)
-  assert.equal(markdown.match(/\[下载 HTML 报告\]/g)?.length, 100)
+  assert.equal(markdown.match(/```soc-threat-report/g)?.length, 100)
   assert.equal(markdown.match(/· 已结束/g)?.length, 1)
 })
 

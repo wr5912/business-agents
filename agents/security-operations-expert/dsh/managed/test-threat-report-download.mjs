@@ -5,10 +5,13 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { apply, inject, REPORT_ROUTE } from './threat-report-download.mjs'
+import { deliveryMarkdown } from './threat-analysis.mjs'
+import { createServer } from 'node:http'
+import { runInNewContext } from 'node:vm'
 
-test('独立部署的单次与批量研判使用完整 HTTP 下载地址', async t => {
+test('单次与定时批量只发布已核验运行的按钮，并保留报告原字节', async t => {
   const home = await mkdtemp(join(tmpdir(), 'threat-report-download-'))
-  const previous = { DSH_HOME: process.env.DSH_HOME, HARNESS_PUBLIC_ORIGIN: process.env.HARNESS_PUBLIC_ORIGIN }
+  const previous = { DSH_HOME: process.env.DSH_HOME }
   t.after(async () => {
     for (const [key, value] of Object.entries(previous)) {
       if (value === undefined) delete process.env[key]
@@ -17,7 +20,6 @@ test('独立部署的单次与批量研判使用完整 HTTP 下载地址', async
     await rm(home, { recursive: true, force: true })
   })
   process.env.DSH_HOME = home
-  delete process.env.HARNESS_PUBLIC_ORIGIN
 
   const runId = 'run-dd00cf59-c4a5-48fc-8b22-1e4d4522ebc7'
   const incidentId = 'INC-20261020-000179'
@@ -46,13 +48,10 @@ test('独立部署的单次与批量研判使用完整 HTTP 下载地址', async
     ] }) }],
   ])
   const listeners = new Map()
+  let handler
   const ctx = {
-    webServer: {
-      publicPath: path => `/assistant${path}`,
-      register: route => { assert.equal(route.path, REPORT_ROUTE); return () => {} },
-    },
-    webStartup: { publicUrl: 'http://192.0.2.10:28032/assistant/' },
-    connection: { requestRejection: () => undefined },
+    webServer: { register: route => { assert.equal(route.path, REPORT_ROUTE); handler = route.handler; return () => {} } },
+    connection: { requestRejection: req => req.headers['x-test-denied'] ? 403 : undefined },
     tools: { get: name => tools.get(name) },
     effect: callback => callback(),
     on: (name, callback) => listeners.set(name, callback),
@@ -61,19 +60,52 @@ test('独立部署的单次与批量研判使用完整 HTTP 下载地址', async
     tools.set(wrapper.name, wrapper)
     return () => {}
   } } } }
-  assert.ok(inject.includes('webStartup'))
+  assert.ok(!inject.includes('webStartup'))
   apply(ctx)
   listeners.get('agent/created')({ agent })
 
-  const url = `http://192.0.2.10:28032/assistant${REPORT_ROUTE}/${runId}/download`
+  const action = ['```soc-threat-report', `${incidentId} ${runId}`, '```'].join('\n')
   const single = await tools.get('analyze_threat_incident').execute({})
-  assert.equal(single.delivery.storage.report.download_url, url)
-  assert.ok(single.delivery.markdown.includes(`](<${url}>)`))
-  const batch = await tools.get('analyze_pending_threat_incidents').execute({})
-  assert.equal(batch.results[0].download_url, url)
-  assert.ok(batch.report_delivery_markdown.includes(`](<${url}>)`))
+  assert.equal(single.delivery.storage.report.download_ready, true)
+  assert.ok(single.delivery.markdown.includes(action))
+  const pending = tools.get('analyze_pending_threat_incidents')
+  const batch = await pending.execute({})
+  assert.equal(batch.results[0].download_ready, true)
+  const meta = pending.output.presentationMeta({}, batch)
+  assert.ok(deliveryMarkdown([{ type: 'tool/result', data: { turn: 1, meta } }], 1).includes(action))
   const saved = JSON.parse(await readFile(join(directory, 'result.json'), 'utf8'))
-  assert.equal(saved.delivery.storage.report.download_url, url)
-  assert.ok((await readFile(join(directory, 'summary.md'), 'utf8')).includes(`](<${url}>)`))
+  assert.equal(saved.delivery.storage.report.download_ready, true)
+  assert.ok((await readFile(join(directory, 'summary.md'), 'utf8')).includes(action))
+  assert.doesNotMatch(JSON.stringify(saved.delivery), /download_url|https?:/)
   assert.deepEqual(await readFile(join(directory, 'report.html')), bytes)
+
+  let client
+  const source = await readFile(new URL('./security-report-download/client.js', import.meta.url), 'utf8')
+  runInNewContext(source, { window: { __ModuleLoader__: { load: entry => { client = entry.factory(name => name === 'react' ? { createElement() {} } : {}) } } }, URL, fetch })
+  assert.deepEqual(Array.from(client.threatReportIds(`${incidentId} ${runId}`)), [incidentId, runId])
+  assert.equal(client.threatReportIds(`${incidentId} https://example.test/`), undefined)
+  const prefix = '/agents/soc/instances/test/'
+  const server = createServer((req, res) => {
+    if (req.url.startsWith(prefix)) req.url = `/${req.url.slice(prefix.length)}`
+    void handler(req, res)
+  })
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => new Promise(resolve => server.close(resolve)))
+  const origin = `http://127.0.0.1:${server.address().port}`
+  for (const basePath of ['/', prefix]) {
+    const file = await client.fetchThreatReport(incidentId, runId, origin + basePath, origin, undefined, (url, options) => {
+      assert.equal(url.pathname, `${basePath}api/threat-analysis/reports/${runId}/download`)
+      assert.equal(options.credentials, 'same-origin')
+      return fetch(url, options)
+    })
+    assert.equal(file.filename, record.delivery.storage.report.file_name)
+    assert.deepEqual(Buffer.from(await file.blob.arrayBuffer()), bytes)
+  }
+  await assert.rejects(client.fetchThreatReport(incidentId, runId, origin + prefix, 'https://other.test'), /threatUnsupported/)
+  await assert.rejects(client.fetchThreatReport(incidentId, runId, origin + prefix, origin, undefined,
+    (url, options) => fetch(url, { ...options, headers: { 'x-test-denied': 'true' } })), /threatUnavailable/)
+  await assert.rejects(client.fetchThreatReport(incidentId, runId, origin + prefix, origin, undefined,
+    () => new Response('<html>not a report</html>', { headers: { 'content-type': 'text/html' } })), /threatRetry/)
+  await writeFile(join(directory, 'report.html'), 'changed')
+  await assert.rejects(client.fetchThreatReport(incidentId, runId, origin + prefix, origin), /threatUnavailable/)
 })
