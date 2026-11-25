@@ -370,6 +370,22 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
   main.print-report tr {break-inside:avoid;}
   main.print-report .nested-scroll {max-height:none; overflow:visible;}
 }
+@media screen {
+  main.answer .complete-section :is(.full-results,.vulnerability-records) > summary {
+    position: relative; display: block; box-sizing: border-box;
+    width: 100%; min-height: 28px; padding-inline-end: 20px; list-style: none;
+  }
+  main.answer .complete-section :is(.full-results,.vulnerability-records) > summary::marker { content: ""; }
+  main.answer .complete-section :is(.full-results,.vulnerability-records) > summary::-webkit-details-marker { display: none; }
+  main.answer .complete-section :is(.full-results,.vulnerability-records) > summary::after {
+    content: ""; position: absolute; inset-inline-end: 3px; top: 50%;
+    width: 6px; height: 6px; border-inline-end: 1px solid var(--muted); border-bottom: 1px solid var(--muted);
+    transform: translateY(-50%) rotate(-45deg); pointer-events: none;
+  }
+  main.answer .complete-section :is(.full-results,.vulnerability-records)[open] > summary::after {
+    transform: translateY(-50%) rotate(45deg);
+  }
+}
 </style></head><body data-mode="b"><main class="answer" id="answer"></main><script id="inspection-data" type="application/json">__SECURITY_INSPECTION_DATA__</script><script>(function () {
   'use strict';
   const snapshot = JSON.parse(document.getElementById('inspection-data').textContent);
@@ -638,7 +654,7 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
     });
     if(!list.children.length)list.append(el('li','no-priority','本次未发现需要优先处理的明确异常；各项结论及适用范围见下方完整结果。'));
     append(priorities,list); target.append(priorities);
-    const complete = el('section','complete-section'); append(complete,numberedHeading(2, '3', '全部巡检结果'),el('p','section-note','所有检查结果已包含在本次回复中；展开明细不会重新巡检。'));
+    const complete = el('section','complete-section'); append(complete,numberedHeading(2, '3', '全部巡检结果'),el('p','section-note','每项先给结论。点开明细可看具体设备或规则，展开时不会重新巡检。'));
     availableDimensions().forEach(function(d,index){
       const section=el('section','check-section'); section.dataset.resultDimension=d.id;
       append(section,numberedHeading(3, '3.' + (index + 1), d.title, 'check-heading'),el('p','check-conclusion',dimensionSummary(d.id)));
@@ -646,7 +662,7 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
       if(d.id==='reachability')section.append(el('p','check-note','保留 '+(current.data.checks?.reachability?.items || []).length+' 条来源记录；无适用对象单列，未执行主动连通探测。'));
       if (interactiveResults) {
         const details=el('details','full-results'), host=el('div','result-host');
-        append(details,el('summary','','查看全部 '+(d.id==='reachability'?current.rules.length+' 条业务规则':dimensionRows(d.id).length+' 台设备')+'明细'),host);
+        append(details,el('summary','','查看 '+(d.id==='reachability'?current.rules.length+' 条业务规则':dimensionRows(d.id).length+' 台设备')+'的明细'),host);
         renderResult(host,d.id); section.append(details);
       }
       complete.append(section);
@@ -654,12 +670,12 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
     target.append(complete);
     const reportBasis = el('section', 'report-basis'); reportBasis.append(numberedHeading(2, '4', '报告与依据'));
     const sources = el('div', 'disclosure');
-    sources.append(el('p', 'source-heading', '本次范围、统计口径与来源'));
+    sources.append(el('p', 'source-heading', '这次查了哪些设备，结果怎么统计'));
     const body = el('div', 'source-copy');
-    append(body, el('p', '', '范围：' + (current.data.scope?.requested?.all ? '全部纳管资产' : '本次冻结筛选范围') + '，共 ' + (current.data.scope?.count ?? '未返回') + ' 台；冻结时间：' + (current.data.scope?.frozen_at ?? '未返回') + '（Z表示UTC）。'),
-      el('p', '', '未绑定模板、未采集和完整无适用检查对不计通过，也不计真实执行缺口。真实读取失败、未执行、主体冲突或必需证据缺失单列。'),
-      el('p', '', '优先关注按已有严重级别、明确离线状态及结论缺口排列；未据此推断业务重要性或业务中断。历史漏洞记录数不等于独立漏洞种类数。'),
-      el('p', '', '数据来自本Run冻结范围内的原始明细；观测时间保留来源原值。所有维度已包含在本页，筛选和展开不产生新的查询或运行。'),
+    append(body, el('p', '', '范围：' + (current.data.scope?.requested?.all ? '全部纳管资产' : '本次选定的设备') + '，共 ' + (current.data.scope?.count ?? '未返回') + ' 台。检查范围确定于 ' + (current.data.scope?.frozen_at ?? '未返回') + '（Z表示UTC）。'),
+      el('p', '', '设备没绑定模板、SOC 没采到数据，或规则没有适用对象时，报告会单独列出。这些项目不计通过，也不计入执行缺口。读取失败、未执行、设备身份不一致和缺少关键证据，另列为检查缺口。'),
+      el('p', '', '优先事项根据已有记录的严重程度、明确离线的设备和还需要查证的问题排序。设备离线时，业务是否受影响仍需核实。漏洞统计按历史记录计数。'),
+      el('p', '', '本页使用这次巡检的原始明细，保留 SOC 记录的观测时间。筛选和展开只改变页面显示。'),
       el('p', 'run-source', '来源 Run：' + current.data.run_id));
     append(sources, body); reportBasis.append(sources);
     if (actions) reportActions(target, reportBasis);
