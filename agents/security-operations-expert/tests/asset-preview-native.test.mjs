@@ -57,7 +57,7 @@ async function fixture(t, {denied = false, showError = false, withoutUi = false,
       })) : []), ...(start ? [{name: 'start_soc_discovery_tasks',
         inputSchema: {type: 'object', properties: {taskId: taskContract}},
         _meta: {'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'start_soc_discovery_tasks', kind: 'tool'}},
-      }] : []), {name: 'list_soc_asset', _meta: {
+      }] : []), {name: 'list_soc_asset', inputSchema: {type: 'object', properties: {deptId: {type: 'integer'}}}, _meta: {
         'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'list_soc_asset', kind: 'tool'},
       }}], _meta: {'io.deepseek.dsh/mcp-group-target': {version: 2, digest: 'a'.repeat(64)}}} },
       async callGroupTool(_group, _version, name, args, _meta, exec) {
@@ -216,12 +216,12 @@ test('native tools accept bound workbook bytes, preserve sheet and row identitie
 
 test('xlsx preview binds each device to a unique address cell, not a gateway or ambiguous row', async t => {
   const good = [['设备名称','ＩＰ 地址','网关','备注'], ['甲','192.0.2.1','192.0.2.99','192.0.2.98']]
-  for (const [label, layout, ip, failure] of [
+  for (const [label, layout, ip, failure, parseCode] of [
     ['address column is not the first column', [good], '192.0.2.1', null],
     ['gateway cell is not a candidate', [good], '192.0.2.99', /没有所选来源的实际设备记录/u],
     ['note cell is not a candidate', [good], '192.0.2.98', /没有所选来源的实际设备记录/u],
-    ['ambiguous address columns', [[['IP','管理 IP'], ['192.0.2.1','192.0.2.2']]], '192.0.2.1', /多个可能的设备地址列/u],
-    ['same address in two worksheets', [good,[['设备地址'],['192.0.2.1']]], '192.0.2.1', /「交换设备」第2行、「主机」第2行/u],
+    ['ambiguous address columns', [[['IP','管理 IP'], ['192.0.2.1','192.0.2.2']]], '192.0.2.1', /多个可能的设备地址列|第 1 列「IP」、第 2 列「管理 IP」/u, 'AMBIGUOUS_IP_HEADER'],
+    ['same address in two worksheets', [good,[['设备地址'],['192.0.2.1']]], '192.0.2.1', /「交换设备」第2行、「主机」第2行|主机第2行的 IP 与交换设备第2行重复/u, 'DUPLICATE_ASSET_IP'],
   ]) await t.test(label, async t => {
     const bytes = assetWorkbookBytes({layout}), id = 'sha256:' + createHash('sha256').update(bytes).digest('hex')
     const f = await fixture(t, {async *attachmentStream() { yield bytes }})
@@ -229,13 +229,19 @@ test('xlsx preview binds each device to a unique address cell, not a gateway or 
     message.content.push({type: 'file', attachment: {attachmentId: id, name: '设备来源.xlsx', bytes: bytes.length}})
     const {result: parsed} = (await f.execute({action: 'read_excel', attachment_id: id}, 'read-column-workbook')).results[0]
     assert.equal(parsed.isError, false, JSON.stringify(parsed.content))
-    assert.equal(parsed.value.kind, 'workbook', JSON.stringify(parsed.value))
+    if (parseCode && parsed.value.kind === 'error') {
+      assert.equal(parsed.value.code, parseCode)
+      assert.match(parsed.value.error, failure)
+      assert.equal(parsed.value.import_candidates, undefined)
+    } else {
+      assert.equal(parsed.value.kind, 'workbook', JSON.stringify(parsed.value))
+    }
     f.recordResult(parsed.value, {id: 'read-column-workbook'})
     const {result} = (await f.execute({action: 'preview', source: {kind: 'excel', attachment_id: id},
       assets: [{ip, hostname: '甲', assetType: 'host'}]})).results[0]
     if (failure) {
       assert.equal(result.isError, true)
-      assert.match(JSON.stringify(result.content), failure)
+      assert.match(JSON.stringify(result.content), parsed.value.kind === 'error' ? /不能使用失败、未知或不完整来源/u : failure)
       assert.deepEqual(f.reads, [])
       assert.deepEqual(f.calls, [])
     } else {
@@ -377,6 +383,43 @@ test('in-scope addresses without a bound finding cannot trigger even a baseline 
   assert.deepEqual(f.calls, [])
 })
 
+test('native SDK accepts onboarding status and inventory without optional business progress', async t => {
+  const f = await fixture(t, { inventory: { undefined: [{ assetId: '21', assetType: 'switch' }] },
+    compositionReplies: { discover_assets: {}, get_composition_run: {}, get_composition_artifact: {} } })
+  const status = (await f.execute({ action: 'status' })).results[0].result
+  assert.equal(status.value?.kind, 'status', JSON.stringify(status.content))
+  assert.equal(status.value.backend.discovery_composition.ready, true)
+  assert.equal(Object.hasOwn(status.value, 'business_progress'), false)
+
+  f.appendUser('现在网络中有多少网络设备？')
+  const inventory = (await f.execute({ action: 'inventory' })).results[0].result
+  assert.equal(inventory.value?.kind, 'inventory', JSON.stringify(inventory.content))
+  assert.equal(inventory.value.complete, true)
+  assert.equal(inventory.value.network_total, 1)
+  assert.equal(Object.hasOwn(inventory.value, 'business_progress'), false)
+
+  f.appendUser('部门编号 7 的网络设备有多少台？', 3)
+  const scoped = (await f.execute({ action: 'inventory' })).results[0].result
+  assert.equal(scoped.value?.complete, true, JSON.stringify(scoped.content))
+  assert.deepEqual(scoped.value.scope, { filters: { deptId: 7 } })
+})
+
+test('native SDK retains the original Markdown row error for explicit skip and preview', async t => {
+  const f = await fixture(t)
+  f.appendUser('预览资产纳管，先不登记。\n\n| IP | 名称 |\n| --- | --- |\n| 地址错误 | 坏行 |\n| 192.0.2.21 | 有效设备 |')
+  const rejected = (await f.execute({ action: 'read_markdown' })).results[0].result
+  assert.equal(rejected.value?.kind, 'error', JSON.stringify(rejected.content))
+  assert.equal(rejected.value.row_errors[0].row, 5)
+  assert.equal(rejected.value.import_authorized, false)
+  f.recordResult(rejected.value, { id: 'bad-import' })
+
+  f.appendUser('跳过错误行，继续预览清单。', 3)
+  const retried = (await f.execute({ action: 'read_markdown' })).results[0].result
+  assert.equal(retried.value?.kind, 'workbook', JSON.stringify(retried.content))
+  assert.deepEqual(retried.value.import_candidates.map(row => row.ip), ['192.0.2.21'])
+  assert.equal(retried.value.import_authorized, false)
+})
+
 test('continuing a completed native discovery delivers its candidates through the DSH output validator', async t => {
   const runId = 'run-' + randomUUID()
   const ranges = '192.0.2.1-192.0.2.2', taskId = '2121777727133233154', previewTaskId = '2121777727133233153'
@@ -511,12 +554,31 @@ test('asset preview separates scan skips, verified managed assets, and draft row
   assert.equal(result.value.summary.pending, 0)
   assert.deepEqual(f.reads, ['list_soc_asset'])
   const html = f.calls[0].args.html
-  assert.match(html, /<h2[^>]*>概览<\/h2>[\s\S]*?<summary[^>]*>已纳管清单<\/summary>[\s\S]*?<h2[^>]*>待纳管清单<\/h2>/u)
+  assert.match(html, /<h2[^>]*>[^]*?<span>概览<\/span><\/h2>[^]*?<summary[^>]*>[^]*?<span>已纳管清单<\/span><\/summary>[^]*?<h2[^>]*>[^]*?<span>待纳管清单<\/span><\/h2>/u)
   const data = JSON.parse(html.match(/id="asset-preview-data"[^>]*>([\s\S]*?)<\/script>/)[1])
   assert.match(data.overview.find(([label]) => label === '地址概况')[1], /已跳过 4 个已纳管地址/u)
   assert.match(data.overview.find(([label]) => label === '纳管概要')[1], /候选中已纳管 1 台/u)
   assert.deepEqual(data.managed, [{ip: '192.0.2.1', name: '真实字段', assetId: '2121777727133233000'}])
   assert.deepEqual(data.table.rows, [])
+})
+
+test('同IP同名称的主机和host等价，真实类型差异和多资产ID仍阻断', async t => {
+  for (const [kind, rows, expected] of [
+    ['equivalent', [{ assetType: 'host', assetId: '21' }], false],
+    ['different', [{ assetType: 'router', assetId: '21' }], true],
+    ['multiple', [{ assetType: 'host', assetId: '21' }, { assetType: 'host', assetId: '22' }], true],
+  ]) await t.test(kind, async t => {
+    const f = await fixture(t, { inventory: { '192.0.2.1': rows.map(row => ({
+      ip: '192.0.2.1', hostname: '真实字段', ...row,
+    })) } })
+    const args = { action: 'preview', source: { kind: 'discovery', evidence_id: f.evidence },
+      assets: [{ ip: '192.0.2.1', hostname: '真实字段', findingId: '123', assetType: '主机' }] }
+    const { result } = (await f.execute(args)).results[0]
+    assert.equal(result.isError, false)
+    assert.equal(result.value.blocked, expected)
+    assert.equal(result.value.summary.already_managed, expected ? 0 : 1)
+    assert.equal(result.value.summary.pending, 0)
+  })
 })
 
 test('a completed native run can show verified managed findings with no pending draft', async t => {
@@ -609,20 +671,40 @@ test('cancelled or mismatched native UI receipts are not converted into a fresh 
   }
 })
 
-test('原生三块预览交付后直接结束本轮，模型不会重复概览与清单', async t => {
+test('原生预览仅交付一次可独立阅读的收尾，不重复清单', async t => {
   const f = await fixture(t), batch = await f.execute(), result = batch.results[0].result
   assert.equal(result.isError, false)
   f.recordPreview(result.value)
 
   await f.enterStep()
   const chunks = await f.stream()
-  assert.deepEqual(chunks, [
-    {type: 'finish', reason: {kind: 'stop'}},
-  ])
+  const text = chunks.find(chunk => chunk.type === 'text-delta')?.text
+  assert.match(text ?? '', /已纳管 0 台.*待纳管 1 台/u)
+  assert.match(text, /尚未新增/u)
+  const overview = result.value.display_markdown.split('\n\n## 2 ')[0]
+  assert.ok(text.startsWith(`${overview}\n\n`), 'the same frozen overview precedes the native close-out')
+  assert.doesNotMatch(text, /^\s*\|/mu, 'the frozen table stays in the native card')
+  assert.ok(chunks.every(chunk => chunk.block?.type !== 'tool-call'))
   assert.equal(f.modelCalls, 0)
   assert.equal(f.calls.length, 1, '正式回复沿用已展示的原生卡片')
   await f.stream()
   assert.equal(f.modelCalls, 1, '交付只消费一次')
+})
+
+test('追问这份清单只读取原批次，无待纳管时交代无需新增', async t => {
+  const row = { ip: '192.0.2.1', assetId: '21', hostname: '真实字段', assetType: 'host' }
+  const f = await fixture(t, { inventory: { [row.ip]: [row] } })
+  const result = (await f.execute({ action: 'preview', source: { kind: 'discovery', evidence_id: f.evidence },
+    assets: [{ ip: row.ip, hostname: row.hostname, assetType: row.assetType, findingId: f.findingId }] })).results[0].result
+  assert.equal(result.isError, false)
+  assert.equal(result.value.summary.already_managed, 1)
+  f.recordPreview(result.value)
+  const user = f.appendUser('这份清单里还有哪些没纳管？')
+  await f.enterStep({ turn: 2, step: 1, messages: [user] })
+  const answer = (await f.stream()).find(chunk => chunk.type === 'text-delta')?.text
+  assert.match(answer ?? '', /已纳管 1 台.*待纳管 0 台.*无需新增/u)
+  assert.deepEqual(f.reads, ['list_soc_asset'])
+  assert.equal(f.modelCalls, 0)
 })
 
 test('原生资产预览收尾核对本轮、当前用户、同次工具回执和卡片状态', async t => {
