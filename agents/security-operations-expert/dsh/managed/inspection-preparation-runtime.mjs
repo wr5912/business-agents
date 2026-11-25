@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
+import { assetPreviewDigest } from './cross-module-evidence.mjs';
 export const name = 'inspection-preparation-runtime';
 export const inject = ['tools', 'mcpSessionManager'];
 const runs = ['inspection_baseline', 'inspection_vulnerabilities', 'inspection_reachability', 'inspection_routine', 'inspection_deep'];
@@ -190,7 +191,7 @@ function batchAssets(records, cutoff, target, sessionId) {
         const preview = batch.findLast(({ value }) => value.kind === 'preview')?.value;
         if (!preview || preview.blocked !== false || !Array.isArray(preview.conflicts) || preview.conflicts.length
             || !Array.isArray(preview.assets) || !Array.isArray(preview.skipped)
-            || sha256(['asset-management', sessionId, preview.preview_user_message_id, preview.assets, preview.source, preview.route, preview.taskId ?? null]) !== digest
+            || assetPreviewDigest(sessionId, preview) !== digest
             || preview.summary?.candidates !== preview.assets.length + preview.skipped.length
             || preview.summary?.pending !== preview.assets.length || preview.summary?.already_managed !== preview.skipped.length
             || !exactMembers(preview.assets.map((row) => row.ip), observed.map(row => row.ip))

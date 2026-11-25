@@ -1,5 +1,5 @@
 // agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
-import { createHash as createHash3, randomUUID } from "node:crypto";
+import { createHash as createHash4, randomUUID } from "node:crypto";
 import { isIP as isIP3 } from "node:net";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -1117,6 +1117,7 @@ async function readAssetWorkbooks(ctx, exec, attachmentIds, options) {
 }
 
 // agents/security-operations-expert/dsh/managed/cross-module-evidence.mjs
+import { createHash as createHash3 } from "node:crypto";
 import { isIP as isIP2 } from "node:net";
 
 // agents/security-operations-expert/dsh/managed/security-report-source.mjs
@@ -1171,6 +1172,19 @@ var correlate = "ai-soc-correlate";
 var incidentOperation = "get_correlate_incident_by_incident_id";
 var digestPattern = /^[a-f0-9]{64}$/u;
 var incidentIds = (request) => [...new Set(request.match(/\bINC-\d{8}-\d{6}\b/gu) ?? [])];
+function assetPreviewDigest(sessionId, preview) {
+  const fields = [
+    "asset-management",
+    sessionId,
+    preview.preview_user_message_id,
+    preview.assets,
+    preview.source,
+    preview.route,
+    preview.taskId ?? null
+  ];
+  if (preview.inventory_target_digest !== void 0) fields.push(preview.inventory_target_digest);
+  return createHash3("sha256").update(JSON.stringify(fields)).digest("hex");
+}
 function ipIdentity(ip) {
   if (isIP2(ip) !== 6) return ip;
   const scope = ip.indexOf("%");
@@ -1483,7 +1497,7 @@ var SOC_ACTIONS = {
 var operations = Object.values(SOC_ACTIONS);
 var ASSET_LIST2 = "list_soc_asset";
 var ASSET_DETAIL = "get_soc_asset_by_asset_id";
-var hash = (value) => createHash3("sha256").update(JSON.stringify(value)).digest("hex");
+var hash = (value) => createHash4("sha256").update(JSON.stringify(value)).digest("hex");
 var jsonBytes = (value) => Buffer.byteLength(JSON.stringify(value), "utf8");
 var text2 = (value) => typeof value?.content === "string" ? value.content : (value?.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join("");
 var object2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -2216,22 +2230,12 @@ function selectedPreview(identity, eventName, currentUser) {
   return { record: pending.at(-1) ?? previews.at(-1), ambiguous: pending.length > 1 };
 }
 var ambiguousPreviewMessage = "\u5F53\u524D\u6709\u591A\u4EFD\u5F85\u529E\u7406\u6E05\u5355\uFF0C\u8BF7\u5728\u6240\u9009\u6E05\u5355\u4E2D\u70B9\u51FB\u5BF9\u5E94\u6309\u94AE\u3002";
-var previewHash = (sessionId, preview) => hash([
-  GROUP_ID,
-  sessionId,
-  preview.preview_user_message_id,
-  preview.assets,
-  preview.source,
-  preview.route,
-  preview.taskId ?? null,
-  ...preview.inventory_target_digest !== void 0 ? [preview.inventory_target_digest] : []
-]);
 function confirmedPreview(identity, expected) {
   const records2 = history(identity.events);
   const { record: record2, ambiguous } = selectedPreview(identity, "asset-table:confirm");
   if (ambiguous) throw new Error(ambiguousPreviewMessage);
   if (!record2 || record2.value.session_id !== identity.sessionId || record2.value.group_id !== GROUP_ID || record2.value.preview_digest !== expected || !/^[a-f0-9]{64}$/.test(expected)) throw new Error("\u6CA1\u6709\u5339\u914D\u7684\u672C\u4F1A\u8BDD\u6700\u65B0\u5F85\u5BFC\u5165\u6E05\u5355\uFF0C\u8BF7\u5148\u91CD\u65B0\u9884\u89C8");
-  if (previewHash(identity.sessionId, record2.value) !== expected) throw new Error("\u6E05\u5355\u6458\u8981\u4E0E\u5F53\u524D\u4F1A\u8BDD\u6216\u51BB\u7ED3\u5B57\u6BB5\u4E0D\u7B26\uFF0C\u4E0D\u80FD\u786E\u8BA4\u7EE7\u627F\u6216\u6539\u5199\u7684\u6E05\u5355");
+  if (assetPreviewDigest(identity.sessionId, record2.value) !== expected) throw new Error("\u6E05\u5355\u6458\u8981\u4E0E\u5F53\u524D\u4F1A\u8BDD\u6216\u51BB\u7ED3\u5B57\u6BB5\u4E0D\u7B26\uFF0C\u4E0D\u80FD\u786E\u8BA4\u7EE7\u627F\u6216\u6539\u5199\u7684\u6E05\u5355");
   if (records2.some((item) => item.index > record2.index && item.value.kind === "cancelled" && item.value.session_id === identity.sessionId && item.value.preview_digest === expected)) throw new Error("\u672C\u6279\u6B21\u5DF2\u53D6\u6D88\uFF0C\u65E7\u786E\u8BA4\u5931\u6548");
   const after = identity.events.slice(record2.index + 1).filter((event) => event.type === "user/message" && event.data?.source?.kind === "user");
   const confirmation = /^确认(?:导入|纳管)$/u;
@@ -2433,7 +2437,7 @@ function previewAssets(identity, args, managed, source = sourceEvidence(identity
     taskId,
     ...inventoryTarget !== void 0 && { inventory_target_digest: inventoryTarget }
   };
-  const preview_digest = previewHash(identity.sessionId, frozen);
+  const preview_digest = assetPreviewDigest(identity.sessionId, frozen);
   const rows = pending.map((asset, index) => {
     const key = !asset.hostname || !asset.deployForm || !asset.assetType ? "incomplete" : "submittable";
     const finding = findings.find((row) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId));
@@ -2555,7 +2559,7 @@ async function readDiscoveryArtifact(runId, published, schema, read) {
   }
   const maximum = properties.limit.maximum;
   const limit = Number.isSafeInteger(maximum) && maximum >= 4 ? maximum : void 0;
-  const chunks = [], checksum = createHash3("sha256");
+  const chunks = [], checksum = createHash4("sha256");
   let offset = 0, advertisedSha256;
   while (offset < published.bytes) {
     const artifact = await read({ ...reference, offset, ...limit === void 0 ? {} : { limit } });
@@ -3612,7 +3616,8 @@ function apply(ctx) {
       result.display_markdown = displayMarkdown(result);
       result.display_details = { taskId: value.taskId ?? preview?.taskId ?? null, task_status: value.task_status ?? value.facts?.task?.status ?? null, results: value.results ?? null };
     }
-    result.business_progress = businessProgress(result);
+    const progress = businessProgress(result);
+    if (progress !== void 0) result.business_progress = progress;
     if (jsonBytes(result) <= MAX_OUTPUT) return result;
     if (value.kind === "receipt") return { schema_version: "asset-onboarding/v1", session_id: identity.sessionId, group_id: GROUP_ID, kind: "receipt", preview_digest: value.preview_digest, state: value.state, saved: value.saved, handoff_assets: result.handoff_assets, business_timing_ms: result.business_timing_ms, output_limited: true, message: "\u539F\u6279\u6B21\u5DF2\u4FDD\u5B58\u5B8C\u6574\u56DE\u6267\uFF0C\u8F93\u51FA\u8D85\u8FC7\u9884\u7B97\uFF1B\u4E0D\u80FD\u636E\u6B64\u5224\u65AD\u672A\u63D0\u4EA4\u6216\u91CD\u53D1\uFF0C\u8BF7\u6838\u5BF9\u539F\u8BB0\u5F55\u3002" };
     if (nativeRunId(result.native_run_id) && result.ready_for_preview && result.raw_evidence?.evidence_id === result.evidence_id) {
@@ -4027,7 +4032,7 @@ function apply(ctx) {
             ...base,
             complete: true,
             checked_at: (/* @__PURE__ */ new Date()).toISOString(),
-            scope: scope.location || Object.keys(filters).length ? { filters, location: scope.location } : "visible_soc_inventory",
+            scope: scope.location || Object.keys(filters).length ? { filters, ...scope.location && { location: scope.location } } : "visible_soc_inventory",
             inventory_total: selected,
             network_total: (counts.switch ?? 0) + (counts.router ?? 0) + (counts.firewall ?? 0),
             ...scope.location && { location_unassigned: locationUnknown, inventory_rows_checked: expected },
@@ -4093,9 +4098,9 @@ function apply(ctx) {
         import_user_message_id: identity.messageId,
         code: input.code,
         error: input.error,
-        attachments: input.attachments?.map(({ attachment_id }) => ({ attachment_id })),
-        row_errors: input.row_errors?.slice(0, 10),
-        conflicts: input.conflicts?.slice(0, 10).map((issue) => ({ ...issue, locations: issue.locations.slice(0, 10) })),
+        ...input.attachments !== void 0 && { attachments: input.attachments.map(({ attachment_id }) => ({ attachment_id })) },
+        ...input.row_errors !== void 0 && { row_errors: input.row_errors.slice(0, 10) },
+        ...input.conflicts !== void 0 && { conflicts: input.conflicts.slice(0, 10).map((issue) => ({ ...issue, locations: issue.locations.slice(0, 10) })) },
         row_error_count: input.row_errors?.length ?? 0,
         conflict_count: input.conflicts?.length ?? 0
       });
@@ -4144,9 +4149,9 @@ function apply(ctx) {
           import_authorized: false,
           import_user_message_id: identity.messageId,
           original_format: "markdown",
-          code: error.code,
-          row_errors: error.row_errors,
-          conflicts: error.conflicts,
+          ...error.code !== void 0 && { code: error.code },
+          ...error.row_errors !== void 0 && { row_errors: error.row_errors },
+          ...error.conflicts !== void 0 && { conflicts: error.conflicts },
           error: safeDiagnostic(error.message)
         });
       }
@@ -4416,7 +4421,7 @@ function apply(ctx) {
       if (ambiguous) throw new Error(ambiguousPreviewMessage);
       if (!record2 || record2.value.preview_digest !== args.preview_digest) throw new Error("\u8868\u683C\u4E8B\u4EF6\u5F15\u7528\u7684\u9884\u89C8\u4E0D\u662F\u672C\u4F1A\u8BDD\u6700\u65B0\u9884\u89C8");
       const preview2 = record2.value;
-      if (previewHash(identity.sessionId, preview2) !== preview2.preview_digest) throw new Error("\u9884\u89C8\u6458\u8981\u4E0E\u51BB\u7ED3\u5B57\u6BB5\u4E0D\u7B26");
+      if (assetPreviewDigest(identity.sessionId, preview2) !== preview2.preview_digest) throw new Error("\u9884\u89C8\u6458\u8981\u4E0E\u51BB\u7ED3\u5B57\u6BB5\u4E0D\u7B26");
       if (event.type === "cancel") {
         const receipt = cancellationReceipt(identity, record2);
         await cancelPreviewBatch(identity, preview2);
