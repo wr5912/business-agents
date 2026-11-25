@@ -173,7 +173,9 @@ test('短依据直接显示，多条依据按同次证据和设备逐条列出',
     items: [
       { id: 'port', run_id: runId, check: 'portEvidence', execution_status: 'completed', evidence: { status: 'NO_RECORD' } },
       { id: 'policy', run_id: runId, check: 'pathEvidence', execution_status: 'completed', candidate_policy_checks: [
-        { object: '防火墙 A', message: '有 2 条规则还没解析' }, { object: '防火墙 B', message: '有 1 条规则还没解析' },
+        { object: '防火墙 A（192.0.2.1）', message: '有 2 条规则还没解析' },
+        { object: '防火墙 B（192.0.2.2）', message: '有 1 条规则还没解析' },
+        { object: '另一防火墙（192.0.2.1）', message: '另一台设备的记录' },
       ] },
       { id: 'path', run_id: runId, check: 'configuration-path', execution_status: 'completed',
         business_path: { complete: false }, gaps: [{ reason: '首跳还没查到' }, { reason: '回程还没查到' }] },
@@ -183,7 +185,14 @@ test('短依据直接显示，多条依据按同次证据和设备逐条列出',
     unified_conclusion: {
       primaryRecommendation: { title: '核对目标主机的监听服务', evidenceRefs: ['port'] },
       followupRecommendations: [
-        { title: '核对防火墙 A 和防火墙 B 的规则', evidenceRefs: ['policy'] },
+        {
+          title: '核对 192.0.2.1 和 192.0.2.2 的规则',
+          evidenceRefs: ['policy'],
+          evidenceObjects: [
+            { factId: 'policy', kind: 'candidate_policy_checks', object: '防火墙 A（192.0.2.1）' },
+            { factId: 'policy', kind: 'candidate_policy_checks', object: '防火墙 B（192.0.2.2）' },
+          ],
+        },
         { title: '补齐链路证据', evidenceRefs: ['path', 'port', 'prior', 'port'] },
       ],
     },
@@ -193,7 +202,8 @@ test('短依据直接显示，多条依据按同次证据和设备逐条列出',
   assert.ok(next)
   assert.doesNotMatch(next, /<details|查看本项依据|\[F4\]/u)
   assert.match(next, /依据<\/span><div>.*该端口.*<\/div>/u)
-  assert.match(next, /<li><strong[^>]*>防火墙 A<\/strong>.*<\/li><li><strong[^>]*>防火墙 B<\/strong>/u)
+  assert.match(next, /<li><strong[^>]*>防火墙 A（192\.0\.2\.1）<\/strong>.*<\/li><li><strong[^>]*>防火墙 B（192\.0\.2\.2）<\/strong>/u)
+  assert.doesNotMatch(next, /另一防火墙|另一台设备的记录/u)
   assert.match(next, /<li>首跳还没查到<\/li><li>回程还没查到<\/li><li>.*该端口/u)
   assert.match(html, /目标服务监听状态（198\.51\.100\.20:8080\/TCP）/u)
   assert.doesNotMatch(html, /目标服务未监听（198\.51\.100\.20:8080\/TCP）/u)
