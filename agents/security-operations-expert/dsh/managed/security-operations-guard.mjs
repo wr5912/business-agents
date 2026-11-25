@@ -589,7 +589,10 @@ export function createSecurityOperationsGuard(options = {}) {
       if (depth !== 0) return '自动化任务只允许主 Agent 调用'
       if (tool === 'schedule_create') {
         const request = userText(activeUserTurn(agent)?.user)
-        if (/巡检|业务互联/u.test(request) && inspectionIntent(request) === 'preview') return '本轮仅允许巡检预览、咨询或取消，不能创建定时任务'
+        const intent = inspectionIntent(request)
+        if (intent === 'results' || /巡检|业务互联/u.test(request) && intent === 'preview') {
+          return '本轮仅允许读取已有巡检结果、预览、咨询或取消，不能创建定时任务'
+        }
       }
       return undefined
     }

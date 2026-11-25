@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { assetPreviewDigest } from './cross-module-evidence.mjs';
 export const name = 'inspection-preparation-runtime';
@@ -31,7 +31,18 @@ const directScopeText = (request) => request.replace(/(?:新|刚(?:刚|才)?)(?:
 function messageText(message) {
     return message?.content?.filter((part) => part.type === 'text').map((part) => part.text).join('\n') ?? '';
 }
+export function inspectionResultQuestion(request) {
+    const text = request.trim().replace(/[。！？?!]+$/gu, '');
+    if (/^(?:请问|请|帮我)?\s*(?:现在|当前|目前)?(?:还)?有(?:哪些|什么)巡检(?:问题|异常)$/u.test(text))
+        return 'problems';
+    if (/^(?:请问|请|帮我)?\s*(?:这次|本次|上次|刚才)(?:的)?巡检(?:还有|有)?(?:哪些|什么)(?:没查清|未查清|没查到|没查|未检查|缺口)$/u.test(text))
+        return 'gaps';
+    if (/^(?:请问|请|帮我)?\s*(?:(?:这次|本次|刚才)(?:的)?巡检)?哪些(?:问题|异常)(?:需要|要|应该|应当)?(?:优先|先)处理$/u.test(text))
+        return 'priorities';
+}
 export function inspectionIntent(request) {
+    if (inspectionResultQuestion(request))
+        return 'results';
     if (cancelInspection.test(request) || /(?:只|仅)(?:做|查?看|提供)?(?:预览|咨询)|巡检.{0,12}(?:检查哪些|包含哪些|覆盖哪些)/u.test(request))
         return 'preview';
     if (/(?:不要|暂不|不得|禁止|无需|先别|不)\s*(?:实际\s*)?(?:启动|执行|运行|开始)\s*(?=$|[，。；！、,.!;？?]|(?:本次|这次|当前|此次|周期|一次|常规|深度)?巡检|任务)/u.test(request))
@@ -282,7 +293,7 @@ function batchCompositionArgs(args, schema, scope) {
     if (properties?.assetIds?.items?.type !== 'integer' || properties?.ips?.items?.type !== 'string') {
         throw new Error('当前巡检组合不接受本批次资产标识和IP的精确范围');
     }
-    if (!scopeMatches(args?.scope, scope)) {
+    if (args?.scope !== undefined && !scopeMatches(args.scope, scope)) {
         throw new Error(`巡检范围须与真实纳管批次一致。已核实的范围为 ${JSON.stringify(scope)}`);
     }
     if (args.reachability !== undefined)
@@ -372,8 +383,8 @@ export function inspectionExecution(raw, exec, context = activeInspection(exec))
         if (/^\s*(?:请\s*)?继续(?:巡检)?[。！!\s]*$/u.test(request))
             throw new Error('继续巡检只读取原运行');
         const route = inspectionIntent(request);
-        if (route === 'preview')
-            throw new Error('本轮仅允许巡检咨询、预览或取消，不能启动巡检');
+        if (route === 'preview' || route === 'results')
+            throw new Error('本轮仅查看已有巡检结果、咨询、预览或取消，不能启动巡检');
         if (inspectionConfirmation.test(request.trim()) && cancelInspection.test(messageText(previous?.message))) {
             throw new Error('上一条巡检请求已取消，请明确新的巡检类型及范围');
         }
@@ -387,6 +398,7 @@ export function apply(ctx) {
     const mounted = new WeakMap();
     const contexts = new WeakMap();
     const starts = new WeakMap();
+    const batchReplies = new Map();
     async function mount(agent) {
         if ((agent.session.header?.delegationDepth ?? 0) !== 0)
             return;
@@ -494,5 +506,55 @@ export function apply(ctx) {
         }
     }
     ctx.on('agent/created', ({ agent }) => mount(agent));
-    ctx.on('agent/pre-step', async ({ agent }, next) => { await mount(agent); return next(); });
+    ctx.on('agent/pre-step', async ({ agent, step, signal }, next) => {
+        await mount(agent);
+        const decision = await next();
+        batchReplies.delete(agent.id);
+        if (step !== 1 || !signal || signal.aborted || decision?.kind !== 'enter')
+            return decision;
+        const inbound = decision.messages.filter((message) => ['user', 'schedule', 'subagent-settled'].includes(message.source?.kind));
+        if (inbound.length !== 1 || inbound[0].source.kind !== 'user' || Object.hasOwn(inbound[0].source, 'dshUiReceipt'))
+            return decision;
+        const message = inbound[0], request = messageText(message);
+        const target = batchTarget(request), route = batchInspectionCommand(request);
+        if (!target || target.mixed || !route || !runs.includes(route) || !/^(?:请\s*)?(?:帮我\s*)?(?:对|巡检|检查|核查|做|执行)/u.test(request))
+            return decision;
+        try {
+            const active = activeInspection({ agent });
+            const index = active.events.findIndex(event => event.type === 'user/message' && event.data?.id === message.id);
+            const cutoff = index < 0 ? active.events.length : index;
+            const scope = batchAssets(batchRecords(active.events, agent.session.id), cutoff, target, agent.session.id);
+            const entry = mounted.get(agent)?.get(route);
+            if (!entry?.visible?.name)
+                throw new Error('当前实例没有本批设备所需的巡检组合。');
+            const args = batchCompositionArgs({}, entry.visible.parameters, scope);
+            batchReplies.set(agent.id, { signal, name: entry.visible.name, arguments: JSON.stringify(args) });
+        }
+        catch (error) {
+            batchReplies.set(agent.id, { signal, text: error.message });
+        }
+        return decision;
+    });
+    ctx.on('llm/stream', (request, next) => {
+        const reply = batchReplies.get(request.sessionId);
+        if (!reply || reply.signal !== request.signal)
+            return next();
+        batchReplies.delete(request.sessionId);
+        return (async function* () {
+            reply.signal.throwIfAborted();
+            if (reply.name) {
+                const id = `inspection-batch-${randomUUID()}`, args = reply.arguments;
+                yield { type: 'block-start', index: 0, blockType: 'tool-call' };
+                yield { type: 'tool-call-delta', index: 0, id, name: reply.name, argumentsDelta: args };
+                yield { type: 'block-end', index: 0, block: { type: 'tool-call', id, name: reply.name, arguments: args } };
+                yield { type: 'finish', reason: { kind: 'tool-calls' } };
+                return;
+            }
+            yield { type: 'block-start', index: 0, blockType: 'text' };
+            yield { type: 'text-delta', index: 0, text: reply.text };
+            yield { type: 'block-end', index: 0, block: { type: 'text', text: reply.text } };
+            yield { type: 'finish', reason: { kind: 'stop' } };
+        })();
+    });
+    ctx.on('agent/disposed', ({ agent }) => { batchReplies.delete(agent.id); });
 }

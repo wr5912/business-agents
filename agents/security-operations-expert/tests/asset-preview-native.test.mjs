@@ -373,20 +373,35 @@ test('asset preview cannot claim presentation when the native HTML tool fails', 
   assert.deepEqual(f.reads, ['list_soc_asset'])
 })
 
-test('原生三块预览交付后直接结束本轮，模型不会重复概览与清单', async t => {
+test('原生三块预览交付后给出可独立阅读的收尾，模型不会重复清单', async t => {
   const f = await fixture(t), batch = await f.execute(), result = batch.results[0].result
   assert.equal(result.isError, false)
   f.recordPreview(result.value)
 
   await f.enterStep()
   const chunks = await f.stream()
-  assert.deepEqual(chunks, [
-    {type: 'finish', reason: {kind: 'stop'}},
-  ])
+  const text = chunks.find(chunk => chunk.type === 'text-delta')?.text
+  assert.match(text ?? '', /已纳管 0 台.*待纳管 1 台/u)
+  assert.match(text, /尚未新增/u)
   assert.equal(f.modelCalls, 0)
   assert.equal(f.calls.length, 1, '正式回复沿用已展示的原生卡片')
   await f.stream()
   assert.equal(f.modelCalls, 1, '交付只消费一次')
+})
+
+test('追问这份清单只读取原批次，无待纳管时交代无需新增', async t => {
+  const row = { ip: '192.0.2.1', assetId: '21', hostname: '真实字段' }
+  const f = await fixture(t, { inventory: { '192.0.2.1': [row] } })
+  const result = (await f.execute()).results[0].result
+  assert.equal(result.isError, false)
+  assert.equal(result.value.summary.already_managed, 1)
+  f.recordPreview(result.value)
+  const user = f.appendUser('这份清单里还有哪些没纳管？')
+  await f.enterStep({ turn: 2, step: 1, messages: [user] })
+  const answer = (await f.stream()).find(chunk => chunk.type === 'text-delta')?.text
+  assert.match(answer ?? '', /已纳管 1 台.*待纳管 0 台.*无需新增/u)
+  assert.deepEqual(f.reads, ['list_soc_asset'])
+  assert.equal(f.modelCalls, 0)
 })
 
 test('原生资产预览收尾核对本轮、当前用户、同次工具回执和卡片状态', async t => {

@@ -3004,6 +3004,12 @@ function discoveryStep(agent, turn, step, signal) {
   if (value?.kind === "discovery-result" && value.checked_at && (value.ready_for_preview !== true || readOnlyContinuation(current.data))) return value.display_markdown;
   return void 0;
 }
+function previewClosure(value) {
+  const { candidates, already_managed: managed, pending, conflicts } = value.summary ?? {};
+  const count = (number) => Number.isSafeInteger(number) && number >= 0;
+  if (![candidates, managed, pending, conflicts].every(count) || value.blocked || conflicts !== 0 || managed + pending !== candidates) return "\u6E05\u5355\u6838\u5BF9\u5B58\u5728\u672A\u89E3\u51B3\u7684\u51B2\u7A81\u6216\u7F3A\u9879\uFF0C\u8BF7\u6838\u5BF9\u539F\u6E05\u5355\uFF1B\u5C1A\u672A\u65B0\u589E\u8D44\u4EA7\u3002";
+  return `\u5DF2\u6838\u5BF9\u8FD9\u4EFD\u6E05\u5355\uFF0C\u5DF2\u7EB3\u7BA1 ${managed} \u53F0\uFF0C\u5F85\u7EB3\u7BA1 ${pending} \u53F0\u3002${pending ? "\u5C1A\u672A\u65B0\u589E\u8D44\u4EA7\u3002" : "\u65E0\u9700\u65B0\u589E\u3002"}`;
+}
 function presentedPreviewReply(agent, turn, step, signal) {
   if (step < 2) return void 0;
   try {
@@ -3021,8 +3027,8 @@ function presentedPreviewReply(agent, turn, step, signal) {
     const [record2] = history([call, result]);
     const value = record2?.value, data = htmlPreviewData(meta.html);
     if (value?.kind !== "preview" || value.session_id !== sessionId || value.group_id !== GROUP_ID || value.preview_user_message_id !== messageId || value.presentation?.native_card !== true || !htmlMatchesPreview(data, value) || typeof value.display_markdown !== "string" || !value.display_markdown) return void 0;
-    if (value.inventory_evidence) return value.user_message;
-    return Array.isArray(data.overview) && data.overview.length ? "" : value.display_markdown;
+    if (value.inventory_evidence && value.user_message) return value.user_message;
+    return previewClosure(value);
   } catch {
     return void 0;
   }
@@ -3188,6 +3194,29 @@ function scopedInventoryFollowUp(identity) {
   }
   const records2 = history(identity.events).filter(({ value }) => value.session_id === identity.sessionId && value.group_id === GROUP_ID);
   const previousUser = identity.events.filter((event) => event.type === "user/message" && event.data?.source?.kind === "user" && event.data?.id !== identity.messageId).at(-1)?.data;
+  if (/(?:这|该|本|刚才|上次)(?:一)?份?(?:附件|表格|清单)|(?:这|该|本)(?:一)?批(?:次)?/u.test(identity.request)) {
+    const previews = /* @__PURE__ */ new Map();
+    for (const { value } of records2) {
+      if (["cancelled", "receipt"].includes(value.kind) && value.preview_digest) {
+        previews.delete(value.preview_digest);
+        continue;
+      }
+      if (value.kind !== "preview" || !["excel", "manual", "discovery"].includes(value.source?.kind) || value.preview_digest !== assetPreviewDigest(identity.sessionId, value)) continue;
+      for (const [digest, prior] of previews) {
+        if (digest === value.preview_digest || prior.source?.attachment_id && prior.source.attachment_id === value.source.attachment_id && prior.source.batch_index === value.source.batch_index) previews.delete(digest);
+      }
+      previews.set(value.preview_digest, value);
+    }
+    const recent = [...previews.values()].filter((value) => value.preview_user_message_id === previousUser?.id);
+    const options = recent.length ? recent : [...previews.values()];
+    if (options.length !== 1) return { text: options.length ? "\u5F53\u524D\u6709\u591A\u4EFD\u53EF\u6838\u5BF9\u7684\u6E05\u5355\u3002\u8BF7\u6307\u5B9A\u521A\u624D\u7684\u9644\u4EF6\u6216\u53D1\u73B0\u6279\u6B21\u3002" : "\u5F53\u524D\u4F1A\u8BDD\u6CA1\u6709\u627E\u5230\u8FD9\u4EFD\u6E05\u5355\u7684\u6709\u6548\u6838\u5BF9\u7ED3\u679C\uFF0C\u8BF7\u6307\u660E\u539F\u9644\u4EF6\u6216\u53D1\u73B0\u6279\u6B21\u3002" };
+    const preview = options[0];
+    const summary = previewClosure(preview);
+    if (preview.blocked || preview.summary?.conflicts !== 0 || !Array.isArray(preview.assets) || !preview.assets.length) return { text: summary };
+    const ips = preview.assets.map((asset) => asset.ip).filter((ip) => typeof ip === "string" && isIP3(ip) === 4);
+    if (ips.length !== preview.summary?.pending) return { text: summary + "\u5B8C\u6574\u5730\u5740\u4EE5\u539F\u6E05\u5355\u4E3A\u51C6\u3002" };
+    return { text: summary + "\n\n\u672C\u6279\u5F85\u7EB3\u7BA1\u8BBE\u5907 " + ips.join("\u3001") + "\u3002" };
+  }
   const priorInventory = records2.filter(({ value }) => value.kind === "inventory" && value.complete === true && value.inventory_user_message_id === previousUser?.id).at(-1)?.value;
   if (priorInventory) return { text: inventorySummary(priorInventory) + "\u76EE\u524D\u6709\u53F0\u8D26\u7ED3\u679C\u3002\u8BF7\u63D0\u4F9B\u8981\u6838\u5BF9\u7684 IP\u3001\u8D77\u6B62\u8303\u56F4\u6216\u7F51\u6BB5\uFF0C\u624D\u80FD\u786E\u8BA4\u8303\u56F4\u5185\u8FD8\u6709\u54EA\u4E9B\u8BBE\u5907\u5F85\u7EB3\u7BA1\u3002" };
   const report = records2.filter(({ value }) => ["discovery", "discovery-result"].includes(value.kind) && value.state === "completed" && value.evidence_complete === true && value.native_user_message_id === previousUser?.id).at(-1)?.value;

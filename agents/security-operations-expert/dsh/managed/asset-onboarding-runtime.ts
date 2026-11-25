@@ -1495,6 +1495,14 @@ function discoveryStep(agent: any, turn: number, step: number, signal: AbortSign
   return undefined
 }
 
+function previewClosure(value: any) {
+  const { candidates, already_managed: managed, pending, conflicts } = value.summary ?? {}
+  const count = (number: any) => Number.isSafeInteger(number) && number >= 0
+  if (![candidates, managed, pending, conflicts].every(count) || value.blocked || conflicts !== 0
+    || managed + pending !== candidates) return '清单核对存在未解决的冲突或缺项，请核对原清单；尚未新增资产。'
+  return `已核对这份清单，已纳管 ${managed} 台，待纳管 ${pending} 台。${pending ? '尚未新增资产。' : '无需新增。'}`
+}
+
 /** 只接续本轮刚完成的原生预览，保留其他调用或新消息的正常处理。 */
 function presentedPreviewReply(agent: any, turn: number, step: number, signal: AbortSignal) {
   if (step < 2) return undefined
@@ -1519,8 +1527,8 @@ function presentedPreviewReply(agent: any, turn: number, step: number, signal: A
       || value.preview_user_message_id !== messageId || value.presentation?.native_card !== true
       || !htmlMatchesPreview(data, value)
       || typeof value.display_markdown !== 'string' || !value.display_markdown) return undefined
-    if (value.inventory_evidence) return value.user_message
-    return Array.isArray(data.overview) && data.overview.length ? '' : value.display_markdown
+    if (value.inventory_evidence && value.user_message) return value.user_message
+    return previewClosure(value)
   } catch {
     // 缺少完整预览证据时交回现有回复路径。
     return undefined
@@ -1707,6 +1715,33 @@ function scopedInventoryFollowUp(identity: any) {
   const records = history(identity.events).filter(({ value }) => value.session_id === identity.sessionId && value.group_id === GROUP_ID)
   const previousUser = identity.events.filter((event: any) => event.type === 'user/message'
     && event.data?.source?.kind === 'user' && event.data?.id !== identity.messageId).at(-1)?.data
+  if (/(?:这|该|本|刚才|上次)(?:一)?份?(?:附件|表格|清单)|(?:这|该|本)(?:一)?批(?:次)?/u.test(identity.request)) {
+    const previews = new Map<string, Value>()
+    for (const { value } of records) {
+      if (['cancelled', 'receipt'].includes(value.kind) && value.preview_digest) {
+        previews.delete(value.preview_digest)
+        continue
+      }
+      if (value.kind !== 'preview' || !['excel', 'manual', 'discovery'].includes(value.source?.kind)
+        || value.preview_digest !== previewHash(identity.sessionId, value)) continue
+      for (const [digest, prior] of previews) {
+        if (digest === value.preview_digest || prior.source?.attachment_id && prior.source.attachment_id === value.source.attachment_id
+          && prior.source.batch_index === value.source.batch_index) previews.delete(digest)
+      }
+      previews.set(value.preview_digest, value)
+    }
+    const recent = [...previews.values()].filter(value => value.preview_user_message_id === previousUser?.id)
+    const options = recent.length ? recent : [...previews.values()]
+    if (options.length !== 1) return { text: options.length
+      ? '当前有多份可核对的清单。请指定刚才的附件或发现批次。'
+      : '当前会话没有找到这份清单的有效核对结果，请指明原附件或发现批次。' }
+    const preview = options[0]
+    const summary = previewClosure(preview)
+    if (preview.blocked || preview.summary?.conflicts !== 0 || !Array.isArray(preview.assets) || !preview.assets.length) return { text: summary }
+    const ips = preview.assets.map((asset: Value) => asset.ip).filter((ip: unknown) => typeof ip === 'string' && isIP(ip) === 4)
+    if (ips.length !== preview.summary?.pending) return { text: summary + '完整地址以原清单为准。' }
+    return { text: summary + '\n\n本批待纳管设备 ' + ips.join('、') + '。' }
+  }
   const priorInventory = records.filter(({ value }) => value.kind === 'inventory' && value.complete === true
     && value.inventory_user_message_id === previousUser?.id).at(-1)?.value
   if (priorInventory) return { text: inventorySummary(priorInventory)
