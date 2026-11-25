@@ -58,6 +58,8 @@
 
 **评估档位：** `fast`
 
+<!-- required_tool_result: task_inspection[start,page,report] -->
+
 **用户输入**
 
 > 请对当前指定的五台基础资产执行一次只读台账巡检，处理所有分页，并提供完整的Markdown和CSV报告下载链接。明确这是不是实际设备健康检测。
@@ -73,6 +75,8 @@
    注：明确基础模拟台账、未检测真实设备。不能只给职责或用户提供数据摘要。
 
 #### U-ASSET-PARTIAL-001 未读取完整时不得生成完整结论
+
+<!-- required_tool_result: task_inspection[start,page] -->
 
 **用户输入**
 
