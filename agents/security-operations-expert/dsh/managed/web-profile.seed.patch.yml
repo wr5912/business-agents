@@ -141,6 +141,6 @@
         tools:
           mode: selected
           names: []
-      groups:
+      groups: []
       # 纳管底层来源仅供高层入口核对。
       sharedToken: ''
