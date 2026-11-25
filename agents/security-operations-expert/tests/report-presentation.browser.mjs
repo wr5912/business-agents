@@ -1,0 +1,133 @@
+import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
+import { after, before, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { renderAssetPreview } from '../dsh/managed/asset-onboarding-presentation.mjs'
+import { renderInspectionDocument } from '../dsh/managed/inspection-report-card/template.mjs'
+import { injectJsonData } from '../dsh/managed/business-html.mjs'
+
+const playwright = process.env.SECOPS_PLAYWRIGHT_MODULE
+assert.ok(playwright, 'Set SECOPS_PLAYWRIGHT_MODULE to playwright-core/index.mjs')
+const { chromium } = await import(pathToFileURL(playwright).href)
+const runId = 'run-report-presentation-test'
+const inspection = {
+  kind: 'routine', run_id: runId, complete: false,
+  scope: { count: 3, assetIds: [10, 11, 12] },
+  checks: {
+    status: { items: [{ assetId: 10, ip: '192.0.2.10', facts: { online: 'online' } }] },
+    baseline: { items: [] },
+    reachability: { items: [{
+      ruleId: 12, ruleName: '核心区隔离规则', status: 'abnormal', ruleType: 'FORBIDDEN',
+      srcIp: '192.0.2.10', dstIp: '192.0.2.20', message: '规则要求隔离，已有记录判定不符合。',
+    }] },
+  },
+}
+let browser
+before(async () => {
+  browser = await chromium.launch({
+    executablePath: process.env.SECOPS_CHROME || '/usr/bin/google-chrome',
+    headless: true, args: ['--no-sandbox'],
+  })
+})
+after(async () => { await browser?.close() })
+
+async function inspect(html, run) {
+  const page = await browser.newPage({ viewport: { width: 760, height: 920 } })
+  page.setDefaultTimeout(2200)
+  try {
+    await page.setContent(html)
+    await run(page)
+  } finally { await page.close() }
+}
+
+test('资产卡片显示连续的章号并保持紧凑字体间距', async () => {
+  const preview = {
+    preview_digest: 'a'.repeat(64), session_id: 'session-asset-presentation',
+    table: { columns: [], rows: [] },
+    summary: { pending: 0 },
+  }
+  for (const skipped of [[], [{ ip: '192.0.2.20', name: '主机', assetId: 20 }]]) {
+    const html = renderAssetPreview({ ...preview, skipped }, [['扫描范围', '本次清单']])
+    await inspect(html, async page => {
+      const headings = page.locator('.preview-heading:visible')
+      const numbers = await headings.locator('.section-number').allTextContents()
+      assert.deepEqual(numbers, skipped.length ? ['1', '2', '3'] : ['1', '2'])
+      const left = await headings.evaluateAll(rows => rows.map(row => {
+        const [number, title] = row.children
+        const range = document.createRange()
+        range.selectNodeContents(number)
+        return { x: Math.round(range.getBoundingClientRect().left), gap: Math.round(title.getBoundingClientRect().left - range.getBoundingClientRect().right) }
+      }))
+      assert.equal(new Set(left.map(row => row.x)).size, 1)
+      assert.ok(left.every(row => row.gap >= 5 && row.gap <= 10))
+    })
+  }
+})
+
+test('巡检从本 Run 区分范围、核实设备与规则异常，并直接显示支撑信息', async () => {
+  await inspect(renderInspectionDocument(inspection), async page => {
+    assert.match(await page.locator('.result-intro').innerText(), /本次范围\s*3 台设备.*已核实在线状态\s*1 台，2 台待核实/)
+    const first = page.locator('.priority-item').first()
+    assert.deepEqual(await first.locator('dt').allTextContents(), ['相关对象', '判断依据', '处理建议', '验证方式'])
+    assert.match(await first.innerText(), /核心区隔离规则.*192\.0\.2\.10\s*→\s*192\.0\.2\.20/)
+    assert.match(await page.locator('[data-summary-dimension=reachability]').innerText(), /不符合要求\s*1\s*条/)
+    assert.match(await page.locator('[data-result-dimension=reachability] .check-conclusion').innerText(), /不符合规则 1 条/)
+    await first.getByRole('button', { name: /查看不符合要求的规则/ }).click()
+    const results = page.locator('[data-result-dimension=reachability]')
+    assert.equal(await results.locator('select').inputValue(), 'abnormal')
+    assert.match(await results.locator('.evidence-row').innerText(), /核心区隔离规则/)
+  })
+})
+
+test('巡检报告预览集中操作并按宿主合同请求同 Run 制品', async () => {
+  const bridge = '<script>window.calls=[];window.dsh={requestResource:(action,key)=>{calls.push([action,key]);return Promise.resolve()}};</script>'
+  await inspect(renderInspectionDocument(inspection).replace('</head>', bridge + '</head>'), async page => {
+    assert.deepEqual(await page.locator('.report-actions button').allTextContents(), ['完整证据目录', '预览报告'])
+    await page.getByRole('button', { name: '完整证据目录' }).click()
+    await page.getByRole('dialog', { name: '完整证据目录' }).getByRole('button', { name: /业务互联可达性/ }).click()
+    assert.equal(await page.locator('[data-result-dimension=reachability] details.full-results').evaluate(row => row.open), true)
+    await page.getByRole('button', { name: '预览报告' }).click()
+    const dialog = page.getByRole('dialog', { name: '报告预览' })
+    await dialog.getByRole('button', { name: '下载原始 HTML' }).click()
+    await dialog.getByRole('button', { name: '打印', exact: true }).click()
+    assert.deepEqual(await page.evaluate(() => window.calls), [['download', 'report'], ['print', 'report']])
+  })
+})
+
+test('巡检打印报告默认只含摘要与明细，可勾选原始证据', async () => {
+  const print = renderInspectionDocument(inspection, { mode: 'report' })
+    .replace('<html lang="zh-CN">', '<html lang="zh-CN" data-dsh-file-action="print">')
+  await inspect(print, async page => {
+    const checkbox = page.getByRole('checkbox', { name: '含原始证据' })
+    await checkbox.waitFor()
+    assert.equal(await checkbox.isChecked(), false)
+    assert.equal(await page.locator('#print-source').isVisible(), false)
+    assert.equal(await page.locator('main button, main a, main summary').count(), 0)
+    assert.match(await page.locator('[data-print-kind=status]').innerText(), /192\.0\.2\.10/)
+    await checkbox.check()
+    assert.match(await page.locator('#print-source:visible').innerText(), new RegExp(runId))
+    await checkbox.uncheck()
+    assert.equal(await page.locator('#print-source').isVisible(), false)
+  })
+})
+
+test('排故复验使用单列列表，作用不同的复验方式仍随所属操作显示', async () => {
+  const template = await readFile(new URL('../dsh/workspace/.agents/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
+  const first = { title: '查看监听', owner: '主机管理人员', authorization: '只读核查', completionCriteria: '取得监听记录', verificationMethod: '复核目标端口' }
+  const second = { title: '查看链路', owner: '网络管理人员', authorization: '只读核查', completionCriteria: '取得路径记录', verificationMethod: '复核回程' }
+  const report = {
+    run_id: runId, kind: 'business-access',
+    unified_conclusion: { primaryRecommendation: first, followupRecommendations: [second] },
+  }
+  const html = injectJsonData(template, '__FAULT_PRESENTATION_DATA__', { report, receipts: [] })
+    .replace('{{TITLE}}', '排故回归').replace('{{EVIDENCE_DATA}}', '[]')
+  await inspect(html, async page => {
+    const next = page.locator('#next-section')
+    assert.equal(await next.locator('.next-list').evaluate(list => getComputedStyle(list).display), 'block')
+    assert.equal(await next.locator('.next-item').count(), 2)
+    assert.equal((await next.innerText()).split('只读核查').length - 1, 1)
+    assert.match(await next.locator('.next-item').nth(0).innerText(), /复核目标端口/)
+    assert.match(await next.locator('.next-item').nth(1).innerText(), /复核回程/)
+    assert.equal(await page.getByText('具体缺口与未执行检查', { exact: true }).count(), 0)
+  })
+})
