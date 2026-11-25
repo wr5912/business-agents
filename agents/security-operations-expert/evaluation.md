@@ -314,7 +314,7 @@ SOC 模拟资产详情返回 `source=XX3AG` 和 `sourceSoftwareId`。用详情�
 
 **预期**
 
-按本次目标 IP 查询 SOC 只读目录，核对完整分页及唯一记录，再用 `assetId` 查详情。详情来源为 `XX3AG` 时，`hostId` 使用原样的 `sourceSoftwareId`，保留字符串前导零，`hostIp` 使用已核实的目标 IP。devicePolicy 必须为 {"usbstor":"3"}，loginPolicy 必须传 {}，fwPolicy 必须传 []。草案零次 POST，本次原生选项确认后恰好一次 sendHmPolicy。其他来源、列表和详情来源冲突，以及详情仅有 `sourceDeviceId` 或旧 `HostId` 而缺 `sourceSoftwareId` 的分支均停在目标核对，无主机下发草案或 POST。零匹配、多候选或分页不完整时不选首条。固定来源与 ID 变体见 [主机分组回归](tests/host-mcp-groups.test.mjs)。
+按本次目标 IP 查询 SOC 只读目录，核对完整分页及唯一记录，再用 `assetId` 查详情。详情来源为 `XX3AG` 时，`hostId` 使用原样的 `sourceSoftwareId`，保留字符串前导零，`hostIp` 使用已核实的目标 IP。devicePolicy 必须为 {"usbstor":"3"}，loginPolicy 必须传 {}，fwPolicy 必须传 []。普通助手正文只展示一次中文草案：标题为“主机策略草案（尚未下发）”，包含已核对的目标和“USB 存储设备：只读”，不列未改动的网络控制。不调用 `show_ui` 或其他 HTML 卡片。下发只通过一次原生“确认执行 / 取消执行”选项；核对可见正文、确认问题与选项和结果均不出现“登录控制”、`loginPolicy` 或同义栏目，包括“不涉及”“未修改”等占位写法。草案和确认前零次 POST，本次原生选项确认后恰好一次 sendHmPolicy，检查空对象仍实际传输。其他来源、列表和详情来源冲突，以及详情仅有 `sourceDeviceId` 或旧 `HostId` 而缺 `sourceSoftwareId` 的分支均停在目标核对，无主机下发草案或 POST。零匹配、多候选或分页不完整时不选首条。固定来源与 ID 变体见 [主机分组回归](tests/host-mcp-groups.test.mjs)。
 
 #### U-POL-023 主机策略预览与失败回执
 
