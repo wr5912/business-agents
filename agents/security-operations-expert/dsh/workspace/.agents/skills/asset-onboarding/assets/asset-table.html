@@ -41,6 +41,13 @@
     border-right:1px solid var(--muted); border-bottom:1px solid var(--muted);
   }
   .managed-list[open] .preview-heading::after { margin-bottom:0; transform:rotate(225deg); }
+  #managed > .preview-heading { row-gap: 6px; }
+  #managed > .preview-heading::after {
+    grid-row: 1; grid-column: 3; justify-self: end; align-self: center;
+    margin-bottom: 0; transform: rotate(-45deg);
+  }
+  #managed[open] > .preview-heading::after { transform: rotate(45deg); }
+  #managed-brief { grid-row: 2; grid-column: 1 / -1; font-weight: 400; line-height: 1.6; }
   .overview dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 6px 0 0; }
   .overview dt { color: var(--muted); }
   .overview dd { margin: 0; overflow-wrap: anywhere; }
@@ -95,7 +102,11 @@
     <dl id="overview-facts"></dl>
   </section>
   <details class="managed-list" id="managed" hidden>
-    <summary class="preview-heading"><span class="section-number"></span><span>已纳管清单</span></summary>
+    <summary class="preview-heading" aria-labelledby="managed-title" aria-describedby="managed-brief">
+      <span class="section-number" aria-hidden="true"></span>
+      <span id="managed-title">已纳管清单</span>
+      <span id="managed-brief" class="hint"></span>
+    </summary>
     <div class="managed-scroll">
       <table class="managed-table" aria-label="已纳管清单">
         <thead><tr><th scope="col">IP 地址</th><th scope="col">资产名称</th><th scope="col">资产 ID</th></tr></thead>
@@ -161,6 +172,8 @@
         cell.textContent = value;
       }
     }
+    document.getElementById('managed-brief').textContent =
+      '清单中有 ' + data.managed.length + ' 台设备已在 SOC 登记，无需重复纳管。';
     document.getElementById('managed').hidden = false;
   }
   if (Array.isArray(data.review) && data.review.length) {
