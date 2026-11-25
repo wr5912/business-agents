@@ -184,6 +184,9 @@ test('短依据直接显示，多条依据按同次证据和设备逐条列出',
       { id: 'path', run_id: runId, check: 'configuration-path', execution_status: 'completed',
         business_path: { complete: false }, gaps: [{ reason: '首跳还没查到' }, { reason: '回程还没查到' }] },
       { id: 'prior', run_id: 'older', check: 'routeEvidence', execution_status: 'completed' },
+      { id: 'route', run_id: runId, check: 'routeEvidence', execution_status: 'completed',
+        evidence: { status: 'CANDIDATES', candidates: [{}] },
+        gaps: [{ reason: '首跳还没查到' }, { reason: 'SOC路由候选 status=CANDIDATES，candidates=1项' }] },
     ],
     causes: [{ id: 'service-not-listening', status: 'unknown' }, { id: 'link-abnormal', status: 'unknown' }],
     unified_conclusion: {
@@ -197,7 +200,7 @@ test('短依据直接显示，多条依据按同次证据和设备逐条列出',
             { factId: 'policy', kind: 'candidate_policy_checks', object: '防火墙 B（192.0.2.2）' },
           ],
         },
-        { title: '补齐链路证据', evidenceRefs: ['path', 'port', 'prior', 'port'] },
+        { title: '补齐链路证据', evidenceRefs: ['path', 'route', 'port', 'prior', 'port'] },
       ],
     },
   }
@@ -208,7 +211,9 @@ test('短依据直接显示，多条依据按同次证据和设备逐条列出',
   assert.match(next, /依据<\/span><div>还没查到这个端口的监听记录，先核对目标主机上的服务 [^]*?\[F1\]/u)
   assert.match(next, /<li><strong[^>]*>防火墙 A（192\.0\.2\.1）<\/strong>.*<\/li><li><strong[^>]*>防火墙 B（192\.0\.2\.2）<\/strong>/u)
   assert.doesNotMatch(next, /另一防火墙|另一台设备的记录/u)
-  assert.match(next, /<li>首跳还没查到 [^]*?\[F3\][^]*?<\/li><li>回程还没查到<\/li><li>还没查到这个端口/u)
+  assert.match(next, /<li>首跳还没查到 [^]*?\[F3\][^]*?<\/li><li>回程还没查到<\/li><li>查到候选路由，实际走哪一条还要核实/u)
+  assert.equal((next.match(/首跳还没查到/gu) ?? []).length, 1)
+  assert.doesNotMatch(next, /status=CANDIDATES/u)
   assert.match(html, /目标服务监听状态（198\.51\.100\.20:8080\/TCP）/u)
   assert.doesNotMatch(html, /目标服务未监听（198\.51\.100\.20:8080\/TCP）/u)
   assert.match(html, /<div class="observation">[^]*?<ul class="evidence-rows"><li>[^]*?<\/li><li>/u)
