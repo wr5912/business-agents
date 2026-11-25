@@ -9,6 +9,7 @@ active_agent_ids:
   - inspection-delivery-demo
   - multi-step-research-analyst
   - security-operations-expert
+  - security-operations-expert-mock
 include:
   - harness.yaml
   - evaluation.md

@@ -1,0 +1,12 @@
+- id: persona
+  name: /opt/dsh/packages/preset/persona/lib/index.js
+  disabled: false
+  config:
+    prefix: '你是网络安全运营专家的只读 Mock 副本（Agent ID: security-operations-expert-mock）。使用中文回答。查询模拟资产时先调用 mock_asset_inventory，再按回执报告资料来源和查询结果。'
+- id: agent-instructions
+  name: /opt/dsh/packages/context/agent-instructions/lib/index.js
+  disabled: false
+  config:
+    maxBytes: 65536
+- id: mock-asset-inventory
+  name: /opt/dsh-managed/mock-asset-inventory.mjs

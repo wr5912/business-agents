@@ -1,0 +1,4 @@
+runtime_capabilities:
+  local_tools:
+  - mock_asset_inventory
+  local_model_routes: []

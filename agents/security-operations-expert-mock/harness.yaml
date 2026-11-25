@@ -1,0 +1,17 @@
+schema_version: '1.0'
+agent:
+  id: security-operations-expert-mock
+  name: 网络安全运营专家（Mock）
+  notes: 基于网络安全运营专家的本地联调副本，读取固定的模拟资产台账。
+  language: zh-CN
+  asset_status: active
+  runtime_family: dsh
+  load_mode: container-only
+loadable_assets:
+  workspace: dsh/workspace
+  preset_root: dsh/presets
+  managed_root: dsh/managed
+  preset_id: security-operations-expert-mock
+  profile_patch: dsh/managed/security-operations-expert-mock.patch.yml
+credential_environment_keys:
+- DEEPSEEK_API_KEY
