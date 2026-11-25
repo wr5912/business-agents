@@ -22,8 +22,9 @@ const runId = 'run-report-fixture'
 async function fixture(t, kind = 'inspection', options = {}) {
   const group = kind === 'inspection' ? 'inspection-compositions' : 'troubleshooting-compositions'
   const inspectionKind = options.inspectionKind ?? 'routine'
-  const start = kind === 'inspection' ? `inspection_${inspectionKind}` : 'diagnose_business_access'
-  const workflow = kind === 'inspection' ? `inspection-${inspectionKind}` : 'troubleshooting-business-access'
+  const faultKind = options.faultKind ?? 'business-access'
+  const start = kind === 'inspection' ? `inspection_${inspectionKind}` : `diagnose_${faultKind.replaceAll('-', '_')}`
+  const workflow = kind === 'inspection' ? `inspection-${inspectionKind}` : `troubleshooting-${faultKind}`
   const name = raw => `mcp__${group}__${raw}`
   const events = [
     { seq: 0, time: 0, type: 'turn/start', data: { turn: 1 } },
@@ -67,7 +68,7 @@ async function fixture(t, kind = 'inspection', options = {}) {
         },
       } : {}),
     })
-    inner.tools.register(createMcpToolDefinition(inner, { name: name(start), rawName: start, inputSchema: { type: 'object' },
+    if (!options.missingStart) inner.tools.register(createMcpToolDefinition(inner, { name: name(start), rawName: start, inputSchema: { type: 'object' },
       async call() { assert.fail('报告读取不得重新启动业务组合') },
     }))
     if (options.deviceStatus) inner.tools.register(createMcpToolDefinition(inner, {
@@ -96,14 +97,17 @@ async function fixture(t, kind = 'inspection', options = {}) {
           if (options.fail === raw) return { isError: true, content: [{ type: 'text', text: options.failureMessage ?? '固定读取失败' }] }
           const artifact = { id: 'report', filename: 'original-report.html', contentType: 'text/html; charset=utf-8', bytes: bytes + (options.wrongBytes ? 1 : 0) }
           const chat = { ...artifact, id: 'chat', filename: 'original-report-chat.html' }
-          const inspectionDetail = { id: 'details', filename: 'inspection-details.json', contentType: 'application/json' }
+          const detail = options.summaryDetail ?? { kind: inspectionKind, run_id: runId, status: 'incomplete', checks: {} }
+          const detailBody = JSON.stringify(detail)
+          const inspectionDetail = { id: 'details', filename: 'original-details.json', contentType: 'application/json', bytes: Buffer.byteLength(detailBody) }
           const status = raw === 'get_composition_run' && options.states?.shift()
           if (status instanceof Error) throw status
           const value = raw === 'get_composition_run' ? {
             run_id: options.wrongRun ? 'run-unrelated' : runId, composition_id: options.returnedWorkflow ?? workflow, workflow: options.returnedWorkflow ?? workflow,
-            status: status || (options.running ? 'running' : 'completed'),
-            artifacts: options.missingArtifact ? [] : options.chat ? [artifact, chat] : options.details ? [artifact, inspectionDetail] : [artifact],
-          } : args.artifactId === 'details' ? { ...inspectionDetail, body: JSON.stringify({ kind: inspectionKind, run_id: runId, status: 'incomplete', checks: {} }) }
+            status: status || (options.running ? 'running' : 'completed'), ...(options.runFields ?? {}),
+            artifacts: options.missingArtifact ? [] : [artifact, ...(options.chat ? [chat] : []),
+              ...(options.details || options.summaryDetail ? [inspectionDetail] : [])],
+          } : args.artifactId === 'details' ? { ...inspectionDetail, body: detailBody }
             : { ...(args.artifactId === 'chat' ? chat : artifact), bytes, body: html }
           if (options.nativeGroup) value.optionalInternalField = undefined
           if (raw === 'get_composition_artifact') {
@@ -329,7 +333,7 @@ test('原常规巡检失败时结束本轮并保留原运行，不读取报告�
   assert.deepEqual(f.readCalls, [{ raw: 'get_composition_run', args: { run_id: runId } }])
   assert.deepEqual(f.saved, [])
   const output = (await f.step(3)).find(chunk => chunk.block?.type === 'text').block.text
-  assert.match(output, /原巡检执行状态为失败/)
+  assert.match(output, /原巡检执行失败/)
   assert.match(output, /run-report-fixture/)
   assert.doesNotMatch(output, /回复.*继续/)
 })
@@ -578,4 +582,151 @@ test('默认故障呈现不借旧任务、巡检来源、空来源或明确禁�
     assert.deepEqual(f.readCalls, [])
     assert.deepEqual(f.saved, [])
   })
+})
+
+function appendOperatorFollowUp(events, text) {
+  const user = { id: 'follow-up', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] }
+  events.push(
+    { seq: 4, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    { seq: 5, type: 'turn/start', data: { turn: 2 } },
+    { seq: 6, type: 'user/message', data: user },
+  )
+  return user
+}
+
+test('巡检现状无同会话可信运行时直接说明，不让模型猜测Run', async t => {
+  const f = await fixture(t, 'inspection', { request: '现在有哪些巡检问题？' })
+  f.events.splice(2)
+  const reply = await f.step(1, [f.events[1].data])
+  assert.match(reply.find(chunk => chunk.type === 'text-delta')?.text ?? '', /没有可核对的巡检结果/u)
+  assert.deepEqual(f.readCalls, [])
+})
+
+test('巡检和排故追问绑定原运行的只读摘要，不由模型重新判断', async t => {
+  for (const [kind, question] of [['inspection', '这次巡检有哪些没查清？'],
+    ['inspection', '哪些问题需要先处理？'], ['fault', '现在查到什么了？'], ['fault', '我先从哪里查？']]) {
+    const f = await fixture(t, kind)
+    const user = appendOperatorFollowUp(f.events, question)
+    const call = (await f.step(1, [user], 2)).find(chunk => chunk.block?.type === 'tool-call')?.block
+    assert.equal(call?.name, 'export_security_report')
+    assert.deepEqual(JSON.parse(call.arguments), { kind, run_id: runId, view: 'summary' })
+  }
+})
+
+async function readOperatorAnswer(f, question) {
+  const user = appendOperatorFollowUp(f.events, question)
+  const dispatch = await f.step(1, [user], 2)
+  const call = dispatch.find(chunk => chunk.block?.type === 'tool-call').block
+  const batch = await f.execute(JSON.parse(call.arguments), call.name, call.id)
+  const result = batch.results[0].result
+  assert.equal(result.isError, false, JSON.stringify(result))
+  assert.deepEqual(batch.additionalContexts ?? [], [])
+  f.events.push({ seq: 7, type: 'tool/result', data: { turn: 2, step: 1, meta: result.value, message: {
+    role: 'tool', toolCallId: call.id, source: { kind: 'tool', callId: call.id }, isError: false, content: result.content,
+  } } })
+  const output = (await f.step(2, [], 2)).find(chunk => chunk.block?.type === 'text').block.text
+  assert.equal(output, result.value.summary_text)
+  assert.deepEqual(f.saved, [])
+  assert.ok(f.readCalls.every(call => call.args.run_id === runId))
+  return output
+}
+
+test('巡检失败追问区分计划范围和实际缺口，原运行与失败事实保留', async t => {
+  const f = await fixture(t, 'inspection', { states: ['failed'], runFields: { scope: { count: 3 },
+    detail_nodes: { status: [], baseline: [], reachability: [] } } })
+  const output = await readOperatorAnswer(f, '这次巡检有哪些没查清？')
+  assert.match(output, /执行失败.*选定范围 3 台.*未取得可核对的检查明细.*设备状态、设备基线、业务互联/u)
+  assert.deepEqual(f.readCalls.map(call => call.raw), ['get_composition_run'])
+})
+
+test('业务访问放行日志只作原证据，追问保留策略与目标监听待核实', async t => {
+  const detail = { kind: 'business-access', run_id: runId,
+    items: [{ check: 'policyEvidence', run_id: runId, execution_status: 'completed',
+      flow_summary: { passed_count: 100, failed_count: 0 } }],
+    causes: [{ id: 'policy-block', status: 'unknown' }, { id: 'service-not-listening', status: 'unknown' }],
+    unified_conclusion: { runId, incidentSummary: '本次连接待核实', rootCause: { statusCode: 'UNKNOWN', title: '根因尚未确认' },
+      primaryRecommendation: { title: '核实目标的监听进程' } } }
+  const f = await fixture(t, 'fault', { summaryDetail: detail, nativeGroup: true })
+  const output = await readOperatorAnswer(f, '现在查到什么了？')
+  assert.match(output, /放行 100 条、阻断 0 条.*实际经过的路径仍待核实.*策略阻挡仍待核查.*监听进程和服务状态仍待核实/u)
+  assert.doesNotMatch(output, /可排除被防火墙拦|未监听是根因/u)
+  assert.deepEqual(f.readCalls.map(call => call.raw), ['get_composition_run', 'get_composition_artifact'])
+})
+
+test('设备离线与原报告使用同一条首要建议，异 Run 制品不能替代', async t => {
+  for (const wrongDetail of [false, true]) {
+    const f = await fixture(t, 'fault', { faultKind: 'device-offline', summaryDetail: {
+      kind: 'device-offline', run_id: wrongDetail ? 'run-other' : runId,
+      unified_conclusion: { runId, incidentSummary: '设备状态待核实', rootCause: { statusCode: 'UNKNOWN' },
+        primaryRecommendation: { title: '核对宿主侧的电源状态' },
+        followupRecommendations: [{ title: '核对 SOC 心跳' }] },
+    } })
+    const output = await readOperatorAnswer(f, '我先从哪里查？')
+    if (wrongDetail) assert.match(output, /没有取得可核对的完整明细/u)
+    else assert.match(output, /先核查：核对宿主侧的电源状态.*尚未执行/u)
+    assert.doesNotMatch(output, /核对 SOC 心跳/u)
+  }
+})
+
+
+test('深度巡检入口不可用后，泛问优先事项沿原请求说明未启动', async t => {
+  const f = await fixture(t, 'inspection', { inspectionKind: 'deep', request: '帮我做一次深度巡检' })
+  f.events.splice(2)
+  const user = appendOperatorFollowUp(f.events, '哪些问题需要先处理？')
+  const reply = await f.step(1, [user], 2)
+  assert.match(reply.find(chunk => chunk.type === 'text-delta')?.text ?? '', /巡检没有取得可核对的运行/u)
+  assert.deepEqual(f.readCalls, [])
+})
+
+test('排故入口不可用后，追问进度如实沿原明确的排故请求', async t => {
+  const f = await fixture(t, 'fault', { request: '帮我排查 192.0.2.189 为什么不在线' })
+  f.events.splice(2)
+  const user = appendOperatorFollowUp(f.events, '现在查到什么了？')
+  const reply = await f.step(1, [user], 2)
+  assert.match(reply.find(chunk => chunk.type === 'text-delta')?.text ?? '', /没有可核对的同次排故运行/u)
+  assert.deepEqual(f.readCalls, [])
+})
+
+test('未启动的新排故在连续追问后仍不会回看旧报告', async t => {
+  const f = await fixture(t, 'fault')
+  appendOperatorFollowUp(f.events, '帮我排查 192.0.2.189 为什么不在线')
+  const turn = (number, text) => {
+    const user = { id: 'fault-followup-' + number, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] }
+    const seq = f.events.at(-1).seq
+    f.events.push({ type: 'turn/end', seq: seq + 1, data: { turn: number - 1, reason: { kind: 'completed' } } },
+      { type: 'turn/start', seq: seq + 2, data: { turn: number } },
+      { type: 'user/message', seq: seq + 3, data: user })
+    return user
+  }
+  for (const [number, question] of [[3, '现在查到什么了？'], [4, '把刚才的排故报告发给我']]) {
+    const output = await f.step(1, [turn(number, question)], number)
+    assert.match(output.find(chunk => chunk.type === 'text-delta')?.text ?? '', /没有可核对的同次排故运行/u)
+  }
+  assert.deepEqual(f.readCalls, [])
+})
+
+test('实例仅有回查工具时，首轮明确交代各入口未装载', async t => {
+  const cases = [
+    ['inspection', '帮我做一次常规巡检', '常规巡检'],
+    ['inspection', '帮我做一次深度巡检', '深度巡检'],
+    ['fault', '排查 192.0.2.189 为什么不在线', '设备离线诊断'],
+    ['fault', '排查 192.0.2.8 访问 192.0.2.189 的 TCP/443 为什么不通', '业务访问诊断'],
+  ]
+  for (const [kind, request, label] of cases) {
+    const f = await fixture(t, kind, { request, missingStart: true })
+    f.events.splice(2)
+    const reply = await f.step(1, [f.events[1].data])
+    assert.match(reply.find(chunk => chunk.type === 'text-delta')?.text ?? '', new RegExp('未装载' + label + '入口', 'u'))
+    assert.deepEqual(f.readCalls, [])
+  }
+})
+
+test('明确指定一个 IP 排查离线时直接进入只读诊断，不补猜观察点', async t => {
+  const f = await fixture(t, 'fault', { faultKind: 'device-offline', request: '帮我排查 192.0.2.189 为什么不在线' })
+  f.events.splice(2)
+  const reply = await f.step(1, [f.events[1].data])
+  const call = reply.find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.equal(call.name, 'mcp__troubleshooting-compositions__diagnose_device_offline')
+  assert.deepEqual(JSON.parse(call.arguments), { asset: { ip: '192.0.2.189' } })
+  assert.deepEqual(f.readCalls, [])
 })

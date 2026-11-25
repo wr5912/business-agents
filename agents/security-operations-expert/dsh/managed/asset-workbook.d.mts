@@ -6,6 +6,11 @@ export interface AssetImportLocation {
   sheet: string
   row: number
 }
+export interface AssetImportIpColumn extends Omit<AssetImportLocation, 'attachment_id'> {
+  attachment_id?: string
+  column: number
+  label: string
+}
 export interface AssetImportRowError extends AssetImportLocation {
   code: string
   error: string
@@ -36,6 +41,8 @@ export interface AssetImportAudit {
 }
 export interface AssetImportOptions {
   skipInvalidRows?: boolean
+  ipColumn?: AssetImportIpColumn
+  ipColumns?: AssetImportIpColumn[]
 }
 export interface AssetBatchImportOptions extends AssetImportOptions {
   /** Only call from business runtime code that keeps the complete result out of tool messages. */
@@ -65,6 +72,7 @@ export type AssetImportBatchResult = {
   filename?: string
   row_errors?: AssetImportRowError[]
   conflicts?: AssetImportDuplicate[]
+  ip_header_choices?: AssetImportIpColumn[]
 }
 export function readAssetWorkbooks(ctx: any, exec: any, attachmentIds: readonly string[], options?: AssetBatchImportOptions): Promise<AssetImportBatchResult>
 export function requireAssetRootAgent(exec: any): any

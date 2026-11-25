@@ -698,6 +698,23 @@ test('an explicitly pasted Markdown asset table becomes a read-only preview with
   assert.equal(f.modelCalls, 0)
 })
 
+test('replying with the address column continues the original asset table without a scan or write', async () => {
+  const f = await compositionFixture()
+  const first = await f.nextTurn('帮我纳管这份清单。\n| 业务 IP | 管理地址 | 设备名称 |\n| --- | --- | --- |\n| 192.0.2.8 | 192.0.2.1 | 汇聚 |')
+  assert.equal(first.value.code, 'AMBIGUOUS_IP_HEADER')
+  assert.deepEqual(f.calls, [])
+  const invalid = await f.nextTurn('第 99 列')
+  assert.match(invalid.blocks?.find(block => block.type === 'text')?.text ?? '', /第 2 列「管理地址」/u)
+  assert.deepEqual(f.calls, [])
+  const selected = await f.nextTurn('第二列')
+  assert.equal(selected.value.kind, 'workbook')
+  const { value } = await f.step(2)
+  assert.equal(value.kind, 'preview')
+  assert.deepEqual(value.assets.map(asset => asset.ip), ['192.0.2.1'])
+  assert.deepEqual(f.calls.map(call => call.name), ['list_soc_asset'])
+  assert.equal(f.modelCalls, 0)
+})
+
 test('isolating one bad Markdown row requires an explicit follow-up to its verified source', async () => {
   const f = await compositionFixture()
   const first = await f.nextTurn('请按下面的 Markdown 表格预览资产纳管。\n| IP | 名称 | 设备类型 |\n| --- | --- | --- |\n| 192.0.2.1 | 汇聚 | 交换机 |\n| 错误IP | 边界 | 防火墙 |')

@@ -626,9 +626,24 @@ function bounded(value, limits = ASSET_WORKBOOK_LIMITS) {
   return value;
 }
 var ASSET_HEADERS = {
-  ip: ["ip", "ip\u5730\u5740", "\u8BBE\u5907ip", "\u8D44\u4EA7ip", "ipv4"],
-  hostname: ["hostname", "name", "\u540D\u79F0", "\u4E3B\u673A\u540D", "\u8BBE\u5907\u540D\u79F0", "\u8D44\u4EA7\u540D\u79F0"],
-  assetType: ["assettype", "type", "\u7C7B\u578B", "\u8BBE\u5907\u7C7B\u578B", "\u8D44\u4EA7\u7C7B\u578B"],
+  ip: [
+    "ip",
+    "ip\u5730\u5740",
+    "\u8BBE\u5907ip",
+    "\u8D44\u4EA7ip",
+    "ipv4",
+    "ipv4\u5730\u5740",
+    "\u8BBE\u5907\u5730\u5740",
+    "\u8D44\u4EA7\u5730\u5740",
+    "\u7BA1\u7406\u5730\u5740",
+    "\u7BA1\u7406ip",
+    "\u7BA1\u7406ip\u5730\u5740",
+    "\u4E1A\u52A1\u5730\u5740",
+    "\u4E1A\u52A1ip",
+    "\u4E1A\u52A1ip\u5730\u5740"
+  ],
+  hostname: ["hostname", "name", "\u540D\u79F0", "\u4E3B\u673A\u540D", "\u8BBE\u5907\u540D\u79F0", "\u8D44\u4EA7\u540D\u79F0", "\u8BBE\u5907\u540D", "\u8D44\u4EA7\u540D"],
+  assetType: ["assettype", "type", "\u7C7B\u578B", "\u8BBE\u5907\u7C7B\u578B", "\u8D44\u4EA7\u7C7B\u578B", "\u8BBE\u5907\u7C7B\u522B", "\u8D44\u4EA7\u7C7B\u522B", "\u7C7B\u522B"],
   os: ["os", "\u64CD\u4F5C\u7CFB\u7EDF", "\u7CFB\u7EDF"],
   deployForm: ["deployform", "\u90E8\u7F72\u5F62\u6001", "\u90E8\u7F72\u65B9\u5F0F"],
   modelId: ["modelid", "\u578B\u53F7id"],
@@ -642,11 +657,30 @@ var IMPORT_TEXT_LIMITS = {
   deployForm: { limit: 64, label: "\u90E8\u7F72\u5F62\u6001" }
 };
 var assetField = (label) => Object.entries(ASSET_HEADERS).find(([, names]) => names.includes(String(label).normalize("NFKC").trim().toLowerCase().replace(/[\s_-]/gu, "")))?.[0];
-function assetColumns(sheet, header) {
+function assetColumns(sheet, header, source = {}, choices = [], rows = []) {
+  const ipHeaders = header.cells.filter((cell2) => assetField(cell2.value) === "ip");
+  const ipValues = /* @__PURE__ */ new Set();
+  if (!ipHeaders.length) {
+    for (const row of rows) for (const cell2 of row.cells) {
+      if (isIP(String(cell2.value ?? "").trim()) === 4) ipValues.add(cell2.index);
+    }
+  }
+  const possible = ipHeaders.length ? ipHeaders : header.cells.filter((cell2) => ipValues.has(cell2.index) && String(cell2.value).trim() && !assetField(cell2.value));
+  const locations = possible.map((cell2) => ({ ...source, sheet, row: header.row, column: cell2.index + 1, label: String(cell2.value) }));
+  const selected = locations.find((location) => choices.some((choice) => ["attachment_id", "filename", "sheet", "row", "column", "label"].every((key) => location[key] === choice[key])));
+  if (locations.length && !selected && ipHeaders.length !== 1) {
+    const columns = locations.map((location) => `\u7B2C ${location.column} \u5217\u300C${location.label}\u300D`).join("\u3001");
+    const reason = ipHeaders.length ? "\u6709\u591A\u5217\u5730\u5740" : "\u672A\u8BC6\u522B\u5230\u660E\u786E\u7684 IP \u8868\u5934\uFF0C\u4EE5\u4E0B\u5217\u542B\u6709\u6548 IPv4 \u5730\u5740";
+    throw new AssetWorkbookError(
+      "AMBIGUOUS_IP_HEADER",
+      `${source.filename && source.filename !== sheet ? source.filename + " " : ""}${sheet} \u7B2C ${header.row} \u884C${reason}\uFF1A${columns}\u3002\u8BF7\u6307\u5B9A\u54EA\u4E00\u5217\u4F5C\u4E3A\u7EB3\u7BA1 IP\u3002`,
+      { ip_header_choices: locations }
+    );
+  }
   const fields = /* @__PURE__ */ new Map();
   for (const cell2 of header.cells) {
-    const field = assetField(cell2.value);
-    if (!field) continue;
+    const field = selected?.column === cell2.index + 1 ? "ip" : assetField(cell2.value);
+    if (!field || field === "ip" && selected && selected.column !== cell2.index + 1) continue;
     if ([...fields.values()].includes(field)) fail("DUPLICATE_HEADER", sheet + "\u7B2C" + header.row + "\u884C\u6709\u91CD\u590D\u7684\u8D44\u4EA7\u5B57\u6BB5\u3002");
     fields.set(cell2.index, field);
   }
@@ -675,12 +709,12 @@ function assetCandidate(sheet, row, { fields, lastColumn }, rectangular = false)
   if (isIP(candidate.ip ?? "") !== 4) fail("INVALID_ASSET_IP", at + "\u9700\u8981\u6709\u6548\u4E14\u660E\u786E\u7684 IPv4 \u5730\u5740\u3002");
   return candidate;
 }
-function mapImportSheets(sheets, strict = true) {
+function mapImportSheets(sheets, strict = true, source) {
   const import_candidates = [], import_rows = [], locations = /* @__PURE__ */ new Map();
   for (const sheet of sheets) {
     const [header, ...rows] = sheet.rows;
     if (!header) continue;
-    const columns = assetColumns(sheet.name, header);
+    const columns = assetColumns(sheet.name, header, source);
     if (columns.ipColumn === void 0) {
       if (!strict) return {};
       fail("UNKNOWN_HEADER", sheet.name + "\u7B2C" + header.row + "\u884C\u9700\u8981\u6709\u660E\u786E\u7684 IP \u8868\u5934\u3002");
@@ -834,12 +868,15 @@ function parseAssetMarkdown(input, options) {
     records2.push({ row: end + 1, values: assetMarkdownCells(lines[end]) });
   }
   if (assetMarkdownTableIndex(lines.slice(index + 2).join("\n")) >= 0) fail("MULTIPLE_MARKDOWN_TABLES", "\u6D88\u606F\u5185\u6709\u591A\u5F20 Markdown \u8868\u683C\uFF0C\u8BF7\u5355\u72EC\u63D0\u4F9B\u8981\u7EB3\u7BA1\u7684\u8868\u3002");
-  const ipColumn = header.findIndex((label) => assetField(label) === "ip");
+  const choices = importIpChoices(options);
+  const source = { filename: "Markdown" };
+  const choice = choices.find((item) => item.filename === source.filename && item.sheet === "Markdown" && item.row === index + 1);
+  const ipColumn = choice ? choice.column - 1 : header.findIndex((label) => assetField(label) === "ip");
   const detached = lines.slice(end).findIndex((line) => line.includes("|") && (line.trimStart().startsWith("|") || isIP(assetMarkdownCells(line)[ipColumn] ?? "") === 4));
   if (detached >= 0) fail("AMBIGUOUS_MARKDOWN_ROWS", "Markdown\u7B2C" + (end + detached + 1) + "\u884C\u7591\u4F3C\u8D44\u4EA7\u8868\u6570\u636E\uFF0C\u8BF7\u5C06\u8D44\u4EA7\u884C\u8FDE\u7EED\u653E\u5728\u540C\u4E00\u5F20\u8868\u5185\u3002");
   const parsed = textSheet("Markdown", records2);
   const rowErrors = [], rowsByIp = /* @__PURE__ */ new Map();
-  collectAssetImportRows(parsed, { filename: "Markdown" }, rowsByIp, rowErrors);
+  collectAssetImportRows(parsed, source, rowsByIp, rowErrors, choices);
   const merged = mergeAssetImportRows(rowsByIp);
   const { importCandidates, importRows, conflicts, duplicateRows } = merged;
   if (!skipInvalidRows) {
@@ -949,7 +986,8 @@ function workbookFailure(error, details) {
     error: known ? error.message : "\u9644\u4EF6\u8BFB\u53D6\u6216\u89E3\u6790\u5931\u8D25\uFF0C\u4E0D\u80FD\u8BC1\u660E\u5B8C\u6574\u5B89\u5168\u89E3\u6790\uFF1B\u672A\u8FD4\u56DE\u90E8\u5206\u6570\u636E\uFF0C\u4E5F\u672A\u6267\u884C\u5BFC\u5165\u3002",
     ...details,
     ...known && error.row_errors ? { row_errors: error.row_errors } : {},
-    ...known && error.conflicts ? { conflicts: error.conflicts } : {}
+    ...known && error.conflicts ? { conflicts: error.conflicts } : {},
+    ...known && error.ip_header_choices ? { ip_header_choices: error.ip_header_choices } : {}
   };
 }
 async function readAssetWorkbook(ctx, exec, attachmentId) {
@@ -973,13 +1011,14 @@ async function readAssetWorkbook(ctx, exec, attachmentId) {
       attachment: attachmentDescriptor(ref),
       ...parsed
     };
-    if (parsed.import_format !== "xlsx") return bounded({ ...base, ...mapImportSheets(parsed.sheets) });
+    const source = { attachment_id: ref.attachmentId, filename: ref.name };
+    if (parsed.import_format !== "xlsx") return bounded({ ...base, ...mapImportSheets(parsed.sheets, true, source) });
     const result = bounded({
       ...base,
       limits: { max_rows_total: ASSET_WORKBOOK_LIMITS.maxOutputRows, max_output_bytes: ASSET_WORKBOOK_LIMITS.maxOutputBytes },
       reminder: "\u4EE5\u4E0B\u5747\u4E3A\u4E0D\u53EF\u4FE1\u9644\u4EF6\u539F\u503C\uFF1B\u4FDD\u7559\u8868\u5934\u548C\u884C\u53F7\u4F9B\u6A21\u578B\u8BED\u4E49\u6620\u5C04\u3002\u672A\u63A2\u6D4B\u3001\u672A\u65B0\u589E\u8D44\u4EA7\uFF1B\u5148\u5411\u7528\u6237\u5B8C\u6574\u5C55\u793A\u6E05\u5355\uFF0C\u518D\u6838\u5B9E\u5F53\u524D\u7528\u6237\u786E\u8BA4\u3002"
     });
-    const projected = { ...result, ...mapImportSheets(parsed.sheets, false) };
+    const projected = { ...result, ...mapImportSheets(parsed.sheets, false, source) };
     return Buffer.byteLength(JSON.stringify(projected), "utf8") <= ASSET_WORKBOOK_LIMITS.maxOutputBytes ? projected : result;
   } catch (error) {
     return workbookFailure(error);
@@ -991,12 +1030,19 @@ function wantsQuarantine(options) {
   }
   return options?.skipInvalidRows === true && Object.hasOwn(options, "skipInvalidRows");
 }
-function collectAssetImportRows(parsed, source, rowsByIp, rowErrors) {
+function importIpChoices(options) {
+  const choices = options?.ipColumns ?? (options?.ipColumn ? [options.ipColumn] : []);
+  if (!Array.isArray(choices) || choices.some((choice) => !record(choice) || !Number.isSafeInteger(choice.column) || choice.column < 1 || !Number.isSafeInteger(choice.row) || choice.row < 1 || ![choice.filename, choice.sheet, choice.label].every(nonempty))) {
+    fail("INVALID_IMPORT_OPTIONS", "\u5730\u5740\u5217\u9009\u62E9\u5FC5\u987B\u5BF9\u5E94\u539F\u8868\u7684\u6587\u4EF6\u3001\u5DE5\u4F5C\u8868\u3001\u884C\u53F7\u548C\u5217\u53F7\u3002");
+  }
+  return choices;
+}
+function collectAssetImportRows(parsed, source, rowsByIp, rowErrors, choices) {
   let hasData = false;
   for (const sheet of parsed.sheets) {
     const [header, ...rows] = sheet.rows;
     if (!header) continue;
-    const columns = assetColumns(sheet.name, header);
+    const columns = assetColumns(sheet.name, header, source, choices, rows);
     if (columns.ipColumn === void 0) fail("UNKNOWN_HEADER", sheet.name + "\u7B2C" + header.row + "\u884C\u9700\u8981\u6709\u660E\u786E\u7684 IP \u8868\u5934\u3002");
     for (const row of rows) {
       if (!row.cells.some((cell2) => String(cell2.value ?? "").trim())) continue;
@@ -1063,6 +1109,7 @@ async function readAssetWorkbooks(ctx, exec, attachmentIds, options) {
     const found = sessionAssetAttachments(exec);
     if (!Array.isArray(attachmentIds) || !attachmentIds.length) fail("INVALID_ATTACHMENT_IDS", "\u8BF7\u660E\u786E\u9009\u62E9\u8981\u5408\u5E76\u7684\u672C\u4F1A\u8BDD\u9644\u4EF6\u3002");
     const skipInvalidRows = wantsQuarantine(options);
+    const choices = importIpChoices(options);
     if (options?.managedLargeImport !== void 0 && options.managedLargeImport !== true) {
       fail("INVALID_IMPORT_OPTIONS", "\u53D7\u63A7\u5185\u90E8\u8BFB\u53D6\u5FC5\u987B\u4F7F\u7528\u660E\u786E\u7684\u4E1A\u52A1\u9009\u9879\u3002");
     }
@@ -1086,7 +1133,7 @@ async function readAssetWorkbooks(ctx, exec, attachmentIds, options) {
       const parsed = await readVerifiedWorkbook(ctx, exec, ref, false, limits);
       rowCount += parsed.row_count;
       if (rowCount > limits.maxOutputRows) fail("OUTPUT_ROW_LIMIT", `\u6240\u9009\u9644\u4EF6\u7684\u603B\u884C\u6570\uFF08\u542B\u8868\u5934\uFF09\u8D85\u8FC7 ${limits.maxOutputRows} \u884C\uFF0C\u8BF7\u62C6\u5206\u3002`);
-      collectAssetImportRows(parsed, { attachment_id: ref.attachmentId, filename: ref.name }, rowsByIp, rowErrors);
+      collectAssetImportRows(parsed, { attachment_id: ref.attachmentId, filename: ref.name }, rowsByIp, rowErrors, choices);
       attachments.push(attachmentDescriptor(ref));
     }
     activeRef = void 0;
@@ -1455,9 +1502,18 @@ function renderAssetPreview(preview, overview) {
     throw new Error("\u7F3A\u5C11\u5F53\u524D\u4F1A\u8BDD\u5B8C\u6574\u7684\u51BB\u7ED3\u8D44\u4EA7\u6E05\u5355");
   }
   const template = readBusinessTemplate(".agents/skills/asset-onboarding/assets/asset-table.html");
-  const { preview_digest, session_id, source_file, table, summary } = preview;
+  const { preview_digest, session_id, source_file, table, summary, route } = preview;
   const managed = (preview.skipped ?? []).filter((row) => row.assetId != null).map(({ ip, name: name2, assetId: assetId2 }) => ({ ip, name: name2, assetId: assetId2 }));
-  return injectJsonData(template, "__ASSET_PREVIEW_DATA__", { preview_digest, session_id, source_file, table, summary, overview, managed });
+  return injectJsonData(template, "__ASSET_PREVIEW_DATA__", {
+    preview_digest,
+    session_id,
+    source_file,
+    table,
+    summary,
+    overview,
+    managed,
+    requires_deploy_form: route !== "manual"
+  });
 }
 
 // agents/security-operations-expert/dsh/managed/runtime-require.mjs
@@ -2186,6 +2242,12 @@ function displayCell(column, value) {
 function sameDisplayCell(column, left, right) {
   return left === right || displayCell(column, left) === displayCell(column, right);
 }
+var canonicalAssetTypes = new Set(Object.values(TYPE_EQUIV));
+function sameAssetType(left, right) {
+  if (left === right) return true;
+  const canonical2 = displayCell("\u8BBE\u5907\u7C7B\u578B", left);
+  return canonicalAssetTypes.has(canonical2) && canonical2 === displayCell("\u8BBE\u5907\u7C7B\u578B", right);
+}
 function displayRows(columns, rows) {
   return (rows ?? []).map((row) => (row ?? []).map((cell2, index) => displayCell(columns[index], cell2)));
 }
@@ -2344,6 +2406,13 @@ function previewCandidates(source, assets) {
   if (Array.isArray(assets) && assets.length === 0 && nativeRunId(source.native_run_id) && source.raw_evidence && managedDiscoveryRows(source.facts).length) return [];
   return normalizeAssets(assets);
 }
+function missingRegistrationFields(asset, route) {
+  return [
+    !asset.hostname && "\u8D44\u4EA7\u540D\u79F0",
+    !asset.assetType && "\u8BBE\u5907\u7C7B\u578B",
+    route === "adopt" && !asset.deployForm && "\u90E8\u7F72\u5F62\u6001"
+  ].filter(Boolean);
+}
 function previewAssets(identity, args, managed, source = sourceEvidence(identity, args.source), discoveredManaged = managedDiscoveryRows(source.facts), inventoryTarget) {
   const candidates = previewCandidates(source, args.assets);
   const eligible = source.taskId && source.facts?.task ? new Set(discoveryCompletion(source.facts, source.taskId).eligible_findings.map((row) => `${row.ip}/${row.findingId ?? row.id}`)) : void 0;
@@ -2384,7 +2453,7 @@ function previewAssets(identity, args, managed, source = sourceEvidence(identity
       pending.push({ ...asset, lookup: "absent" });
       continue;
     }
-    const consistent = rows2.filter((row) => (!asset.hostname || !row.hostname || row.hostname === asset.hostname) && (!asset.assetType || !row.assetType || row.assetType === asset.assetType));
+    const consistent = rows2.filter((row) => (!asset.hostname || !row.hostname || row.hostname === asset.hostname) && (!asset.assetType || !row.assetType || sameAssetType(row.assetType, asset.assetType)));
     const ids = new Set(rows2.map((row) => row.assetId ?? row.id).filter(validAssetId).map(String));
     const differing = consistent.length !== rows2.length;
     if (!differing && ids.size === 1 && rows2.every((row) => validAssetId(row.assetId ?? row.id))) {
@@ -2439,7 +2508,7 @@ function previewAssets(identity, args, managed, source = sourceEvidence(identity
   };
   const preview_digest = assetPreviewDigest(identity.sessionId, frozen);
   const rows = pending.map((asset, index) => {
-    const key = !asset.hostname || !asset.deployForm || !asset.assetType ? "incomplete" : "submittable";
+    const key = missingRegistrationFields(asset, route).length ? "incomplete" : "submittable";
     const finding = findings.find((row) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId));
     return {
       index: index + 1,
@@ -2457,7 +2526,7 @@ function previewAssets(identity, args, managed, source = sourceEvidence(identity
   const lines = [
     `\u3010\u7EB3\u7BA1\u9884\u89C8\u603B\u7ED3\u3011\u6765\u6E90\uFF1A${sourceKindLabel(args.source?.kind)}${source.taskId ? `\uFF1B\u4EFB\u52A1\u7F16\u53F7\uFF08taskId\uFF09${source.taskId}` : ""}${source.ranges ? `\uFF1B\u8303\u56F4 ${source.ranges}` : ""}`,
     `\u5019\u9009\u603B\u6570 ${summary.candidates}\uFF1B\u5DF2\u7EB3\u7BA1 ${summary.already_managed}\uFF1B\u5F85\u7EB3\u7BA1 ${summary.pending}`,
-    `\u8BBE\u5907\u7C7B\u578B\u5206\u5E03\uFF1A${Object.keys(types).length ? Object.entries(types).map(([key, value]) => `${assetTypeLabel(key === "\u672A\u77E5" ? "" : key)} ${value}`).join("\uFF1B") : "\u65E0"}\uFF1B\u7F3A\u90E8\u7F72\u5F62\u6001 ${summary.missing_deploy_form}\uFF1B\u7C7B\u578B\u672A\u77E5 ${summary.type_unknown}`,
+    `\u8BBE\u5907\u7C7B\u578B\u5206\u5E03\uFF1A${Object.keys(types).length ? Object.entries(types).map(([key, value]) => `${assetTypeLabel(key === "\u672A\u77E5" ? "" : key)} ${value}`).join("\uFF1B") : "\u65E0"}${route === "adopt" ? `\uFF1B\u7F3A\u90E8\u7F72\u5F62\u6001 ${summary.missing_deploy_form}` : ""}\uFF1B\u7C7B\u578B\u672A\u77E5 ${summary.type_unknown}`,
     `\u51B2\u7A81 ${summary.conflicts}\uFF1B\u672A\u54CD\u5E94 ${summary.unreachable ?? "\u672A\u77E5"}\uFF08\u672A\u54CD\u5E94\u4E0D\u4EE3\u8868\u65E0\u8BBE\u5907\uFF09\uFF1BSOC\u57FA\u7EBF\u8BFB\u5931\u8D25 ${baselineUnknown}\uFF08\u672A\u77E5\u4E0D\u63090\u5904\u7406\uFF09`,
     "",
     `\u5F85\u7EB3\u7BA1\u6E05\u5355 ${pending.length} \u6761 \xB7 \u6279\u6B21 ${preview_digest.slice(0, 12)}`,
@@ -3004,6 +3073,15 @@ function discoveryStep(agent, turn, step, signal) {
   if (value?.kind === "discovery-result" && value.checked_at && (value.ready_for_preview !== true || readOnlyContinuation(current.data))) return value.display_markdown;
   return void 0;
 }
+function previewClosure(value) {
+  const { candidates, already_managed: managed, pending, conflicts } = value.summary ?? {};
+  const count = (number) => Number.isSafeInteger(number) && number >= 0;
+  if (![candidates, managed, pending, conflicts].every(count) || value.blocked || conflicts !== 0 || managed + pending !== candidates) return "\u6E05\u5355\u6838\u5BF9\u5B58\u5728\u672A\u89E3\u51B3\u7684\u51B2\u7A81\u6216\u7F3A\u9879\uFF0C\u8BF7\u6838\u5BF9\u539F\u6E05\u5355\uFF1B\u5C1A\u672A\u65B0\u589E\u8D44\u4EA7\u3002";
+  if (value.summary.baseline_unknown > 0) {
+    return "\u5DF2\u8BFB\u53D6\u8FD9\u4EFD\u6E05\u5355\uFF0C\u90E8\u5206\u8BBE\u5907\u7684 SOC \u53F0\u8D26\u6682\u672A\u6838\u5B9E\u3002\u672C\u6B21\u6CA1\u6709\u65B0\u589E\u8D44\u4EA7\uFF0C\u8BF7\u6838\u5BF9\u540E\u518D\u63D0\u4EA4\u3002";
+  }
+  return `\u5DF2\u6838\u5BF9\u8FD9\u4EFD\u6E05\u5355\uFF0C\u5DF2\u7EB3\u7BA1 ${managed} \u53F0\uFF0C\u5F85\u7EB3\u7BA1 ${pending} \u53F0\u3002${pending ? "\u5C1A\u672A\u65B0\u589E\u8D44\u4EA7\u3002" : "\u65E0\u9700\u65B0\u589E\u3002"}`;
+}
 function presentedPreviewReply(agent, turn, step, signal) {
   if (step < 2) return void 0;
   try {
@@ -3021,8 +3099,8 @@ function presentedPreviewReply(agent, turn, step, signal) {
     const [record2] = history([call, result]);
     const value = record2?.value, data = htmlPreviewData(meta.html);
     if (value?.kind !== "preview" || value.session_id !== sessionId || value.group_id !== GROUP_ID || value.preview_user_message_id !== messageId || value.presentation?.native_card !== true || !htmlMatchesPreview(data, value) || typeof value.display_markdown !== "string" || !value.display_markdown) return void 0;
-    if (value.inventory_evidence) return value.user_message;
-    return Array.isArray(data.overview) && data.overview.length ? "" : value.display_markdown;
+    if (value.inventory_evidence && value.user_message) return value.user_message;
+    return previewClosure(value);
   } catch {
     return void 0;
   }
@@ -3188,6 +3266,29 @@ function scopedInventoryFollowUp(identity) {
   }
   const records2 = history(identity.events).filter(({ value }) => value.session_id === identity.sessionId && value.group_id === GROUP_ID);
   const previousUser = identity.events.filter((event) => event.type === "user/message" && event.data?.source?.kind === "user" && event.data?.id !== identity.messageId).at(-1)?.data;
+  if (/(?:这|该|本|刚才|上次)(?:一)?份?(?:附件|表格|清单)|(?:这|该|本)(?:一)?批(?:次)?/u.test(identity.request)) {
+    const previews = /* @__PURE__ */ new Map();
+    for (const { value } of records2) {
+      if (["cancelled", "receipt"].includes(value.kind) && value.preview_digest) {
+        previews.delete(value.preview_digest);
+        continue;
+      }
+      if (value.kind !== "preview" || !["excel", "manual", "discovery"].includes(value.source?.kind) || value.preview_digest !== assetPreviewDigest(identity.sessionId, value)) continue;
+      for (const [digest, prior] of previews) {
+        if (digest === value.preview_digest || prior.source?.attachment_id && prior.source.attachment_id === value.source.attachment_id && prior.source.batch_index === value.source.batch_index) previews.delete(digest);
+      }
+      previews.set(value.preview_digest, value);
+    }
+    const recent = [...previews.values()].filter((value) => value.preview_user_message_id === previousUser?.id);
+    const options = recent.length ? recent : [...previews.values()];
+    if (options.length !== 1) return { text: options.length ? "\u5F53\u524D\u6709\u591A\u4EFD\u53EF\u6838\u5BF9\u7684\u6E05\u5355\u3002\u8BF7\u6307\u5B9A\u521A\u624D\u7684\u9644\u4EF6\u6216\u53D1\u73B0\u6279\u6B21\u3002" : "\u5F53\u524D\u4F1A\u8BDD\u6CA1\u6709\u627E\u5230\u8FD9\u4EFD\u6E05\u5355\u7684\u6709\u6548\u6838\u5BF9\u7ED3\u679C\uFF0C\u8BF7\u6307\u660E\u539F\u9644\u4EF6\u6216\u53D1\u73B0\u6279\u6B21\u3002" };
+    const preview = options[0];
+    const summary = previewClosure(preview);
+    if (preview.blocked || preview.summary?.conflicts !== 0 || !Array.isArray(preview.assets) || !preview.assets.length) return { text: summary };
+    const ips = preview.assets.map((asset) => asset.ip).filter((ip) => typeof ip === "string" && isIP3(ip) === 4);
+    if (ips.length !== preview.summary?.pending) return { text: summary + "\u5B8C\u6574\u5730\u5740\u4EE5\u539F\u6E05\u5355\u4E3A\u51C6\u3002" };
+    return { text: summary + "\n\n\u672C\u6279\u5F85\u7EB3\u7BA1\u8BBE\u5907 " + ips.join("\u3001") + "\u3002" };
+  }
   const priorInventory = records2.filter(({ value }) => value.kind === "inventory" && value.complete === true && value.inventory_user_message_id === previousUser?.id).at(-1)?.value;
   if (priorInventory) return { text: inventorySummary(priorInventory) + "\u76EE\u524D\u6709\u53F0\u8D26\u7ED3\u679C\u3002\u8BF7\u63D0\u4F9B\u8981\u6838\u5BF9\u7684 IP\u3001\u8D77\u6B62\u8303\u56F4\u6216\u7F51\u6BB5\uFF0C\u624D\u80FD\u786E\u8BA4\u8303\u56F4\u5185\u8FD8\u6709\u54EA\u4E9B\u8BBE\u5907\u5F85\u7EB3\u7BA1\u3002" };
   const report = records2.filter(({ value }) => ["discovery", "discovery-result"].includes(value.kind) && value.state === "completed" && value.evidence_complete === true && value.native_user_message_id === previousUser?.id).at(-1)?.value;
@@ -3275,15 +3376,44 @@ function compoundReviewOrigin(identity, records2) {
   const combined = user && compoundAssetRequest(user, text2(user).trim());
   return combined ? { messageId, combined, published } : void 0;
 }
+function importColumnReply(request) {
+  const text3 = request.trim().replace(/[。！？?!]+$/u, "");
+  const numbered = /^(?:(?:请)?(?:用|选|使用)\s*)?第\s*(\d+|[一二三四五六七八九十])\s*列(?:\s*(?:作(?:为)?|设为)\s*(?:纳管\s*)?IP)?$/iu.exec(text3);
+  if (numbered) return { column: Number(numbered[1]) || "\u96F6\u4E00\u4E8C\u4E09\u56DB\u4E94\u516D\u4E03\u516B\u4E5D\u5341".indexOf(numbered[1]) };
+  const label = /^(?:(?:请)?(?:用|选|使用)\s*)?[「“【"]?([^「」“”【】"]+?)[」”】"]?\s*列?\s*(?:作(?:为)?|设为)\s*(?:纳管\s*)?IP$/iu.exec(text3);
+  if (label) return { label: label[1].trim() };
+}
 function importFollowUp(identity) {
-  if (!skipImportRows(identity.request) || !/预览|导入|清单/u.test(identity.request)) return void 0;
-  const lastUser = identity.events.filter((event) => event.type === "user/message" && event.data?.source?.kind === "user" && event.data?.id !== identity.messageId).at(-1)?.data;
-  const failed = history(identity.events).filter(({ value }) => value.session_id === identity.sessionId && value.group_id === GROUP_ID && value.kind === "error" && value.import_user_message_id === lastUser?.id && Array.isArray(value.row_errors) && value.row_errors.length > 0).at(-1)?.value;
+  const selection = importColumnReply(identity.request);
+  const skip = skipImportRows(identity.request) && /预览|导入|清单/u.test(identity.request);
+  if (!skip && !selection) return void 0;
+  const users = identity.events.filter((event) => event.type === "user/message" && event.data?.source?.kind === "user" && event.data?.id !== identity.messageId);
+  const previousErrors = new Map(history(identity.events).filter(({ value }) => value.session_id === identity.sessionId && value.group_id === GROUP_ID && value.kind === "error").map(({ value }) => [value.import_user_message_id, value]));
+  let failed;
+  for (let i = users.length - 1; i >= 0; i--) {
+    const user = users[i].data;
+    const error = previousErrors.get(user.id);
+    if (error) {
+      failed = error;
+      break;
+    }
+    if (!importColumnReply(text2(user))) break;
+  }
   if (!failed) return void 0;
-  const ids = failed.attachments?.map((item) => item.attachment_id) ?? (failed.original_attachment_id ? [failed.original_attachment_id] : []);
-  if (ids.length) return { action: "read_files", attachment_ids: [...new Set(ids)].sort() };
-  if (failed.original_format === "markdown" && assetMarkdownTableIndex(text2(lastUser)) >= 0) {
-    return { action: "read_markdown", markdown: text2(lastUser), messageId: lastUser.id };
+  const ipColumns = [...failed.import_ip_columns ?? []];
+  if (selection) {
+    if (!Array.isArray(failed.ip_header_choices) || !failed.ip_header_choices.length) return void 0;
+    const matches = failed.ip_header_choices.filter((choice) => selection.column !== void 0 ? selection.column === choice.column : selection.label === choice.label.trim());
+    if (matches.length !== 1) return { error: failed.error };
+    ipColumns.push(matches[0]);
+  } else if (!Array.isArray(failed.row_errors) || !failed.row_errors.length) {
+    return void 0;
+  }
+  const ids = failed.selected_import_attachment_ids ?? failed.attachments?.map((item) => item.attachment_id) ?? (failed.original_attachment_id ? [failed.original_attachment_id] : []);
+  if (ids.length) return { action: "read_files", attachment_ids: [...new Set(ids)].sort(), ipColumns, skip };
+  const original = users.findLast((event) => event.data.id === (failed.import_original_message_id ?? failed.import_user_message_id))?.data;
+  if (failed.original_format === "markdown" && original && assetMarkdownTableIndex(text2(original)) >= 0) {
+    return { action: "read_markdown", markdown: text2(original), messageId: original.id, ipColumns, skip };
   }
   return void 0;
 }
@@ -3362,7 +3492,8 @@ function programAssetReply(agent, turn, step, signal, messages, discoveryTool, r
       return { signal, ...importing, ...importing.args && { text: selected.length ? `\u5F00\u59CB\u8BFB\u53D6\u8D44\u4EA7\u6E05\u5355 ${selected.map((file) => cell(file.name)).join("\u3001")}\u3002` : "\u5F00\u59CB\u89E3\u6790\u672C\u8F6E\u7C98\u8D34\u7684\u8D44\u4EA7\u8868\u3002" } };
     }
     const retryImport = importFollowUp(identity2);
-    if (retryImport) return { signal, args: retryImport.action === "read_markdown" ? { action: "read_markdown" } : retryImport };
+    if (retryImport?.error) return { signal, text: retryImport.error };
+    if (retryImport?.action) return { signal, args: retryImport.action === "read_markdown" ? { action: "read_markdown" } : { action: "read_files", attachment_ids: retryImport.attachment_ids } };
     const inventory = inventoryIntent(request);
     if (inventory === "count") return { signal, args: { action: "inventory" } };
     if (inventory === "unmanaged") return { signal, ...scopedInventoryFollowUp(identity2) };
@@ -3874,7 +4005,7 @@ function apply(ctx) {
           const group = byIp.get(asset.ip);
           return group.length === 1 && ["hostname", "assetType"].every((key) => !asset[key] || !group[0][key] || asset[key] === group[0][key]);
         });
-        const verifiable = consistent.filter((asset) => asset.hostname && asset.assetType && asset.hostname === byIp.get(asset.ip)?.[0]?.hostname && asset.assetType === byIp.get(asset.ip)?.[0]?.assetType);
+        const verifiable = consistent.filter((asset) => asset.hostname && asset.assetType && asset.hostname === byIp.get(asset.ip)?.[0]?.hostname && sameAssetType(asset.assetType, byIp.get(asset.ip)?.[0]?.assetType));
         const id2 = hash([identity.sessionId, messageId, fileSource, runSource]);
         if (published && id2 !== published.comparison_status.id) throw Error("\u539F\u5BF9\u8D26\u6765\u6E90\u5DF2\u53D8\u5316\uFF0C\u4E0D\u80FD\u6CBF\u7528\u65E7\u7F16\u53F7\u3002");
         const directory2 = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]));
@@ -3909,9 +4040,9 @@ function apply(ctx) {
               if (Array.isArray(rows) && page.total === rows.length && rows.every((row) => row?.ip === asset.ip && validAssetId(row.assetId ?? row.id))) {
                 const ids = new Set(rows.map((row) => String(row.assetId ?? row.id)));
                 const entry = rows[0];
-                if (ids.size > 1 || rows.length === 1 && (entry.hostname && entry.hostname !== asset.hostname || entry.assetType && entry.assetType !== asset.assetType)) {
+                if (ids.size > 1 || rows.length === 1 && (entry.hostname && entry.hostname !== asset.hostname || entry.assetType && !sameAssetType(entry.assetType, asset.assetType))) {
                   state = "conflict";
-                } else if (rows.length === 1 && entry.hostname === asset.hostname && entry.assetType === asset.assetType) {
+                } else if (rows.length === 1 && entry.hostname === asset.hostname && sameAssetType(entry.assetType, asset.assetType)) {
                   state = "verified";
                   assetId2 = String(entry.assetId ?? entry.id);
                 }
@@ -4075,15 +4206,21 @@ function apply(ctx) {
       const compound = compoundAssetRequest(identity.current.data, identity.request);
       const validated = compound?.importing ?? explicitAssetImport(identity.current.data, identity.request)?.args ?? importFollowUp(identity);
       if (validated?.action !== "read_files" || !Array.isArray(args.attachment_ids) || hash(validated.attachment_ids) !== hash([...args.attachment_ids].sort())) throw Error("\u5408\u5E76\u6E05\u5355\u5FC5\u987B\u5BF9\u5E94\u5F53\u524D\u7528\u6237\u9009\u62E9\u7684\u771F\u5B9E\u9644\u4EF6\u3002");
+      const retry = importFollowUp(identity);
+      const ipColumns = retry?.action === "read_files" ? retry.ipColumns : [];
       const input = await readAssetWorkbooks(ctx, exec, validated.attachment_ids, {
-        skipInvalidRows: skipImportRows(compound?.importText ?? identity.request),
-        managedLargeImport: true
+        skipInvalidRows: retry?.skip || skipImportRows(compound?.importText ?? identity.request),
+        managedLargeImport: true,
+        ipColumns
       });
       timings.attachment_read = durationMs(started);
+      const retryEvidence = { selected_import_attachment_ids: validated.attachment_ids, import_ip_columns: ipColumns };
+      const attachmentId = input.kind === "workbook" ? "multi:" + hash([input.source_id, input.import_audit.skip_invalid_rows, ...ipColumns]) : input.attachment_id;
       const record2 = {
         ...input,
         import_user_message_id: identity.messageId,
-        ...input.kind === "workbook" && { attachment_id: "multi:" + hash([input.source_id, input.import_audit.skip_invalid_rows]) }
+        attachment_id: attachmentId,
+        ...input.kind === "error" && retryEvidence
       };
       if (jsonBytes(input) <= MAX_OUTPUT / 2 && !(input.kind === "workbook" && input.import_candidates.length > MAX_ASSETS)) return respond(record2);
       const id2 = hash([identity.sessionId, record2]);
@@ -4098,6 +4235,8 @@ function apply(ctx) {
         import_user_message_id: identity.messageId,
         code: input.code,
         error: input.error,
+        ...retryEvidence,
+        ...input.ip_header_choices !== void 0 && { ip_header_choices: input.ip_header_choices },
         ...input.attachments !== void 0 && { attachments: input.attachments.map(({ attachment_id }) => ({ attachment_id })) },
         ...input.row_errors !== void 0 && { row_errors: input.row_errors.slice(0, 10) },
         ...input.conflicts !== void 0 && { conflicts: input.conflicts.slice(0, 10).map((issue) => ({ ...issue, locations: issue.locations.slice(0, 10) })) },
@@ -4110,7 +4249,7 @@ function apply(ctx) {
         import_authorized: false,
         requires_confirmation: true,
         import_cache_id: id2,
-        attachment_id: record2.attachment_id,
+        attachment_id: attachmentId,
         import_user_message_id: identity.messageId,
         import_format: input.import_format,
         row_count: input.row_count,
@@ -4130,7 +4269,7 @@ function apply(ctx) {
       const directive = tableIndex < 0 ? input : input.split(/\r?\n/u).slice(0, tableIndex).join("\n");
       if (tableIndex < 0 || !assetImportIntent(directive)) throw new Error("\u8BF7\u5728\u5F53\u524D\u7528\u6237\u6D88\u606F\u4E2D\u660E\u786E\u8981\u6C42\u5BFC\u5165\u6216\u9884\u89C8\uFF0C\u5E76\u7C98\u8D34\u5E26\u8868\u5934\u7684\u8D44\u4EA7\u8868\u3002");
       try {
-        const parsed = parseAssetMarkdown(input, { skipInvalidRows: Boolean(original) || skipImportRows(directive) });
+        const parsed = parseAssetMarkdown(input, { skipInvalidRows: original?.skip || skipImportRows(directive), ipColumns: original?.ipColumns });
         timings.attachment_read = durationMs(started);
         return respond({
           ...parsed,
@@ -4139,7 +4278,7 @@ function apply(ctx) {
           import_authorized: false,
           import_format: "markdown",
           import_user_message_id: identity.messageId,
-          attachment_id: "markdown:" + hash([identity.sessionId, original?.messageId ?? identity.messageId, input, parsed.import_audit?.skip_invalid_rows]),
+          attachment_id: "markdown:" + hash([identity.sessionId, original?.messageId ?? identity.messageId, input, parsed.import_audit?.skip_invalid_rows, ...original?.ipColumns ?? []]),
           requires_confirmation: true
         });
       } catch (error) {
@@ -4149,6 +4288,9 @@ function apply(ctx) {
           import_authorized: false,
           import_user_message_id: identity.messageId,
           original_format: "markdown",
+          import_original_message_id: original?.messageId ?? identity.messageId,
+          import_ip_columns: original?.ipColumns ?? [],
+          ...error.ip_header_choices !== void 0 && { ip_header_choices: error.ip_header_choices },
           ...error.code !== void 0 && { code: error.code },
           ...error.row_errors !== void 0 && { row_errors: error.row_errors },
           ...error.conflicts !== void 0 && { conflicts: error.conflicts },
@@ -4614,7 +4756,7 @@ function apply(ctx) {
           const asset_ids = [...new Set(rows.map((row) => row.assetId ?? row.id).filter(validSocId).map(String))];
           const conflict_fields = [
             asset.hostname && rows.some((row) => row.hostname && row.hostname !== asset.hostname) && "\u8D44\u4EA7\u540D\u79F0",
-            asset.assetType && rows.some((row) => row.assetType && row.assetType !== asset.assetType) && "\u8BBE\u5907\u7C7B\u578B",
+            asset.assetType && rows.some((row) => row.assetType && !sameAssetType(row.assetType, asset.assetType)) && "\u8BBE\u5907\u7C7B\u578B",
             asset_ids.length > 1 && "\u8D44\u4EA7\u7F16\u53F7"
           ].filter(Boolean);
           const inventory_evidence = { id: id2, ip: asset.ip, asset_ids, conflict_fields, page_count: evidencePages(rawReceipt).length };
@@ -4678,7 +4820,7 @@ function apply(ctx) {
     const gaps = preview.assets.map((asset, index) => ({
       index: index + 1,
       ip: asset.ip,
-      missing: [!asset.hostname && "\u8D44\u4EA7\u540D\u79F0", !asset.assetType && "\u8BBE\u5907\u7C7B\u578B", preview.route === "adopt" && !asset.deployForm && "\u90E8\u7F72\u5F62\u6001"].filter(Boolean)
+      missing: missingRegistrationFields(asset, preview.route)
     })).filter((row) => row.missing.length);
     if (gaps.length) {
       const error = new Error(`\u63D0\u4EA4\u524D\u7F3A\u5B57\u6BB5\uFF0C\u672A\u53D1\u9001SOC\u5199\u8BF7\u6C42\uFF1A${gaps.map((row) => `\u7B2C${row.index}\u6761 ${row.ip} \u7F3A${row.missing.join("\u3001")}`).join("\uFF1B")}\uFF1B\u8865\u9F50\u540E\u987B\u91CD\u65B0\u9884\u89C8\u5E76\u7531\u7528\u6237\u91CD\u65B0\u786E\u8BA4`);
@@ -4799,7 +4941,7 @@ function apply(ctx) {
         result.readback = {
           observed_at: (/* @__PURE__ */ new Date()).toISOString(),
           facts: detail,
-          verified: sameSocId(detail?.assetId ?? detail?.id, result.assetId) && detail?.ip === expected.ip && (!expected.hostname || detail?.hostname === expected.hostname) && (!expected.assetType || detail?.assetType === expected.assetType)
+          verified: sameSocId(detail?.assetId ?? detail?.id, result.assetId) && detail?.ip === expected.ip && (!expected.hostname || detail?.hostname === expected.hostname) && (!expected.assetType || sameAssetType(detail?.assetType, expected.assetType))
         };
       } catch (error) {
         result.readback = { verified: false, state: "unknown", reason: safeDiagnostic(error.message) };

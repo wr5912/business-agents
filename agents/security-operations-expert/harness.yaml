@@ -74,13 +74,13 @@ asset_builds:
       - path: dsh/managed/asset-onboarding-presentation.d.mts
         sha256: b492d005fc96867cc30f32f9c19e928b1e4cb5db8f0983599df1f19a6dc5ed92
       - path: dsh/managed/asset-onboarding-presentation.mjs
-        sha256: 68d50039638533364d070ffd829feb1666c9ee68e78041af32f1542c345c5a95
+        sha256: fd56a8348b52819b3208efdbd8064fa140dbc7c2264a81bf7ad25a9dc739ae7a
       - path: dsh/managed/asset-onboarding-runtime.ts
-        sha256: ec1104d9d49e27d5151773ab6ee1251c284f2e29823cbad9df7f80a13cf05270
+        sha256: 610149da963e4efecf83e3002433f55b07b6046355d2486d8155aa2859b3fc2e
       - path: dsh/managed/asset-workbook.d.mts
-        sha256: bd91b85f63710774867fa5ed766cab1f8545ed6f3778d1136fed5461f2ba287a
+        sha256: c32d658aeb5d00f3dc0a2885b21da3f93973ae45ec9e1e53863008b5561c6ae8
       - path: dsh/managed/asset-workbook.mjs
-        sha256: 1f9dee7a2c0e38632b707690a26e80f53c790719cdea2f89390efa61be7566ca
+        sha256: d3fe342485b2668a79604864cd5d6b52924b8a42313c7ed7fd12aa690a2596fc
       - path: dsh/managed/attachment-reader/xlsx-extract.mjs
         sha256: cc42b0995351cb64566f68a10b8dd517c08e0dd26a9f1e1f9740527f439db3c3
       - path: dsh/managed/attachment-reader/xlsx-xml.mjs
@@ -90,16 +90,16 @@ asset_builds:
       - path: dsh/managed/business-html.mjs
         sha256: 9f2c1d7cb80b9f04700925667d1a86a4f76abf508519b3e6799faedbc4100dbf
       - path: dsh/managed/cross-module-evidence.d.mts
-        sha256: b81f5c681af4f45785c16b4483c7fe2e1e63bab25735aed9b9ca5d1b7602f133
+        sha256: 358ea0b085623a210a3c29d6e5d5546ebc3ccbacb90f0df54ea6cc895f75c575
       - path: dsh/managed/cross-module-evidence.mjs
-        sha256: 6bab8657ff2989fcf1c3c2a0a422ed93bcffd568833e1a4e58ed454944aad0da
+        sha256: f4a9f9fa916fc445eccc06df51824500d951b75a0df6f362427c321fbf4b54b6
       - path: dsh/managed/runtime-require.d.mts
         sha256: 8be7c25b2f091a160eb1202d2c7aabb989e747c801069b07a8704a6ed2aca334
       - path: dsh/managed/runtime-require.mjs
         sha256: 32a1475016b9fa2abbba93ac326e02afcb94b95cda1a2f3852f92034a98d5665
       - path: dsh/managed/security-report-source.mjs
         sha256: 9ece44f9612b5684ecdaa4f0156605ceebf7e709a45082db1db9d94398f58172
-    source_sha256: 2af25c956371c77d7154b6bc312fcc14a4613e10ddd184041855039a7f91f0a8
+    source_sha256: 533d2f0e424c4c38697c4aadd2e42ed7064c3ed5f923576303ed50b41fe4a215
     platform_sources:
       - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
         sha256: c3d4718333809081e677a75e0b25809f34bae272e5a5d4c55833f99f5fd8d3d4
@@ -116,5 +116,5 @@ asset_builds:
       - node:zlib
       - node:fs
       - node:module
-    build_digest: 5a3b5a023ab42dfc8b9c6d7aefa986213a427d99519b51041847ae7de11fc464
-    esm_sha256: d6cae6cfe5b1b61892ca66dbba19e11e2ae1b13648cb0a954f1a7b5c09f3b6a4
+    build_digest: a8db5d28b0292e7c2ff9544793ddfc0e849e058f32863a7912d1319b39e5364e
+    esm_sha256: 8057925c5b95e3749a43df01a8268933dcde2133b3f6f40349f839df4a5ac69d

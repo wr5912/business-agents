@@ -95,6 +95,32 @@ test('CSV uses literal field values, maps a real header, and preserves source ro
   assert.equal(result.import_authorized, false)
 })
 
+test('资产表可用管理地址、乱序及额外字段，双地址请明确选择', async () => {
+  const csv = Buffer.from('负责人,设备名,管理地址,类别,备注\n值班组,汇聚,192.0.2.1,主机,原值')
+  const { ctx, exec, attachmentId } = source('设备.csv', csv)
+  const workbookResult = await workbook.readAssetWorkbooks(ctx, exec, [attachmentId])
+  assert.equal(workbookResult.kind, 'workbook', JSON.stringify(workbookResult))
+  assert.deepEqual(workbookResult.import_candidates, [{ ip: '192.0.2.1', hostname: '汇聚', assetType: 'host' }])
+  const table = '| 业务 IP | 管理地址 | 设备名称 | 备注 |\n| --- | --- | --- | --- |\n| 192.0.2.11 | 192.0.2.22 | 交换机 | 不写入 |'
+  assert.throws(() => workbook.parseAssetMarkdown(table), error => {
+    assert.equal(error.code, 'AMBIGUOUS_IP_HEADER')
+    assert.deepEqual(error.ip_header_choices.map(option => [option.label, option.column]), [['业务 IP', 1], ['管理地址', 2]])
+    return true
+  })
+  assert.deepEqual(workbook.parseAssetMarkdown(table, {
+    ipColumn: { filename: 'Markdown', sheet: 'Markdown', row: 1, column: 2, label: '管理地址' },
+  }).import_candidates, [{ ip: '192.0.2.22', hostname: '交换机' }])
+  const localTable = table.replace('业务 IP | 管理地址', '资产自编号 | 机房地址单')
+    .replace('192.0.2.11', 'A-24')
+  assert.throws(() => workbook.parseAssetMarkdown(localTable), error => {
+    assert.deepEqual(error.ip_header_choices.map(option => option.label), ['机房地址单'])
+    return true
+  })
+  assert.equal(workbook.parseAssetMarkdown(localTable, {
+    ipColumn: { filename: 'Markdown', sheet: 'Markdown', row: 1, column: 2, label: '机房地址单' },
+  }).import_candidates[0].ip, '192.0.2.22')
+})
+
 test('CSV refuses shifted columns and keeps the exact bad source row', async () => {
   const { ctx, exec, attachmentId } = source('设备.csv', Buffer.from('IP,名称\n192.0.2.1,交换,错列'))
   const result = await workbook.readAssetWorkbook(ctx, exec, attachmentId)
@@ -291,7 +317,7 @@ test('an invalid row sharing a verified IP with another row cannot be isolated',
 test('an unverified or structurally ambiguous selected source blocks all candidates despite row opt-in', async () => {
   for (const [contents, code] of [
     ['IP,名称\n192.0.2.1,"未闭合', 'INVALID_CSV'],
-    ['IP,IP地址\n192.0.2.1,192.0.2.2', 'DUPLICATE_HEADER'],
+    ['IP,IP地址\n192.0.2.1,192.0.2.2', 'AMBIGUOUS_IP_HEADER'],
     ['名称\n交换机', 'UNKNOWN_HEADER'],
     ['IP,名称\n', 'EMPTY_WORKBOOK'],
     ['IP,名称\n192.0.2.1, 交换机\n名称,IP\n路由器,192.0.2.2', 'AMBIGUOUS_HEADER'],

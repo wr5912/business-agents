@@ -9,7 +9,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, resolve, sep } from 'node:path'
 import { canonicalToolName } from './mcp-tool-identity.mjs'
 import { inspectionIntent } from './inspection-preparation-runtime.mjs'
-import { assetOnboardingBackground, businessAccessRequest, inspectionOfflineHandoff, inventoryGapHandoff, readThreatInventoryTarget, THREAT_INVENTORY_TARGET } from './cross-module-evidence.mjs'
+import { assetOnboardingBackground, businessAccessRequest, deviceOfflineRequest, offlinePathEndpoints, inspectionOfflineHandoff, inventoryGapHandoff, readThreatInventoryTarget, THREAT_INVENTORY_TARGET } from './cross-module-evidence.mjs'
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager']
@@ -531,6 +531,25 @@ export function createSecurityOperationsGuard(options = {}) {
     const depth = depthOf(exec)
     if (depth > 0 && DELEGATE_TOOLS.has(tool)) return '子 Agent 不得再次委派'
 
+    if (!exec.parent && /^mcp__(?:inspection|troubleshooting)-compositions__get_composition_(?:run|artifact|details)$/u.test(tool)
+      && /^run-00000000-0000-[04]000-[08]000-000000000000$/iu.test(exec.arguments?.run_id ?? exec.arguments?.runId ?? '')) {
+      return '请使用本会话真实运行的标识，示例运行标识不能用于回查'
+    }
+
+    if (tool === 'mcp__soc-readonly__get_graph_path_query' || tool === 'mcp__sec-ops__get_graph_path_query') {
+      const turn = activeUserTurn(agent)
+      const request = userText(turn?.user)
+      const previous = turn?.events.findLast(event => event.seq < turn.boundary.seq && event.type === 'user/message'
+        && event.data?.source?.kind === 'user')
+      const continuation = /^(?:请)?\s*(?:继续(?:排查|排故|诊断|查)?|我先从哪里查|现在查到什么了)[。？?!！\s]*$/u.test(request)
+      const original = continuation ? userText(previous) : request
+      if (deviceOfflineRequest(original)) {
+        const { source, target } = offlinePathEndpoints(original)
+        if (!source || exec.arguments?.srcIp !== source) return '未核实路径查询的源端，请使用离线诊断中有证据的观察点'
+        if (!target || exec.arguments?.dstIp !== target) return '路径查询的目的端与所指设备不一致'
+      }
+    }
+
     if (!exec.parent && compositionGetter(tool, 'get_composition_artifact')
       && /^(?:report|chat|details)(?:\.(?:html|json))?$/iu.test(exec.arguments?.artifactId ?? '')) {
       return '完整报告请用 export_security_report 交付同一 Run。核对具体事实时按真实节点分页读取明细'
@@ -589,7 +608,10 @@ export function createSecurityOperationsGuard(options = {}) {
       if (depth !== 0) return '自动化任务只允许主 Agent 调用'
       if (tool === 'schedule_create') {
         const request = userText(activeUserTurn(agent)?.user)
-        if (/巡检|业务互联/u.test(request) && inspectionIntent(request) === 'preview') return '本轮仅允许巡检预览、咨询或取消，不能创建定时任务'
+        const intent = inspectionIntent(request)
+        if (intent === 'results' || /巡检|业务互联/u.test(request) && intent === 'preview') {
+          return '本轮仅允许读取已有巡检结果、预览、咨询或取消，不能创建定时任务'
+        }
       }
       return undefined
     }

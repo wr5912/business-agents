@@ -197,7 +197,8 @@
   const PAGE_SIZE = 10;
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   let page = 0;
-  const rowComplete = row => row[1].trim() && row[2].trim() && row[4].trim();
+  const requireDeployForm = data.requires_deploy_form !== false;
+  const rowComplete = row => row[1].trim() && row[2].trim() && (!requireDeployForm || row[4].trim());
   const complete = () => draftRows.length > 0 && pending > 0 && !blocked && !baselineBlocked && !overLimit && draftRows.every(rowComplete);
   const head = document.getElementById('head');
   displayLabels.forEach(name => { const th = document.createElement('th'); th.scope = 'col'; th.textContent = name; head.appendChild(th); });
@@ -228,7 +229,7 @@
     locate.hidden = !incomplete;
     locate.disabled = unavailable;
     const missingIndex = draftRows.findIndex(row => !rowComplete(row));
-    const missingLabels = [...new Set(draftRows.flatMap(row => [!row[1].trim() && '资产名称', !row[2].trim() && '设备类型', !row[4].trim() && '部署形态'].filter(Boolean)))];
+    const missingLabels = [...new Set(draftRows.flatMap(row => [!row[1].trim() && '资产名称', !row[2].trim() && '设备类型', requireDeployForm && !row[4].trim() && '部署形态'].filter(Boolean)))];
     locate.setAttribute('aria-label', `定位第${Math.floor(missingIndex / PAGE_SIZE) + 1}页缺项：${missingLabels.join('、')}`);
     document.getElementById('confirm-count').textContent = `（${draftRows.length}）`;
     if (typeof window.dsh?.setDraft === 'function') window.dsh.setDraft({ ...payloadBase(), complete: complete(), draft_rows: draftRows });
@@ -289,13 +290,13 @@
         if (col === 4) input.placeholder = '未识别';
         if (col === 2) td.className = 'col-name';
         if (col === 5) { input.setAttribute('list', 'deploy-options'); input.placeholder = '请选择'; }
-        if (col !== 4) { input.required = true; input.classList.toggle('is-missing', !input.value.trim()); }
+        if (col !== 4 && (col !== 5 || requireDeployForm)) { input.required = true; input.classList.toggle('is-missing', !input.value.trim()); }
         const normalized = () => col === 3 ? typeEmit(input.value) : col === 5 ? DEPLOY_VALUE[input.value.trim()] || input.value.trim() : input.value.trim();
         const updateDraft = () => {
           if (!bridgeReady() || settled || pendingAction || bridgeSending) return;
           draftRows[index][col - 1] = normalized();
           dirty++;
-          if (col !== 4) input.classList.toggle('is-missing', !input.value.trim());
+          if (col !== 4 && (col !== 5 || requireDeployForm)) input.classList.toggle('is-missing', !input.value.trim());
           const ready = rowComplete(draftRows[index]);
           const pill = tr.querySelector('.pill');
           if (pill) { pill.textContent = ready ? '可提交' : '待补全'; pill.className = `pill ${ready ? 'p-green' : 'p-yellow'}`; }

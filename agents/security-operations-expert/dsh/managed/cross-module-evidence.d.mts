@@ -1,5 +1,9 @@
 export function assetPreviewDigest(sessionId: string, preview: Record<string, unknown>): string
 
+export function businessAccessRequest(request: string): boolean
+export function deviceOfflineRequest(request: string): boolean
+export function offlinePathEndpoints(request: string): { source?: string; target?: string }
+
 export type InventoryGapHandoff =
   | {
     state: 'candidate'
