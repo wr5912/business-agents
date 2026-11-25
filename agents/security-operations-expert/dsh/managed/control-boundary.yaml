@@ -55,7 +55,7 @@ controls:
     business_state: upstream-only
     local_platform_controller: absent
   - id: CTRL-DSH-009
-    boundary: xx-native-user-interaction
+    boundary: host-native-user-interaction
     enforcement: official-dsh-ask-user
     ordinary_chat_is_structured_answer: false
     custom_confirmation_controller: absent

@@ -108,12 +108,19 @@ class TestPath:
             after_python = checker.validate(root)
             assert after_python["valid"]
             assert after_python["file_count"] == clean["file_count"]
-            credential = asset / "dsh/managed/private.key"
-            credential.write_text("fixture")
+            credential_names = [".env", ".env.lab", ".credentials.yaml", "models.llm-api-key",
+                                "private.key", "certificate.pem", "service.token", "service.secret", "credentials.json"]
+            for name in credential_names:
+                (asset / "dsh/managed" / name).write_text("synthetic-credential-fixture")
+            with_credentials = checker.validate(root)
+            assert with_credentials["valid"], with_credentials["errors"]
+            assert with_credentials["file_count"] == clean["file_count"] + len(credential_names)
+            state = asset / "dsh/managed/local.sqlite"
+            state.write_text("fixture")
             invalid = checker.validate(root)
             assert not invalid["valid"]
-            assert "dsh/managed/private.key" in " ".join(invalid["errors"])
-            credential.unlink()
+            assert "dsh/managed/local.sqlite" in " ".join(invalid["errors"])
+            state.unlink()
             (asset.parent / "versions").mkdir()
             result = checker.validate(root)
             assert not (result["valid"])

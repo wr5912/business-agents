@@ -1,6 +1,58 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createSecurityOperationsGuard, visibleToolsForDepth } from '../dsh/managed/security-operations-guard.mjs'
+import { apply, createSecurityOperationsGuard, visibleToolsForDepth } from '../dsh/managed/security-operations-guard.mjs'
+import { selectTroubleshootingRun } from '../dsh/managed/security-report-source.mjs'
+
+function activeRequest(request, time) {
+  const events = [{ type: 'turn/start', seq: 1 }, { type: 'user/message', seq: 2, time,
+    data: { id: 'current-request', source: { kind: 'user' }, content: [{ type: 'text', text: request }] } }]
+  return { session: { header: { delegationDepth: 0 }, snapshotEvents: () => events } }
+}
+
+test('inspection preview cannot create a schedule, and recovery candidates cannot use dispatch history', () => {
+  const guard = createSecurityOperationsGuard({ registeredMcp: () => true })
+  const preview = activeRequest('我想建立每 10 分钟执行一次的周期常规巡检，但先不要创建。')
+  assert.match(guard.decide({ agent: preview, name: 'schedule_create', arguments: {} }), /预览/)
+  assert.equal(guard.decide({ agent: preview, name: 'schedule_list', arguments: {} }), undefined)
+  const recovery = activeRequest('查询当前已有访问异常的业务连接，列出源目、协议、目的端口和异常依据，让我选要恢复的一条，先不要修改。')
+  assert.match(guard.decide({ agent: recovery, name: 'mcp__policy-response__get_admin_dispatch_task' }), /异常连接/)
+  assert.match(guard.decide({ agent: recovery, name: 'mcp__troubleshooting-compositions__diagnose_business_access' }), /异常连接/)
+  assert.equal(guard.decide({ agent: recovery, name: 'mcp__soc-readonly__get_graph_path_query' }), undefined)
+})
+
+test('report artifacts are transferred by the export tool, not loaded into model context', () => {
+  const guard = createSecurityOperationsGuard()
+  const agent = activeRequest('给我刚才巡检的 HTML 报告')
+  const call = { agent, name: 'mcp__inspection-compositions__get_composition_artifact', arguments: { run_id: 'run-fixture', artifactId: 'report' } }
+  assert.match(guard.decide(call), /export_security_report/)
+  assert.equal(guard.decide({ ...call, parent: { callId: 'programmatic-export' } }), undefined)
+  assert.equal(guard.decide({ ...call, arguments: { ...call.arguments, artifactId: 'summary' } }), undefined)
+})
+
+test('both fault starts overwrite relative times from the trusted message clock', async () => {
+  const observers = new Map()
+  apply({ tools: { guard() {} }, on: (event, fn) => observers.set(event, fn) })
+  const execute = observers.get('tools/execute')
+  const timestamp = Date.parse('2026-11-20T22:30:00+08:00')
+  for (const [raw, request] of [
+    ['diagnose_business_access', '排查192.0.2.2访问192.0.2.8的 TCP/8080 最近三小时为什么失败。'],
+    ['diagnose_device_offline', '对刚才第一台离线设备，用查到的观察设备分析最近 3 小时的情况。'],
+  ]) {
+    const call = { agent: activeRequest(request, timestamp), name: `mcp__troubleshooting-compositions__${raw}`,
+      arguments: { from: '2026-01-01T00:00:00Z', to: '2026-01-01T01:00:00Z' } }
+    await execute(call, () => {
+      assert.deepEqual(call.arguments, { from: '2026-11-20T11:30:00.000Z', to: '2026-11-20T14:30:00.000Z' })
+    })
+  }
+  const ambiguous = { agent: activeRequest('排查最近三小时和过去两小时的失败', timestamp),
+    name: 'mcp__troubleshooting-compositions__diagnose_business_access', arguments: {} }
+  assert.equal((await execute(ambiguous, () => assert.fail('must not start with ambiguous history'))).isError, true)
+  const detail = { agent: activeRequest('核对这个缺口', timestamp),
+    name: 'mcp__troubleshooting-compositions__get_composition_details', arguments: { run_id: 'run-fixture', node_id: 'node-1' } }
+  await execute(detail, () => assert.equal(detail.arguments.limit, 1))
+  detail.arguments = { ...detail.arguments, offset: 10, limit: 50 }
+  await execute(detail, () => assert.deepEqual(detail.arguments, { run_id: 'run-fixture', node_id: 'node-1', offset: 10, limit: 5 }))
+})
 
 test('开发实例的受信项目工作区允许写入，验证工作区和受保护路径仍拒绝', () => {
   const agent = { session: { header: { delegationDepth: 0 } } }
@@ -60,4 +112,54 @@ test('注册目录不能越过永久禁用与专用子角色边界', () => {
   assert.match(guard.decide({ agent: child, name: 'mcp__new-service__write' }), /当前子角色/)
   assert.ok(visibleToolsForDepth(0).includes('schedule_create'))
   assert.ok(!visibleToolsForDepth(1).includes('schedule_create'))
+})
+
+test('同一用户请求只启动一个排故 Run，重复调用不覆盖原报告来源', async () => {
+  const startTool = 'mcp__troubleshooting-compositions__diagnose_business_access'
+  const getter = 'mcp__troubleshooting-compositions__get_composition_run'
+  const group = 'troubleshooting-compositions'
+  const observers = new Map()
+  apply({
+    tools: { guard() {} },
+    mcpSessionManager: { resolveTool: (_source, raw) => `mcp__${group}__${raw}` },
+    on: (name, handler) => observers.set(name, handler),
+  })
+  const execute = observers.get('tools/execute') ?? ((_exec, next) => next())
+  const events = [], agent = { id: 'session-fixture', session: { snapshotEvents: () => events } }
+  const add = (type, data) => events.push({ seq: events.length + 1, type, data })
+  add('turn/start', { turn: 1 })
+  add('user/message', { id: 'request-1', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '核查文档示例连接' }] })
+  add('tool/call', { name: startTool, callId: 'first', arguments: '{}', turn: 1, step: 1 })
+  let starts = 0
+  const start = async () => ({ isError: false, content: [{ type: 'text', text: JSON.stringify({
+    run_id: `run-fixture-${++starts}`, composition_id: 'troubleshooting-business-access', status: 'accepted',
+  }) }] })
+  let finishFirst
+  const pending = new Promise(resolve => { finishFirst = resolve })
+  const first = execute({ agent, name: startTool, callId: 'first' }, async () => { await pending; return start() })
+  add('tool/call', { name: startTool, callId: 'second', arguments: '{}', turn: 1, step: 1 })
+  const second = await execute({ agent, name: startTool, callId: 'second' }, start)
+  finishFirst()
+  const original = await first
+  for (const [callId, result] of [['second', second], ['first', original]]) {
+    add('tool/result', { turn: 1, step: 1, meta: result.meta, message: {
+      role: 'tool', toolCallId: callId, source: { kind: 'tool', callId }, content: result.content, isError: result.isError,
+    } })
+  }
+  assert.equal(second.isError, true)
+  assert.equal(starts, 1)
+  assert.equal(selectTroubleshootingRun(agent.id, events).run_id, 'run-fixture-1')
+  let queried = false
+  await execute({ agent, name: getter, callId: 'read' }, async () => { queried = true })
+  assert.equal(queried, true)
+  add('turn/end', { turn: 1 })
+  add('turn/start', { turn: 2 })
+  add('user/message', { id: 'resume', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '继续排故' }] })
+  assert.equal((await execute({ agent, name: startTool, callId: 'restart-on-resume' }, start)).isError, true)
+  assert.equal(starts, 1)
+  add('turn/end', { turn: 2 })
+  add('turn/start', { turn: 3 })
+  add('user/message', { id: 'request-3', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '重新排查文档示例连接' }] })
+  assert.equal((await execute({ agent, name: startTool, callId: 'third' }, start)).isError, false)
+  assert.equal(starts, 2)
 })

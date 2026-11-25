@@ -1,15 +1,3 @@
-# 凭据与环境
-.env
-.env.*
-*.llm-api-key
-*.secret
-*.secrets
-*.token
-*.key
-*.pem
-.credentials*
-credentials.*
-
 # 运行状态
 sessions/
 logs/

@@ -68,7 +68,7 @@ test('existing individual baseline tool reports retain their original detail vie
 
 test('fault native-card delivery guidance avoids an additional introduction outside the report', () => {
   let definition
-  apply({ tools: { register: value => { if (value.name === 'export_security_report') definition = value } } })
+  apply({ on() {}, tools: { register: value => { if (value.name === 'export_security_report') definition = value } } })
   const value = { kind: 'fault', presentation: { schema: 'fault-chat/v1', run_id: 'run-original', html: '<p>original facts</p>' } }
   const output = JSON.parse(definition.output.render({}, value)[0].text)
   assert.equal(output.presentation.native_card, true)

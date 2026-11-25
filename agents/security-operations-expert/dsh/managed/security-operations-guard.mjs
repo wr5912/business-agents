@@ -9,6 +9,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { canonicalToolName } from './mcp-tool-identity.mjs'
 import { guardEchoViolations as echoViolations, structuredSummary as structuredEchoSummary } from './inspection-report-card/advice.mjs'
 import { canWriteWorkspace, isWorkspacePath, resolveWorkspacePath } from './workspace-boundary.mjs'
+import { inspectionIntent } from './inspection-preparation-runtime.mjs'
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager']
@@ -61,23 +62,21 @@ export const TOOL_ROUTES = Object.freeze({
     'read_mcp_resource',
   ]),
   assetOnboarding: Object.freeze(['asset_onboarding']),
-  // 底层工具保留可解析身份；只有受信纳管代码使用，模型直接调用始终拒绝。
-  assetOnboardingSoc: Object.freeze([
-    'mcp__asset-management__create_soc_asset_probe',
-    'mcp__asset-management__create_soc_discovery_identify',
-    'mcp__asset-management__create_soc_discovery_tasks',
-    'mcp__asset-management__start_soc_discovery_tasks',
-    'mcp__asset-management__create_soc_discovery_tasks_adopt',
-    'mcp__asset-management__create_soc_asset',
-  ]),
-  assetOnboardingSoc: Object.freeze([
-    'mcp__asset-management__create_soc_asset_probe',
-    'mcp__asset-management__create_soc_discovery_identify',
-    'mcp__asset-management__create_soc_discovery_tasks',
-    'mcp__asset-management__start_soc_discovery_tasks',
-    'mcp__asset-management__create_soc_discovery_tasks_adopt',
-    'mcp__asset-management__create_soc_asset',
-  ]),
+  // 分组和直连来源均保留给受信纳管运行时，主会话只调用 asset_onboarding。
+  assetOnboardingSoc: Object.freeze(['asset-management', 'ai-soc-master'].flatMap(source => [
+    'create_soc_asset_probe',
+    'create_soc_discovery_identify',
+    'create_soc_discovery_tasks',
+    'start_soc_discovery_tasks',
+    'create_soc_discovery_tasks_adopt',
+    'create_soc_asset',
+  ].map(operation => `mcp__${source}__${operation}`)).concat(
+    'mcp__asset-management__discover_assets',
+    'mcp__asset-management__get_composition_run',
+    'mcp__asset-management__get_composition_artifact',
+    'mcp__asset-management__list_soc_asset',
+    'mcp__asset-management__get_soc_asset_by_asset_id',
+  )),
   readonly: Object.freeze([
     'mcp__soc-readonly__search_graph_assets',
     'mcp__soc-readonly__get_graph_resolve_ip_host',
@@ -433,12 +432,55 @@ function hasNativeFaultReport(events, sessionId, runId) {
   })
 }
 
+function activeUserTurn(agent) {
+  const events = agent?.session?.snapshotEvents?.() ?? []
+  const boundary = events.findLast(event => event.type === 'turn/start' || event.type === 'turn/end')
+  const user = events.findLast(event => event.type === 'user/message' && event.data?.source?.kind === 'user')
+  if (boundary?.type === 'turn/start' && typeof user?.data?.id === 'string' && user.seq > boundary.seq) return { events, boundary, user }
+}
+
+function userText(event) {
+  return event?.data?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n') ?? ''
+}
+
+function asksForRecoveryCandidates(request) {
+  return /列|找|查询|查看|筛选/u.test(request) && /(?:访问|连接)(?:异常|失败|不通)/u.test(request)
+    && /恢复/u.test(request) && /候选|选择|让我选|先不要修改|仅只读/u.test(request)
+}
+
+function relativeFaultWindow(event) {
+  const digits = '零一二三四五六七八九'
+  const digit = value => value === '两' ? 2 : digits.indexOf(value)
+  const duration = value => {
+    if (value === '半') return 0.5
+    if (/^\d/u.test(value)) return Number(value)
+    if (!value.includes('十')) return digit(value)
+    const [tens, units] = value.split('十')
+    return (tens ? digit(tens) : 1) * 10 + (units ? digit(units) : 0)
+  }
+  const intervals = [...userText(event).matchAll(/(?:最近|过去|近)\s*(\d+(?:\.\d+)?|[一二两三四五六七八九]?十[一二三四五六七八九]?|[零一二两三四五六七八九半])\s*(?:个?\s*)?(小时|分钟|天)/gu)]
+    .map(([, value, unit]) => duration(value) * { 分钟: 60, 小时: 3600, 天: 86400 }[unit] * 1000)
+  if (!intervals.length) return
+  const [length] = intervals
+  const to = event.time
+  const from = to - length
+  if (intervals.some(value => value !== length) || !Number.isSafeInteger(length) || length <= 0
+    || !Number.isSafeInteger(to) || !Number.isFinite(new Date(to).getTime()) || !Number.isFinite(new Date(from).getTime())) {
+    throw new Error('无法从当前用户消息确认唯一历史时间窗口，请明确查询时段')
+  }
+  return { from: new Date(from).toISOString(), to: new Date(to).toISOString() }
+}
+
+const compositionGetter = (tool, operation) => tool === `mcp__inspection-compositions__${operation}`
+  || tool === `mcp__troubleshooting-compositions__${operation}`
+
 export function createSecurityOperationsGuard(options = {}) {
   const environment = options.environment ?? process.env
   const canonicalName = options.canonicalName ?? (name => name)
   const trustedRuntime = options.trustedRuntime ?? (() => false)
   const registeredMcp = options.registeredMcp ?? (() => false)
   const writableWorkspace = canWriteWorkspace(environment)
+  const discoveryAdmission = options.discoveryAdmission ?? (() => false)
   const responseInputs = new WeakMap()
   const beginTurn = () => {}
 
@@ -451,6 +493,15 @@ export function createSecurityOperationsGuard(options = {}) {
     const depth = depthOf(exec)
     if (depth > 0 && DELEGATE_TOOLS.has(tool)) return '子 Agent 不得再次委派'
 
+    if (!exec.parent && compositionGetter(tool, 'get_composition_artifact')
+      && /^(?:report|chat|details)(?:\.(?:html|json))?$/iu.test(exec.arguments?.artifactId ?? '')) {
+      return '完整报告请用 export_security_report 交付同一 Run。核对具体事实时按真实节点分页读取明细'
+    }
+    if (/^mcp__policy-response(?:-acceptance)?__|^mcp__troubleshooting-compositions__diagnose_/u.test(tool)) {
+      if (asksForRecoveryCandidates(userText(activeUserTurn(agent)?.user))) {
+        return '恢复候选需要同一异常连接的真实现状与时间证据。当前轮仅允许只读核对连接事实'
+      }
+    }
     if (WORKSPACE_TOOLS.has(tool)) {
       const paths = pathArguments(exec.arguments)
       if (paths.some(path => sensitivePath(path, environment))) return '不得访问 DSH 数据、凭据或 managed/preset 平面'
@@ -498,6 +549,10 @@ export function createSecurityOperationsGuard(options = {}) {
     }
     if (SCHEDULE_TOOLS.has(tool)) {
       if (depth !== 0) return '自动化任务只允许主 Agent 调用'
+      if (tool === 'schedule_create') {
+        const request = userText(activeUserTurn(agent)?.user)
+        if (/巡检|业务互联/u.test(request) && inspectionIntent(request) === 'preview') return '本轮仅允许巡检预览、咨询或取消，不能创建定时任务'
+      }
       return undefined
     }
     if (TOOL_ROUTES.resources.includes(tool)) {
@@ -518,7 +573,10 @@ export function createSecurityOperationsGuard(options = {}) {
       if (depth !== 0) return '简单事实查询由主 Agent 直接办理'
       return undefined
     }
-    if (TOOL_ROUTES.assetOnboardingSoc.includes(tool)) return '底层SOC资产接口只允许受信纳管流程使用，模型不能绕过清单和确认'
+    if (TOOL_ROUTES.assetOnboardingSoc.includes(tool)) {
+      if (tool === 'mcp__asset-management__discover_assets' && depth === 0 && discoveryAdmission(exec)) return undefined
+      return '资产管理分组接口只允许受信纳管流程使用，模型不能绕过清单和确认'
+    }
     if (TOOL_ROUTES.assetOnboarding.includes(tool)) {
       if (depth !== 0) return '资产纳管只允许主 Agent 调用'
       return undefined
@@ -587,6 +645,7 @@ export function apply(ctx) {
   }
   const guard = createSecurityOperationsGuard({ canonicalName,
     registeredMcp: exec => Boolean(ctx.tools.get(exec.name, exec.agent)),
+    discoveryAdmission: exec => ctx.get?.('assetDiscoveryAdmission')?.allows(exec) === true,
     trustedRuntime: (exec, domain) => {
     const tool = ctx.tools.get(exec.name, exec.agent)
     return tool?.[Symbol.for(`security-operations.${domain}.runtime`)] === true
@@ -612,7 +671,9 @@ export function apply(ctx) {
     const selected = root
       ? [...PERMANENTLY_DENIED, ...TOOL_ROUTES.assetOnboardingSoc, ...TOOL_ROUTES.faultAnalysis, ...TOOL_ROUTES.threatAnalysis]
       : visibleToolsForDepth(delegationDepth(agent))
-    const tools = selected.map(actualName).filter(tool => tool && ctx.tools.get(tool, agent) !== undefined)
+    const allowsProgramDiscovery = root && typeof ctx.get?.('assetDiscoveryAdmission')?.allows === 'function'
+    const tools = selected.filter(tool => !allowsProgramDiscovery || tool !== 'mcp__asset-management__discover_assets')
+      .map(actualName).filter(tool => tool && ctx.tools.get(tool, agent) !== undefined)
     if (root && tools.length === 0) return
     try {
       // 主会话不以固定allow冻结新增绑定；仅保留已有禁用和子角色专属边界。
@@ -644,6 +705,45 @@ export function apply(ctx) {
     const reason = guard.decide(exec)
     if (reason !== undefined) ctx.logger?.warn?.(`security guard denied tool=${exec.name} call=${String(exec.callId)} reason=${reason}`)
     return reason
+  })
+  const faultStarts = new WeakMap()
+  ctx.on('tools/execute', async (exec, next) => {
+    const tool = canonicalName(exec.name)
+    if (!exec.parent && compositionGetter(tool, 'get_composition_details') && exec.arguments?.node_id) {
+      const { limit } = exec.arguments
+      if (limit === undefined || limit > 5) exec.arguments = { ...exec.arguments, limit: limit === undefined ? 1 : 5 }
+    }
+    if (tool !== 'mcp__troubleshooting-compositions__diagnose_business_access'
+      && tool !== 'mcp__troubleshooting-compositions__diagnose_device_offline') return next()
+    const agent = exec.agent
+    const turn = activeUserTurn(agent)
+    if (!turn) return next()
+    const { events, boundary, user } = turn
+    if (/^\s*(?:请\s*)?继续(?:排故|排查|诊断|故障排查)?[。！!\s]*$/u.test(userText(user))) {
+      const message = '继续排故只读取原运行，本轮未重发诊断。'
+      return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+    }
+    const userId = user.data.id
+    const first = faultStarts.get(agent)
+    if (first?.turnSeq === boundary.seq && first.userId === userId) {
+      const message = '本轮排故已发起一次。请沿首个调用的原 Run 查询和交付报告；原 Run 结果未知时不要重发。'
+      return { isError: true, error: { message }, content: [{ type: 'text', text: `Error: ${message}` }],
+        meta: { fault_start: { state: 'blocked_duplicate', first_call_id: first.callId } } }
+    }
+    let window
+    try {
+      window = relativeFaultWindow(user)
+      const barePort = /^(?:端口\s*[:：]?\s*)?(?:(?:tcp|udp)\s*(?:[/／:]\s*)?)?\d{1,5}\s*[。.]?$/iu.test(userText(user).trim())
+      if (!window && barePort && tool.endsWith('__diagnose_business_access')) {
+        const earlier = events.findLast(event => event.seq < boundary.seq && event.type === 'user/message' && event.data?.source?.kind === 'user')
+        if (/访问|连接/u.test(userText(earlier)) && /排查|失败|不通/u.test(userText(earlier))) window = relativeFaultWindow(earlier)
+      }
+    } catch (error) {
+      return { isError: true, error: { message: error.message }, content: [{ type: 'text', text: error.message }] }
+    }
+    if (window) exec.arguments = { ...exec.arguments, ...window }
+    faultStarts.set(agent, { turnSeq: boundary.seq, userId, callId: exec.callId })
+    return next()
   })
   // 两类故障回显：本轮结束前校验，违规时注入结构化摘要要求更正；不拦截工具、不改 Run/HTML/证据。
   const echoChecked = new WeakMap()

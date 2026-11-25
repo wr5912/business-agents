@@ -190,16 +190,17 @@ export function validateAssetWorkbookZip(buffer) {
 }
 
 /** 保守 XML 子集：旧解析器不支持的表示拒绝，而不是让正则解析器漏行。 */
-function checkedXml(bytes) {
+function checkedXml(bytes, theme) {
   const xml = bytes.toString('utf8')
+  const unsupportedEntity = theme ? /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);)/u : /&(?!(?:amp|lt|gt|quot|apos|#\d+);)/u
   if (!Buffer.from(xml, 'utf8').equals(bytes) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(xml)
-    || /<!|&#x|\s[\w:.-]+\s*=\s*'/i.test(xml)
+    || /<!|\s[\w:.-]+\s*=\s*'/i.test(xml)
     || /<\?xml\b[^>]*encoding="(?!utf-8"|utf8")[^"]*"/i.test(xml)
-    || /&(?!(?:amp|lt|gt|quot|apos|#\d+);)/u.test(xml)) {
+    || unsupportedEntity.test(xml)) {
     fail('UNSUPPORTED_XML', '工作簿含当前解析器不支持的 XML 表示；请另存为标准 xlsx 后重试。')
   }
-  for (const match of xml.matchAll(/&#(\d+);/g)) {
-    const point = Number(match[1])
+  for (const match of xml.matchAll(/&#(\d+|x([\da-fA-F]+));/g)) {
+    const point = match[2] === undefined ? Number(match[1]) : Number.parseInt(match[2], 16)
     if (!Number.isSafeInteger(point) || point > 0x10ffff || (point >= 0xd800 && point <= 0xdfff)
       || (point < 32 && ![9, 10, 13].includes(point)) || point === 0xfffe || point === 0xffff) {
       fail('INVALID_XML', '工作簿含无效 XML 字符引用。')
@@ -298,7 +299,8 @@ export function validateAssetWorkbookXml(archive) {
     if (/(?:vbaProject|vbaData|macrosheets|dialogsheets|activeX|embeddings)/i.test(path)
       || /^xl\/(?:externalLinks(?:\/|$)|queryTables\/|connections\.xml$)/i.test(path)) fail('ACTIVE_CONTENT', '含宏、嵌入内容或外部链接的工作簿不能用于导入。')
     if (!/\.(?:xml|rels)$/i.test(path)) continue
-    const xml = checkedXml(bytes)
+    // 主题不参与表格值提取。主题中的标准十六进制字符引用仍须经过码点检查。
+    const xml = checkedXml(bytes, /^xl\/theme\/[^/]+\.xml$/u.test(path))
     if (/<(?:[\w.-]+:)?(?:f|formula1|formula2|calculatedColumnFormula|totalsRowFormula|definedName)(?:\s|>|\/)/i.test(xml) || /macroEnabled|vbaProject/i.test(xml)
       || /\bTargetMode\s*=\s*"External"/i.test(xml)) {
       fail('ACTIVE_CONTENT', '工作簿包含公式、宏或外链；未执行这些内容，也不能进入导入。')

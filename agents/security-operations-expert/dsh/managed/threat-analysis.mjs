@@ -268,11 +268,13 @@ export function apply(ctx, config = {}, dependencies = {}) {
             activeAutomation.incidentId = incidentId
             const result = await runIncident(ctx, config, exec, incidentId, deliveryProvider, openMcpGroupBridge)
             if (result.status === 'claim_failed' && Number(result.error_code) === 409) {
-              results.push({ incident_id: incidentId, status: 'skipped_claim_rejected', run_id: result.run_id, reason: result.business_message })
+              results.push({ incident_id: incidentId, status: 'skipped_claim_rejected', run_id: result.run_id,
+                ...reasonField(result) })
               continue
             }
             attempted += 1
-            results.push({ incident_id: incidentId, status: result.status, run_id: result.run_id, reason: result.business_message })
+            results.push({ incident_id: incidentId, status: result.status, run_id: result.run_id,
+              ...reasonField(result) })
           } catch (error) {
             attempted += 1
             results.push({ incident_id: incidentId, status: 'execution_failed',
@@ -428,6 +430,12 @@ export function pythonEnvironment(overrides, environment = process.env) {
 function batchResult(status, requested, stoppedReason) {
   return { schema_version: '1.1', status, requested, found: 0, attempted: 0,
     completed: 0, skipped_claim_rejected: 0, failed: 0, stopped_reason: stoppedReason, results: [] }
+}
+
+// 研判成功时没有 business_message；不能把它作为 undefined 属性交付，否则整条工具结果被判为非无损 JSON。
+export function reasonField(result) {
+  return typeof result?.business_message === 'string' && result.business_message
+    ? { reason: result.business_message } : {}
 }
 
 function rememberOccurrence(processedOccurrences, key) {

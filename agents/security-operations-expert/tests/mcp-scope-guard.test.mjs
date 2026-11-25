@@ -73,6 +73,38 @@ test('原生作用域restrict不可用时保留逐调用Guard边界', async () =
   assert.ok(decide({ name: 'mcp__policy-configuration__confirm_policy_configuration', agent, arguments: {} }))
 })
 
+test('主会话隐藏纳管组合和底层动作，保留其他分组的同名只读接口', async () => {
+  const operations = ['create_soc_asset_probe', 'create_soc_discovery_identify', 'create_soc_discovery_tasks',
+    'start_soc_discovery_tasks', 'create_soc_discovery_tasks_adopt', 'create_soc_asset']
+  const sources = ['asset-management', 'ai-soc-master']
+  const direct = sources.flatMap(source => operations.map(operation => `mcp__${source}__${operation}`))
+  const reads = ['list_soc_asset', 'get_soc_asset_by_asset_id']
+  const composition = ['discover_assets', 'get_composition_run', 'get_composition_artifact']
+  const remapped = [...composition, ...reads]
+  const readonly = [...reads.map(operation => `mcp__soc-readonly__${operation}`),
+    'mcp__inspection-compositions__get_composition_run',
+    'mcp__troubleshooting-compositions__get_composition_artifact']
+  const denied = [...direct, ...remapped.map(operation => `mcp__managed-asset__${operation}`)]
+  const mounted = new Set(['asset_onboarding', ...denied, ...readonly])
+  let preStep, decide, restriction
+  apply({
+    mcpSessionManager: {
+      resolveTool(source, raw) {
+        const name = source === 'asset-management' && remapped.includes(raw) ? 'managed-asset' : source
+        return `mcp__${name}__${raw}`
+      },
+    },
+    on(event, callback) { if (event === 'agent/pre-step') preStep = callback },
+    tools: { get: name => mounted.has(name) ? {} : undefined, guard: callback => { decide = callback } },
+  })
+  const agent = { session: { header: { delegationDepth: 0 } }, ctx: { tools: { restrict(value) { restriction = value } } } }
+  await preStep({ agent, messages: [], step: 1 }, async () => ({ kind: 'enter' }))
+  assert.deepEqual(new Set(restriction.deny), new Set(denied))
+  for (const name of denied) assert.match(decide({ name, agent, arguments: {} }), /受信纳管流程/u)
+  for (const name of readonly) assert.equal(decide({ name, agent, arguments: {} }), undefined)
+  assert.equal(decide({ name: 'asset_onboarding', agent, arguments: { action: 'status' } }), undefined)
+})
+
 test('后挂载的普通 MCP 仅在真实注册后向主会话开放，不扩大子角色权限', async () => {
   let preStep, decide, resolverReady = false
   const resolver = 'mcp__new-source__query'

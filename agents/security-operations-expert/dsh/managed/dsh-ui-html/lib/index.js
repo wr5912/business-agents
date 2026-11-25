@@ -61,9 +61,9 @@ const ANNOUNCEMENT = [
  * @param {object} config - Loader-resolved row config. The schema already ran,
  *   so volatile fields arrive as stable references; they are read through
  *   live accessors rather than re-validated here.
- * @returns {() => void} the exact disposer closing the bridge and releasing waits.
+ * @returns {Promise<() => void | Promise<void>>} the disposer closing routes and releasing waits.
  */
-export const apply = (ctx, config) => {
+export const apply = async (ctx, config) => {
   const settings = createSettings(config)
 
   const originProblems = validateResourceOrigins(settings.allowedResourceOrigins())
@@ -97,7 +97,7 @@ export const apply = (ctx, config) => {
     }
     applied = next
 
-    bridge.setEnabled(next.enabled)
+    const lifecycle = bridge.setEnabled(next.enabled)
 
     if (next.enabled && disposeTool === undefined) {
       disposeTool = ctx.tools.register(createTool({ bridge, settings }))
@@ -121,15 +121,17 @@ export const apply = (ctx, config) => {
     ctx.logger?.info?.(
       `[dsh-ui-html] ${next.enabled ? '已启用' : '已停用'}：工具 ${TOOL_NAME}，交互回传=${settings.eventBridgeEnabled()}`,
     )
+    return lifecycle
   }
 
   ctx.on('loader/volatile-update', () => {
-    sync()
+    // emit不等待异步回调；清理仍由bridge内部追踪并在最终卸载时等待。
+    sync()?.catch(error => ctx.logger?.warn?.(`[dsh-ui-html] 事件桥更新失败：${error instanceof Error ? error.message : String(error)}`))
   })
-  sync()
+  await sync()
 
   return () => {
-    bridge.dispose()
+    const closing = bridge.dispose()
     if (disposeTool !== undefined) {
       disposeTool()
       disposeTool = undefined
@@ -138,6 +140,7 @@ export const apply = (ctx, config) => {
       disposeSection()
       disposeSection = undefined
     }
+    return closing
   }
 }
 

@@ -156,6 +156,11 @@ const troubleshootingTools = new Map([
 const troubleshootingWorkflows = new Set(troubleshootingTools.values())
 const troubleshootingGetters = new Set(['get_composition_run', 'get_composition_artifact', 'get_composition_details']
   .map(raw => `mcp__troubleshooting-compositions__${raw}`))
+const troubleshootingRunStates = Object.freeze({
+  accepted: '已受理', pending: '待执行', queued: '已排队', running: '执行中', in_progress: '执行中',
+  completed: '已完成', failed: '执行失败', cancelled: '已取消', canceled: '已取消',
+  blocked: '执行受阻', timeout: '执行超时', timed_out: '执行超时', unknown: '状态未知',
+})
 export const safeResourceId = value => identifier(value) && /^[a-z\d][a-z\d._-]*$/iu.test(value) && !value.includes('..')
 const safeHtmlName = value => typeof value === 'string' && value.length <= 512 && value === value.trim()
   && /\.html$/iu.test(value) && !/[\\/:*?"<>|%\u0000-\u001f\u007f]/u.test(value) && !value.startsWith('.')
@@ -199,9 +204,19 @@ export function selectTroubleshootingRun(parentId, input, runId, canonicalName =
   if (typeof canonicalName !== 'function') fail('故障组合工具来源解析器无效。')
   const events = ownEvents(input)
   // 活动检测故意不依赖成功配对/JSON解码：裁剪、错误、未返回与新尝试都不能被当成“没有来源”。
-  const attempts = events.filter(event => event.type === 'tool/call'
+  const starts = events.filter(event => event.type === 'tool/call'
     && troubleshootingTools.has(canonicalName(event.data.name)))
-  const pairs = successfulPairs(events, true).filter(pair => troubleshootingTools.has(canonicalName(pair.call.data.name)))
+  const reported = successfulPairs(events, true).filter(pair => troubleshootingTools.has(canonicalName(pair.call.data.name)))
+  // 只忽略受管入口已经拒绝、且能定位到本轮首个调用的重复请求。未知或真正失败的启动仍阻断回退。
+  const rejected = new Set(reported.filter(({ call, receipt, isError }) => {
+    const admission = (receipt.data.meta ?? receipt.data.message.meta)?.fault_start
+    if (!isError || admission?.state !== 'blocked_duplicate') return false
+    const original = starts.find(item => item.seq < call.seq && item.data.turn === call.data.turn && item.data.callId === admission.first_call_id)
+    const user = requestBefore(events, call.seq)?.user
+    return original && user && requestBefore(events, original.seq)?.user === user
+  }).map(pair => pair.call))
+  const attempts = starts.filter(call => !rejected.has(call))
+  const pairs = reported.filter(pair => !rejected.has(pair.call))
   if (events.some(event => uncertainTroubleshootingReceipt(event, events, canonicalName))) {
     fail('发现缺少本会话原始调用或工具身份不明的故障组合回执，来源待核，不能回退旧报告。')
   }
@@ -256,7 +271,13 @@ export function selectTroubleshootingArtifact(binding, run) {
     || run.run_id !== binding.run_id || run.composition_id !== binding.composition_id
     || run.workflow !== binding.workflow
     || !matchesParent(binding.parent_session_id, run)) fail('故障组合 canonical 结果与本会话原运行或流程不一致。')
-  if (run.status !== 'completed') fail(`所选故障组合尚未成功完成（status=${typeof run.status === 'string' && run.status ? run.status : 'unknown'}），不能导出或回退旧报告。`)
+  if (run.status !== 'completed') {
+    const raw = run.status
+    if (typeof raw !== 'string' || !raw.trim()) fail('排故运行状态返回异常，缺少有效状态。未保存报告。')
+    if (/^undefine(?:d)?$/iu.test(raw)) fail(`排故运行状态返回异常，${raw}（缺少有效状态）。未保存报告。`)
+    if (!Object.hasOwn(troubleshootingRunStates, raw)) fail(`排故运行状态返回异常，${raw.slice(0, 80)}（未定义状态）。未保存报告。`)
+    fail(`排故运行尚未成功完成，${raw}（${troubleshootingRunStates[raw]}）。未保存报告。`)
+  }
   const reports = Array.isArray(run.artifacts) ? run.artifacts.filter(item => object(item)
     && (typeof item.filename === 'string' && /\.html?$/iu.test(item.filename)
       || typeof item.contentType === 'string' && /^text\/html\b/iu.test(item.contentType))) : []

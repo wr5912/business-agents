@@ -34,6 +34,37 @@
         tools:
           mode: all
           names: []
+      - id: host-management
+        serverName: host-management
+        description: 主机指令下发与主机策略更新（平台分组）
+        enabled: true
+        url: /mcp/groups/host-management/v2
+        headers: []
+        tools:
+          mode: all
+          names: []
+      - id: asset-management
+        serverName: asset-management
+        description: 资产纳管运行时使用的平台发布分组
+        enabled: true
+        url: /mcp/groups/asset-management/v2
+        headers: []
+        tools:
+          mode: selected
+          names:
+          - discover_assets
+          - get_composition_run
+          - get_composition_artifact
+          - create_soc_asset_probe
+          - create_soc_discovery_identify
+          - create_soc_discovery_tasks
+          - start_soc_discovery_tasks
+          - create_soc_discovery_tasks_adopt
+          - create_soc_asset
+          - get_soc_discovery_tasks_by_task_id
+          - get_soc_discovery_tasks_scope
+          - get_soc_asset_by_asset_id
+          - list_soc_asset
       - id: soc-readonly
         serverName: soc-readonly
         description: 只读资产与来源核验；路由层用它取 source/sourceRef

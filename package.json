@@ -21,8 +21,6 @@
     "@deepseek-ai/dsh-tools": "0.2.2-rc.2",
     "@deepseek-ai/schemastery": "3.19.0",
     "@modelcontextprotocol/client": "2.0.0",
-    "@modelcontextprotocol/node": "2.0.0",
-    "@modelcontextprotocol/server": "2.0.0",
     "js-yaml": "4.1.1",
     "typescript": "5.9.3"
   }

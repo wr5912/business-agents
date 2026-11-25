@@ -13,7 +13,10 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   const definitions = new Map(), adapters = new Map(), hooks = new Map(), events = []
   const ctx = { tools: { register: tool => definitions.set(tool.name, tool), guard() {} },
     llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) },
-    on: (event, hook) => hooks.set(event, hook) }
+    on(event, hook) {
+      const previous = hooks.get(event)
+      hooks.set(event, previous ? (payload, next) => previous(payload, () => hook(payload, next)) : hook)
+    } }
   const threat = await import('../dsh/managed/threat-analysis.mjs')
   threat.apply(ctx)
   for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs']) {
@@ -49,7 +52,7 @@ test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', 
   const declaration = seed.flatMap(item => item.insert ?? []).find(item => item.id === 'mcp-session-manager')
   assert.equal(declaration.name, 'file:///opt/harness-native-mcp/index.mjs')
   const { config } = declaration
-  const groupIds = ['policy-response', 'policy-response-acceptance', 'xx-device-acceptance', 'soc-readonly',
+  const groupIds = ['policy-response', 'policy-response-acceptance', 'xx-device-acceptance', 'host-management', 'asset-management', 'soc-readonly',
     'inspection-compositions', 'troubleshooting-compositions', 'threat-analysis-runtime']
   const relativeUrls = new Map(groupIds.map(id => [id, `/mcp/groups/${id}/v2`]))
   const sourceUrls = () => new Map(config.servers.filter(server => relativeUrls.has(server.id)).map(server => [server.id, server.url]))

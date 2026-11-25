@@ -89,6 +89,7 @@
         plugins:
           - id: security-operations-harness
             name: cordis:include
+            isolate: { assetDiscoveryAdmission: true }
             config:
               path: /opt/dsh-presets/security-operations-expert/agent.cordis.yml
 
