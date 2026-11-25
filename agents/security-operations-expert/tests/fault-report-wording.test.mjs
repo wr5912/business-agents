@@ -164,3 +164,48 @@ test('证据目录保留同次 Run 脱敏回执，并提供统一的浮窗操作
   assert.match(html, /&lt;sample&gt;已脱敏&lt;\/sample&gt;/u)
   assert.doesNotMatch(html, /其他 Run 的回执/u)
 })
+
+test('短依据直接显示，多条依据按同次证据和设备逐条列出', () => {
+  const runId = 'run-inline-evidence'
+  const report = {
+    kind: 'business-access', run_id: runId,
+    scope: { source: { ip: '192.0.2.10' }, target: { ip: '198.51.100.20' }, protocol: 'tcp', port: 8080 },
+    items: [
+      { id: 'port', run_id: runId, check: 'portEvidence', execution_status: 'completed', evidence: { status: 'NO_RECORD' } },
+      { id: 'policy', run_id: runId, check: 'pathEvidence', execution_status: 'completed', candidate_policy_checks: [
+        { object: '防火墙 A', message: '有 2 条规则还没解析' }, { object: '防火墙 B', message: '有 1 条规则还没解析' },
+      ] },
+      { id: 'path', run_id: runId, check: 'configuration-path', execution_status: 'completed',
+        business_path: { complete: false }, gaps: [{ reason: '首跳还没查到' }, { reason: '回程还没查到' }] },
+      { id: 'prior', run_id: 'older', check: 'routeEvidence', execution_status: 'completed' },
+    ],
+    causes: [{ id: 'service-not-listening', status: 'unknown' }, { id: 'link-abnormal', status: 'unknown' }],
+    unified_conclusion: {
+      primaryRecommendation: { title: '核对目标主机的监听服务', evidenceRefs: ['port'] },
+      followupRecommendations: [
+        { title: '核对防火墙 A 和防火墙 B 的规则', evidenceRefs: ['policy'] },
+        { title: '补齐链路证据', evidenceRefs: ['path', 'port', 'prior', 'port'] },
+      ],
+    },
+  }
+  const html = render(report)
+  const next = html.match(/<section[^>]+id="next-section"[^]*?<\/section>/u)?.[0]
+  assert.ok(next)
+  assert.doesNotMatch(next, /<details|查看本项依据|\[F4\]/u)
+  assert.match(next, /依据<\/span><div>.*该端口.*<\/div>/u)
+  assert.match(next, /<li><strong[^>]*>防火墙 A<\/strong>.*<\/li><li><strong[^>]*>防火墙 B<\/strong>/u)
+  assert.match(next, /<li>首跳还没查到<\/li><li>回程还没查到<\/li><li>.*该端口/u)
+  assert.match(html, /目标服务监听状态（198\.51\.100\.20:8080\/TCP）/u)
+  assert.doesNotMatch(html, /目标服务未监听（198\.51\.100\.20:8080\/TCP）/u)
+  assert.match(html, /<div class="observation">[^]*?<ul class="evidence-rows"><li>[^]*?<\/li><li>/u)
+})
+
+test('候选路由说清查到什么，保留实际路径待核实', () => {
+  const runId = 'run-route-candidates'
+  const html = render({ kind: 'business-access', run_id: runId, causes: [{ id: 'link-abnormal' }],
+    items: [{ id: 'route', check: 'routeEvidence', run_id: runId, execution_status: 'completed',
+      evidence: { status: 'CANDIDATES', candidates: [{ id: 1 }, { id: 2 }] } }],
+  })
+  assert.match(html, /查到 2 条候选路由，实际走哪一条还要核实/u)
+  assert.doesNotMatch(html, /CANDIDATES（未定义状态）/u)
+})

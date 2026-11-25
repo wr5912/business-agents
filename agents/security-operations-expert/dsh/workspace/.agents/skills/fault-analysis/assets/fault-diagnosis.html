@@ -69,9 +69,14 @@ main.fault-answer {
 .fault-answer .next-fields > div { display:grid; grid-template-columns:4.1em minmax(0,1fr); gap:7px; align-items:baseline; }
 .fault-answer .next-fields dt { font-weight:500; color:var(--muted); }
 .fault-answer .next-fields dd { margin:0; }
-.fault-answer .next-evidence { margin:2px 0 0 var(--title-inset); font-size:12px; color:var(--muted); }
-.fault-answer .next-evidence summary { width:fit-content; cursor:pointer; color:var(--accent); }
-.fault-answer .next-evidence p { margin:3px 0; }
+.fault-answer .next-evidence {
+  display:grid; grid-template-columns:4.1em minmax(0,1fr); align-items:baseline; gap:7px;
+  margin:3px 0 0 var(--title-inset); font-size:12px; color:var(--ink);
+}
+.fault-answer .evidence-caption { color:var(--muted); font-weight:500; }
+.fault-answer .evidence-rows { margin:0; padding-inline-start:1.15em; }
+.fault-answer .evidence-rows li + li { margin-top:2px; }
+.fault-answer .evidence-object { font-weight:600; }
 .fault-answer .recovery-note { margin-top:7px; padding:5px 8px; background:var(--tint); }
 .fault-answer .report-footer { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:6px 10px; margin-top:18px; padding-top:9px; border-top:1px solid var(--line); }
 .fault-answer .report-identity { min-width:0; color:var(--muted); font-size:12px; }
@@ -202,7 +207,7 @@ html[data-dsh-file-action=print] .fault-answer .report-heading > :is(h1,p,nav) {
 <template data-fault-part="related"><div><dt>相关设备</dt><dd>{{DEVICES}}<small>以上为已查询的相关设备，经过顺序待路径确认。</small></dd></div></template>
 <template data-fault-part="next-section"><section class="answer-section" id="next-section"><h2 class="reply-section-title"><span class="section-number">3</span><span>{{NEXT_TITLE}}</span></h2><p class="section-note">{{NEXT_NOTE}}</p><ol class="next-list">{{NEXT_STEPS}}</ol>{{RECOVERY}}</section></template>
 <template data-fault-part="next"><li class="next-item"><div class="next-heading"><span class="item-number">3.{{INDEX}}</span><h3>{{TITLE}} {{REFERENCES}}</h3></div><dl class="next-fields">{{FIELDS}}</dl>{{DETAIL}}</li></template>
-<template data-fault-part="next-evidence"><details class="next-evidence"><summary>查看本项依据</summary><p>{{VALUE}}</p></details></template>
+<template data-fault-part="next-evidence"><div class="next-evidence"><span class="evidence-caption">依据</span><div>{{ROWS}}</div></div></template>
 <template data-fault-part="next-field"><div><dt>{{LABEL}}</dt><dd>{{VALUE}}</dd></div></template>
 <template data-fault-part="source-field"><div class="source-field"><dt>{{LABEL}}</dt><dd>{{VALUE}}</dd></div></template>
 <template data-fault-part="receipt"><div class="receipt-block">{{CAPTION}}<pre class="receipt-code">{{CONTENT}}</pre></div></template>
@@ -484,6 +489,11 @@ if(rows.length)applyFilter();
     "identity-gap": ["resolve"]
   };
   var causeChecks = (kind) => kind === "device-offline" ? CAUSE_CHECKS_OFFLINE : CAUSE_CHECKS_ACCESS;
+  function evidenceGaps(item) {
+    const gaps = Array.isArray(item.gaps) ? item.gaps : [];
+    return gaps.map(gap => typeof gap === "string" ? gap : gap?.reason)
+      .filter(reason => typeof reason === "string" && reason.trim());
+  }
   function observationSummary(entry) {
     const item = entry?.item ?? {}, ev = item.evidence ?? {}, check = String(item.check ?? "");
     const action = String(item.execution_status ?? "unknown");
@@ -498,13 +508,19 @@ if(rows.length)applyFilter();
     if (item.observation_mode === "SOC_LATEST" && item.message) return socStateInEvidence(item.message);
     if (check === "portEvidence") return /NO_RECORD/i.test(String(ev.status)) ? "SOC\u6682\u65E0\u8BE5\u7AEF\u53E3\u8BB0\u5F55\uFF0C\u5F85\u6838\u67E5\u76D1\u542C\u72B6\u6001" : "\u5F85\u6838\u67E5\u76EE\u6807\u670D\u52A1\u76D1\u542C\u72B6\u6001";
     if (check === "policyEvidence") return "\u5DF2\u4FDD\u5B58\u4E1A\u52A1\u6D41\u91CF\u8BB0\u5F55\uFF1B\u7B56\u7565\u68C0\u67E5\u6309\u5177\u4F53\u8BBE\u5907\u53E6\u5217";
-    if (check === "routeEvidence") return Array.isArray(ev.candidates) ? `路由候选 ${ev.candidates.length} 项，SOC 状态为 ${socState(ev.status)}` : "路由数据未提供";
+    if (check === "routeEvidence") {
+      if (!Array.isArray(ev.candidates)) return "SOC 没有返回路由数据";
+      if (String(ev.status).toUpperCase() === "CANDIDATES" && ev.candidates.length) {
+        return "查到 " + ev.candidates.length + " 条候选路由，实际走哪一条还要核实";
+      }
+      return "SOC 返回 " + ev.candidates.length + " 条候选路由，状态为 " + socState(ev.status);
+    }
     if (check === "pathEvidence") {
       const tv = ev.trafficEvidence ?? {};
       return Array.isArray(tv.hops) ? `路径状态为 ${socState(ev.status)}，${ev.sameSessionConfirmed === true ? "已确认同一会话" : "同一会话待确认"}，日志跳数 ${tv.hops.length}，候选策略 ${Array.isArray(ev.candidatePolicies) ? ev.candidatePolicies.length + " 项" : "未提供"}` : "待补齐实际经过的设备";
     }
     if (check === "collectionCapability") return Array.isArray(ev.groups) ? `\u91C7\u96C6\u80FD\u529B\u5206\u7EC4 ${ev.groups.length} \u9879` : "\u91C7\u96C6\u80FD\u529B\u6570\u636E\u672A\u63D0\u4F9B";
-    const gaps = (Array.isArray(item.gaps) ? item.gaps : []).map((gap) => typeof gap === "string" ? gap : gap?.reason).filter(Boolean);
+    const gaps = evidenceGaps(item);
     const gapText = gaps.length ? `\uFF1B\u7F3A\u53E3\uFF1A${gaps.slice(0, 2).join("\uFF1B")}` : "";
     const timeText = `\u89C2\u6D4B\u65F6\u95F4 ${item.observed_at ?? "\u672A\u63D0\u4F9B"}\uFF08\u65F6\u533A ${item.source_timezone ?? "unknown"}\uFF09`;
     const online = ev.online ?? item.online, signals = ev.stateEvidence?.signals ?? item.stateEvidence?.signals;
@@ -671,10 +687,10 @@ if(rows.length)applyFilter();
     const cite = (entry) => faultFill("reference", { ALIAS: alias.get(String(entry?.id)) ?? "F?", CHECK: String(entry?.item?.check ?? "") });
     const labelOf = (cause) => {
       const id = String(cause.id);
-      if (!offline && id === "source-abnormal") return `\u6E90\u7AEF\u79BB\u7EBF\uFF08${text(sourceIp, "\u6E90\u7AEF")}\uFF09`;
-      if (!offline && id === "target-offline") return `\u76EE\u6807\u79BB\u7EBF\uFF08${text(targetIp, "\u76EE\u6807")}\uFF09`;
-      if (!offline && id === "service-not-listening") return `\u76EE\u6807\u670D\u52A1\u672A\u76D1\u542C\uFF08${text(targetIp, "\u76EE\u6807")}:${text(port, "\u7AEF\u53E3")}/${protocol}\uFF09`;
-      if (!offline && id === "link-abnormal") return `\u94FE\u8DEF\u5F02\u5E38\uFF08${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")}\uFF09`;
+      if (!offline && id === "source-abnormal") return `源端设备状态（${text(sourceIp, "\u6E90\u7AEF")}）`;
+      if (!offline && id === "target-offline") return `目的端设备状态（${text(targetIp, "\u76EE\u6807")}）`;
+      if (!offline && id === "service-not-listening") return `目标服务监听状态（${text(targetIp, "\u76EE\u6807")}:${text(port, "\u7AEF\u53E3")}/${protocol}\uFF09`;
+      if (!offline && id === "link-abnormal") return `链路状态（${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")}\uFF09`;
       if (id === "authentication") return "\u4E1A\u52A1\u8BA4\u8BC1\u5F02\u5E38";
       return text(cause.title, cause.id);
     };
@@ -698,15 +714,43 @@ if(rows.length)applyFilter();
     };
     const order = ["source-abnormal", "target-offline", "policy-block", "link-abnormal", "service-not-listening", "authentication"];
     const ordered = offline ? causeRows : [...order.map((id) => causeRows.find((cause) => cause.id === id)).filter((cause) => Boolean(cause)), ...causeRows.filter((cause) => !order.includes(cause.id))];
+    function renderInlineEvidenceList(rows) {
+      if (rows.length < 2) return rows[0] || "";
+      return '<ul class="evidence-rows">' + rows.map(row => '<li>' + row + '</li>').join("") + '</ul>';
+    }
+    function pathGaps(entry) {
+      const item = entry.item;
+      return item.check === "configuration-path" && item.business_path?.complete === false ? evidenceGaps(item) : [];
+    }
+    function checkObservations(entries) {
+      return renderInlineEvidenceList(entries.map(entry => faultFill("fact", {
+        REFERENCE: fragment(cite(entry)), SUMMARY: pathGaps(entry)[0] ?? observationSummary(entry)
+      })));
+    }
+    function recommendationEvidence(step, refs) {
+      const rows = refs.flatMap(entry => {
+        const candidates = records(entry.item.candidate_policy_checks).filter(check =>
+          typeof check.object === "string" && check.object.trim() && typeof check.message === "string" && check.message.trim());
+        if (candidates.length) {
+          const named = candidates.filter(check => step.title.includes(check.object));
+          return (named.length ? named : candidates).map(check =>
+            '<strong class="evidence-object">' + escapeHtml(check.object) + '</strong> · ' + escapeHtml(socStateInEvidence(check.message)));
+        }
+        const gaps = pathGaps(entry);
+        return (gaps.length ? gaps : [observationSummary(entry)]).map(line => escapeHtml(line));
+      });
+      const unique = [...new Set(rows.filter(Boolean))];
+      return unique.length ? faultFill("next-evidence", { ROWS: fragment(renderInlineEvidenceList(unique)) }) : "";
+    }
     const checks = ordered.map((cause, index) => {
       const facts = factsFor(cause);
       const visibleFacts = cause.id === "target-offline" && byCheck.has("target-soc-state") ? facts.filter((entry) => entry.item.check === "target-soc-state") : facts;
       const mainFacts = cause.id === "policy-block" ? visibleFacts.filter((entry) => entry.item.check !== "policyEvidence") : visibleFacts;
-      let detail = mainFacts.map((entry) => faultFill("fact", { REFERENCE: fragment(cite(entry)), SUMMARY: observationSummary(entry) })).join("\uFF1B");
-      if (!detail) detail = resolvableFacts(cause.support?.evidence_ids).map((entry) => faultFill("fact", { REFERENCE: fragment(cite(entry)), SUMMARY: observationSummary(entry) })).join("\uFF1B") || (cause.id === "authentication" ? "\u672C\u8F6E\u6CA1\u6709\u5BF9\u5E94\u7684\u5E94\u7528\u8BA4\u8BC1\u68C0\u67E5\u8BB0\u5F55\u3002" : "\u672C\u8F6E\u672A\u68C0\u67E5");
+      let detail = checkObservations(mainFacts);
+      if (!detail) detail = checkObservations(resolvableFacts(cause.support?.evidence_ids)) || (cause.id === "authentication" ? "\u672C\u8F6E\u6CA1\u6709\u5BF9\u5E94\u7684\u5E94\u7528\u8BA4\u8BC1\u68C0\u67E5\u8BB0\u5F55\u3002" : "\u672C\u8F6E\u672A\u68C0\u67E5");
       if (cause.id === "policy-block" && facts.some((entry) => records(entry.item.candidate_policy_checks).length)) {
         const candidate = facts.find((entry) => records(entry.item.candidate_policy_checks).length);
-        detail = faultFill("fact", { REFERENCE: fragment([byCheck.get("configuration-path"), candidate].filter(Boolean).map((entry) => cite(entry)).join("")), SUMMARY: observationSummary(candidate) });
+        detail = checkObservations([byCheck.get("configuration-path"), candidate].filter(Boolean));
       }
       const rows = cause.id === "policy-block" ? facts.flatMap((entry) => [...records(entry.item.policy_checks), ...records(entry.item.candidate_policy_checks)]) : cause.id === "link-abnormal" ? facts.flatMap((entry) => records(entry.item.link_checks)) : [];
       const objectRows = rows.length ? `<ul class="policy-facts">${rows.map((check) => faultFill("object", { OBJECT: text(check.object), MESSAGE: socStateInEvidence(check.message), INTERFACE: check.interface ? ` \xB7 \u63A5\u53E3 ${text(check.interface)}` : "" })).join("")}</ul>` : "";
@@ -769,7 +813,7 @@ if(rows.length)applyFilter();
     const commonVerification = commonRecommendation("verificationMethod");
     const commonNote = [commonScope, commonVerification].filter(Boolean).join(" · ");
     const nextHtml = nextSteps.map((item, index) => {
-      const refs = resolvableFacts(item.evidenceRefs);
+      const refs = [...new Set(resolvableFacts(item.evidenceRefs))];
       const firstCheck = refs[0]?.item.check;
       const condition = [item.conditions, item.trigger, item.prerequisites].find((value) => typeof value === "string" && value.trim())
         ?? (Object.hasOwn(conditionsByCheck, firstCheck) ? conditionsByCheck[firstCheck] : undefined);
@@ -783,7 +827,7 @@ if(rows.length)applyFilter();
       return faultFill("next", {
         INDEX: index + 1, TITLE: item.title, REFERENCES: fragment(refs.map((entry) => cite(entry)).join(" ")),
         FIELDS: fragment(fields),
-        DETAIL: fragment(refs[0] ? faultFill("next-evidence", { VALUE: observationSummary(refs[0]) }) : "")
+        DETAIL: fragment(recommendationEvidence(item, refs))
       });
     }).join("");
     const chapters = [

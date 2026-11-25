@@ -76,6 +76,19 @@ test('巡检从本 Run 区分范围、核实设备与规则异常，并直接显
     const results = page.locator('[data-result-dimension=reachability]')
     assert.equal(await results.locator('select').inputValue(), 'abnormal')
     assert.match(await results.locator('.evidence-row').innerText(), /核心区隔离规则/)
+    const toggle = results.locator('details.full-results > summary')
+    assert.match(await toggle.innerText(), /查看 1 条业务规则的明细/)
+    const direction = () => toggle.evaluate(el => getComputedStyle(el, '::after').transform)
+    const open = await direction()
+    assert.match(open, /^matrix\(0\.707107, 0\.707107,/)
+    const box = await toggle.boundingBox()
+    assert.ok(box.width > 300)
+    await toggle.click({ position: { x: box.width - 8, y: box.height / 2 } })
+    assert.equal(await results.locator('.result-host').isVisible(), false)
+    assert.equal(await results.locator('.check-conclusion').isVisible(), true)
+    assert.match(await direction(), /^matrix\(0\.707107, -0\.707107,/)
+    await toggle.press('Enter')
+    assert.equal(await results.locator('.result-host').isVisible(), true)
   })
 })
 
@@ -152,4 +165,31 @@ test('纳管清单可以补齐当前路线必填字段，附件缺部署形态�
       assert.equal(await page.locator('#body .pill').last().innerText(), '可提交')
     })
   }
+})
+
+test('已纳管标题、数量和待纳管章号持续显示，只切换设备表', async () => {
+  const preview = {
+    preview_digest: 'a'.repeat(64), session_id: 'asset-managed-fold',
+    table: { columns: [], rows: [] }, summary: { pending: 0 },
+    skipped: [{ ip: '192.0.2.20', name: '主机 A', assetId: 20 }, { ip: '192.0.2.21', name: '主机 B', assetId: 21 }],
+  }
+  await inspect(renderAssetPreview(preview, [['扫描范围', '本次清单']]), async page => {
+    const toggle = page.locator('#managed > summary')
+    const brief = page.locator('#managed-brief')
+    const table = page.getByRole('table', { name: '已纳管清单', includeHidden: true })
+    const direction = () => toggle.evaluate(el => getComputedStyle(el, '::after').transform)
+    assert.match(await brief.innerText(), /清单中有 2 台设备已在 SOC 登记/)
+    assert.equal(await table.isVisible(), false)
+    const left = await page.locator('#managed > summary,.pending-heading').evaluateAll(items =>
+      items.map(el => [...el.children].slice(0,2).map(child => Math.round(child.getBoundingClientRect().left))))
+    assert.deepEqual(left[0], left[1])
+    assert.match(await direction(), /^matrix\(0\.707107, -0\.707107,/)
+    await toggle.locator('#managed-title').click()
+    assert.equal(await table.locator('tbody tr:visible').count(), 2)
+    assert.match(await direction(), /^matrix\(0\.707107, 0\.707107,/)
+    await toggle.press('Enter')
+    assert.equal(await table.isVisible(), false)
+    assert.equal(await brief.isVisible(), true)
+    assert.equal(await page.locator('.pending-heading .section-number').innerText(), '3')
+  })
 })
