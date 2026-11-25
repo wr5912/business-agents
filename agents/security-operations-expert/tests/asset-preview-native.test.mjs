@@ -330,6 +330,25 @@ test('asset preview separates scan skips, verified managed assets, and draft row
   assert.deepEqual(data.table.rows, [])
 })
 
+test('同IP同名称的主机和host等价，真实类型差异和多资产ID仍阻断', async t => {
+  for (const [kind, rows, expected] of [
+    ['equivalent', [{ assetType: 'host', assetId: '21' }], false],
+    ['different', [{ assetType: 'router', assetId: '21' }], true],
+    ['multiple', [{ assetType: 'host', assetId: '21' }, { assetType: 'host', assetId: '22' }], true],
+  ]) await t.test(kind, async t => {
+    const f = await fixture(t, { inventory: { '192.0.2.1': rows.map(row => ({
+      ip: '192.0.2.1', hostname: '真实字段', ...row,
+    })) } })
+    const args = { action: 'preview', source: { kind: 'discovery', evidence_id: f.evidence },
+      assets: [{ ip: '192.0.2.1', hostname: '真实字段', findingId: '123', assetType: '主机' }] }
+    const { result } = (await f.execute(args)).results[0]
+    assert.equal(result.isError, false)
+    assert.equal(result.value.blocked, expected)
+    assert.equal(result.value.summary.already_managed, expected ? 0 : 1)
+    assert.equal(result.value.summary.pending, 0)
+  })
+})
+
 test('a completed native run can show verified managed findings with no pending draft', async t => {
   const runId = 'run-' + randomUUID(), ranges = '192.0.2.1-192.0.2.2'
   const taskId = '2121777727133233154', previewTaskId = '2121777727133233153'

@@ -698,6 +698,12 @@ export function displayCell(column: any, value: any) {
 export function sameDisplayCell(column: any, left: any, right: any) {
   return left === right || displayCell(column, left) === displayCell(column, right)
 }
+const canonicalAssetTypes = new Set(Object.values(TYPE_EQUIV))
+function sameAssetType(left: unknown, right: unknown) {
+  if (left === right) return true
+  const canonical = displayCell('设备类型', left)
+  return canonicalAssetTypes.has(canonical) && canonical === displayCell('设备类型', right)
+}
 /** 归一化后的展示行（仅部署/类型等价），用于跨格式哈希比对。 */
 export function displayRows(columns: any[], rows: any[]) {
   return (rows ?? []).map((row: any[]) => (row ?? []).map((cell: any, index: number) => displayCell(columns[index], cell)))
@@ -889,6 +895,11 @@ function previewCandidates(source: any, assets: any[]) {
   return normalizeAssets(assets)
 }
 
+function missingRegistrationFields(asset: any, route: string) {
+  return [!asset.hostname && '资产名称', !asset.assetType && '设备类型',
+    route === 'adopt' && !asset.deployForm && '部署形态'].filter(Boolean)
+}
+
 export function previewAssets(identity: any, args: any, managed?: Map<string, any>, source = sourceEvidence(identity, args.source),
   discoveredManaged = managedDiscoveryRows(source.facts), inventoryTarget?: string) {
   const candidates = previewCandidates(source, args.assets)
@@ -924,7 +935,7 @@ export function previewAssets(identity: any, args: any, managed?: Map<string, an
     if (rows === null) { baselineUnknown++; pending.push({ ...asset, lookup: 'unknown' }); continue }
     if (!rows.length) { pending.push({ ...asset, lookup: 'absent' }); continue }
     // 身份一致：名称与设备类型不冲突（候选未提供的字段不参与冲突判定）。
-    const consistent = rows.filter((row: any) => (!asset.hostname || !row.hostname || row.hostname === asset.hostname) && (!asset.assetType || !row.assetType || row.assetType === asset.assetType))
+    const consistent = rows.filter((row: any) => (!asset.hostname || !row.hostname || row.hostname === asset.hostname) && (!asset.assetType || !row.assetType || sameAssetType(row.assetType, asset.assetType)))
     const ids = new Set(rows.map((row: any) => row.assetId ?? row.id).filter(validAssetId).map(String))
     const differing = consistent.length !== rows.length
     if (!differing && ids.size === 1 && rows.every((row: any) => validAssetId(row.assetId ?? row.id))) {
@@ -955,7 +966,7 @@ export function previewAssets(identity: any, args: any, managed?: Map<string, an
     ...(inventoryTarget !== undefined && { inventory_target_digest: inventoryTarget }) }
   const preview_digest = previewHash(identity.sessionId, frozen)
   const rows = pending.map((asset: any, index: number) => {
-    const key = !asset.hostname || !asset.deployForm || !asset.assetType ? 'incomplete' : 'submittable'
+    const key = missingRegistrationFields(asset, route).length ? 'incomplete' : 'submittable'
     const finding = findings.find((row: any) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId))
     return { index: index + 1, ip: asset.ip, name: asset.hostname ?? '', assetType: asset.assetType ?? '未知',
       os: asset.os ?? finding?.osName ?? '未识别', deployForm: asset.deployForm ?? '', status_key: key,
@@ -965,7 +976,7 @@ export function previewAssets(identity: any, args: any, managed?: Map<string, an
   const lines = [
     `【纳管预览总结】来源：${sourceKindLabel(args.source?.kind)}${source.taskId ? `；任务编号（taskId）${source.taskId}` : ''}${source.ranges ? `；范围 ${source.ranges}` : ''}`,
     `候选总数 ${summary.candidates}；已纳管 ${summary.already_managed}；待纳管 ${summary.pending}`,
-    `设备类型分布：${Object.keys(types).length ? Object.entries(types).map(([key, value]) => `${assetTypeLabel(key === '未知' ? '' : key)} ${value}`).join('；') : '无'}；缺部署形态 ${summary.missing_deploy_form}；类型未知 ${summary.type_unknown}`,
+    `设备类型分布：${Object.keys(types).length ? Object.entries(types).map(([key, value]) => `${assetTypeLabel(key === '未知' ? '' : key)} ${value}`).join('；') : '无'}${route === 'adopt' ? `；缺部署形态 ${summary.missing_deploy_form}` : ''}；类型未知 ${summary.type_unknown}`,
     `冲突 ${summary.conflicts}；未响应 ${summary.unreachable ?? '未知'}（未响应不代表无设备）；SOC基线读失败 ${baselineUnknown}（未知不按0处理）`,
     '',
     `待纳管清单 ${pending.length} 条 · 批次 ${preview_digest.slice(0, 12)}`,
@@ -1500,6 +1511,9 @@ function previewClosure(value: any) {
   const count = (number: any) => Number.isSafeInteger(number) && number >= 0
   if (![candidates, managed, pending, conflicts].every(count) || value.blocked || conflicts !== 0
     || managed + pending !== candidates) return '清单核对存在未解决的冲突或缺项，请核对原清单；尚未新增资产。'
+  if (value.summary.baseline_unknown > 0) {
+    return '已读取这份清单，部分设备的 SOC 台账暂未核实。本次没有新增资产，请核对后再提交。'
+  }
   return `已核对这份清单，已纳管 ${managed} 台，待纳管 ${pending} 台。${pending ? '尚未新增资产。' : '无需新增。'}`
 }
 
@@ -1844,18 +1858,46 @@ function compoundReviewOrigin(identity: any, records: { value: Value }[]) {
   return combined ? { messageId, combined, published } : undefined
 }
 
+function importColumnReply(request: string) {
+  const text = request.trim().replace(/[。！？?!]+$/u, '')
+  const numbered = /^(?:(?:请)?(?:用|选|使用)\s*)?第\s*(\d+|[一二三四五六七八九十])\s*列(?:\s*(?:作(?:为)?|设为)\s*(?:纳管\s*)?IP)?$/iu.exec(text)
+  if (numbered) return { column: Number(numbered[1]) || '零一二三四五六七八九十'.indexOf(numbered[1]) }
+  const label = /^(?:(?:请)?(?:用|选|使用)\s*)?[「“【"]?([^「」“”【】"]+?)[」”】"]?\s*列?\s*(?:作(?:为)?|设为)\s*(?:纳管\s*)?IP$/iu.exec(text)
+  if (label) return { label: label[1].trim() }
+}
+
 function importFollowUp(identity: any) {
-  if (!skipImportRows(identity.request) || !/预览|导入|清单/u.test(identity.request)) return undefined
-  const lastUser = identity.events.filter((event: any) => event.type === 'user/message' && event.data?.source?.kind === 'user'
-    && event.data?.id !== identity.messageId).at(-1)?.data
-  const failed = history(identity.events).filter(({ value }) => value.session_id === identity.sessionId && value.group_id === GROUP_ID
-    && value.kind === 'error' && value.import_user_message_id === lastUser?.id
-    && Array.isArray(value.row_errors) && value.row_errors.length > 0).at(-1)?.value
+  const selection = importColumnReply(identity.request)
+  const skip = skipImportRows(identity.request) && /预览|导入|清单/u.test(identity.request)
+  if (!skip && !selection) return undefined
+  const users = identity.events.filter((event: any) => event.type === 'user/message' && event.data?.source?.kind === 'user'
+    && event.data?.id !== identity.messageId)
+  const previousErrors = new Map<string, Value>(history(identity.events).filter(({ value }) => value.session_id === identity.sessionId
+    && value.group_id === GROUP_ID && value.kind === 'error').map(({ value }) => [value.import_user_message_id, value]))
+  let failed
+  for (let i = users.length - 1; i >= 0; i--) {
+    const user = users[i].data
+    const error = previousErrors.get(user.id)
+    if (error) { failed = error; break }
+    if (!importColumnReply(text(user))) break
+  }
   if (!failed) return undefined
-  const ids = failed.attachments?.map((item: any) => item.attachment_id) ?? (failed.original_attachment_id ? [failed.original_attachment_id] : [])
-  if (ids.length) return { action: 'read_files', attachment_ids: [...new Set(ids as string[])].sort() }
-  if (failed.original_format === 'markdown' && assetMarkdownTableIndex(text(lastUser)) >= 0) {
-    return { action: 'read_markdown', markdown: text(lastUser), messageId: lastUser.id }
+  const ipColumns = [...(failed.import_ip_columns ?? [])]
+  if (selection) {
+    if (!Array.isArray(failed.ip_header_choices) || !failed.ip_header_choices.length) return undefined
+    const matches = failed.ip_header_choices.filter((choice: any) => selection.column !== undefined
+      ? selection.column === choice.column : selection.label === choice.label.trim())
+    if (matches.length !== 1) return { error: failed.error as string }
+    ipColumns.push(matches[0])
+  } else if (!Array.isArray(failed.row_errors) || !failed.row_errors.length) {
+    return undefined
+  }
+  const ids = failed.selected_import_attachment_ids ?? failed.attachments?.map((item: any) => item.attachment_id)
+    ?? (failed.original_attachment_id ? [failed.original_attachment_id] : [])
+  if (ids.length) return { action: 'read_files' as const, attachment_ids: [...new Set(ids as string[])].sort(), ipColumns, skip }
+  const original = users.findLast((event: any) => event.data.id === (failed.import_original_message_id ?? failed.import_user_message_id))?.data
+  if (failed.original_format === 'markdown' && original && assetMarkdownTableIndex(text(original)) >= 0) {
+    return { action: 'read_markdown' as const, markdown: text(original), messageId: original.id, ipColumns, skip }
   }
   return undefined
 }
@@ -1942,7 +1984,9 @@ function programAssetReply(agent: any, turn: number, step: number, signal: Abort
         : '开始解析本轮粘贴的资产表。' }) }
     }
     const retryImport = importFollowUp(identity)
-    if (retryImport) return { signal, args: retryImport.action === 'read_markdown' ? { action: 'read_markdown' } : retryImport }
+    if (retryImport?.error) return { signal, text: retryImport.error }
+    if (retryImport?.action) return { signal, args: retryImport.action === 'read_markdown' ? { action: 'read_markdown' }
+      : { action: 'read_files', attachment_ids: retryImport.attachment_ids } }
     const inventory = inventoryIntent(request)
     if (inventory === 'count') return { signal, args: { action: 'inventory' } }
     if (inventory === 'unmanaged') return { signal, ...scopedInventoryFollowUp(identity) }
@@ -2348,7 +2392,7 @@ export function apply(ctx: any) {
           return group.length === 1 && ['hostname', 'assetType'].every(key => !asset[key] || !group[0][key] || asset[key] === group[0][key])
         })
         const verifiable = consistent.filter(asset => asset.hostname && asset.assetType
-          && asset.hostname === byIp.get(asset.ip)?.[0]?.hostname && asset.assetType === byIp.get(asset.ip)?.[0]?.assetType)
+          && asset.hostname === byIp.get(asset.ip)?.[0]?.hostname && sameAssetType(asset.assetType, byIp.get(asset.ip)?.[0]?.assetType))
         const id = hash([identity.sessionId, messageId, fileSource, runSource])
         if (published && id !== published.comparison_status.id) throw Error('原对账来源已变化，不能沿用旧编号。')
         const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]))
@@ -2384,9 +2428,9 @@ export function apply(ctx: any) {
               if (Array.isArray(rows) && page.total === rows.length && rows.every(row => row?.ip === asset.ip && validAssetId(row.assetId ?? row.id))) {
                 const ids = new Set(rows.map(row => String(row.assetId ?? row.id)))
                 const entry = rows[0]
-                if (ids.size > 1 || (rows.length === 1 && ((entry.hostname && entry.hostname !== asset.hostname) || (entry.assetType && entry.assetType !== asset.assetType)))) {
+                if (ids.size > 1 || (rows.length === 1 && ((entry.hostname && entry.hostname !== asset.hostname) || (entry.assetType && !sameAssetType(entry.assetType, asset.assetType))))) {
                   state = 'conflict'
-                } else if (rows.length === 1 && entry.hostname === asset.hostname && entry.assetType === asset.assetType) {
+                } else if (rows.length === 1 && entry.hostname === asset.hostname && sameAssetType(entry.assetType, asset.assetType)) {
                   state = 'verified'
                   assetId = String(entry.assetId ?? entry.id)
                 }
@@ -2513,26 +2557,32 @@ export function apply(ctx: any) {
       const validated = compound?.importing ?? explicitAssetImport(identity.current.data, identity.request)?.args ?? importFollowUp(identity)
       if (validated?.action !== 'read_files' || !Array.isArray(args.attachment_ids)
         || hash(validated.attachment_ids) !== hash([...args.attachment_ids].sort())) throw Error('合并清单必须对应当前用户选择的真实附件。')
+      const retry = importFollowUp(identity)
+      const ipColumns = retry?.action === 'read_files' ? retry.ipColumns : []
       const input = await readAssetWorkbooks(ctx, exec, validated.attachment_ids!, {
-        skipInvalidRows: skipImportRows(compound?.importText ?? identity.request), managedLargeImport: true,
+        skipInvalidRows: retry?.skip || skipImportRows(compound?.importText ?? identity.request), managedLargeImport: true, ipColumns,
       })
       timings.attachment_read = durationMs(started)
-      const record = { ...input, import_user_message_id: identity.messageId,
-        ...(input.kind === 'workbook' && { attachment_id: 'multi:' + hash([input.source_id, input.import_audit.skip_invalid_rows]) }) }
+      const retryEvidence = { selected_import_attachment_ids: validated.attachment_ids, import_ip_columns: ipColumns }
+      const attachmentId = input.kind === 'workbook'
+        ? 'multi:' + hash([input.source_id, input.import_audit.skip_invalid_rows, ...ipColumns]) : input.attachment_id
+      const record = { ...input, import_user_message_id: identity.messageId, attachment_id: attachmentId,
+        ...(input.kind === 'error' && retryEvidence) }
       if (jsonBytes(input) <= MAX_OUTPUT / 2 && !(input.kind === 'workbook' && input.import_candidates.length > MAX_ASSETS)) return respond(record)
       const id = hash([identity.sessionId, record])
       const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]))
       await mkdir(directory, { recursive: true, mode: 0o700 })
       await writeFile(join(directory, `import-${id}.json`), JSON.stringify(record), { mode: 0o600, flush: true })
       if (input.kind === 'error') return respond({ kind: 'error', complete: false, import_authorized: false, import_cache_id: id,
-        import_user_message_id: identity.messageId, code: input.code, error: input.error,
+        import_user_message_id: identity.messageId, code: input.code, error: input.error, ...retryEvidence,
+        ...(input.ip_header_choices !== undefined && { ip_header_choices: input.ip_header_choices }),
         ...(input.attachments !== undefined && { attachments: input.attachments.map(({ attachment_id }) => ({ attachment_id })) }),
         ...(input.row_errors !== undefined && { row_errors: input.row_errors.slice(0, 10) }),
         ...(input.conflicts !== undefined && { conflicts: input.conflicts.slice(0, 10)
           .map(issue => ({ ...issue, locations: issue.locations.slice(0, 10) })) }),
         row_error_count: input.row_errors?.length ?? 0, conflict_count: input.conflicts?.length ?? 0 })
       return respond({ kind: 'workbook', complete: true, import_authorized: false, requires_confirmation: true, import_cache_id: id,
-        attachment_id: record.attachment_id, import_user_message_id: identity.messageId, import_format: input.import_format,
+        attachment_id: attachmentId, import_user_message_id: identity.messageId, import_format: input.import_format,
         row_count: input.row_count, import_candidate_count: input.import_candidates.length,
         import_audit: { skip_invalid_rows: input.import_audit.skip_invalid_rows, skipped_row_count: input.import_audit.skipped_rows.length,
           duplicate_row_count: input.import_audit.duplicate_rows.length } })
@@ -2545,14 +2595,16 @@ export function apply(ctx: any) {
       const directive = tableIndex < 0 ? input : input.split(/\r?\n/u).slice(0, tableIndex).join('\n')
       if (tableIndex < 0 || !assetImportIntent(directive)) throw new Error('请在当前用户消息中明确要求导入或预览，并粘贴带表头的资产表。')
       try {
-        const parsed = parseAssetMarkdown(input, { skipInvalidRows: Boolean(original) || skipImportRows(directive) })
+        const parsed = parseAssetMarkdown(input, { skipInvalidRows: original?.skip || skipImportRows(directive), ipColumns: original?.ipColumns })
         timings.attachment_read = durationMs(started)
         return respond({ ...parsed, kind: 'workbook', complete: true, import_authorized: false, import_format: 'markdown',
-          import_user_message_id: identity.messageId, attachment_id: 'markdown:' + hash([identity.sessionId, original?.messageId ?? identity.messageId, input, parsed.import_audit?.skip_invalid_rows]),
+          import_user_message_id: identity.messageId, attachment_id: 'markdown:' + hash([identity.sessionId, original?.messageId ?? identity.messageId, input, parsed.import_audit?.skip_invalid_rows, ...(original?.ipColumns ?? [])]),
           requires_confirmation: true })
       } catch (error: any) {
         return respond({ kind: 'error', complete: false, import_authorized: false,
           import_user_message_id: identity.messageId, original_format: 'markdown',
+          import_original_message_id: original?.messageId ?? identity.messageId, import_ip_columns: original?.ipColumns ?? [],
+          ...(error.ip_header_choices !== undefined && { ip_header_choices: error.ip_header_choices }),
           ...(error.code !== undefined && { code: error.code }),
           ...(error.row_errors !== undefined && { row_errors: error.row_errors }),
           ...(error.conflicts !== undefined && { conflicts: error.conflicts }), error: safeDiagnostic(error.message) })
@@ -2888,7 +2940,7 @@ export function apply(ctx: any) {
           const rows = Array.isArray(known?.rows) ? known.rows.filter((row: any) => row?.ip === asset.ip) : []
           const asset_ids = [...new Set<string>(rows.map((row: any) => row.assetId ?? row.id).filter(validSocId).map(String))]
           const conflict_fields = [asset.hostname && rows.some((row: any) => row.hostname && row.hostname !== asset.hostname) && '资产名称',
-            asset.assetType && rows.some((row: any) => row.assetType && row.assetType !== asset.assetType) && '设备类型',
+            asset.assetType && rows.some((row: any) => row.assetType && !sameAssetType(row.assetType, asset.assetType)) && '设备类型',
             asset_ids.length > 1 && '资产编号'].filter(Boolean)
           const inventory_evidence = { id, ip: asset.ip, asset_ids, conflict_fields, page_count: evidencePages(rawReceipt).length }
           const description = preview.blocked ? `身份冲突涉及 ${conflict_fields.join('、') || '台账记录'}，当前不允许登记。`
@@ -2938,7 +2990,7 @@ export function apply(ctx: any) {
     // 设备类型是登记基本字段，两条路线都须补齐；部署形态仅对发现纳管（SOC已证实必填）强制。
     const gaps = preview.assets.map((asset: any, index: number) => ({
       index: index + 1, ip: asset.ip,
-      missing: [!asset.hostname && '资产名称', !asset.assetType && '设备类型', preview.route === 'adopt' && !asset.deployForm && '部署形态'].filter(Boolean),
+      missing: missingRegistrationFields(asset, preview.route),
     })).filter((row: any) => row.missing.length)
     if (gaps.length) {
       const error: any = new Error(`提交前缺字段，未发送SOC写请求：${gaps.map((row: any) => `第${row.index}条 ${row.ip} 缺${row.missing.join('、')}`).join('；')}；补齐后须重新预览并由用户重新确认`)
@@ -3037,7 +3089,7 @@ export function apply(ctx: any) {
         const detail = await readAsset(ASSET_DETAIL, { assetId: readParam }, exec)
         const expected = preview.assets.find((row: any) => row.ip === result.ip)
         result.readback = { observed_at: new Date().toISOString(), facts: detail,
-          verified: sameSocId(detail?.assetId ?? detail?.id, result.assetId) && detail?.ip === expected.ip && (!expected.hostname || detail?.hostname === expected.hostname) && (!expected.assetType || detail?.assetType === expected.assetType) }
+          verified: sameSocId(detail?.assetId ?? detail?.id, result.assetId) && detail?.ip === expected.ip && (!expected.hostname || detail?.hostname === expected.hostname) && (!expected.assetType || sameAssetType(detail?.assetType, expected.assetType)) }
       } catch (error: any) { result.readback = { verified: false, state: 'unknown', reason: safeDiagnostic(error.message) } }
       const baseline = journal.baseline.find((row: any) => row.ip === result.ip)?.facts
       result.registration_effect = result.readback?.verified !== true ? 'unknown'

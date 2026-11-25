@@ -1,10 +1,12 @@
 import { createHash, randomUUID } from 'node:crypto'
+import { isIP } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { runtimeRequire } from './runtime-require.mjs'
 import { selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs'
 import { renderInspectionChat } from './inspection-report-card/presentation.mjs'
 import { registerDeviceStatus } from './device-status-runtime.mjs'
-import { inspectionResultQuestion } from './inspection-preparation-runtime.mjs'
+import { inspectionIntent, inspectionResultQuestion } from './inspection-preparation-runtime.mjs'
+import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs'
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs'
 
 type RecordValue = Record<string, any>
@@ -194,6 +196,7 @@ const faultWaitMs = 75_000
 type ReportDelivery = {
   kind: 'inspection' | 'fault'; turn: number; step: number; runId: string; workflow: string; callId: string; sourceId: string;
   resumed?: boolean; view?: 'summary'; intent?: string; emitted?: boolean; claimed?: boolean; closingText?: string; failure?: string
+  start?: { name: string; args: RecordValue }
 }
 
 function inspectionExecutionRequested(text: string) {
@@ -337,7 +340,33 @@ function faultSource(agent: any, turn: number, step: number, canonical: (name: s
   return undefined
 }
 
-function operatorResultSource(agent: any, turn: number, step: number, canonical: (name: string) => string, inbound?: any) {
+function operatorInspectionStart(prompt: string) {
+  if (!/^(?:请\s*|帮我\s*|麻烦\s*)?(?:重新|再)?(?:做|进行|发起|启动|执行)?\s*(?:一(?:遍|次))?\s*(?:常规|深度)巡检[。！!]*$/u.test(prompt.trim())) return
+  return inspectionIntent(prompt)
+}
+
+function operatorFaultStart(prompt: string) {
+  if (deviceOfflineRequest(prompt)) return 'diagnose_device_offline'
+  if (businessAccessRequest(prompt) && !/取消|停止|暂不|无需|先别|不要|(?:如何|怎么)(?:排查|诊断)/u.test(prompt)) return 'diagnose_business_access'
+}
+
+function singleOfflineTarget(prompt: string) {
+  const match = /^(?:(?:请|帮我)\s*)*(?:(?:排查|诊断|查一下)\s*)?(?:设备\s*)?([\d.]+)\s*(?:这台(?:设备)?\s*)?(?:为什么|为何)\s*(?:不在线|离线)$/u.exec(prompt)
+  return match && isIP(match[1]) === 4 ? match[1] : undefined
+}
+
+function operatorFaultQuestion(prompt: string) {
+  return /^(?:请问|请|帮我)?\s*(?:我)?(?:先|首先)从(?:哪里|哪儿|哪项)查$/u.test(prompt) ? 'next'
+    : /^(?:请问|请|帮我)?\s*(?:刚才|这次|目前|现在|已经)(?:的排故|的排查)?(?:查到|查出|排查出)(?:了)?(?:什么|哪些)(?:了|问题|结果)?$/u.test(prompt) ? 'progress' : undefined
+}
+
+function operatorReportQuestion(prompt: string) {
+  if (!/(?:刚才|本次|这次|同次|原)/u.test(prompt) || !/(?:巡检|排故|排查|故障)报告/u.test(prompt)) return
+  try { reportIntent(prompt, () => false) } catch { return }
+  return /巡检报告/u.test(prompt) ? 'inspection' : 'fault'
+}
+
+function operatorResultSource(ctx: any, agent: any, turn: number, step: number, canonical: (name: string) => string, inbound?: any) {
   if (step !== 1) return
   const { events } = reportSession(agent)
   const start = events.findLast(event => event.type === 'turn/start')
@@ -347,18 +376,56 @@ function operatorResultSource(agent: any, turn: number, step: number, canonical:
   if (!user?.data?.id || user.data.source.kind !== 'user' || Object.hasOwn(user.data.source, 'dshUiReceipt')) return
   const prompt = requestText(user).trim().replace(/[。！？?!]+$/gu, '')
   const inspection = inspectionResultQuestion(prompt)
-  const fault = /^(?:请问|请|帮我)?\s*(?:我)?(?:先|首先)从(?:哪里|哪儿|哪项)查$/u.test(prompt) ? 'next'
-    : /^(?:请问|请|帮我)?\s*(?:刚才|这次|目前|现在|已经)(?:的排故|的排查)?(?:查到|查出|排查出)(?:了)?(?:什么|哪些)(?:了|问题|结果)?$/u.test(prompt) ? 'progress' : undefined
-  if (!inspection && !fault) return
+  const fault = operatorFaultQuestion(prompt)
+  const report = operatorReportQuestion(prompt)
+  if (!inspection && !fault && !report) {
+    const inspectionStart = operatorInspectionStart(prompt)
+    const faultStart = operatorFaultStart(prompt)
+    const operation = inspectionStart ?? faultStart
+    if (!operation) return
+    const kind = inspectionStart ? 'inspection' : 'fault'
+    const group = inspectionStart ? 'inspection-compositions' : 'troubleshooting-compositions'
+    const manager = ctx.get('mcpSessionManager')
+    if (typeof manager?.resolveTool !== 'function') return
+    const actual = manager.resolveTool(group, operation)
+    const visible = ctx.tools.get(actual ?? `mcp__${group}__${operation}`, agent)
+    if (visible) {
+      const target = faultStart === 'diagnose_device_offline' ? singleOfflineTarget(prompt) : undefined
+      if (!actual || !target) return
+      return { sourceId: user.data.id, kind, runId: '', workflow: '',
+        start: { name: actual, args: { asset: { ip: target } } } } as const
+    }
+    const noun = inspectionStart === 'inspection_deep' ? '深度巡检' : inspectionStart ? '常规巡检'
+      : faultStart === 'diagnose_device_offline' ? '设备离线诊断' : '业务访问诊断'
+    const closingText = `当前实例未装载${noun}入口，本轮未发起，也没有同次结果或报告。`
+    return { sourceId: user.data.id, kind, runId: '', workflow: '', closingText } as const
+  }
   const prior = events.filter(event => event.seq < start.seq)
+  const kind: ReportDelivery['kind'] = report ?? (inspection ? 'inspection' : 'fault')
+  const previousUser = prior.findLast(event => {
+    if (event.type !== 'user/message' || event.data?.source?.kind !== 'user') return false
+    const text = requestText(event).trim().replace(/[。！？?!]+$/gu, '')
+    return !(kind === 'inspection' ? inspectionResultQuestion(text) : operatorFaultQuestion(text)) && operatorReportQuestion(text) !== kind
+  })
+  const priorText = previousUser ? requestText(previousUser) : ''
+  const explicitInspection = operatorInspectionStart(priorText)
+  const explicitFault = operatorFaultStart(priorText)
   const previous = prior.findLast(event => event.type === 'tool/call'
     && (inspectionStarts.has(canonical(event.data.name)) || faultStarts.has(canonical(event.data.name))
       || event.data.name === 'asset_onboarding'))
+  const previousTool = previous && canonical(previous.data.name)
   if (inspection === 'priorities' && !/巡检/u.test(prompt)
-    && (!previous || !inspectionStarts.has(canonical(previous.data.name)))) return
-  if (!inspection && (!previous || !faultStarts.has(canonical(previous.data.name)))) return
-  const kind: ReportDelivery['kind'] = inspection ? 'inspection' : 'fault'
+    && (explicitFault || !explicitInspection && (!previousTool || !inspectionStarts.has(previousTool)))) return
+  if (!report && !inspection && (explicitInspection || !explicitFault && (!previousTool || !faultStarts.has(previousTool)))) return
   const base = { sourceId: user.data.id, kind, view: 'summary' as const, intent: inspection ?? fault }
+  if ((kind === 'inspection' ? explicitInspection : explicitFault) && previousUser
+    && !prior.some(event => event.seq > previousUser.seq && event.type === 'tool/call'
+      && (kind === 'inspection' ? inspectionStarts : faultStarts).has(canonical(event.data.name)))) {
+    return { ...base, runId: '', workflow: '', closingText: kind === 'inspection'
+      ? '刚才的巡检没有取得可核对的运行，当前无法列出同次检查结果或报告。'
+      : '刚才的排故没有可核对的同次排故运行，无法给出原排查结论或报告。' }
+  }
+  if (report) return
   try {
     const selected = kind === 'inspection' ? selectInspectionRuns(prior, undefined, canonical, 'latest_completed')[0]
       : selectTroubleshootingRun(agent.id, prior, undefined, canonical)
@@ -379,11 +446,13 @@ async function* programReportStream(delivery: ReportDelivery, signal: AbortSigna
     yield { type: 'finish', reason: { kind: 'stop' } }
     return
   }
-  delivery.emitted = true
-  const args = JSON.stringify({ kind: delivery.kind, run_id: delivery.runId, ...(delivery.view && { view: delivery.view }) })
+  const name = delivery.start?.name ?? exportTool
+  delivery.emitted = !delivery.start
+  const args = JSON.stringify(delivery.start?.args
+    ?? { kind: delivery.kind, run_id: delivery.runId, ...(delivery.view && { view: delivery.view }) })
   yield { type: 'block-start', index: 0, blockType: 'tool-call' }
-  yield { type: 'tool-call-delta', index: 0, id: delivery.callId, name: exportTool, argumentsDelta: args }
-  yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: delivery.callId, name: exportTool, arguments: args } }
+  yield { type: 'tool-call-delta', index: 0, id: delivery.callId, name, argumentsDelta: args }
+  yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: delivery.callId, name, arguments: args } }
   yield { type: 'finish', reason: { kind: 'tool-calls' } }
 }
 
@@ -418,7 +487,7 @@ async function waitInspectionState(delivery: ReportDelivery, read: () => Promise
   throw new Error(delivery.failure)
 }
 
-/** 只取原报告或已完成的故障分析；不启动巡检、诊断、探测或处置。 */
+/** 沿原运行读取报告；明确给出单一 IP 的离线排故使用已装载的只读诊断。 */
 export function apply(ctx: any) {
   const deliveries = new Map<string, ReportDelivery>()
   const ready = new Map<string, ReportDelivery>()
@@ -466,7 +535,7 @@ export function apply(ctx: any) {
     } else {
       deliveries.delete(agent.id)
       let followUp: ReturnType<typeof operatorResultSource>
-      try { followUp = operatorResultSource(agent, turn, step, canonical, inbound[0]) } catch { /* 普通会话继续原流程。 */ }
+      try { followUp = operatorResultSource(ctx, agent, turn, step, canonical, inbound[0]) } catch { /* 普通会话继续原流程。 */ }
       const inspection = followUp ?? inspectionSource(ctx, agent, turn, step, canonical)
       let source = inspection, kind: ReportDelivery['kind'] = followUp?.kind ?? 'inspection'
       if (!source) {

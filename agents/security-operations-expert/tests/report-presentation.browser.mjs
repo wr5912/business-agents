@@ -131,3 +131,25 @@ test('排故复验使用单列列表，作用不同的复验方式仍随所属�
     assert.equal(await page.getByText('具体缺口与未执行检查', { exact: true }).count(), 0)
   })
 })
+
+test('纳管清单可以补齐当前路线必填字段，附件缺部署形态仍可提交', async () => {
+  const bridge = '<script>window.dsh={ready:true,emit:()=>Promise.resolve()};</script>'
+  for (const route of ['manual', 'adopt', undefined]) {
+    const preview = { route, preview_digest: 'a'.repeat(64), session_id: 'asset-required-fields',
+      table: { columns: ['序号', 'IP', '名称', '设备类型', '操作系统', '部署形态', '状态'],
+        rows: [['1', '192.0.2.11', '', '交换机', '', '', '待补全']] }, summary: { pending: 1 } }
+    await inspect(renderAssetPreview(preview, []).replace('</head>', bridge + '</head>'), async page => {
+      const confirm = page.locator('#confirm')
+      const name = page.getByRole('textbox', { name: '第1行 资产名称' })
+      const deploy = page.getByRole('combobox', { name: '第1行 部署形态' })
+      assert.equal(await confirm.isDisabled(), true)
+      await name.fill('样例交换机')
+      assert.equal(await confirm.isEnabled(), route === 'manual')
+      if (route !== 'manual') {
+        await deploy.fill('物理设备')
+        assert.equal(await confirm.isEnabled(), true)
+      }
+      assert.equal(await page.locator('#body .pill').last().innerText(), '可提交')
+    })
+  }
+})

@@ -68,7 +68,7 @@ async function fixture(t, kind = 'inspection', options = {}) {
         },
       } : {}),
     })
-    inner.tools.register(createMcpToolDefinition(inner, { name: name(start), rawName: start, inputSchema: { type: 'object' },
+    if (!options.missingStart) inner.tools.register(createMcpToolDefinition(inner, { name: name(start), rawName: start, inputSchema: { type: 'object' },
       async call() { assert.fail('报告读取不得重新启动业务组合') },
     }))
     if (options.deviceStatus) inner.tools.register(createMcpToolDefinition(inner, {
@@ -666,4 +666,67 @@ test('设备离线与原报告使用同一条首要建议，异 Run 制品不能
     else assert.match(output, /先核查：核对宿主侧的电源状态.*尚未执行/u)
     assert.doesNotMatch(output, /核对 SOC 心跳/u)
   }
+})
+
+
+test('深度巡检入口不可用后，泛问优先事项沿原请求说明未启动', async t => {
+  const f = await fixture(t, 'inspection', { inspectionKind: 'deep', request: '帮我做一次深度巡检' })
+  f.events.splice(2)
+  const user = appendOperatorFollowUp(f.events, '哪些问题需要先处理？')
+  const reply = await f.step(1, [user], 2)
+  assert.match(reply.find(chunk => chunk.type === 'text-delta')?.text ?? '', /巡检没有取得可核对的运行/u)
+  assert.deepEqual(f.readCalls, [])
+})
+
+test('排故入口不可用后，追问进度如实沿原明确的排故请求', async t => {
+  const f = await fixture(t, 'fault', { request: '帮我排查 192.0.2.189 为什么不在线' })
+  f.events.splice(2)
+  const user = appendOperatorFollowUp(f.events, '现在查到什么了？')
+  const reply = await f.step(1, [user], 2)
+  assert.match(reply.find(chunk => chunk.type === 'text-delta')?.text ?? '', /没有可核对的同次排故运行/u)
+  assert.deepEqual(f.readCalls, [])
+})
+
+test('未启动的新排故在连续追问后仍不会回看旧报告', async t => {
+  const f = await fixture(t, 'fault')
+  appendOperatorFollowUp(f.events, '帮我排查 192.0.2.189 为什么不在线')
+  const turn = (number, text) => {
+    const user = { id: 'fault-followup-' + number, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] }
+    const seq = f.events.at(-1).seq
+    f.events.push({ type: 'turn/end', seq: seq + 1, data: { turn: number - 1, reason: { kind: 'completed' } } },
+      { type: 'turn/start', seq: seq + 2, data: { turn: number } },
+      { type: 'user/message', seq: seq + 3, data: user })
+    return user
+  }
+  for (const [number, question] of [[3, '现在查到什么了？'], [4, '把刚才的排故报告发给我']]) {
+    const output = await f.step(1, [turn(number, question)], number)
+    assert.match(output.find(chunk => chunk.type === 'text-delta')?.text ?? '', /没有可核对的同次排故运行/u)
+  }
+  assert.deepEqual(f.readCalls, [])
+})
+
+test('实例仅有回查工具时，首轮明确交代各入口未装载', async t => {
+  const cases = [
+    ['inspection', '帮我做一次常规巡检', '常规巡检'],
+    ['inspection', '帮我做一次深度巡检', '深度巡检'],
+    ['fault', '排查 192.0.2.189 为什么不在线', '设备离线诊断'],
+    ['fault', '排查 192.0.2.8 访问 192.0.2.189 的 TCP/443 为什么不通', '业务访问诊断'],
+  ]
+  for (const [kind, request, label] of cases) {
+    const f = await fixture(t, kind, { request, missingStart: true })
+    f.events.splice(2)
+    const reply = await f.step(1, [f.events[1].data])
+    assert.match(reply.find(chunk => chunk.type === 'text-delta')?.text ?? '', new RegExp('未装载' + label + '入口', 'u'))
+    assert.deepEqual(f.readCalls, [])
+  }
+})
+
+test('明确指定一个 IP 排查离线时直接进入只读诊断，不补猜观察点', async t => {
+  const f = await fixture(t, 'fault', { faultKind: 'device-offline', request: '帮我排查 192.0.2.189 为什么不在线' })
+  f.events.splice(2)
+  const reply = await f.step(1, [f.events[1].data])
+  const call = reply.find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.equal(call.name, 'mcp__troubleshooting-compositions__diagnose_device_offline')
+  assert.deepEqual(JSON.parse(call.arguments), { asset: { ip: '192.0.2.189' } })
+  assert.deepEqual(f.readCalls, [])
 })

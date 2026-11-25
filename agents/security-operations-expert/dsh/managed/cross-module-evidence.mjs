@@ -50,6 +50,19 @@ export function businessAccessRequest(request) {
     && /(?:协议|端口|服务)|\b(?:TCP|UDP)\b/iu.test(request)
 }
 
+export function deviceOfflineRequest(request) {
+  return !denied.test(request) && !businessAccessRequest(request)
+    && /离线|不在线/u.test(request) && /排查|排故|诊断|分析|查原因|为什么|为何|怎么回事/u.test(request)
+}
+
+export function offlinePathEndpoints(request) {
+  const observer = /(?:^|[，。;\s])(?:从|用|以)\s*([^\s，。；;]+)\s*(?:作为观察点|观察|作为源端)(?=$|[\s，。,；;])/u.exec(request)?.[1]
+  if (!observer || !isIP(observer)) return {}
+  const source = ipIdentity(observer)
+  const targets = requestedIps(request).filter(ip => ip !== source)
+  return { source, target: targets.length === 1 ? targets[0] : undefined }
+}
+
 function text(parts) {
   if (typeof parts === 'string') return parts
   if (!Array.isArray(parts) || !parts.every(item => item?.type === 'text' && typeof item.text === 'string')) return undefined
