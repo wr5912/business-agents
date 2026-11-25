@@ -78,12 +78,15 @@ test('巡检从本 Run 区分范围、核实设备与规则异常，并直接显
     assert.match(await results.locator('.evidence-row').innerText(), /核心区隔离规则/)
     const toggle = results.locator('details.full-results > summary')
     assert.match(await toggle.innerText(), /查看 1 条业务规则的明细/)
+    await page.addStyleTag({ content: 'main.answer .full-results > summary { margin-inline-start: 38px; }' })
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 760)
     const direction = () => toggle.evaluate(el => getComputedStyle(el, '::after').transform)
     const open = await direction()
     assert.match(open, /^matrix\(0\.707107, 0\.707107,/)
     const box = await toggle.boundingBox()
     assert.ok(box.width > 300)
     await toggle.click({ position: { x: box.width - 8, y: box.height / 2 } })
+    assert.equal(await page.evaluate(() => document.documentElement.scrollLeft), 0)
     assert.equal(await results.locator('.result-host').isVisible(), false)
     assert.equal(await results.locator('.check-conclusion').isVisible(), true)
     assert.match(await direction(), /^matrix\(0\.707107, -0\.707107,/)
@@ -126,10 +129,11 @@ test('巡检打印报告默认只含摘要与明细，可勾选原始证据', as
 
 test('排故复验使用单列列表，作用不同的复验方式仍随所属操作显示', async () => {
   const template = await readFile(new URL('../dsh/workspace/.agents/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
-  const first = { title: '查看监听', owner: '主机管理人员', authorization: '只读核查', completionCriteria: '取得监听记录', verificationMethod: '复核目标端口' }
+  const first = { title: '查看监听', owner: '主机管理人员', authorization: '只读核查', completionCriteria: '取得监听记录', verificationMethod: '复核目标端口', evidenceRefs: ['port'] }
   const second = { title: '查看链路', owner: '网络管理人员', authorization: '只读核查', completionCriteria: '取得路径记录', verificationMethod: '复核回程' }
   const report = {
     run_id: runId, kind: 'business-access',
+    items: [{ id: 'port', check: 'portEvidence', run_id: runId, execution_status: 'completed', evidence: { status: 'NO_RECORD' } }],
     unified_conclusion: { primaryRecommendation: first, followupRecommendations: [second] },
   }
   const html = injectJsonData(template, '__FAULT_PRESENTATION_DATA__', { report, receipts: [] })
@@ -142,6 +146,16 @@ test('排故复验使用单列列表，作用不同的复验方式仍随所属�
     assert.match(await next.locator('.next-item').nth(0).innerText(), /复核目标端口/)
     assert.match(await next.locator('.next-item').nth(1).innerText(), /复核回程/)
     assert.equal(await page.getByText('具体缺口与未执行检查', { exact: true }).count(), 0)
+    const basis = next.locator('.next-evidence')
+    assert.equal(await basis.locator('[data-evidence-ref="F1"]').isVisible(), true)
+    await page.evaluate(() => { document.documentElement.dataset.dshFileAction = 'print' })
+    for (const media of ['screen', 'print']) {
+      await page.emulateMedia({ media })
+      assert.match(await basis.innerText(), /还没查到这个端口的监听记录/)
+      assert.equal(await basis.locator('[data-evidence-ref="F1"]').isVisible(), false)
+      assert.equal(await basis.locator('.print-reference').isVisible(), true)
+      assert.equal(await basis.locator('.print-reference').innerText(), '[F1]')
+    }
   })
 })
 

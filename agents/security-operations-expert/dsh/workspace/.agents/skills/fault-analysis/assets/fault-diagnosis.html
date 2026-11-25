@@ -141,7 +141,7 @@ main.fault-answer {
   .fault-answer .check-state { max-width:92px; }
   .fault-answer .observation,.fault-answer .check-reason { grid-template-columns:28px minmax(0,1fr); gap:6px; }
 }
-html[data-dsh-file-action=print] .fault-answer :is(.report-toc a,.ref,[data-evidence-index],.next-evidence) { display:none; }
+html[data-dsh-file-action=print] .fault-answer :is(.report-toc a,.ref,[data-evidence-index]) { display:none; }
 html[data-dsh-file-action=print] .fault-answer .print-reference { display:inline; }
 html[data-dsh-file-action=print] .fault-answer .report-heading {
   display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:10px; align-items:start;
@@ -155,7 +155,7 @@ html[data-dsh-file-action=print] .fault-answer .report-heading > :is(h1,p,nav) {
 .fault-answer .print-control input { margin:0; accent-color:var(--accent); cursor:pointer; }
 @media print {
   html[data-dsh-file-action=print] .fault-answer .report-heading { display:block; }
-  .fault-answer :is(.report-toc a,.ref,.next-evidence) { display:none !important; }
+  .fault-answer :is(.report-toc a,.ref) { display:none !important; }
   .fault-answer .print-reference { display:inline; }
   main.fault-answer { max-width:none; padding:0; }
   .fault-answer :is(.report-actions,.preview-dialog,.evidence-panel,.resource-status,.print-control) { display:none !important; }
@@ -175,7 +175,7 @@ html[data-dsh-file-action=print] .fault-answer .report-heading > :is(h1,p,nav) {
     <section class="answer-section" id="overview-section">
       <h2 class="reply-section-title"><span class="section-number">1</span><span>{{OVERVIEW_TITLE}}</span></h2>
       <div class="overall-verdict"><strong class="judgement-lead">{{ROOT_TITLE}}</strong>{{ROOT_EVIDENCE}}<p class="reading-note">{{ROOT_NOTE}}</p></div>
-      <dl class="overview-facts"><div><dt>{{OBJECT_LABEL}}</dt><dd>{{CONNECTION}}</dd></div>{{PATH}}{{RELATED}}<div><dt>排查进展</dt><dd class="progress-counts"><span><b>{{EXCLUDED}}</b> 项已排除</span><span><b>{{REMAINING_COUNT}}</b> 项待核查</span><span><b>{{UNCOVERED}}</b> 项尚未覆盖</span></dd></div></dl>
+      <dl class="overview-facts"><div><dt>{{OBJECT_LABEL}}</dt><dd>{{CONNECTION}}</dd></div>{{IMPACT}}{{PATH}}{{RELATED}}<div><dt>排查进展</dt><dd class="progress-counts"><span><b>{{EXCLUDED}}</b> 项已排除</span><span><b>{{REMAINING_COUNT}}</b> 项待核查</span><span><b>{{UNCOVERED}}</b> 项尚未覆盖</span></dd></div></dl>
     </section>
     <section class="answer-section" id="checks-section"><h2 class="reply-section-title"><span class="section-number">2</span><span>{{CHECKS_TITLE}}</span></h2><div class="check-list">{{CHECKS}}</div></section>
     {{NEXT_SECTION}}
@@ -407,7 +407,7 @@ if(rows.length)applyFilter();
     "current-source-route": "\u6E90\u5F53\u524D\u8DEF\u7531",
     "current-destination-observation": "\u76EE\u6807\u5F53\u524D\u89C2\u5BDF",
     "tcp-followup-not-executed": "TCP \u540E\u7EE7\u68C0\u67E5\u7F3A\u53E3",
-    "management-observation": "\u7BA1\u7406\u4FA7\u89C2\u5BDF",
+    "management-observation": "管理侧观测",
     "collection-capability": "\u91C7\u96C6\u9002\u7528\u6027",
     "collection-binding": "\u91C7\u96C6\u7ED1\u5B9A",
     "collection-run-state": "\u91C7\u96C6\u8FD0\u884C\u6001",
@@ -498,14 +498,14 @@ if(rows.length)applyFilter();
     const item = entry?.item ?? {}, ev = item.evidence ?? {}, check = String(item.check ?? "");
     const action = String(item.execution_status ?? "unknown");
     if (action === "failed") return `\u8BFB\u53D6\u5931\u8D25${item.error ? `\uFF08${text(item.error).slice(0, 60)}\uFF09` : ""}`;
-    if (action === "not_executed") return "\u672C\u8F6E\u672A\u6267\u884C";
+    if (action === "not_executed") return typeof item.message === "string" && item.message.trim()
+      ? "本轮未执行。 " + socStateInEvidence(item.message) : "本轮未执行";
     if (action === "unavailable") return "\u80FD\u529B\u4E0D\u53EF\u7528\uFF0C\u672A\u53D6\u5F97\u7ED3\u679C";
     if (check === "unique-endpoints") {
       const identity = ev.identity ?? item.identity;
       return identity ? `\u8EAB\u4EFD ${JSON.stringify(identity)}` : "\u8EAB\u4EFD\u7ED3\u679C\u672A\u63D0\u4F9B";
     }
     if (/soc-state$/.test(check) && item.observation_mode === "SOC_LATEST") return endpointObservation(item);
-    if (item.observation_mode === "SOC_LATEST" && item.message) return socStateInEvidence(item.message);
     if (check === "portEvidence") return String(ev.status).toUpperCase() === "NO_RECORD"
       ? "还没查到这个端口的监听记录，先核对目标主机上的服务"
       : "待核实目标服务的监听状态";
@@ -517,6 +517,7 @@ if(rows.length)applyFilter();
       }
       return "SOC 返回 " + ev.candidates.length + " 条候选路由，状态为 " + socState(ev.status);
     }
+    if (item.observation_mode === "SOC_LATEST" && item.message) return socStateInEvidence(item.message);
     if (check === "pathEvidence") {
       const tv = ev.trafficEvidence ?? {};
       return Array.isArray(tv.hops) ? `路径状态为 ${socState(ev.status)}，${ev.sameSessionConfirmed === true ? "已确认同一会话" : "同一会话待确认"}，日志跳数 ${tv.hops.length}，候选策略 ${Array.isArray(ev.candidatePolicies) ? ev.candidatePolicies.length + " 项" : "未提供"}` : "待补齐实际经过的设备";
@@ -858,13 +859,14 @@ if(rows.length)applyFilter();
       && (!present(entry.item.ip) || entry.item.ip === asset.ip)
       && present(onlineValue(entry.item))) : undefined;
     const offlineStatus = offlineState ? " · SOC 设备状态 " + onlineEvidence(offlineState.item) : "";
-    const businessImpact = scope.confirmedImpact === true ? "业务影响已核实" : "业务影响待核实";
+    const businessImpact = scope.confirmedImpact === true ? "已核实有业务影响" : "待评估，尚未核实设备离线是否影响业务";
     return faultFill("main", {
       RUN_ID: text(report.run_id),
       TITLE: title,
       SUBTITLE: offline ? "\u8BBE\u5907\u5728\u7EBF\u5F02\u5E38 \xB7 \u53EA\u8BFB\u8BB0\u5F55" : `\u4E1A\u52A1\u8BBF\u95EE\u6392\u67E5 \xB7 ${protocol}/${text(port, "?")} \xB7 \u53EA\u8BFB\u8BB0\u5F55`,
       OBJECT_LABEL: offline ? "\u5F02\u5E38\u5BF9\u8C61" : "\u8BBF\u95EE\u5BF9\u8C61",
-      CONNECTION: offline ? `设备 ${text(objects.asset ?? asset.ip, "未核")}${offlineStatus} · ${businessImpact}` : `${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")} \xB7 ${protocol}/${text(port, "?")} \xB7 ${connectionStatus}`,
+      CONNECTION: offline ? `设备 ${text(objects.asset ?? asset.ip, "未核")}${offlineStatus}` : `${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")} \xB7 ${protocol}/${text(port, "?")} \xB7 ${connectionStatus}`,
+      IMPACT: fragment(offline ? "<div><dt>业务影响</dt><dd>" + escapeHtml(businessImpact) + "</dd></div>" : ""),
       PATH: fragment(pathOverview),
       RELATED: fragment(relatedText),
       EXCLUDED: excluded.length,

@@ -171,7 +171,11 @@ test('短依据直接显示，多条依据按同次证据和设备逐条列出',
     kind: 'business-access', run_id: runId,
     scope: { source: { ip: '192.0.2.10' }, target: { ip: '198.51.100.20' }, protocol: 'tcp', port: 8080 },
     items: [
-      { id: 'port', run_id: runId, check: 'portEvidence', execution_status: 'completed', evidence: { status: 'NO_RECORD' } },
+      {
+        id: 'port', run_id: runId, check: 'portEvidence', execution_status: 'completed',
+        observation_mode: 'SOC_LATEST', message: 'SOC暂无端口记录，待核查监听状态',
+        evidence: { status: 'NO_RECORD' },
+      },
       { id: 'policy', run_id: runId, check: 'pathEvidence', execution_status: 'completed', candidate_policy_checks: [
         { object: '防火墙 A（192.0.2.1）', message: '有 2 条规则还没解析' },
         { object: '防火墙 B（192.0.2.2）', message: '有 1 条规则还没解析' },
@@ -237,7 +241,10 @@ test('设备排故概况区分 SOC 记录与业务影响，核查依据分开保
           { reason: '缺少该业务的可用性回执' },
         ],
       },
-      { ...base, id: 'management', check: 'management-observation', execution_status: 'unavailable' },
+      {
+        ...base, id: 'management', check: 'management-observation', execution_status: 'not_executed',
+        message: '本次未取得管理侧实时响应',
+      },
       { ...base, id: 'old', run_id: 'older', check: 'soc-state', reported_state: 'ONLINE' },
     ],
     unified_conclusion: {
@@ -246,11 +253,12 @@ test('设备排故概况区分 SOC 记录与业务影响，核查依据分开保
     },
   })
   const overview = html.match(/<section[^>]+id="overview-section"[^]*?<\/section>/u)?.[0]
-  assert.match(overview, /SOC 设备状态 OFFLINE（离线） · 业务影响待核实/u)
+  assert.match(overview, /SOC 设备状态 OFFLINE（离线）<\/dd>/u)
+  assert.match(overview, /<dt>业务影响<\/dt><dd>待评估，尚未核实设备离线是否影响业务<\/dd>/u)
   const next = html.match(/<section[^>]+id="next-section"[^]*?<\/section>/u)?.[0]
   assert.match(next, /<li>[^<]*OFFLINE（离线）[^<]*<button[^>]*data-evidence-ref="F2"/u)
   assert.match(next, /<li>[^<]*读取了 SOC 告警记录[^<]*<button[^>]*data-evidence-ref="F3"/u)
-  assert.match(next, /<li>管理侧观察 · 能力不可用，未取得结果 <button[^>]*data-evidence-ref="F4"/u)
+  assert.match(next, /<li>管理侧观测 · 本轮未执行。 本次未取得管理侧实时响应 <button[^>]*data-evidence-ref="F4"/u)
   for (const gap of ['告警保留期未经核对', '应用值班交接记录尚未读取', '缺少该业务的可用性回执']) {
     assert.ok(next.includes('<li>' + gap + '</li>'))
   }
