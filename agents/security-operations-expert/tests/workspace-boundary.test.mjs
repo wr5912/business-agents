@@ -22,6 +22,7 @@ test('工作区边界只接受受信容器路径和显式可写权限', t => {
   assert.equal(canWriteWorkspace(), true)
   assert.equal(isWorkspacePath('/work/project/report.md'), true)
   assert.equal(isWorkspacePath('/work/project/../harness/workspace/report.md'), false)
+  assert.equal(isWorkspacePath('folder/../report.md'), false)
   assert.deepEqual(resolveWorkspacePath('/work/harness/workspace/report.md').inside, false)
 })
 

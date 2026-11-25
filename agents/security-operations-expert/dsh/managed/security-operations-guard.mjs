@@ -438,7 +438,6 @@ export function createSecurityOperationsGuard(options = {}) {
   const canonicalName = options.canonicalName ?? (name => name)
   const trustedRuntime = options.trustedRuntime ?? (() => false)
   const registeredMcp = options.registeredMcp ?? (() => false)
-  const mode = environment.DSH_HARNESS_MODE === 'authoring' ? 'authoring' : 'verification'
   const writableWorkspace = canWriteWorkspace(environment)
   const responseInputs = new WeakMap()
   const beginTurn = () => {}
@@ -457,7 +456,7 @@ export function createSecurityOperationsGuard(options = {}) {
       if (paths.some(path => sensitivePath(path, environment))) return '不得访问 DSH 数据、凭据或 managed/preset 平面'
       if (paths.some(path => outsideWorkspace(path, environment))) return '文件能力仅限当前 Candidate workspace'
       if (tool === 'write' || tool === 'edit') {
-        if (mode !== 'authoring' && !writableWorkspace) return '当前运行工作区为只读，只有开发实例的受信项目工作区允许写入'
+        if (!writableWorkspace) return '当前运行工作区为只读，只有开发实例的受信项目工作区允许写入'
         if (paths.length === 0) return '写操作缺少可验证的 workspace 路径'
       }
       return undefined
@@ -562,7 +561,7 @@ export function createSecurityOperationsGuard(options = {}) {
     return validateResponsePlanOutput(output, input)
   }
 
-  return { decide, validateResponseResult, beginTurn, mode }
+  return { decide, validateResponseResult, beginTurn }
 }
 
 export function apply(ctx) {

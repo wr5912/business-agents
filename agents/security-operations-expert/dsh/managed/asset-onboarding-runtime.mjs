@@ -3,7 +3,7 @@ import { createHash as createHash2 } from "node:crypto";
 import { isIP } from "node:net";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
-import { workspaceRoot } from "./workspace-boundary.mjs";
+import { readBusinessTemplate, injectJsonData } from "./business-html.mjs";
 
 // assets/managed/asset-workbook.mjs
 import { createHash } from "node:crypto";
@@ -680,41 +680,6 @@ async function readAssetWorkbook(ctx, exec, attachmentId) {
       error: known ? error.message : "\u9644\u4EF6\u8BFB\u53D6\u6216\u89E3\u6790\u5931\u8D25\uFF0C\u4E0D\u80FD\u8BC1\u660E\u5B8C\u6574\u5B89\u5168\u89E3\u6790\uFF1B\u672A\u8FD4\u56DE\u90E8\u5206\u6570\u636E\uFF0C\u4E5F\u672A\u6267\u884C\u5BFC\u5165\u3002"
     };
   }
-}
-
-// assets/managed/business-html.mjs
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-function readBusinessTemplate(relative) {
-  const root = process.env.STANDALONE_ROOT;
-  const local = import.meta.url.startsWith("file:") ? dirname(fileURLToPath(import.meta.url)) : null;
-  const workspaces = [
-    ...root ? [resolve(root, "assets/workspace"), resolve(root, "dsh/workspace")] : [],
-    workspaceRoot(),
-    ...local ? [resolve(local, "../workspace")] : []
-  ];
-  for (const workspace of new Set(workspaces)) {
-    try {
-      return readFileSync(resolve(workspace, relative), "utf8");
-    } catch (error) {
-      if (!["ENOENT", "ENOTDIR"].includes(error.code)) throw error;
-    }
-  }
-  throw new Error("\u4E1A\u52A1\u56FA\u5B9A\u6A21\u677F\u672A\u88C5\u8F7D\uFF0C\u8BF7\u6838\u5BF9\u5DE5\u4F5C\u533A\u6302\u8F7D\u8DEF\u5F84");
-}
-function injectJsonData(template, placeholder, data) {
-  const marker = placeholder.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const island = new RegExp(`(<script\\b(?=[^>]*\\btype=["']application/json["'])[^>]*>\\s*)${marker}(\\s*</script>)`, "gi");
-  if ([...template.matchAll(island)].length !== 1) throw new Error("\u56FA\u5B9A\u6A21\u677F\u6570\u636E\u5165\u53E3\u65E0\u6548");
-  const json = JSON.stringify(data).replace(/[<>&\u2028\u2029]/g, (c) => ({
-    "<": "\\u003c",
-    ">": "\\u003e",
-    "&": "\\u0026",
-    "\u2028": "\\u2028",
-    "\u2029": "\\u2029"
-  })[c]);
-  return template.replace(island, (_match, opening, closing) => opening + json + closing);
 }
 
 // assets/managed/asset-onboarding-presentation.mjs

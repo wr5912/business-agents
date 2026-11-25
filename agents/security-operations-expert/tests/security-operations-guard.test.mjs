@@ -19,7 +19,7 @@ test('开发实例的受信项目工作区允许写入，验证工作区和受�
 test('默认验证工作区保持只读，不能把运行模式改成 authoring 绕过受信权限', () => {
   const agent = { session: { header: { delegationDepth: 0 } } }
   const guard = createSecurityOperationsGuard({ environment: {
-    DSH_WORKSPACE_PATH: '/work/harness/workspace', DSH_PERMISSION_MODE: 'read-only',
+    DSH_WORKSPACE_PATH: '/work/harness/workspace', DSH_PERMISSION_MODE: 'read-only', DSH_HARNESS_MODE: 'authoring',
   } })
   assert.match(guard.decide({ agent, name: 'write', arguments: { path: 'report.md' } }), /当前运行工作区为只读/)
   assert.equal(guard.decide({ agent, name: 'read', arguments: { path: 'report.md' } }), undefined)

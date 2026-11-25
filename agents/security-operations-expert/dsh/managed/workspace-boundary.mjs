@@ -23,7 +23,8 @@ export function workspacePermission(environment = process.env) {
 export function resolveWorkspacePath(value, environment = process.env) {
   const root = configuredWorkspace(environment)
   const target = isAbsolute(value) ? resolve(value) : resolve(root, value)
-  let inside = target === root || target.startsWith(root + sep)
+  // 路径在交给原生工具前不能用词法归并消去可能指向外部的符号链接层。
+  let inside = !value.split(sep).includes('..') && (target === root || target.startsWith(root + sep))
   if (inside) {
     let cursor = root
     for (const part of relative(root, target).split(sep).filter(Boolean)) {

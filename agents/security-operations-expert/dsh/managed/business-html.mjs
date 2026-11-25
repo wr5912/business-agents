@@ -1,19 +1,27 @@
-import { readFileSync } from 'node:fs'
-import { dirname, resolve } from 'node:path'
+import { readFileSync, realpathSync } from 'node:fs'
+import { dirname, isAbsolute, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { workspaceRoot } from './workspace-boundary.mjs'
+import { DEFAULT_WORKSPACE } from './workspace-boundary.mjs'
 
-/** Read an owned business template; callers supply the fixed relative path. */
+/** 模板是只读 Harness 资产，调用方传入自身固定的相对路径。 */
 export function readBusinessTemplate(relative) {
+  if (typeof relative !== 'string' || !relative || isAbsolute(relative) || relative.split(sep).includes('..')) {
+    throw new Error('业务模板路径必须位于来源资产目录内')
+  }
   const root = process.env.STANDALONE_ROOT
   const local = import.meta.url.startsWith('file:') ? dirname(fileURLToPath(import.meta.url)) : null
   const workspaces = [
     ...(root ? [resolve(root, 'assets/workspace'), resolve(root, 'dsh/workspace')] : []),
-    workspaceRoot(),
+    DEFAULT_WORKSPACE,
     ...(local ? [resolve(local, '../workspace')] : []),
   ]
   for (const workspace of new Set(workspaces)) {
-    try { return readFileSync(resolve(workspace, relative), 'utf8') }
+    try {
+      const directory = realpathSync(workspace)
+      const template = realpathSync(resolve(directory, relative))
+      if (!template.startsWith(directory + sep)) throw new Error('业务模板路径必须位于来源资产目录内')
+      return readFileSync(template, 'utf8')
+    }
     catch (error) { if (!['ENOENT', 'ENOTDIR'].includes(error.code)) throw error }
   }
   throw new Error('业务固定模板未装载，请核对工作区挂载路径')
