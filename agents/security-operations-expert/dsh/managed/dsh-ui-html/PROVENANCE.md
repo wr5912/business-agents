@@ -25,6 +25,20 @@ README.md 30a9f34599812275d072e48553accc1c7f42d7d6cdb126936114b7cc7410b1a7
 LICENSE 8e66f4e41e5833600fac03dc3c915c44da612c97416281c0ed011d0e8813125c
 ```
 
+## 业务适配版本
+
+主业务版本由业务仓 Git 提交冻结。装载入口、构建元数据和许可沿用上游版本。业务提交 `312dde5940b5621d14ad5e79bb7907a21f7af939` 纳入台账与报告界面适配，`1fa15ab20b39cafbd8fd256439441c49c50173bc` 更新共享实例台账交互。以下为后一个提交中与上游初始清单不同的七个文件，相对于本目录，可用 `sha256sum -c` 核对。后续适配随业务仓提交更新本记录。
+
+```text
+1bb1eb0efb37a1260e10433586802b56bc7ed126308a6d35f845b3e12d143fd4  lib/index.js
+6df55279cce1ffe6820cae235ef0be3e32594057958718de82e27e814f505ddd  lib/bridge.js
+20b7a7d8d809fb5003a484afb48e17d2cfc667dc178e3e4deb23aebc2f67125c  lib/config.js
+0c0fa84caf038f40bb75d9938092f66fc8ec7db07051a3dd4a3aa20a80139120  lib/tool.js
+6f986c25ad3b78c9a469b1e0ddf37bbe7e5d713c748cc61990829ced64f8c657  lib/protocol.js
+7e699e399f1ceeaf4500dc630a43f2647c40198083aeab5af9d08b3ef707faaa  lib/client.js
+f8ff0d2dbf3d7512be1098bfc8bf2a2c8be83486b15f62c58db6253188af5c89  README.md
+```
+
 ## 初始依赖装配记录（历史）
 
 初始装配时的 Profile 目录 `node_modules` 由平台以只读空白目录覆盖，Profile 安装的包无法进入；宿主半通过绝对路径加载，Node 从本目录向上解析 `node_modules`。因此本目录自带扁平依赖闭包（`node_modules/`，不进入 Git，按平台既有做法本地保留），未修改任何依赖源码。

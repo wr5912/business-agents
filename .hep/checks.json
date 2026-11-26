@@ -27,6 +27,7 @@
     "node": [
       "tools/**/test_*.py",
       "agents/security-operations-expert/tests/**/test_*.py",
+      "tests/build-report-runtime.test.mjs",
       "tests/task-runtime.test.mjs",
       "agents/ai-proposal-document-generator/dsh/managed/ai-proposal-workbench/test/workbench.test.mjs",
       "agents/security-operations-expert/tests/*.test.mjs",
