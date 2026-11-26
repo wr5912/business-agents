@@ -1054,7 +1054,7 @@ function buildAssetPreview(identity: any, args: any, source: any, candidates: an
     if (!validAssetId(assetId) || !fields.every(key => present(asset[key]) && present(row[key]) && agrees(key))) {
       defer(asset, '同IP命中台账，但身份依据不足'); continue
     }
-    skipped.push({ ip: asset.ip, name: row.hostname, assetId: String(assetId), reason: 'SOC台账唯一匹配，名称和类型一致' })
+    skipped.push({ ip: asset.ip, name: row.hostname, assetId: String(assetId), lookup_verified: true, reason: 'SOC台账唯一匹配，名称和类型一致' })
   }
   const types: Record<string, number> = {}
   for (const asset of pending) { const key = asset.assetType ?? '未知'; types[key] = (types[key] ?? 0) + 1 }
