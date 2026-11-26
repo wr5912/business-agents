@@ -101,6 +101,24 @@ test('binds current named access to the actual selected source and explicit regi
   assert.equal(resolution.targetBindingProblem(request, args, targets), undefined)
 })
 
+test('keeps the direction of a named access request with a separate query window', () => {
+  const source = asset(17, '业务终端', '192.0.2.17')
+  const target = asset(18, '服务主机', '198.51.100.81')
+  const request = '帮我查一下 业务终端访问 服务主机 的 TCP/8080 为什么不通，回看 2026-11-26 02:01:24 到 02:06:28 UTC。'
+  const endpoints = resolution.accessRequestDirection(request)
+  assert.deepEqual(endpoints, { source: '业务终端', target: '服务主机', parameters: { protocol: 'TCP', port: 8080 } })
+  const picked = {
+    source: { state: 'confirmed', query: '业务终端', selected: source },
+    target: { state: 'confirmed', query: '服务主机', selected: target },
+  }
+  const input = { source, target, protocol: 'tcp', port: 8080 }
+  assert.equal(resolution.targetBindingProblem(request, input, picked), undefined)
+  assert.match(resolution.targetBindingProblem(request, { ...input, source: target, target: source }, picked), /源端/u)
+  assert.match(resolution.targetBindingProblem(request, input, { source: picked.target, target: picked.source }), /源端/u)
+  assert.match(resolution.targetBindingProblem(request, { ...input, port: 80 }, picked), /端口/u)
+  assert.equal(resolution.accessRequestDirection('帮我不要排查 业务终端访问 服务主机 为什么不通'), undefined)
+})
+
 test('resolver groups candidates, then asks for missing parameters and retains the confirmed source', async () => {
   const tools = []
   const events = []

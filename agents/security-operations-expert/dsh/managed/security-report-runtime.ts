@@ -8,7 +8,7 @@ import { registerDeviceStatus } from './device-status-runtime.mjs'
 import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedInspectionRegion } from './inspection-preparation-runtime.mjs'
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs'
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs'
-import { inventoryResolutionText, inventoryTargetForTurn, namedAccessEndpoints, namedAccessProgress,
+import { accessRequestDirection, inventoryResolutionText, inventoryTargetForTurn, namedAccessEndpoints, namedAccessProgress,
   registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 
 type RecordValue = Record<string, any>
@@ -422,11 +422,15 @@ function operatorResultSource(ctx: any, agent: any, turn: number, step: number, 
     if (ctx.tools.get(TARGET_RESOLUTION, agent)) {
       const access = namedAccessEndpoints(prompt), inventory = inventoryTargetForTurn(agent, user.data)
       const region = namedInspectionRegion(prompt)
+      const direct = !access ? accessRequestDirection(prompt) : undefined
       const args = access ? {
         ...(!isIP(access.source) && { source: access.source }),
         ...(!isIP(access.target) && { service: access.target }),
+      } : direct?.parameters && !(isIP(direct.source) && isIP(direct.target)) ? {
+        ...(!isIP(direct.source) && { source: direct.source }),
+        ...(!isIP(direct.target) && { target: direct.target }),
       } : inventory ? { device: inventory } : region ? { region } : undefined
-      if (args) return { sourceId: user.data.id, kind: access ? 'fault' : 'inspection', runId: '', workflow: '',
+      if (args) return { sourceId: user.data.id, kind: access || direct ? 'fault' : 'inspection', runId: '', workflow: '',
         start: { name: TARGET_RESOLUTION, args }, resolveInput: access ? 'access' : inventory ? 'inventory' : undefined } as const
     }
     const inspectionStart = operatorInspectionStart(prompt)

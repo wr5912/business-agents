@@ -230,17 +230,27 @@ function connectionAnswer(request) {
   return fields
 }
 
-export function namedAccessEndpoints(request) {
-  const text = request.trim()
+function parseAccessEndpoints(text) {
   if (/^(?:请\s*)?(?:帮我\s*)?(?:不要|别|先别|取消|暂不|如何|怎么|什么是|能否|只看)/u.test(text)) return
-  const match = /^(?:(?:请)?(?:帮我)?(?:排查|诊断)\s*)?(?:从\s*)?([^，。！；？!?;\n]{1,80}?)\s*(?:到|访问|连接到)\s*([^，。！；？!?;\n]{1,80}?)\s*(?:为什么|为何)?\s*(?:不通|连不上|访问失败|连接失败|时通时断)[。！!？?\s]*$/u.exec(text)
+  const match = /^(?:(?:请\s*)?(?:帮我\s*)?(?:排查|诊断|查一下|查下|查查)\s*)?(?:从\s*)?([^，。！；？!?;\n]{1,80}?)\s*(?:访问到|连接到|访问|到)\s*([^，。！；？!?;\n]{1,80}?)\s*(?:为什么|为何)?\s*(?:不通|连不上|访问失败|连接失败|时通时断)[。！!？?\s]*$/u.exec(text)
   if (!match) return
   const source = match[1].trim()
   const details = /^(.*?)\s*(?:的\s*)?(\b(?:TCP|UDP)\s*(?:[/／:：]\s*|\s+)\d{1,5})$/iu.exec(match[2].trim())
   const target = (details?.[1] ?? match[2]).trim().replace(/的$/u, '').trim()
-  if (!source || !target || isIP(source) && isIP(target)
-    || /[\/／]|端口|协议|\b(?:TCP|UDP)\b/iu.test(target) || target.includes(':') && !isIP(target)) return
+  if (!source || !target || /[\/／]|端口|协议|\b(?:TCP|UDP)\b/iu.test(target) || target.includes(':') && !isIP(target)) return
   return { source, target, ...(details && { parameters: connectionAnswer(details[2]) }) }
+}
+
+export function namedAccessEndpoints(request) {
+  const endpoints = parseAccessEndpoints(request.trim())
+  return endpoints && !(isIP(endpoints.source) && isIP(endpoints.target)) ? endpoints : undefined
+}
+
+export function accessRequestDirection(request) {
+  const text = request.trim()
+  if (/(?:不要|先别|暂不|取消|停止)\s*(?:排查|排故|诊断|启动|执行)/u.test(text)) return
+  const clause = text.replace(/[，,；;]\s*(?:回看|查询历史|查看日志|时间窗口|最近|过去).+$/su, '')
+  return parseAccessEndpoints(clause)
 }
 
 function currentAnswers(agent, message) {
@@ -374,6 +384,20 @@ export function targetBindingProblem(request, args, targets, offline) {
     return
   }
   const named = namedAccessEndpoints(request)
+  const direction = !named && accessRequestDirection(request)
+  if (direction) {
+    const source = isIP(direction.source) ? { ip: direction.source }
+      : targets?.source?.state === 'confirmed' && targets.source.query === direction.source ? targets.source.selected : undefined
+    const target = isIP(direction.target) ? { ip: direction.target }
+      : targets?.target?.state === 'confirmed' && targets.target.query === direction.target ? targets.target.selected
+        : targets?.service?.state === 'confirmed' && targets.service.query === direction.target ? targets.service.selected.endpoint : undefined
+    if (!sameEndpoint(source, args?.source)) return '源端与本次已核实的访问方向不一致。请先按用户原话核对源端。'
+    if (!sameEndpoint(target, args?.target)) return '目的端与本次已核实的访问方向不一致。请先按用户原话核对目的端。'
+    const transport = direction.parameters ?? target
+    if (transport.conflict || transport.protocol && transport.protocol !== String(args?.protocol).toUpperCase()
+      || transport.port !== undefined && transport.port !== args?.port) return '协议或端口与本次指定的访问参数不一致。'
+    return
+  }
   if (named && !isIP(named.source) && targets?.source?.query !== named.source) {
     return '请先用当前 SOC 台账核对源端设备，只有范围明确后才能排查。'
   }
@@ -464,6 +488,11 @@ export function registerInputTargetResolution(ctx, readTool) {
       const entries = Object.entries(args)
       if (!entries.length || entries.some(([role, query]) => !roles.includes(role) || !displayText(query) || !request.includes(query))) {
         return { state: 'invalid', message: '请使用用户本次实际给出的设备名称或 IP。' }
+      }
+      const direction = accessRequestDirection(request)
+      if (direction && entries.some(([role, query]) => role === 'source' ? query !== direction.source
+        : (role === 'target' || role === 'service') && query !== direction.target)) {
+        return { state: 'invalid', message: `请按用户说的方向查询：源端「${direction.source}」，目的端「${direction.target}」。` }
       }
       const record = activeTargets.get(agent)
       const targets = record?.userId === current.id ? { ...record.targets } : {}
