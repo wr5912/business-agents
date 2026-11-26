@@ -835,6 +835,10 @@ export function apply(ctx, _config, dependencies = {}) {
     const turn = activeUserTurn(agent)
     if (!turn) return next()
     const { events, boundary, user } = turn
+    if (tool === 'mcp__troubleshooting-compositions__diagnose_device_offline' && shortBusinessSymptom(userText(user))) {
+      const message = '本轮是业务访问异常。请先核对实际发起端、访问目标、协议和目标端口，再做访问排查。'
+      return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+    }
     if (/^\s*(?:请\s*)?继续(?:排故|排查|诊断|故障排查)?[。！!\s]*$/u.test(userText(user))) {
       const message = '继续排故只读取原运行，本轮未重发诊断。'
       return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
@@ -847,9 +851,8 @@ export function apply(ctx, _config, dependencies = {}) {
         meta: { fault_start: { state: 'blocked_duplicate', first_call_id: first.callId } } }
     }
     const offlineTool = tool.endsWith('__diagnose_device_offline')
-    const request = userText(user)
-    if (offlineTool && (shortBusinessSymptom(request) || businessAccessRequest(request))) {
-      const message = '本轮是业务访问异常。请先核对实际发起端、访问目标、协议和目标端口，再做访问排查。'
+    if (offlineTool && businessAccessRequest(userText(user))) {
+      const message = '本轮是业务访问异常，请按原端点和服务使用访问诊断。'
       return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
     }
     const handoff = readInspectionHandoff(turn, agent)
