@@ -5,9 +5,10 @@ import { runtimeRequire } from './runtime-require.mjs';
 import { selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs';
 import { renderInspectionChat } from './inspection-report-card/presentation.mjs';
 import { registerDeviceStatus } from './device-status-runtime.mjs';
-import { inspectionIntent, inspectionResultQuestion } from './inspection-preparation-runtime.mjs';
+import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedInspectionRegion } from './inspection-preparation-runtime.mjs';
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs';
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs';
+import { namedAccessEndpoints, namedInventoryTarget, registerInputTargetResolution, TARGET_RESOLUTION } from './input-target-resolution.mjs';
 export const name = 'security-report-runtime';
 export const inject = ['tools'];
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -368,6 +369,8 @@ function faultSource(agent, turn, step, canonical) {
     return undefined;
 }
 function operatorInspectionStart(prompt) {
+    if (isOrdinaryRoutine(prompt))
+        return 'inspection_routine';
     if (!/^(?:请\s*|帮我\s*|麻烦\s*)?(?:重新|再)?(?:做|进行|发起|启动|执行)?\s*(?:一(?:遍|次))?\s*(?:常规|深度)巡检[。！!]*$/u.test(prompt.trim()))
         return;
     return inspectionIntent(prompt);
@@ -375,7 +378,7 @@ function operatorInspectionStart(prompt) {
 function operatorFaultStart(prompt) {
     if (deviceOfflineRequest(prompt))
         return 'diagnose_device_offline';
-    if (businessAccessRequest(prompt) && !/取消|停止|暂不|无需|先别|不要|(?:如何|怎么)(?:排查|诊断)/u.test(prompt))
+    if ((businessAccessRequest(prompt) || namedAccessEndpoints(prompt)) && !/取消|停止|暂不|无需|先别|不要|(?:如何|怎么)(?:排查|诊断)/u.test(prompt))
         return 'diagnose_business_access';
 }
 function singleOfflineTarget(prompt) {
@@ -413,6 +416,17 @@ function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
     const fault = operatorFaultQuestion(prompt);
     const report = operatorReportQuestion(prompt);
     if (!inspection && !fault && !report) {
+        if (ctx.tools.get(TARGET_RESOLUTION, agent)) {
+            const access = namedAccessEndpoints(prompt), inventory = namedInventoryTarget(prompt);
+            const region = namedInspectionRegion(prompt);
+            const args = access ? {
+                ...(!isIP(access.source) && { source: access.source }),
+                ...(!isIP(access.target) && { service: access.target }),
+            } : inventory ? { device: inventory } : region ? { region } : undefined;
+            if (args)
+                return { sourceId: user.data.id, kind: access ? 'fault' : 'inspection', runId: '', workflow: '',
+                    start: { name: TARGET_RESOLUTION, args } };
+        }
         const inspectionStart = operatorInspectionStart(prompt);
         const faultStart = operatorFaultStart(prompt);
         const operation = inspectionStart ?? faultStart;
@@ -658,6 +672,7 @@ export function apply(ctx) {
         return tool;
     };
     registerDeviceStatus(ctx, (name, args, callId, exec) => readTool(name, args, callId, exec, undefined, false));
+    registerInputTargetResolution(ctx, (name, args, callId, exec) => readTool(name, args, callId, exec, undefined, false));
     ctx.tools.register({
         name: exportTool,
         timeoutMs: inspectionWaitMs + 60_000,
