@@ -23,6 +23,9 @@ window.__ModuleLoader__.load({
         inspect: '查看调用记录', bytes: '{count} 字节',
         fullReport: '完整报告', previewReport: '预览报告', downloadReport: '下载报告',
         fileDetails: '文件详情', fileName: '文件名', fileSize: '文件大小',
+        threatDownload: '下载 HTML 报告 · {incident}', threatDownloading: '正在下载报告…',
+        threatUnavailable: '报告不可用或当前无权读取。', threatRetry: '报告未能下载，请重试。',
+        threatUnsupported: '请在该实例的 Web 页面下载研判报告。',
       },
       en: {
         inspection: 'Inspection report', fault: 'Fault analysis report', preview: 'Preview HTML', download: 'Download HTML',
@@ -38,8 +41,68 @@ window.__ModuleLoader__.load({
         inspect: 'Inspect call', bytes: '{count} bytes',
         fullReport: 'Complete report', previewReport: 'Preview report', downloadReport: 'Download report',
         fileDetails: 'File details', fileName: 'Filename', fileSize: 'File size',
+        threatDownload: 'Download HTML report · {incident}', threatDownloading: 'Downloading report…',
+        threatUnavailable: 'The report is unavailable or access was denied.', threatRetry: 'Could not download the report. Try again.',
+        threatUnsupported: 'Open this instance in a browser to download the threat report.',
       },
     };
+
+    function threatReportIds(code) {
+      return /^(INC-\d{8}-\d{6}) (run-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.exec(code?.trim())?.slice(1);
+    }
+
+    async function fetchThreatReport(incident, run, base, origin, signal, request = fetch) {
+      const url = new URL(`api/threat-analysis/reports/${run}/download`, base);
+      if (!['https:', 'http:'].includes(url.protocol) || url.origin !== origin) throw Error('threatUnsupported');
+      const response = await request(url, { credentials: 'same-origin', redirect: 'error', signal });
+      if ([401, 403, 404].includes(response.status)) throw Error('threatUnavailable');
+      const filename = `${incident}-${run}.html`;
+      if (!response.ok || !/^text\/html(?:\s*;|$)/i.test(response.headers.get('content-type') ?? '')
+        || response.headers.get('content-disposition') !== `attachment; filename="${filename}"`) throw Error('threatRetry');
+      const length = response.headers.get('content-length');
+      if (length !== null && (!/^\d+$/.test(length) || Number(length) < 1 || Number(length) > 1048576)) throw Error('threatRetry');
+      const blob = await response.blob();
+      if (!blob.size || blob.size > 1048576
+        || length !== null && !response.headers.get('content-encoding') && blob.size !== Number(length)) throw Error('threatRetry');
+      return { blob, filename };
+    }
+
+    function ThreatReportAction({ code, streaming, t, children }) {
+      const ids = threatReportIds(code);
+      if (streaming) return null;
+      if (!ids) return children;
+      return h(ThreatReportButton, { key: ids[1], incident: ids[0], run: ids[1], t });
+    }
+
+    function ThreatReportButton({ incident, run, t }) {
+      const active = React.useRef(null);
+      const [state, setState] = React.useState(null);
+      React.useEffect(() => () => active.current?.abort(), []);
+      const supported = ['http:', 'https:'].includes(window.location.protocol);
+      async function download() {
+        if (active.current) return;
+        const controller = new AbortController();
+        active.current = controller;
+        setState('threatDownloading');
+        try {
+          const { blob, filename } = await fetchThreatReport(incident, run, document.baseURI, window.location.origin, controller.signal);
+          if (controller.signal.aborted) return;
+          const url = URL.createObjectURL(blob);
+          try {
+            const link = document.createElement('a');
+            link.href = url;
+            link.download = filename;
+            link.click();
+            setState('downloadStarted');
+          } finally { setTimeout(() => URL.revokeObjectURL(url), 60000); }
+        } catch (error) {
+          if (!controller.signal.aborted) setState(['threatUnavailable', 'threatUnsupported'].includes(error?.message) ? error.message : 'threatRetry');
+        } finally { if (active.current === controller) active.current = null; }
+      }
+      return h('div', null,
+        h('button', { type: 'button', style: buttonStyle, disabled: !supported || state === 'threatDownloading', onClick: download }, t('threatDownload', { incident })),
+        h('span', { role: 'status', style: { marginInlineStart: 8 } }, !supported ? t('threatUnsupported') : state && t(state)));
+    }
 
     function canonical(value) {
       if (!value || typeof value !== 'object' || Array.isArray(value)
@@ -177,11 +240,15 @@ window.__ModuleLoader__.load({
     }
 
     return {
+      threatReportIds, fetchThreatReport,
       inject: ['slots', 'locale', 'remote', 'remote.workspaceFiles'],
       apply(ctx) {
         for (const [language, dictionary] of Object.entries(dictionaries)) {
           ctx.effect(() => ctx.locale.register(NS, language, dictionary));
         }
+        ctx.slots.inject('conversation.chat.markdown.fence', () => ctx.slots.register({
+          name: 'conversation.chat.markdown.fence', key: 'soc-threat-report', id: 'security-report-download/threat-report', locale: NS,
+        }, ThreatReportAction));
         function SecurityReportTool(props) {
           const { t } = props;
           const sessionId = props.useSession(sessionIdentity);
