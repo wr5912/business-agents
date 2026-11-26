@@ -8,8 +8,10 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, resolve, sep } from 'node:path'
 import { canonicalToolName } from './mcp-tool-identity.mjs'
-import { inspectionIntent } from './inspection-preparation-runtime.mjs'
+import { inspectionIntent, isOrdinaryRoutine } from './inspection-preparation-runtime.mjs'
 import { assetOnboardingBackground, businessAccessRequest, deviceOfflineRequest, offlinePathEndpoints, inspectionOfflineHandoff, inventoryGapHandoff, readThreatInventoryTarget, THREAT_INVENTORY_TARGET } from './cross-module-evidence.mjs'
+import { namedAccessEndpoints, selectedAssetTargets, targetBindingProblem, TARGET_RESOLUTION } from './input-target-resolution.mjs'
+import { selectTroubleshootingRun } from './security-report-source.mjs'
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager']
@@ -64,7 +66,7 @@ export const TOOL_ROUTES = Object.freeze({
     'read_mcp_resource',
   ]),
   assetOnboarding: Object.freeze(['asset_onboarding']),
-  crossModuleEvidence: Object.freeze([CROSS_MODULE_EVIDENCE]),
+  crossModuleEvidence: Object.freeze([CROSS_MODULE_EVIDENCE, TARGET_RESOLUTION]),
   // 分组和直连来源均保留给受信纳管运行时，主会话只调用 asset_onboarding。
   assetOnboardingSoc: Object.freeze(['asset-management', 'ai-soc-master'].flatMap(source => [
     'create_soc_asset_probe',
@@ -609,6 +611,7 @@ export function createSecurityOperationsGuard(options = {}) {
       if (tool === 'schedule_create') {
         const request = userText(activeUserTurn(agent)?.user)
         const intent = inspectionIntent(request)
+        if (isOrdinaryRoutine(request)) return '本轮要求即时常规巡检，不能创建定时任务'
         if (intent === 'results' || /巡检|业务互联/u.test(request) && intent === 'preview') {
           return '本轮仅允许读取已有巡检结果、预览、咨询或取消，不能创建定时任务'
         }
@@ -641,7 +644,7 @@ export function createSecurityOperationsGuard(options = {}) {
       if (depth !== 0) return '资产纳管只允许主 Agent 调用'
       return undefined
     }
-    if (tool === CROSS_MODULE_EVIDENCE) {
+    if (tool === CROSS_MODULE_EVIDENCE || tool === TARGET_RESOLUTION) {
       return depth === 0 ? undefined : '跨模块会话证据只允许主 Agent 读取'
     }
     if (FAULT_TOOLS.has(tool)) {
@@ -841,7 +844,8 @@ export function apply(ctx, _config, dependencies = {}) {
         meta: { fault_start: { state: 'blocked_duplicate', first_call_id: first.callId } } }
     }
     const offlineTool = tool.endsWith('__diagnose_device_offline')
-    if (offlineTool && businessAccessRequest(userText(user))) {
+    const request = userText(user)
+    if (offlineTool && (businessAccessRequest(request) || namedAccessEndpoints(request))) {
       const message = '本轮是业务访问异常，请按原端点和服务使用访问诊断。'
       return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
     }
@@ -863,6 +867,20 @@ export function apply(ctx, _config, dependencies = {}) {
         return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
       }
       exec.arguments = { ...exec.arguments, asset: { assetId: numericId, ip } }
+    }
+    if (handoff.state === 'unrelated') {
+      let problem
+      if (exec.arguments?.resume_run_id !== undefined) {
+        try {
+          const run = selectTroubleshootingRun(agent.id, events.filter(event => event.seq < user.seq),
+            exec.arguments.resume_run_id, canonicalName)
+          const expected = offlineTool ? 'troubleshooting-device-offline' : 'troubleshooting-business-access'
+          if (namedAccessEndpoints(request) || run?.workflow !== expected) throw Error('本轮与原排查不匹配')
+        } catch { problem = '没有可核实的本会话原故障运行，无法沿这个编号继续排查。' }
+      } else {
+        problem = targetBindingProblem(request, exec.arguments, selectedAssetTargets(agent), offlineTool)
+      }
+      if (problem) return { isError: true, error: { message: problem }, content: [{ type: 'text', text: problem }] }
     }
     let window
     try {

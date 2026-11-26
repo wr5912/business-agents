@@ -445,3 +445,32 @@ test('an unavailable or foreign group directory never grants inspection trust or
     assert.equal((await f.execute(agent, 'inspection_deep', 'blocked')).isError, true)
   }
 })
+
+test('口语常规巡检落到同一个组合，既有结果、周期和取消不启动即时巡检', async t => {
+  const f = await fixture(t)
+  for (const request of ['帮我巡检', '帮我做一次巡检', '做常规巡检', '帮我做个例行检查']) {
+    assert.equal(preparation.inspectionIntent(request), 'inspection_routine', request)
+    const agent = f.agent(request, 0, request)
+    await f.prepare(agent)
+    assert.equal((await f.execute(agent, 'inspection_deep', 'wrong', { scope: { all: true } })).isError, true)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'right', {})).isError, false)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'duplicate', { scope: { all: true } })).isError, true)
+  }
+  for (const request of ['每天早上八点做常规巡检', '常规巡检报告给我看一下', '帮我取消常规巡检', '先别巡检']) {
+    const agent = f.agent(request, 0, request)
+    await f.prepare(agent)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'wrong', { scope: { all: true } })).isError, true, request)
+  }
+  assert.deepEqual(f.calls, Array.from({ length: 4 }, () => ({ raw: 'inspection_routine', args: { scope: { all: true } } })))
+})
+
+test('含名称的巡检范围解析失败时不得扩大为全部设备', async t => {
+  const f = await fixture(t)
+  for (const request of ['帮我巡检一下接入区', '请对研发一区做一次巡检', '对测试区做常规巡检']) {
+    const agent = f.agent(request, 0, request)
+    await f.prepare(agent)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'all', { scope: { all: true } })).isError, true, request)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'missing')).isError, true, request)
+  }
+  assert.deepEqual(f.calls, [])
+})

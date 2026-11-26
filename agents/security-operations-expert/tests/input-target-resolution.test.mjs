@@ -1,0 +1,185 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import * as resolution from '../dsh/managed/input-target-resolution.mjs'
+
+const asset = (assetId, hostname, ip) => ({ assetId, hostname, ip, assetType: 'endpoint' })
+const issue = (rows, total = rows.length) => ({ rows, total })
+
+test('uses complete exact SOC identity and dynamically checks a single fuzzy match', async () => {
+  const target = asset(17, '运维席位-17', '192.0.2.17')
+  const queries = []
+  const read = args => {
+    queries.push(args)
+    return issue([target])
+  }
+  const exact = await resolution.findAssetTarget('运维席位-17', read)
+  assert.equal(exact.state, 'confirmed')
+  assert.deepEqual(exact.selected, target)
+  assert.equal(queries[0].hostname, target.hostname)
+
+  queries.length = 0
+  const fuzzy = await resolution.findAssetTarget('运维席位', read)
+  assert.equal(fuzzy.state, 'needs_selection')
+  assert.deepEqual(fuzzy.candidates, [target])
+  assert.equal(queries[1].keyword, '运维席位')
+})
+
+test('does not confuse several exact matches, unrelated keyword matches, and an incomplete page with a unique asset', async () => {
+  const first = asset(11, '巡管台', '192.0.2.11')
+  const second = asset(12, '巡管台', '192.0.2.12')
+  const foreign = { ...asset(13, '其它设备', '192.0.2.13'), vendor: '巡管台' }
+  const matches = await resolution.findAssetTarget('巡管台', () => issue([first, second]))
+  assert.equal(matches.state, 'needs_selection')
+  assert.equal(matches.candidates.length, 2)
+  assert.equal((await resolution.findAssetTarget('巡管台', () => issue([foreign]))).state, 'not_found')
+  assert.equal((await resolution.findAssetTarget('巡管台', () => issue([first], 51))).state, 'incomplete')
+  assert.equal((await resolution.findAssetTarget('巡管台', () => { throw Error('timeout') })).state, 'failed')
+  assert.equal((await resolution.findAssetTarget('999.0.0.1', () => issue([first]))).state, 'invalid')
+})
+
+test('returns exact bound choices only for the current ambiguity and keeps the confirmed side', async () => {
+  const first = asset(31, '备勤台一', '198.51.100.31')
+  const second = asset(32, '备勤台二', '198.51.100.32')
+  const output = {
+    source: { state: 'needs_selection', candidates: [first, second] },
+    target: { state: 'confirmed', selected: first },
+  }
+  const questions = resolution.targetQuestions('request-a', output)
+  assert.equal(questions.length, 1)
+  assert.match(questions[0].options[1].label, /备勤台二.*198.51.100.32/u)
+  assert.notEqual(questions[0].id, resolution.targetQuestions('request-b', output)[0].id)
+  const reply = { answers: [{ id: questions[0].id, selected: [questions[0].options[1].label] }] }
+  const selected = resolution.acceptTargetChoices(output, questions, reply)
+  assert.deepEqual(selected.source.selected, second)
+  assert.deepEqual(selected.target.selected, first)
+  const stale = resolution.acceptTargetChoices(output, questions, { answers: [{ id: 'old', selected: [questions[0].options[0].label] }] })
+  assert.equal(stale.source.state, 'needs_selection')
+})
+
+test('uses current business name and code and only accepts a registered transport endpoint', async () => {
+  const current = { bizId: 81, bizName: '报表中心', bizCode: 'REPORTS', runtimeEnv: 'test', status: 'active' }
+  const exact = query => resolution.findServiceTarget('报表中心', args =>
+    issue(args.filter.bizName ? [{ ...current, externalEndpoint: query }] : []))
+  assert.deepEqual((await exact('udp://198.51.100.81:12345')).selected.endpoint,
+    { ip: '198.51.100.81', protocol: 'UDP', port: 12345 })
+  for (const missing of [null, '198.51.100.81', 'https://report.example.test']) {
+    assert.equal((await exact(missing)).selected.endpoint, undefined)
+  }
+  const two = await resolution.findServiceTarget('报表', args =>
+    issue(args.filter.bizName ? [current, { ...current, bizId: 82, bizName: '报表平台', runtimeEnv: 'prod' }] : []))
+  assert.equal(two.state, 'needs_selection')
+  assert.equal(two.candidates.length, 2)
+})
+
+test('reads actual named layers and freezes filter kind instead of treating every layer as a network', async () => {
+  const rows = [
+    { id: 3, name: '汇聚层', category: 'network_tier' },
+    { id: 4, name: '实验网', category: 'ip_range', cidr: '198.51.100.0/24' },
+    { id: 5, name: '运维部门', category: 'dept', deptId: 9 },
+  ]
+  const hint = name => resolution.findRegionTarget(name, () => rows)
+  assert.deepEqual((await hint('汇聚层')).selected.scope, { layerIds: ['3'] })
+  assert.deepEqual((await hint('实验网')).selected.scope, { cidrs: ['198.51.100.0/24'] })
+  assert.deepEqual((await hint('运维部门')).selected.scope, { deptIds: [9] })
+  assert.equal((await hint('汇聚区')).state, 'needs_selection')
+  assert.equal((await hint('其他范围')).state, 'not_found')
+})
+
+test('binds current named access to the actual selected source and explicit registered endpoint', () => {
+  const request = '监控桌面到报表中心不通'
+  const source = asset(17, '监控桌面', '192.0.2.17')
+  const target = '198.51.100.81'
+  const args = { source, target: { ip: target }, protocol: 'udp', port: 12345 }
+  const targets = {
+    source: { state: 'confirmed', query: '监控桌面', selected: source },
+    service: { state: 'confirmed', query: '报表中心', selected: { endpoint: { ip: target, protocol: 'UDP', port: 12345 } } },
+  }
+  assert.deepEqual(resolution.namedAccessEndpoints(request), { source: '监控桌面', target: '报表中心' })
+  assert.match(resolution.targetBindingProblem(request, args, undefined), /源端/u)
+  assert.match(resolution.targetBindingProblem(request, args, { source: targets.source }), /业务目录/u)
+  assert.match(resolution.targetBindingProblem(request, { ...args, port: 443 }, targets), /端口/u)
+  assert.equal(resolution.targetBindingProblem(request, args, targets), undefined)
+})
+
+test('resolver uses actual bound tools, one native question round, and retains a verified source on real parameter reply', async () => {
+  const tools = []
+  const events = []
+  const user = (id, text) => events.push({ type: 'user/message', data: { id, source: { kind: 'user' }, content: [{ type: 'text', text }] } })
+  const catalog = [
+    ['list_soc_asset', ['hostname', 'keyword', 'ip', 'pageNum', 'pageSize']],
+    ['list_soc_biz_system', ['filter', 'pageNum', 'pageSize']],
+  ].map(([name, fields]) => ({ name, inputSchema: { properties: Object.fromEntries(fields.map(key => [key, {}])) },
+    _meta: { 'io.deepseek.dsh/mcp-group-tool': { kind: 'tool', serverId: 'ai-soc-master', sourceName: name } } }))
+  const manager = {
+    currentGroup: () => ({ targetDigest: 'actual-catalog' }),
+    listGroupTools: () => ({ tools: catalog, _meta: { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: 'actual-catalog' } } }),
+  }
+  const questions = []
+  const ctx = { tools: { register: tool => tools.push(tool), get: () => true }, get: name => name === 'mcpSessionManager' ? manager : {
+    ask: async ({ questions: items }) => {
+      questions.push(items)
+      return { answers: items.map(question => ({ id: question.id, selected: [question.options[0].label] })) }
+    },
+  } }
+  const actualSource = asset(53, '影像终端-53', '192.0.2.53')
+  const service = { bizId: 8, bizName: '收费台', status: 'active', externalEndpoint: null }
+  const calls = []
+  resolution.registerInputTargetResolution(ctx, (name, args) => {
+    calls.push([name, args])
+    return { value: name.includes('biz_system') ? issue(args.filter.bizName ? [service] : [])
+      : issue(args.keyword ? [actualSource] : []) }
+  })
+  const agent = { session: { id: 'exact-session', snapshotEvents: () => events } }
+  user('original', '影像终端到收费台不通')
+  const { targets } = await tools[0].execute({ source: '影像终端', service: '收费台' }, { agent, callId: 'read-only' })
+  assert.equal(questions.length, 1)
+  assert.equal(questions[0].length, 1)
+  assert.deepEqual(targets.source.selected, actualSource)
+  assert.equal(targets.service.selected.endpoint, undefined)
+  assert.equal(calls.length, 4)
+  const args = { source: actualSource, target: { ip: '198.51.100.15' }, protocol: 'tcp', port: 8081 }
+  assert.match(resolution.targetBindingProblem('影像终端到收费台不通', args, targets), /入口|访问地址/u)
+  user('supplement', '访问地址是198.51.100.15，TCP/8081')
+  assert.equal(resolution.targetBindingProblem('访问地址是198.51.100.15，TCP/8081', args, resolution.selectedAssetTargets(agent)), undefined)
+  assert.match(resolution.targetBindingProblem('访问地址是198.51.100.15，TCP/8081',
+    { ...args, source: { ip: '192.0.2.54', assetId: 54 } }, resolution.selectedAssetTargets(agent)), /源端/u)
+  user('unrelated', '现在有多少设备')
+  assert.equal(resolution.selectedAssetTargets(agent), undefined)
+})
+
+test('binds the layer list as the actual read-only master resource projection', async () => {
+  const registered = []
+  let catalogKind = 'resource', readOnlyHint = true, serverId = 'ai-soc-master'
+  const catalog = () => ({
+    tools: [{ name: 'list_soc_layer', inputSchema: { type: 'object', properties: {}, additionalProperties: false },
+      annotations: { readOnlyHint },
+      _meta: { 'io.deepseek.dsh/mcp-group-tool': { kind: catalogKind, serverId, sourceName: 'list_soc_layer' } } }],
+    _meta: { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: 'layer-catalog' } },
+  })
+  const ctx = { tools: { register: tool => registered.push(tool), get: () => true }, get: () => ({
+    currentGroup: () => ({ targetDigest: 'layer-catalog' }), listGroupTools: catalog,
+    resolveTool: () => 'mcp__soc-readonly__list_soc_layer',
+  }) }
+  const calls = []
+  resolution.registerInputTargetResolution(ctx, (name, args) => {
+    calls.push([name, args])
+    return { value: { structuredContent: { contents: [{ text: JSON.stringify({ code: 200,
+      data: [{ id: 17, name: '演练图层', category: 'network_tier' }] }) }] } } }
+  })
+  const run = async () => {
+    const event = { type: 'user/message', data: { id: 'ask-layer', source: { kind: 'user' }, content: [{ type: 'text', text: '巡检演练图层' }] } }
+    const agent = { session: { id: 'layer-session', snapshotEvents: () => [event] } }
+    return (await registered[0].execute({ region: '演练图层' }, { agent, callId: 'layer-read' })).targets.region
+  }
+  assert.deepEqual((await run()).selected.scope, { layerIds: ['17'] })
+  assert.deepEqual(calls, [['mcp__soc-readonly__list_soc_layer', {}]])
+  readOnlyHint = false
+  assert.equal((await run()).state, 'unavailable')
+  readOnlyHint = true
+  catalogKind = 'tool'
+  assert.equal((await run()).state, 'unavailable')
+  catalogKind = 'resource'
+  serverId = 'not-the-master'
+  assert.equal((await run()).state, 'unavailable')
+  assert.equal(calls.length, 1)
+})

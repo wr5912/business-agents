@@ -5,9 +5,10 @@ import { runtimeRequire } from './runtime-require.mjs'
 import { selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs'
 import { renderInspectionChat } from './inspection-report-card/presentation.mjs'
 import { registerDeviceStatus } from './device-status-runtime.mjs'
-import { inspectionIntent, inspectionResultQuestion } from './inspection-preparation-runtime.mjs'
+import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedInspectionRegion } from './inspection-preparation-runtime.mjs'
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs'
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs'
+import { namedAccessEndpoints, namedInventoryTarget, registerInputTargetResolution, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 
 type RecordValue = Record<string, any>
 export const name = 'security-report-runtime'
@@ -341,13 +342,14 @@ function faultSource(agent: any, turn: number, step: number, canonical: (name: s
 }
 
 function operatorInspectionStart(prompt: string) {
+  if (isOrdinaryRoutine(prompt)) return 'inspection_routine'
   if (!/^(?:请\s*|帮我\s*|麻烦\s*)?(?:重新|再)?(?:做|进行|发起|启动|执行)?\s*(?:一(?:遍|次))?\s*(?:常规|深度)巡检[。！!]*$/u.test(prompt.trim())) return
   return inspectionIntent(prompt)
 }
 
 function operatorFaultStart(prompt: string) {
   if (deviceOfflineRequest(prompt)) return 'diagnose_device_offline'
-  if (businessAccessRequest(prompt) && !/取消|停止|暂不|无需|先别|不要|(?:如何|怎么)(?:排查|诊断)/u.test(prompt)) return 'diagnose_business_access'
+  if ((businessAccessRequest(prompt) || namedAccessEndpoints(prompt)) && !/取消|停止|暂不|无需|先别|不要|(?:如何|怎么)(?:排查|诊断)/u.test(prompt)) return 'diagnose_business_access'
 }
 
 function singleOfflineTarget(prompt: string) {
@@ -379,6 +381,16 @@ function operatorResultSource(ctx: any, agent: any, turn: number, step: number, 
   const fault = operatorFaultQuestion(prompt)
   const report = operatorReportQuestion(prompt)
   if (!inspection && !fault && !report) {
+    if (ctx.tools.get(TARGET_RESOLUTION, agent)) {
+      const access = namedAccessEndpoints(prompt), inventory = namedInventoryTarget(prompt)
+      const region = namedInspectionRegion(prompt)
+      const args = access ? {
+        ...(!isIP(access.source) && { source: access.source }),
+        ...(!isIP(access.target) && { service: access.target }),
+      } : inventory ? { device: inventory } : region ? { region } : undefined
+      if (args) return { sourceId: user.data.id, kind: access ? 'fault' : 'inspection', runId: '', workflow: '',
+        start: { name: TARGET_RESOLUTION, args } } as const
+    }
     const inspectionStart = operatorInspectionStart(prompt)
     const faultStart = operatorFaultStart(prompt)
     const operation = inspectionStart ?? faultStart
@@ -600,6 +612,8 @@ export function apply(ctx: any) {
     return tool
   }
   registerDeviceStatus(ctx, (name: string, args: RecordValue, callId: string, exec: any) =>
+    readTool(name, args, callId, exec, undefined, false))
+  registerInputTargetResolution(ctx, (name: string, args: RecordValue, callId: string, exec: any) =>
     readTool(name, args, callId, exec, undefined, false))
   ctx.tools.register({
     name: exportTool,

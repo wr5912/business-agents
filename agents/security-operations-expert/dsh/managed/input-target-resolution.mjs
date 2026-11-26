@@ -1,0 +1,388 @@
+import { createHash } from 'node:crypto'
+import { isIP } from 'node:net'
+
+export const TARGET_RESOLUTION = 'resolve_secops_asset_targets'
+const GROUP = 'soc-readonly'
+const LIST = 'list_soc_asset'
+const SERVICE_LIST = 'list_soc_biz_system'
+const LAYER_LIST = 'list_soc_layer'
+const PAGE_SIZE = 50
+const PAGE_LIMIT = 3
+const VISIBLE_CHOICES = 4
+const NONE = '以上都不是'
+const labels = { source: '源端设备', target: '目的设备', device: '目标设备', service: '目的业务', region: '巡检区域' }
+const roles = Object.keys(labels)
+const activeTargets = new WeakMap()
+const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
+const displayText = value => typeof value === 'string' && value.length <= 120 && !/[\u0000-\u001f\u007f]/u.test(value) ? value.trim() : ''
+const id = value => Number.isSafeInteger(value) && value > 0
+  || typeof value === 'string' && /^[1-9]\d{0,19}$/u.test(value)
+
+function assetIdentity(row) {
+  const assetId = row?.assetId ?? row?.id
+  if (!id(assetId) || !isIP(row?.ip ?? '')) return
+  const asset = { assetId, hostname: displayText(row.hostname), ip: row.ip }
+  for (const key of ['assetType', 'layerName', 'deptName', 'regionName', 'vlanName']) {
+    const value = displayText(row[key])
+    if (value) asset[key] = value
+  }
+  return asset
+}
+
+function lookupFailure(error) {
+  const status = Number(error?.status ?? error?.statusCode ?? error?.code)
+  return status === 401 || status === 403 ? { state: 'denied' } : { state: 'failed' }
+}
+
+async function pages(read, filters, identity) {
+  const records = new Map()
+  let expected
+  for (let pageNum = 1; pageNum <= PAGE_LIMIT; pageNum++) {
+    let page
+    try { page = await read({ ...filters, pageNum, pageSize: PAGE_SIZE }) }
+    catch (error) { return lookupFailure(error) }
+    if (!Array.isArray(page?.rows) || !Number.isSafeInteger(page.total) || page.total < 0) return { state: 'failed' }
+    expected ??= page.total
+    if (page.total !== expected || page.rows.length !== Math.min(PAGE_SIZE, Math.max(0, expected - (pageNum - 1) * PAGE_SIZE))) {
+      return { state: 'incomplete', total: expected }
+    }
+    for (const row of page.rows) {
+      const record = identity(row)
+      if (!record) return { state: 'incomplete', total: expected }
+      const key = String(record.assetId ?? record.bizId)
+      if (records.has(key)) return { state: 'incomplete', total: expected }
+      records.set(key, record)
+    }
+    if (records.size === expected) return { state: 'complete', records: [...records.values()] }
+  }
+  return { state: 'incomplete', total: expected }
+}
+
+function candidateResult(candidates) {
+  if (!candidates.length) return { state: 'not_found' }
+  return { state: 'needs_selection', candidates: candidates.slice(0, VISIBLE_CHOICES), total: candidates.length }
+}
+
+export async function findAssetTarget(query, read) {
+  if (!query || query !== displayText(query)) return { state: 'invalid' }
+  const ip = isIP(query)
+  if (!ip && /^\d{1,3}(?:\.\d{1,3}){2,}$/u.test(query)) return { state: 'invalid' }
+  const exactPage = await pages(read, { [ip ? 'ip' : 'hostname']: query }, assetIdentity)
+  if (exactPage.state !== 'complete') return exactPage
+  const exact = exactPage.records.filter(asset => (ip ? asset.ip : asset.hostname) === query)
+  if (exact.length === 1) return { state: 'confirmed', selected: exact[0] }
+  if (exact.length > 1 || ip) return candidateResult(exact)
+
+  const fuzzyPage = await pages(read, { keyword: query }, assetIdentity)
+  if (fuzzyPage.state !== 'complete') return fuzzyPage
+  const needle = query.toLocaleLowerCase()
+  return candidateResult(fuzzyPage.records.filter(asset => asset.hostname.toLocaleLowerCase().includes(needle)))
+}
+
+function accessEndpoint(value) {
+  if (typeof value !== 'string') return
+  const parsed = /^(tcp|udp):\/\/(\[[0-9a-f:.]+\]|[\d.]+):(\d{1,5})$/iu.exec(value.trim())
+  if (!parsed) return
+  const ip = parsed[2].replace(/[[\]]/gu, ''), port = Number(parsed[3])
+  if (isIP(ip) && port > 0 && port <= 65535) return { ip, protocol: parsed[1].toUpperCase(), port }
+}
+
+function serviceIdentity(row) {
+  if (!row || !id(row.bizId) || !displayText(row.bizName)) return
+  const endpoint = row.status === 'active' ? accessEndpoint(row.externalEndpoint) : undefined
+  return {
+    bizId: row.bizId,
+    name: displayText(row.bizName),
+    code: displayText(row.bizCode),
+    environment: displayText(row.runtimeEnv),
+    ...(endpoint && { endpoint }),
+  }
+}
+
+function matchNamedRecords(query, records, matchText, soften = value => value.toLocaleLowerCase()) {
+  const exact = records.filter(record => matchText(record).includes(query))
+  if (exact.length === 1) return { state: 'confirmed', selected: exact[0] }
+  if (exact.length) return candidateResult(exact)
+  const needle = soften(query)
+  return candidateResult(records.filter(record => needle && matchText(record).some(name => soften(name).includes(needle))))
+}
+
+export async function findServiceTarget(query, read) {
+  const byName = await pages(read, { filter: { bizName: query } }, serviceIdentity)
+  if (byName.state !== 'complete') return byName
+  const byCode = await pages(read, { filter: { bizCode: query } }, serviceIdentity)
+  if (byCode.state !== 'complete') return byCode
+  const records = new Map(byName.records.map(row => [String(row.bizId), row]))
+  for (const row of byCode.records) {
+    const previous = records.get(String(row.bizId))
+    if (previous && JSON.stringify(previous) !== JSON.stringify(row)) return { state: 'incomplete' }
+    records.set(String(row.bizId), row)
+  }
+  return matchNamedRecords(query, [...records.values()], row => [row.name, row.code])
+}
+
+export async function findRegionTarget(query, read) {
+  let rows
+  try { rows = await read({}) }
+  catch (error) { return lookupFailure(error) }
+  if (!Array.isArray(rows)) return { state: 'failed' }
+  const regions = new Map()
+  for (const row of rows) {
+    if (!row || !id(row.id) || !displayText(row.name) || regions.has(String(row.id))) return { state: 'incomplete' }
+    const category = displayText(row.category)
+    const cidr = /^([^/]+)\/(\d{1,3})$/u.exec(row.cidr ?? '')
+    const family = isIP(cidr?.[1] ?? '')
+    const deptId = Number(row.deptId)
+    const scope = category === 'ip_range'
+      ? family && Number(cidr[2]) <= (family === 4 ? 32 : 128) ? { cidrs: [row.cidr] } : undefined
+      : category === 'dept'
+        ? Number.isSafeInteger(deptId) && deptId > 0 ? { deptIds: [deptId] } : undefined
+        : { layerIds: [String(row.id)] }
+    regions.set(String(row.id), { layerId: String(row.id), name: displayText(row.name), code: displayText(row.code), category, scope })
+  }
+  return matchNamedRecords(query, [...regions.values()], row => [row.name, row.code],
+    name => name.toLocaleLowerCase().replace(/(?:区域|图层|区|层)$/u, ''))
+}
+
+export function targetQuestions(binding, targets) {
+  return Object.entries(targets).flatMap(([role, result]) => {
+    if (result.state !== 'needs_selection') return []
+    const digest = createHash('sha256').update(JSON.stringify([binding, role, result.candidates])).digest('hex').slice(0, 24)
+    const options = result.candidates.map((candidate, index) => {
+      const { hostname, name, ip, assetId, code, environment, layerName, regionName, deptName, vlanName, assetType, scope } = candidate
+      return {
+        label: `${index + 1}. ${hostname || name || '未命名设备'}${ip ? `（${ip}）` : ''}`,
+        description: [layerName, regionName, deptName, vlanName, assetType, code, environment, scope?.cidrs?.[0],
+          assetId && `资产 ${assetId}`].filter(Boolean).join(' · '),
+      }
+    })
+    return [{
+      id: `secops-target-${role}-${digest}`,
+      header: labels[role],
+      question: result.total > result.candidates.length
+        ? `查到 ${result.total} 个相似的${labels[role]}，请选择对应项，或补充准确名称。`
+        : `你指的是哪个${labels[role]}？`,
+      options: [...options, { label: NONE, description: '补充准确名称或 IP 后再核对。' }],
+      multiSelect: false,
+    }]
+  })
+}
+
+export function acceptTargetChoices(targets, questions, answer) {
+  const resolved = { ...targets }
+  for (const question of questions) {
+    const role = question.id.split('-')[2]
+    const original = targets[role]
+    const items = answer?.answers?.filter(item => item?.id === question.id) ?? []
+    if (items.length !== 1) continue
+    const [item] = items
+    if (item.custom?.trim()) {
+      const index = /^(?:第)?([1-4])(?:台|个|号)?$/u.exec(item.custom.trim())
+      const candidates = original.candidates.filter((candidate, position) => candidate.ip === item.custom.trim()
+        || position + 1 === Number(index?.[1]))
+      if (candidates.length === 1) resolved[role] = { state: 'confirmed', query: original.query, selected: candidates[0] }
+      continue
+    }
+    if (!Array.isArray(item.selected) || item.selected.length !== 1) continue
+    if (item.selected[0] === NONE) { resolved[role] = { state: 'needs_input', query: original.query }; continue }
+    const index = question.options.findIndex(option => option.label === item.selected[0])
+    if (index >= 0 && index < original.candidates.length) {
+      resolved[role] = { state: 'confirmed', query: original.query, selected: original.candidates[index] }
+    }
+  }
+  return resolved
+}
+
+function userMessages(agent) {
+  const events = agent?.session?.snapshotEvents?.()
+  if (!Array.isArray(events)) return []
+  const own = events.slice(events.findLastIndex(event => event.type === 'session/end-seed' && event.data?.inherited === true) + 1)
+  return own.filter(event => event.type === 'user/message' && event.data?.source?.kind === 'user').map(event => event.data)
+}
+const currentUser = agent => userMessages(agent).at(-1)
+const messageText = message => message?.content?.filter?.(part => part.type === 'text').map(part => part.text).join('\n') ?? ''
+
+function userServiceSupplement(request, originalTarget) {
+  const [protocol] = request.match(/\b(?:TCP|UDP)\b/iu) ?? []
+  const port = Number(/\b(?:TCP|UDP)\s*(?:[/:：／]\s*)?(\d{1,5})\b/iu.exec(request)?.[1])
+  const ips = [...new Set((request.match(/(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])/gu) ?? []).filter(ip => isIP(ip)))]
+  if (!protocol || !(port > 0 && port <= 65535) || /不是|取消|不要|另一个任务/u.test(request)) return
+  if (ips.length === 1
+    && /^(?:(?:实际)?(?:访问)?(?:目的地址|目的IP|入口|地址|访问地址)(?:是|为|[：:]|\s)|\d|https?:\/\/)/iu.test(request.trim())) {
+    return { ip: ips[0], protocol: protocol.toUpperCase(), port }
+  }
+  if (!ips.length && isIP(originalTarget ?? '')
+    && /^(?:协议和端口(?:是|为|[：:]|\s)\s*)?(?:TCP|UDP)\s*(?:[/:：／]\s*)?\d{1,5}[。.!！\s]*$/iu.test(request.trim())) {
+    return { ip: originalTarget, protocol: protocol.toUpperCase(), port }
+  }
+}
+
+export function selectedAssetTargets(agent) {
+  const record = activeTargets.get(agent)
+  if (!record) return
+  const messages = userMessages(agent)
+  const current = messages.at(-1)
+  if (record.userId === current?.id) return record.targets
+  if (record.userId === messages.at(-2)?.id && (record.targets.service || record.targets.source)) {
+    const original = namedAccessEndpoints(messageText(messages.at(-2)))
+    const selected = userServiceSupplement(messageText(current), original?.target)
+    if (selected) return { ...record.targets, target: undefined, service: { state: 'confirmed', selected: { endpoint: selected } } }
+  }
+}
+
+export function namedAccessEndpoints(request) {
+  const text = request.trim()
+  if (/^(?:请\s*)?(?:帮我\s*)?(?:不要|别|先别|取消|暂不|如何|怎么|什么是|能否|只看)/u.test(text)) return
+  const match = /^(?:(?:请)?(?:帮我)?(?:排查|诊断)\s*)?(?:从\s*)?([^，。！；？!?;\n]{1,80}?)\s*(?:到|访问|连接到)\s*([^，。！；？!?;\n]{1,80}?)\s*(?:为什么|为何)?\s*(?:不通|连不上|访问失败|连接失败|时通时断)[。！!？?\s]*$/u.exec(text)
+  if (!match || /[:/／]|端口|协议|\b(?:TCP|UDP)\b/iu.test(match[2])) return
+  const source = match[1].trim(), target = match[2].trim()
+  if (!source || !target || isIP(source) && isIP(target)) return
+  return { source, target }
+}
+
+export function namedInventoryTarget(request) {
+  const match = /^(?:请问\s*|请\s*)?([^，。；？!?;\n]{1,80}?)\s*(?:已经|已)?纳管(?:了)?吗[。？?\s]*$/u.exec(request.trim())
+  const target = match?.[1]?.trim()
+  if (target && !isIP(target) && !/是否|怎么|如何|哪些|这(?:批|些|台)|那(?:批|些|台)|这个|那个|范围|附件|表格|清单/u.test(target)) return target
+}
+
+function sameEndpoint(expected, actual) {
+  return expected && actual?.ip === expected.ip
+    && (expected.assetId === undefined || actual?.assetId !== undefined && String(actual.assetId) === String(expected.assetId))
+}
+
+export function targetBindingProblem(request, args, targets, offline) {
+  if (offline) {
+    const device = targets?.device
+    if (device && (device.state !== 'confirmed' || !sameEndpoint(device.selected, args?.asset))) {
+      return '请先确认本次排查的设备，再按该设备的已核实身份排查。'
+    }
+    return
+  }
+  const named = namedAccessEndpoints(request)
+  if (named && !isIP(named.source) && targets?.source?.query !== named.source) {
+    return '请先用当前 SOC 台账核对源端设备，只有范围明确后才能排查。'
+  }
+  if (named && isIP(named.source) && named.source !== args?.source?.ip) return '源端地址与用户所报地址不一致。'
+  if (named && isIP(named.target) && named.target !== args?.target?.ip) return '目的地址与用户所报地址不一致。'
+  for (const role of ['source', 'target']) {
+    if (targets?.[role] && (targets[role].state !== 'confirmed' || !sameEndpoint(targets[role].selected, args?.[role]))) {
+      return `请先确认本次${labels[role]}，再沿所选设备继续排查。`
+    }
+  }
+  const service = targets?.service
+  if (named && !isIP(named.target) && service?.query !== named.target) {
+    return '请先查询当前业务目录，核实这个业务的实际访问入口。'
+  }
+  if (service || named) {
+    const endpoint = service?.selected?.endpoint
+    if (service?.state !== 'confirmed' || !endpoint || !sameEndpoint(endpoint, args?.target)
+      || endpoint.protocol !== String(args?.protocol).toUpperCase() || endpoint.port !== args?.port) {
+      return '请先核实实际业务访问地址、协议和端口，再沿同一连接排查。'
+    }
+  }
+}
+
+function socValue(result) {
+  const fail = code => Object.assign(new Error('SOC 资产台账查询失败'), { code })
+  if (result?.isError) throw fail(result.error?.status ?? result.error?.code)
+  let value = result?.value ?? result
+  if (value?.structuredContent) value = value.structuredContent
+  if (!value?.rows && !value?.contents && Array.isArray(value?.content)) {
+    value = JSON.parse(value.content.filter(item => item.type === 'text').map(item => item.text).join(''))
+  }
+  if (Array.isArray(value?.contents) && value.contents.length === 1) value = JSON.parse(value.contents[0].text)
+  if (value?.ok === false || value?.code !== undefined && !['0', '200'].includes(String(value.code))) throw fail(value?.code ?? value?.status)
+  return value?.data ?? value?.result ?? value
+}
+
+async function socBindings(ctx, agent, signal) {
+  const manager = ctx.get('mcpSessionManager')
+  const current = manager?.currentGroup?.(GROUP, 2)
+  if (!current?.targetDigest || !manager?.listGroupTools) return
+  const catalog = await manager.listGroupTools(GROUP, 2, signal)
+  const target = catalog?._meta?.['io.deepseek.dsh/mcp-group-target']
+  const assertCurrent = () => {
+    if (current.targetDigest !== manager.currentGroup(GROUP, 2)?.targetDigest) throw Error('当前 SOC 查询来源已变化')
+  }
+  assertCurrent()
+  if (target?.version !== 2 || target.digest !== current.targetDigest || catalog.nextCursor) return
+  return Object.fromEntries([LIST, SERVICE_LIST, LAYER_LIST].flatMap(operation => {
+    const tools = (catalog.tools ?? []).filter(tool => {
+      const owner = tool?._meta?.['io.deepseek.dsh/mcp-group-tool']
+      const sourceKind = operation === LAYER_LIST ? 'resource' : 'tool'
+      return owner?.kind === sourceKind && owner.serverId === 'ai-soc-master' && owner.sourceName === operation
+        && (sourceKind !== 'resource' || tool.annotations?.readOnlyHint === true)
+    })
+    if (tools.length !== 1) return []
+    const [tool] = tools
+    const name = manager.resolveTool?.(GROUP, operation) ?? `mcp__${GROUP}__${tool.name}`
+    return ctx.tools.get(name, agent) ? [[operation, { name, properties: tool.inputSchema?.properties ?? {}, assertCurrent }]] : []
+  }))
+}
+
+export function registerInputTargetResolution(ctx, readTool) {
+  const targetInput = { type: 'string', minLength: 1, maxLength: 120 }
+  ctx.tools.register({
+    name: TARGET_RESOLUTION,
+    description: '只读核对当前 SOC 的真实设备、巡检区域或业务服务。传用户原文中的 source 源端、target 目的设备、device 单个设备、region 现有区域名称、service 实际业务或服务名称。歧义项合并为一次候选选择。工具只查询，不能发起巡检、诊断、扫描或登记。',
+    parameters: { type: 'object', properties: Object.fromEntries(roles.map(role => [role, targetInput])), additionalProperties: false, minProperties: 1 },
+    isConcurrencySafe: () => false,
+    output: { schema: { type: 'object', additionalProperties: true },
+      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    async execute(args, exec) {
+      const { agent, signal } = exec
+      const current = currentUser(agent)
+      if (!current?.id || (agent?.session?.header?.delegationDepth ?? 0) !== 0 || !object(args)) return { state: 'disallowed' }
+      const request = messageText(current)
+      const entries = Object.entries(args)
+      if (!entries.length || entries.some(([role, query]) => !roles.includes(role) || !displayText(query) || !request.includes(query))) {
+        return { state: 'invalid', message: '请使用用户本次实际给出的设备名称或 IP。' }
+      }
+      const record = activeTargets.get(agent)
+      const targets = record?.userId === current.id ? { ...record.targets } : {}
+      const lookup = entries.filter(([role, query]) => targets[role]?.query !== query)
+      if (!lookup.length) return { state: 'resolved', targets }
+      let directory, lookupError
+      try { directory = await socBindings(ctx, agent, signal) }
+      catch (error) { lookupError = lookupFailure(error) }
+      signal?.throwIfAborted()
+      await Promise.all(lookup.map(async ([role, query]) => {
+        const binding = directory?.[role === 'service' ? SERVICE_LIST : role === 'region' ? LAYER_LIST : LIST]
+        if (!binding) { targets[role] = { ...(lookupError ?? { state: 'unavailable' }), query }; return }
+        let sequence = 0
+        const find = role === 'service' ? findServiceTarget : role === 'region' ? findRegionTarget : findAssetTarget
+        const result = await find(query, async filters => {
+          signal?.throwIfAborted()
+          binding.assertCurrent()
+          if (Object.keys(filters).some(field => !Object.hasOwn(binding.properties, field))) {
+            throw Error('当前台账查询不支持所需名称或分页字段')
+          }
+          const value = await readTool(binding.name, filters, `${exec.callId}:${role}:${++sequence}`, exec)
+          binding.assertCurrent()
+          return socValue(value)
+        })
+        targets[role] = { ...result, query }
+      }))
+      signal?.throwIfAborted()
+      activeTargets.set(agent, { userId: current.id, targets })
+      const pending = Object.fromEntries(lookup.map(([role]) => [role, targets[role]]))
+      const questions = targetQuestions(`${agent.session.id}:${current.id}`, pending)
+      let resolved = targets
+      if (questions.length) {
+        try {
+          const provider = ctx.get('userQuestions')
+          if (provider?.ask) {
+            const answer = await provider.ask({ questions, agent, signal })
+            resolved = acceptTargetChoices(targets, questions, answer)
+          }
+        } catch { signal?.throwIfAborted() }
+      }
+      signal?.throwIfAborted()
+      if (currentUser(agent)?.id !== current.id) return { state: 'superseded' }
+      for (const binding of Object.values(directory ?? {})) binding.assertCurrent()
+      activeTargets.set(agent, { userId: current.id, targets: resolved })
+      return { state: 'resolved', targets: resolved }
+    },
+  })
+}
