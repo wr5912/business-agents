@@ -884,8 +884,13 @@ async function loadVerifiedSource(identity: any, source: Value) {
   }
   return record
 }
+type ManagedDiscoveryRow = { ip: string, name: string, assetId: string, reason: string }
+type ScopeInventory = { rows: ManagedDiscoveryRow[], skipped: number, checked_at: string | null }
+
 function managedDiscoveryRows(facts: any) {
-  const rows = new Map<string, { ip: string, name: string, assetId: string, reason: string }>()
+  const rows = new Map<string, ManagedDiscoveryRow>()
+  const scopeRows = facts?.scope_inventory?.rows
+  for (const row of Array.isArray(scopeRows) ? scopeRows : []) rows.set(`${row.ip}/${row.assetId}`, row)
   for (const finding of Array.isArray(facts?.findings) ? facts.findings : []) {
     if (!canonicalIpv4(finding?.ip) || !validAssetId(finding?.adoptedAssetId)) continue
     const { ip, adoptedAssetId } = finding
@@ -897,7 +902,7 @@ function managedDiscoveryRows(facts: any) {
 
 function previewCandidates(source: any, assets: any[]) {
   if (Array.isArray(assets) && assets.length === 0 && nativeRunId(source.native_run_id)
-    && source.raw_evidence && managedDiscoveryRows(source.facts).length) return []
+    && source.raw_evidence && (source.facts?.scope_inventory || managedDiscoveryRows(source.facts).length)) return []
   return normalizeAssets(assets)
 }
 
@@ -1061,6 +1066,11 @@ function buildAssetPreview(identity: any, args: any, source: any, candidates: an
   const summary = {
     source: args.source, ranges: frozenScanOverview(source).ranges, taskId,
     ...(workbook && { workbook_scope: workbook.coverage }),
+    ...(source.facts?.scope_inventory && { scope_inventory: {
+      skipped: source.facts.scope_inventory.skipped,
+      matched: source.facts.scope_inventory.rows.length,
+      checked_at: source.facts.scope_inventory.checked_at,
+    } }),
     candidates: candidates.length + observedManaged.length, already_managed: skipped.length, pending: pending.length,
     type_distribution: types, missing_deploy_form: pending.filter((asset: any) => !asset.deployForm).length,
     type_unknown: pending.filter((asset: any) => !asset.assetType).length,
@@ -1169,6 +1179,43 @@ function ipInDiscoveryScope(ip: string, ranges: string) {
     const base = number(network), size = bits === undefined ? 1 : 2 ** (32 - Number(bits))
     return address >= base && address < base + size
   })
+}
+
+async function visitInventoryPages(read: (args: Value) => Promise<any>, visit: (row: Value, assetId: string) => void) {
+  const seen = new Set<string>(), pageSize = 200, maxPages = 50
+  let expected: number | undefined
+  for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+    const page = await read({ pageNum, pageSize })
+    if (!Number.isSafeInteger(page?.total) || page.total < 0 || page.total > pageSize * maxPages
+      || !Array.isArray(page.rows) || expected !== undefined && expected !== page.total
+      || page.rows.length !== Math.min(pageSize, page.total - seen.size)) throw Error('台账总数或分页回执不一致。')
+    expected = page.total
+    for (const row of page.rows) {
+      const id = row?.assetId ?? row?.id
+      if (!validAssetId(id) || seen.has(String(id))) throw Error('台账存在缺失或重复资产标识。')
+      seen.add(String(id))
+      visit(row, String(id))
+    }
+    if (seen.size === expected) return expected
+  }
+  throw Error('台账超出本轮完整读取上限。')
+}
+
+async function readScopeInventory(source: any, skipped: number, read: (args: Value) => Promise<any>, signal: AbortSignal): Promise<ScopeInventory> {
+  const matched = new Map<string, ManagedDiscoveryRow | null>()
+  const found = new Set(source.facts.findings.map((row: Value) => row.ip))
+  try {
+    await visitInventoryPages(read, (row, assetId) => {
+      const ip = row.ip
+      if (!canonicalIpv4(ip) || found.has(ip) || !ipInDiscoveryScope(ip, source.ranges) || ipInDiscoveryScope(ip, source.excluded_ranges)) return
+      matched.set(ip, matched.has(ip) ? null : { ip, assetId, name: typeof row.hostname === 'string' ? row.hostname : '', reason: '原范围内当前 SOC 台账唯一登记' })
+    })
+    signal?.throwIfAborted()
+    return { rows: [...matched.values()].filter((row): row is ManagedDiscoveryRow => row !== null), skipped, checked_at: new Date().toISOString() }
+  } catch {
+    signal?.throwIfAborted()
+    return { rows: [], skipped, checked_at: null }
+  }
 }
 
 async function readDiscoveryArtifact(runId: string, published: Value, schema: Value | undefined, read: (args: Value) => Promise<Value>) {
@@ -1531,13 +1578,17 @@ export function scanOverviewRows(value: any): [string, string][] {
     : value.kind === 'preview' && previewOutcome(value) ? previewOutcome(value)
     : value.submission === 'prepared_not_started' ? '已收到准备回执，扫描启动请求未发送。'
       : state === 'not_submitted' ? '未提交发现任务，未登记资产。' : noPreviewCandidates(value) ? '未登记资产。' : '尚未新增资产，核对清单并确认后才提交。'
-  const candidateScope = finite(summary.already_managed) ? `候选中已纳管 ${summary.already_managed} 台，确认待纳管 ${summary.pending} 台，冲突 ${summary.conflicts} 台，待核实 ${finite(summary.baseline_unknown) ? summary.baseline_unknown : '未知'} 台；不含范围跳过。` : ''
+  const reviewed = summary.scope_inventory
+  const scopeNote = !reviewed ? '' : reviewed.checked_at
+    ? `在原范围的当前 SOC 台账另核实 ${reviewed.matched} 个已登记地址。原发现回执仅记录跳过数量，无法逐条比对。`
+    : `原发现跳过 ${reviewed.skipped} 个已纳管地址，台账读取失败，跳过地址明细未能核实。`
+  const candidateScope = finite(summary.already_managed) ? `${reviewed ? '清单中' : '候选中'}已纳管 ${summary.already_managed} 台，确认待纳管 ${summary.pending} 台，冲突 ${summary.conflicts} 台，待核实 ${finite(summary.baseline_unknown) ? summary.baseline_unknown : '未知'} 台${reviewed ? '。' : '；不含范围跳过。'}` : ''
   return [
     ['扫描范围', ranges ? cell(ranges) : pasted ? '本轮粘贴的资产表' : excel ? '本会话上传的资产表' : '尚未取得范围信息'],
     ['扫描状态', `${status}${finite(scan.done) ? `，已完成 ${scan.done} 个地址` : ''}`],
     ['地址概况', address],
     ['发现结果', excel && summary.workbook_scope ? workbookScopeText(summary.workbook_scope) : found],
-    ['纳管概要', candidateScope + result],
+    ['纳管概要', candidateScope + scopeNote + result],
   ]
 }
 
@@ -1658,6 +1709,10 @@ function previewClosure(value: any) {
   if (value.summary.baseline_unknown > 0) {
     return '已读取这份清单，部分设备的 SOC 台账暂未核实。本次没有新增资产，请核对后再提交。'
   }
+  const scope = value.summary.scope_inventory
+  if (scope && (!scope.checked_at || scope.matched < scope.skipped)) {
+    return `本次核实已纳管 ${managed} 台，待纳管 ${pending} 台。部分跳过地址的台账明细未能核实，尚未新增资产。`
+  }
   return `已核对这份清单，已纳管 ${managed} 台，待纳管 ${pending} 台。${pending ? '尚未新增资产。' : '无需新增。'}`
 }
 
@@ -1689,7 +1744,7 @@ function previewPresentationReply(agent: any, turn: number, step: number, signal
       || meta.presentation?.schema !== 'asset-preview/v1' || typeof meta.html !== 'string'
       || !htmlMatchesPreview(htmlPreviewData(meta.html), value)) return undefined
     return value.inventory_evidence && value.user_message ? value.user_message
-      : [scanOverviewMarkdown(value), previewClosure(value)].join('\n\n')
+      : previewClosure(value)
   } catch {
     // 缺少完整预览证据时交回现有回复路径。
     return undefined
@@ -2723,35 +2778,23 @@ export function apply(ctx: any) {
       const base = { kind: 'inventory', inventory_user_message_id: identity.messageId, saved: false }
       if (scope.error) return respond({ ...base, complete: false, message: scope.error })
       const filters = scope.filters ?? {}
-      const seen = new Set<string>(), counts: Record<string, number> = Object.create(null)
-      const pageSize = 200
-      let expected: number | undefined, selected = 0, locationUnknown = 0
+      const counts: Record<string, number> = Object.create(null)
+      let selected = 0, locationUnknown = 0
       try {
-        for (let pageNum = 1; pageNum <= 50; pageNum++) {
-          const page = await readAsset(ASSET_LIST, { pageNum, pageSize }, exec, filters)
-          if (!Number.isSafeInteger(page?.total) || page.total < 0 || page.total > pageSize * 50
-            || !Array.isArray(page.rows) || expected !== undefined && expected !== page.total
-            || page.rows.length !== Math.min(pageSize, page.total - seen.size)) throw Error('台账总数或分页回执不一致。')
-          expected = page.total
-          for (const row of page.rows) {
-            const id = row?.assetId ?? row?.id
-            if (!validAssetId(id) || seen.has(String(id))) throw Error('台账存在缺失或重复资产标识。')
-            seen.add(String(id))
-            if (scope.location && row.location !== scope.location) {
-              if (typeof row.location !== 'string' || !row.location.trim()) locationUnknown++
-              continue
-            }
-            selected++
-            const type = typeof row.assetType === 'string' ? displayCell('设备类型', row.assetType) : ''
-            const category = Object.hasOwn(ASSET_TYPE_LABELS, type) ? type : 'unclassified'
-            counts[category] = (counts[category] ?? 0) + 1
+        const expected = await visitInventoryPages(args => readAsset(ASSET_LIST, args, exec, filters), row => {
+          if (scope.location && row.location !== scope.location) {
+            if (typeof row.location !== 'string' || !row.location.trim()) locationUnknown++
+            return
           }
-          if (seen.size === expected) return respond({ ...base, complete: true, checked_at: new Date().toISOString(),
-            scope: scope.location || Object.keys(filters).length ? { filters, ...(scope.location && { location: scope.location }) } : 'visible_soc_inventory',
-            inventory_total: selected, network_total: (counts.switch ?? 0) + (counts.router ?? 0) + (counts.firewall ?? 0),
-            ...(scope.location && { location_unassigned: locationUnknown, inventory_rows_checked: expected }), type_counts: counts })
-        }
-        throw Error('台账超出本轮完整读取上限。')
+          selected++
+          const type = typeof row.assetType === 'string' ? displayCell('设备类型', row.assetType) : ''
+          const category = Object.hasOwn(ASSET_TYPE_LABELS, type) ? type : 'unclassified'
+          counts[category] = (counts[category] ?? 0) + 1
+        })
+        return respond({ ...base, complete: true, checked_at: new Date().toISOString(),
+          scope: scope.location || Object.keys(filters).length ? { filters, ...(scope.location && { location: scope.location }) } : 'visible_soc_inventory',
+          inventory_total: selected, network_total: (counts.switch ?? 0) + (counts.router ?? 0) + (counts.firewall ?? 0),
+          ...(scope.location && { location_unassigned: locationUnknown, inventory_rows_checked: expected }), type_counts: counts })
       } catch (error: any) {
         exec.signal?.throwIfAborted()
         return respond({ ...base, complete: false, inventory_total: null, network_total: null, message: safeDiagnostic(error.message) })
@@ -2912,8 +2955,18 @@ export function apply(ctx: any) {
         if (reports.length !== 1 || typeof published.filename !== 'string' || !positive(published.bytes)) throw Error('原运行未发布唯一的可核对发现产物')
         const artifactStarted = performance.now()
         const artifact = await discoveryArtifact(runId, published, digest, exec)
-        const { facts, taskId, ...verified } = nativeDiscoveryEvidence(artifact, original)
+        const { facts: sourceFacts, taskId, ...verified } = nativeDiscoveryEvidence(artifact, original)
         timings.discovery_artifact_read = durationMs(artifactStarted)
+        const { scope_inventory: _ignoredScopeInventory, ...discovered } = sourceFacts
+        const skipped = frozenScanOverview({ facts: discovered }).managed_skipped
+        let facts = discovered
+        if (taskId && skipped > 0) {
+          const inventoryStarted = performance.now()
+          const scopeInventory = await readScopeInventory({ ...original, facts: discovered }, skipped,
+            args => readAsset(ASSET_LIST, args, exec), exec.signal)
+          facts = { ...discovered, scope_inventory: scopeInventory }
+          timings.inventory_check = durationMs(inventoryStarted)
+        }
         const evidenceId = hash([identity.sessionId, taskId, facts])
         const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]))
         await mkdir(directory, { recursive: true, mode: 0o700 })
@@ -2930,7 +2983,7 @@ export function apply(ctx: any) {
             user_message: connectivity === 'no_response'
               ? '本次未取得该地址的响应，不代表设备不存在；未生成待纳管清单，也未登记资产。'
               : '该地址的连通性或设备身份未能核实；未生成待纳管清单，也未登记资产。' })
-        } else if (!nativePreviewAssets({ facts, taskId }).length && !managedDiscoveryRows(facts).length) return respond({ ...record, candidate_summary: [],
+        } else if (!facts.scope_inventory && !nativePreviewAssets({ facts, taskId }).length && !managedDiscoveryRows(facts).length) return respond({ ...record, candidate_summary: [],
           native_no_candidates: true, user_message: '当前回执没有可纳管的候选，不代表没有遗漏；未登记资产。' })
         return respond(record)
       } catch (error: any) {

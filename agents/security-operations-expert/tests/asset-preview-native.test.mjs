@@ -681,8 +681,7 @@ test('原生预览仅交付一次可独立阅读的收尾，不重复清单', as
   const text = chunks.find(chunk => chunk.type === 'text-delta')?.text
   assert.match(text ?? '', /已纳管 0 台.*待纳管 1 台/u)
   assert.match(text, /尚未新增/u)
-  const overview = result.value.display_markdown.split('\n\n## 2 ')[0]
-  assert.ok(text.startsWith(`${overview}\n\n`), 'the same frozen overview precedes the native close-out')
+  assert.doesNotMatch(text, /资产扫描概况/u, 'the overview stays in the native card')
   assert.doesNotMatch(text, /^\s*\|/mu, 'the frozen table stays in the native card')
   assert.ok(chunks.every(chunk => chunk.block?.type !== 'tool-call'))
   assert.equal(f.modelCalls, 0)
@@ -738,8 +737,14 @@ const accepted = (id, facts = {}) => ({kind: 'discovery', state: 'accepted', tas
 const queryArgs = task_id => ({action: 'query', task_id})
 const valueOf = async (f, args) => (await f.execute(args)).results[0].result
 
-test('原发现运行经原生 SDK 续查，有候选进入预览，零候选正常结束', async t => {
-  for (const eligible of [true, false]) await t.test(eligible ? '有候选' : '零候选', async t => {
+test('原发现运行经原生 SDK 续查，交付待纳管候选和范围内已登记地址', async t => {
+  for (const { eligible, skipped, lookupFailed = false, title } of [
+    { eligible: true, skipped: 0, title: '有候选' },
+    { eligible: false, skipped: 0, title: '零候选且无已纳管跳过' },
+    { eligible: false, skipped: 1, title: '零候选但范围内有已纳管跳过' },
+    { eligible: true, skipped: 1, title: '已纳管跳过与待纳管候选并存' },
+    { eligible: false, skipped: 1, lookupFailed: true, title: '台账读失败仍交付原发现结果' },
+  ]) await t.test(title, async t => {
     const runId = 'run-' + randomUUID(), previewTaskId = '2121777727133233153'
     const message = {id: 'request', source: {kind: 'user'},
       content: [{type: 'text', text: `对${queryRange}执行资产发现和纳管`}]}
@@ -757,14 +762,24 @@ test('原发现运行经原生 SDK 续查，有候选进入预览，零候选正
         content: [{type: 'text', text: 'value is not lossless JSON'}]}}}]
     const facts = taskSnapshot(queryTask, false, {ready: true})
     Object.assign(facts.task, {pendingCount: Number(eligible), unreachableCount: Number(!eligible),
-      coverageJson: {includedRanges: queryRange, excludedRanges: '', previewTaskId, autoAdopt: false}})
+      coverageJson: {includedRanges: queryRange, excludedRanges: '', previewTaskId, autoAdopt: false, managedSkipped: skipped}})
     facts.findings[0].alive = Number(eligible)
+    if (!eligible && skipped) {
+      facts.findings = []
+      Object.assign(facts.task, {total: 0, doneCount: 0, unreachableCount: 0})
+    }
+    const registered = { ip: '192.0.2.2', hostname: '范围内设备', assetId: '3456' }
+    const outside = { ip: '192.0.2.50', hostname: '范围外设备', assetId: '3457' }
     const filename = 'discovery.json', contentType = 'application/json'
     const body = JSON.stringify({schema_version: 'asset-discovery/v1', run_id: runId,
       ranges: queryRange, excluded_ranges: '', autoAdopt: false, taskId: queryTask, previewTaskId,
       facts, completion: {status: 'completed', complete: true}})
     const f = await fixture(t, {
       replay: {header: {id: sid, version: 4, createdAt: 0, isSeeded: false, delegationDepth: 0}, events},
+      inventorySnapshot: () => {
+        if (lookupFailed) throw Error('台账当前不可用')
+        return { total: 2, rows: [registered, outside] }
+      },
       compositionReplies: {
         get_composition_run(args) {
           assert.deepEqual(args, {run_id: runId})
@@ -785,13 +800,14 @@ test('原发现运行经原生 SDK 续查，有候选进入预览，零候选正
     const {value} = result
     assert.equal(value.native_run_id, runId)
     assert.equal(value.state, 'completed')
-    assert.equal(value.ready_for_preview, eligible)
+    assert.equal(value.ready_for_preview, eligible || skipped > 0)
     assert.equal(value.saved, false)
     f.recordResult(value, {id: query.id})
     await f.enterStep({turn: 2, step: 2})
     const reply = await f.stream()
     const reads = ['get_composition_run', 'get_composition_artifact']
-    if (eligible) {
+    if (skipped) reads.push({ name: 'list_soc_asset', args: { pageNum: 1, pageSize: 200 } })
+    if (eligible || skipped) {
       assert.equal(Object.hasOwn(value, 'user_message'), false)
       assert.equal(value.next_action, 'preview')
       const {block: preview} = reply.find(chunk => chunk.block?.type === 'tool-call')
@@ -800,12 +816,17 @@ test('原发现运行经原生 SDK 续查，有候选进入预览，零候选正
       const {result} = (await f.execute(args, preview.id)).results[0]
       assert.equal(result.isError, false, JSON.stringify(result))
       assert.equal(result.value.presentation.status, 'presented')
-      assert.equal(result.value.summary.pending, 1)
+      assert.equal(result.value.summary.pending, Number(eligible))
       assert.equal(result.value.summary.baseline_unknown, 0)
-      assert.equal(result.value.assets[0].findingId, facts.findings[0].findingId)
+      if (eligible) assert.equal(result.value.assets[0].findingId, facts.findings[0].findingId)
+      assert.equal(result.value.summary.already_managed, lookupFailed ? 0 : skipped)
+      const markup = f.calls[0].args.html
+      assert.doesNotMatch(markup, /范围外设备/u)
+      if (skipped && !lookupFailed) assert.match(markup, /范围内设备/u)
+      if (lookupFailed) assert.match(markup, /跳过地址明细未能核实/u)
       assert.equal(result.value.saved, false)
       assert.equal(f.calls.length, 1)
-      reads.push('list_soc_asset')
+      if (eligible) reads.push('list_soc_asset')
     } else {
       assert.equal(value.next_action, 'none')
       assert.match(value.user_message, /没有可纳管的候选/)
