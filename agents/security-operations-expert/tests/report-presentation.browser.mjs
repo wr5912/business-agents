@@ -95,7 +95,7 @@ test('巡检从本 Run 区分范围、核实设备与规则异常，并直接显
   })
 })
 
-test('巡检报告预览集中操作并按宿主合同请求同 Run 制品', async () => {
+test('巡检报告预览下载原始文件，打印请求同次巡检的打印文件', async () => {
   const bridge = '<script>window.calls=[];window.dsh={requestResource:(action,key)=>{calls.push([action,key]);return Promise.resolve()}};</script>'
   await inspect(renderInspectionDocument(inspection).replace('</head>', bridge + '</head>'), async page => {
     assert.deepEqual(await page.locator('.report-actions button').allTextContents(), ['完整证据目录', '预览报告'])
@@ -106,7 +106,7 @@ test('巡检报告预览集中操作并按宿主合同请求同 Run 制品', asy
     const dialog = page.getByRole('dialog', { name: '报告预览' })
     await dialog.getByRole('button', { name: '下载原始 HTML' }).click()
     await dialog.getByRole('button', { name: '打印', exact: true }).click()
-    assert.deepEqual(await page.evaluate(() => window.calls), [['download', 'report'], ['print', 'report']])
+    assert.deepEqual(await page.evaluate(() => window.calls), [['download', 'report'], ['print', 'print']])
   })
 })
 
