@@ -296,10 +296,22 @@ function socValue(result) {
   return value?.data ?? value?.result ?? value
 }
 
-async function socBindings(ctx, agent, signal) {
+async function socBindings(ctx, { agent, signal, toolSet }) {
   const manager = ctx.get('mcpSessionManager')
   const current = manager?.currentGroup?.(GROUP, 2)
-  if (!current?.targetDigest || !manager?.listGroupTools) return
+  if (!current?.targetDigest || !manager?.listGroupTools) {
+    return Object.fromEntries([LIST, SERVICE_LIST].flatMap(operation => {
+      const name = manager?.resolveTool?.(GROUP, operation)
+      const tool = name && ctx.tools.get(name, agent, toolSet)
+      if (!tool?.parameters?.properties) return []
+      const assertCurrent = () => {
+        if (manager.resolveTool(GROUP, operation) !== name || ctx.tools.get(name, agent, toolSet) !== tool) {
+          throw Error('当前 SOC 台账工具来源已变化')
+        }
+      }
+      return [[operation, { name, properties: tool.parameters.properties, assertCurrent }]]
+    }))
+  }
   const catalog = await manager.listGroupTools(GROUP, 2, signal)
   const target = catalog?._meta?.['io.deepseek.dsh/mcp-group-target']
   const assertCurrent = () => {
@@ -317,7 +329,7 @@ async function socBindings(ctx, agent, signal) {
     if (tools.length !== 1) return []
     const [tool] = tools
     const name = manager.resolveTool?.(GROUP, operation) ?? `mcp__${GROUP}__${tool.name}`
-    return ctx.tools.get(name, agent) ? [[operation, { name, properties: tool.inputSchema?.properties ?? {}, assertCurrent }]] : []
+    return ctx.tools.get(name, agent, toolSet) ? [[operation, { name, properties: tool.inputSchema?.properties ?? {}, assertCurrent }]] : []
   }))
 }
 
@@ -344,7 +356,7 @@ export function registerInputTargetResolution(ctx, readTool) {
       const lookup = entries.filter(([role, query]) => targets[role]?.query !== query)
       if (!lookup.length) return { state: 'resolved', targets }
       let directory, lookupError
-      try { directory = await socBindings(ctx, agent, signal) }
+      try { directory = await socBindings(ctx, exec) }
       catch (error) { lookupError = lookupFailure(error) }
       signal?.throwIfAborted()
       await Promise.all(lookup.map(async ([role, query]) => {

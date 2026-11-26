@@ -609,6 +609,10 @@ export function apply(ctx) {
         if (!reply || reply.signal !== request.signal)
             return next();
         batchReplies.delete(request.sessionId);
+        // A registered MCP definition need not be admitted in this step.
+        // Leave discovery to the native model route when the step defers it.
+        if (reply.name && !request.tools?.some((tool) => tool.name === reply.name && tool.deferLoading !== true))
+            return next();
         return (async function* () {
             reply.signal.throwIfAborted();
             if (reply.name) {
