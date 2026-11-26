@@ -110,6 +110,66 @@ test('巡检报告预览下载原始文件，打印请求同次巡检的打印�
   })
 })
 
+test('巡检各章正文和展开面板在宽窄窗口都以第 2 章正文为准', async () => {
+  await inspect(renderInspectionDocument(inspection), async page => {
+    const results = page.locator('[data-result-dimension=status]')
+    await results.locator('.full-results > summary').click()
+    for (const width of [520, 680, 960]) {
+      await page.setViewportSize({ width, height: 920 })
+      const left = await page.locator([
+        '.priority-item .issue-fields dt', '.operator-overview > .overall-verdict',
+        '.operator-overview > .result-intro', '.operator-overview > .dimension-summaries',
+        '.complete-section > .section-note', '[data-result-dimension=status] .check-conclusion',
+        '[data-result-dimension=status] .full-results > summary', '[data-result-dimension=status] .result-host',
+        '[data-result-dimension=status] table', '.report-basis .source-copy',
+      ].join(', ')).evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().left)))
+      assert.ok(left.length >= 10)
+      assert.equal(new Set(left).size, 1, `正文左边界在 ${width}px 宽度应一致，实测 ${left}`)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
+    }
+    assert.deepEqual(await page.locator('.section-number').allTextContents(), ['1', '2', '3', '4'])
+  })
+})
+
+test('巡检基线按原回执区分失败接口，保留已读取报告及每台追踪编号', async () => {
+  const firstTrace = 'a'.repeat(32), secondTrace = 'b'.repeat(32)
+  const report = { run: { id: 17, templateId: 4 }, findings: [] }
+  const readinessFailure = traceId => ({ error: 'ai-soc-ingest/get_admin_baseline_readiness assetId=10：上游 MCP 工具执行失败：'
+    + JSON.stringify({ code: 500, msg: '系统繁忙，请稍后重试', timestamp: 1795664770696, traceId })
+    + '\n调用上游接口失败：HTTP 500 （GET http://example.invalid/admin/baseline/readiness?assetId=10）' })
+  const baseline = { items: [
+    { assetId: 10, hostname: '接入设备甲', status: 'failed', reasonCode: 'BASELINE_READ_FAILED', facts: { readiness: readinessFailure(firstTrace), report } },
+    { assetId: 11, hostname: '接入设备乙', status: 'failed', facts: { readiness: readinessFailure(secondTrace), report } },
+    { assetId: 12, hostname: '接入设备丙', status: 'failed', facts: { report: { error: '调用上游接口失败：HTTP 403 （GET http://example.invalid/admin/baseline/report/latest）' } } },
+    { assetId: 13, hostname: '旧版设备记录', status: 'failed', message: '保存的旧版读取失败记录' },
+  ] }
+  const data = { ...inspection, checks: { ...inspection.checks, baseline } }
+  await inspect(renderInspectionDocument(data), async page => {
+    const section = page.locator('[data-result-dimension=baseline]')
+    const note = await section.locator('.check-note').innerText()
+    assert.match(note, /4 台无法判定基线符合性/)
+    assert.match(note, /2 台设备的 SOC 基线就绪接口返回 HTTP 500（系统繁忙，请稍后重试）/)
+    assert.match(note, /1 台设备的 SOC 最新基线报告接口返回 HTTP 403/)
+    assert.match(note, /1 台设备的回执未提供具体失败信息/)
+    assert.match(note, /其中 2 台的最新基线报告已读取/)
+    assert.equal(note.split('HTTP 500').length - 1, 1)
+    await section.locator('.full-results > summary').click()
+    await section.locator('[data-asset-id="10"]').getByRole('button', { name: '查看详情' }).click()
+    const evidence = section.locator('.evidence-row .evidence-grid')
+    assert.match(await evidence.innerText(), /最新基线报告已读取/)
+    assert.match(await evidence.innerText(), /GET \/admin\/baseline\/readiness/)
+    assert.match(await evidence.innerText(), /2026-11-26T03:46:10\.696Z/)
+    assert.match(await evidence.innerText(), new RegExp(firstTrace))
+    assert.doesNotMatch(await evidence.innerText(), /example\.invalid/)
+    await section.locator('[data-asset-id="11"]').getByRole('button', { name: '查看详情' }).click()
+    assert.match(await evidence.innerText(), new RegExp(secondTrace))
+    assert.doesNotMatch(await evidence.innerText(), new RegExp(firstTrace))
+    await section.locator('[data-asset-id="13"]').getByRole('button', { name: '查看详情' }).click()
+    assert.match(await evidence.innerText(), /保存的旧版读取失败记录/)
+    assert.doesNotMatch(await evidence.innerText(), /HTTP|追踪编号/)
+  })
+})
+
 test('巡检打印报告默认只含摘要与明细，可勾选原始证据', async () => {
   const print = renderInspectionDocument(inspection, { mode: 'report' })
     .replace('<html lang="zh-CN">', '<html lang="zh-CN" data-dsh-file-action="print">')
