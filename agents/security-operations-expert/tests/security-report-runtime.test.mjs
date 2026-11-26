@@ -42,7 +42,9 @@ async function fixture(t, kind = 'inspection', options = {}) {
     if (!options.noReportServices) inner.provide('attachments', {
       async saveFile(value) {
         saved.push(value)
-        return { name: value.name, bytes: value.data.byteLength, attachmentId: `sha256:${createHash('sha256').update(value.data).digest('hex')}` }
+        const digest = options.wrongPrintDigest && value.name.startsWith('inspection-print-')
+          ? '0'.repeat(64) : createHash('sha256').update(value.data).digest('hex')
+        return { name: value.name, bytes: value.data.byteLength, attachmentId: `sha256:${digest}` }
       },
       fileHostPath(value) { return `/fixture/${value.name}` },
     })
@@ -165,7 +167,7 @@ test('原用户消息启动一次常规巡检，原生链自动等待和交付�
   assert.deepEqual(f.readCalls.map(x => x.raw), ['get_composition_run', 'get_composition_run', 'get_composition_run',
     'get_composition_artifact', 'get_composition_artifact'])
   assert.ok(f.readCalls.every(x => x.args.run_id === runId))
-  assert.equal(f.saved.length, 1)
+  assert.equal(f.saved.length, 2)
   f.events.push({ seq: 4, type: 'tool/result', data: { turn: 1, step: 2, message: { toolCallId: call.id,
     source: { kind: 'tool', callId: call.id }, role: 'tool', meta: result.value } } })
   const finale = await f.step(3)
@@ -194,7 +196,7 @@ test('常规巡检同义请求沿本轮实际启动的原运行自动交付', as
   const result = (await f.execute(args, call.name, call.id)).results[0].result
   assert.equal(result.isError, false, JSON.stringify(result.error))
   assert.equal(result.value.presentation.schema, 'inspection-chat/v1')
-  assert.equal(f.saved.length, 1)
+  assert.equal(f.saved.length, 2)
   assert.ok(f.readCalls.every(read => read.args.run_id === runId))
   assert.equal(f.events.filter(e => e.type === 'user/message').length, 1)
 })
@@ -218,7 +220,8 @@ test('深度及全部组合专项由程序交付同次报告，内层回执不�
     assert.equal(result.value.presentation.run_id, runId)
     assert.deepEqual(batch.additionalContexts ?? [], [])
     assert.ok(f.readCalls.every(read => read.args.run_id === runId))
-    assert.equal(f.saved.length, 1)
+    assert.equal(f.saved.length, inspectionKind === 'deep' ? 2 : 1)
+    if (inspectionKind !== 'deep') assert.equal(result.meta.resources.print, undefined)
   })
 })
 
@@ -236,7 +239,7 @@ test('原生周期巡检独立到期只交付本次 Run，混合提醒或普通�
   assert.equal(call?.name, 'export_security_report')
   const result = (await f.execute(JSON.parse(call.arguments), call.name, call.id)).results[0].result
   assert.equal(result.isError, false, JSON.stringify(result.error))
-  assert.equal(f.saved.length, 1)
+  assert.equal(f.saved.length, 2)
 
   for (const [sourceKind, request] of [
     ['schedule', scheduleReminder([prompt, '提醒我查邮箱'])],
@@ -288,8 +291,48 @@ test('自动交付失败后的继续与再次继续始终绑定同一巡检 Run'
   }
   const result = (await f.execute(JSON.parse(call.arguments), call.name, call.id)).results[0].result
   assert.equal(result.isError, false, JSON.stringify(result.error))
-  assert.equal(f.saved.length, 1)
+  assert.equal(f.saved.length, 2)
   assert.ok(f.readCalls.every(read => read.args.run_id === runId))
+})
+
+test('常规与深度巡检从同次运行绑定打印文件，保留审计原件的下载字节', async t => {
+  for (const inspectionKind of ['routine', 'deep']) await t.test(inspectionKind, async t => {
+    const f = await fixture(t, 'inspection', { inspectionKind, details: true })
+    const result = (await f.execute()).results[0].result
+    assert.equal(result.isError, false, JSON.stringify(result.error))
+    const { report, print } = result.meta.resources
+    assert.ok(print, '巡检卡片必须公开独立的 print 资源')
+    assert.equal(f.saved.length, 2)
+    const [audit, printing] = f.saved
+    assert.deepEqual(audit.data, Buffer.from(html))
+    assert.deepEqual(report, { session_id: f.agent.id, file_path: `/fixture/${audit.name}`,
+      filename: audit.name, bytes, sha256 })
+    const printName = `inspection-print-${runId}.html`
+    assert.deepEqual(print, { session_id: f.agent.id, file_path: `/fixture/${printName}`, filename: printName,
+      bytes: printing.data.byteLength, sha256: createHash('sha256').update(printing.data).digest('hex') })
+    assert.equal(printing.name, printName)
+    assert.equal(printing.data.toString('utf8'), result.meta.html)
+    assert.match(result.meta.html, /含原始证据/u)
+    assert.deepEqual(f.readCalls.map(({ raw, args }) => [raw, args.run_id, args.artifactId]), [
+      ['get_composition_run', runId, undefined], ['get_composition_artifact', runId, 'report'],
+      ['get_composition_artifact', runId, 'details'],
+    ])
+  })
+})
+
+test('巡检打印拒绝异常附件摘要和其他运行的明细', async t => {
+  const bad = await fixture(t, 'inspection', { details: true, wrongPrintDigest: true })
+  const rejected = (await bad.execute()).results[0].result
+  assert.equal(rejected.isError, true)
+  assert.match(rejected.error.message, /打印附件.*不一致/u)
+  assert.equal(rejected.meta?.resources?.print, undefined)
+  assert.deepEqual(bad.saved[0].data, Buffer.from(html))
+
+  const other = await fixture(t, 'inspection', { summaryDetail: { kind: 'routine', run_id: 'run-unrelated', checks: {} } })
+  const mismatch = (await other.execute()).results[0].result
+  assert.equal(mismatch.isError, true)
+  assert.match(mismatch.error.message, /展示明细不属于本次运行/u)
+  assert.deepEqual(other.saved, [])
 })
 
 test('原生设备状态跨页只交付摘要，设备明细和内层上下文不进入模型', async t => {
