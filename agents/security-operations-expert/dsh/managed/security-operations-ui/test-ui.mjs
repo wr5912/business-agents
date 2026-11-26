@@ -156,6 +156,16 @@ assert.match(notificationCardRule, /background:var\(--dsw-alias-bg-layer-1\)/, '
 assert.doesNotMatch(notificationCardRule, /border-left|data-tone|color-mix/, '卡面不继承彩签颜色')
 assert.match(styleTexts[0], /\.soc-notification__state\[data-tone="pending"\]\{background:var\(--soc-action\)/)
 assert.match(styleTexts[0], /\.soc-notification--unread \.soc-notification__title strong\{font-weight:700\}/)
+const notificationPanelRule = styleTexts[0].match(/\.soc-status--threat\{([^}]+)\}/)?.[1] ?? ''
+const notificationBodyRule = styleTexts[0].match(/\.soc-notifications\{([^}]+)\}/)?.[1] ?? ''
+const notificationListRule = styleTexts[0].match(/\.soc-notifications__list\{([^}]+)\}/)?.[1] ?? ''
+assert.match(notificationPanelRule, /flex-direction:column;flex:1;box-sizing:border-box;min-height:0;/)
+assert.match(styleTexts[0], /\.soc-status header\.soc-notifications__header\{flex:none;/, '顶部标题和筛选不随列表滚动')
+assert.match(notificationBodyRule, /flex:1;flex-direction:column;min-height:0;/, '通知正文使用侧栏剩余高度')
+assert.match(notificationListRule, /flex:1;min-height:0;/, '列表使用通知正文的剩余高度')
+assert.match(notificationListRule, /grid-auto-rows:max-content;align-content:start;/, '卡片不随列表可用高度拉伸或压缩')
+assert.match(notificationListRule, /overflow-y:auto/)
+assert.doesNotMatch(notificationListRule, /max-height/, '不再提前截断高窗口中的列表')
 assert.deepEqual(groupModes, ['flat'])
 assert.deepEqual(selectedLocales, [])
 localeSnapshot = { mode: 'host', status: 'ready', value: { preference: 'en' } }
