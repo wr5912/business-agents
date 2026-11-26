@@ -42,7 +42,8 @@ async function fixture(t, kind = 'inspection', options = {}) {
     if (!options.noReportServices) inner.provide('attachments', {
       async saveFile(value) {
         saved.push(value)
-        return { name: value.name, bytes: value.data.byteLength, attachmentId: `sha256:${createHash('sha256').update(value.data).digest('hex')}` }
+        const digest = options.wrongPrintDigest && value.name.startsWith('inspection-print-') ? '0'.repeat(64) : createHash('sha256').update(value.data).digest('hex')
+        return { name: value.name, bytes: value.data.byteLength, attachmentId: `sha256:${digest}` }
       },
       fileHostPath(value) { return `/fixture/${value.name}` },
     })
@@ -99,7 +100,7 @@ async function fixture(t, kind = 'inspection', options = {}) {
           const chat = { ...artifact, id: 'chat', filename: 'original-report-chat.html' }
           const detail = options.summaryDetail ?? { kind: inspectionKind, run_id: runId, status: 'incomplete', checks: {} }
           const detailBody = JSON.stringify(detail)
-          const inspectionDetail = { id: 'details', filename: 'original-details.json', contentType: 'application/json', bytes: Buffer.byteLength(detailBody) }
+          const inspectionDetail = { id: 'details', filename: 'original-details.json', contentType: 'application/json', bytes: Buffer.byteLength(detailBody), sha256: createHash('sha256').update(detailBody).digest('hex') }
           const status = raw === 'get_composition_run' && options.states?.shift()
           if (status instanceof Error) throw status
           const value = raw === 'get_composition_run' ? {
@@ -107,7 +108,7 @@ async function fixture(t, kind = 'inspection', options = {}) {
             status: status || (options.running ? 'running' : 'completed'), ...(options.runFields ?? {}),
             artifacts: options.missingArtifact ? [] : [artifact, ...(options.chat ? [chat] : []),
               ...(options.details || options.summaryDetail ? [inspectionDetail] : [])],
-          } : args.artifactId === 'details' ? { ...inspectionDetail, body: detailBody }
+          } : args.artifactId === 'details' ? { ...inspectionDetail, body: detailBody, ...(options.detailReceipt ?? {}) }
             : { ...(args.artifactId === 'chat' ? chat : artifact), bytes, body: html }
           if (options.nativeGroup) value.optionalInternalField = undefined
           if (raw === 'get_composition_artifact') {
@@ -165,7 +166,7 @@ test('原用户消息启动一次常规巡检，原生链自动等待和交付�
   assert.deepEqual(f.readCalls.map(x => x.raw), ['get_composition_run', 'get_composition_run', 'get_composition_run',
     'get_composition_artifact', 'get_composition_artifact'])
   assert.ok(f.readCalls.every(x => x.args.run_id === runId))
-  assert.equal(f.saved.length, 1)
+  assert.equal(f.saved.length, 2)
   f.events.push({ seq: 4, type: 'tool/result', data: { turn: 1, step: 2, message: { toolCallId: call.id,
     source: { kind: 'tool', callId: call.id }, role: 'tool', meta: result.value } } })
   const finale = await f.step(3)
@@ -194,7 +195,7 @@ test('常规巡检同义请求沿本轮实际启动的原运行自动交付', as
   const result = (await f.execute(args, call.name, call.id)).results[0].result
   assert.equal(result.isError, false, JSON.stringify(result.error))
   assert.equal(result.value.presentation.schema, 'inspection-chat/v1')
-  assert.equal(f.saved.length, 1)
+  assert.equal(f.saved.length, 2)
   assert.ok(f.readCalls.every(read => read.args.run_id === runId))
   assert.equal(f.events.filter(e => e.type === 'user/message').length, 1)
 })
@@ -218,7 +219,7 @@ test('深度及全部组合专项由程序交付同次报告，内层回执不�
     assert.equal(result.value.presentation.run_id, runId)
     assert.deepEqual(batch.additionalContexts ?? [], [])
     assert.ok(f.readCalls.every(read => read.args.run_id === runId))
-    assert.equal(f.saved.length, 1)
+    assert.equal(f.saved.length, inspectionKind === 'deep' ? 2 : 1)
   })
 })
 
@@ -236,7 +237,7 @@ test('原生周期巡检独立到期只交付本次 Run，混合提醒或普通�
   assert.equal(call?.name, 'export_security_report')
   const result = (await f.execute(JSON.parse(call.arguments), call.name, call.id)).results[0].result
   assert.equal(result.isError, false, JSON.stringify(result.error))
-  assert.equal(f.saved.length, 1)
+  assert.equal(f.saved.length, 2)
 
   for (const [sourceKind, request] of [
     ['schedule', scheduleReminder([prompt, '提醒我查邮箱'])],
@@ -288,8 +289,55 @@ test('自动交付失败后的继续与再次继续始终绑定同一巡检 Run'
   }
   const result = (await f.execute(JSON.parse(call.arguments), call.name, call.id)).results[0].result
   assert.equal(result.isError, false, JSON.stringify(result.error))
-  assert.equal(f.saved.length, 1)
+  assert.equal(f.saved.length, 2)
   assert.ok(f.readCalls.every(read => read.args.run_id === runId))
+})
+
+test('常规与深度巡检的打印资源从同 Run 保存，原审计下载不变，异 Run 或不匹配拒绝', async t => {
+  for (const inspectionKind of ['routine', 'deep']) await t.test(inspectionKind, async t => {
+    const f = await fixture(t, 'inspection', { inspectionKind, details: true })
+    const result = (await f.execute()).results[0].result
+    assert.equal(result.isError, false, JSON.stringify(result.error))
+    assert.deepEqual(Object.keys(result.meta.resources), ['report', 'print'])
+    const [audit, printing] = f.saved
+    assert.deepEqual(audit.data, Buffer.from(html))
+    assert.equal(result.meta.resources.report.sha256, sha256)
+    assert.equal(result.meta.resources.report.bytes, bytes)
+    assert.equal(result.meta.resources.print.session_id, f.agent.id)
+    assert.equal(result.meta.resources.print.filename, `inspection-print-${runId}.html`)
+    assert.equal(result.meta.resources.print.bytes, printing.data.byteLength)
+    assert.equal(result.meta.resources.print.sha256, createHash('sha256').update(printing.data).digest('hex'))
+    assert.notEqual(result.meta.resources.print.file_path, result.meta.resources.report.file_path)
+    const payload = document => JSON.parse(document.match(/<script id="inspection-data" type="application\/json">([\s\S]*?)<\/script>/u)[1])
+    const printPayload = payload(printing.data.toString())
+    const chatPayload = payload(result.meta.html)
+    assert.equal(printPayload.mode, 'report')
+    assert.equal(chatPayload.mode, 'chat')
+    assert.deepEqual(printPayload.data, chatPayload.data)
+    assert.equal(printPayload.data.run_id, runId)
+    assert.equal(printPayload.data.kind, inspectionKind)
+    assert.match(printing.data.toString(), /含原始证据/u)
+    assert.deepEqual(f.readCalls.map(({ raw, args }) => [raw, args.run_id, args.artifactId]), [
+      ['get_composition_run', runId, undefined], ['get_composition_artifact', runId, 'report'], ['get_composition_artifact', runId, 'details'],
+    ])
+  })
+  const bad = await fixture(t, 'inspection', { details: true, wrongPrintDigest: true })
+  const rejected = (await bad.execute()).results[0].result
+  assert.equal(rejected.isError, true)
+  assert.match(rejected.error.message, /打印附件.*不一致/)
+  assert.equal(rejected.meta?.resources?.print, undefined)
+  for (const [label, options, error] of [
+    ['正文属于异 Run', { summaryDetail: { kind: 'routine', run_id: 'run-unrelated', checks: {} } }, /不属于本次运行/u],
+    ['回执属于异 Run', { details: true, detailReceipt: { run_id: 'run-unrelated' } }, /与原产物不一致/u],
+    ['回执不是明细制品', { details: true, detailReceipt: { id: 'report' } }, /与原产物不一致/u],
+    ['同长度正文被替换', { details: true, detailReceipt: { body: JSON.stringify({ kind: 'routine', run_id: runId, status: 'incompletx', checks: {} }) } }, /明细摘要不一致/u],
+  ]) await t.test(label, async t => {
+    const malformed = await fixture(t, 'inspection', options)
+    const mismatch = (await malformed.execute()).results[0].result
+    assert.equal(mismatch.isError, true)
+    assert.match(mismatch.error.message, error)
+    assert.deepEqual(malformed.saved, [])
+  })
 })
 
 test('原生设备状态跨页只交付摘要，设备明细和内层上下文不进入模型', async t => {
