@@ -9,6 +9,8 @@ description: 通过明确IP或IP范围发现设备，或读取本会话CSV、旧
 
 ## 起步
 
+- 用户按设备名称查询纳管状态时，用 `resolve_secops_asset_targets` 的 `device` 查询现有台账。仅沿已选中的真实设备核对和回复。相似命中需确认，查不到名称或台账查询失败不能判定未纳管。引用「这批设备」时优先绑定当前会话真实附件或发现批次。名称查询和候选选择都不能触发扫描或登记。
+
 - **“资产纳管调用了哪些 MCP 工具？”属于接线核对。** 遇到这类工具名称、接入状态或找不到工具的问题，回答前先调用工具 `asset_onboarding`，参数为 `{"action":"status"}`。该只读调用可直接执行。取得回执后按下表说明原名，用 `backend.routes`、`backend.interfaces` 和模板状态核对当前实例。仅将 `source_verified: true` 的动作列为已验证绑定；`registered_count: null` 表示无法核实，0 表示目录已读到且该项未匹配。整组目录失败时说明“纳管服务接线未就绪”，具体缺项留在 `backend.binding_details`，不推断六项均未加载。入口在实际目录中缺失时说明入口未装载。附件回执只证明本地读取状态。
 - 用户只询问一般操作流程或只整理材料时，直接说明。接线与工具名称问题走上一条。
 - 明确的资产发现请求由运行时路由。程序验证本轮范围后，直接发出已装载的 `asset-management` v2 高层 `discover_assets` 调用，并沿原 Run 读取结果。主助手只在兼容分支通过实际装载的 `asset_onboarding` 提交一次 `action: discover`，收到参数、权限或装载错误后停止。不要自行调用 `discover_assets`、重填 `taskId` 或 `run_id`，也不要逐步调用底层准备、扫描与查询工具。接线时按 `backend.discovery_composition` 核对高层组合就绪状态。

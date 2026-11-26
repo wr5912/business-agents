@@ -1,6 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { isIP } from 'node:net';
 import { assetPreviewDigest } from './cross-module-evidence.mjs';
+import { selectedAssetTargets } from './input-target-resolution.mjs';
 export const name = 'inspection-preparation-runtime';
 export const inject = ['tools', 'mcpSessionManager'];
 const runs = ['inspection_baseline', 'inspection_vulnerabilities', 'inspection_reachability', 'inspection_routine', 'inspection_deep'];
@@ -24,6 +25,40 @@ const batchSubset = /\b\d{1,3}(?:\.\d{1,3}){3}\b|(?:资产\s*ID|编号)\s*[：:#
 const batchNumber = /批次(?:编号|标识)?\s*[：:#]?\s*`?([a-f0-9]{12,64})(?![a-f0-9])/giu;
 const selectBatch = /^(?:请)?(?:确认使用|确认选用|选择|就用|用|选|是)?\s*批次(?:编号|标识)?\s*[：:#]?\s*`?[a-f0-9]{12,64}`?[。！!\s]*$/iu;
 const chooseInspection = /^(?:(?:请|执行|做一次)\s*)?(?:常规|深度|设备状态|在线状态|基线|漏洞|业务互联可达性)巡检[。！!]*$/u;
+const ordinaryRoutine = /^(?:请\s*)?(?:帮我\s*)?(?:(?:做|进行|执行|开始|来)\s*(?:一?[次遍个]\s*)?)?(?:常规巡检|巡检(?:一下|一遍)?|例行检查|例行巡检)[。！!\s]*$/u;
+export const isOrdinaryRoutine = (request) => ordinaryRoutine.test(request.trim());
+const scopedCommand = /^(?:请\s*)?(?:帮我\s*)?(?:(?:对|给)\s*([^，。；？?,;\n]+?)\s*(?:做|开展|执行|进行)(?:一次)?(?:常规|深度)?巡检|(?:做一次)?(?:常规|深度)?巡检(?:一下|一遍)?\s*([^，。；！？?,;\n]+))[。！!\s]*$/u;
+const inspectionScopeClause = /^(?:本次|这次)?(?:巡检)?范围(?:是|为|限于|[:：])\s*(.+)$/u;
+const scopeExclusion = /(?:排除|除外|别查|不查|不要查|不包含|不包括|只查|只检查|仅查|仅限)/u;
+const sameScopeClause = /^(?:(?:别查|不要查|不查|不包含)(?:其他|其它)(?:区域|图层|网段|部门)|(?:只查|仅查)(?:这个|该)(?:区域|图层|网段|部门))[。！!\s]*$/u;
+const fleetScope = /^(?:全部|所有|全网)(?:已纳管|纳管)?(?:的)?(?:设备|资产)?$/u;
+const scopeClauses = (request) => request.split(/[，,；;。\n]/u).map(clause => clause.trim());
+export function explicitInspectionScope(request) {
+    if (isOrdinaryRoutine(request))
+        return;
+    const scopes = scopeClauses(request).flatMap(clause => {
+        if (isOrdinaryRoutine(clause))
+            return [];
+        const command = scopedCommand.exec(clause);
+        const scope = (command?.[1] ?? command?.[2] ?? inspectionScopeClause.exec(clause)?.[1])?.trim();
+        return scope ? [scope] : [];
+    });
+    const distinct = [...new Set(scopes)];
+    if (distinct.length === 1 && !fleetScope.test(distinct[0]))
+        return distinct[0];
+}
+function unresolvedInspectionLimits(request, scope) {
+    const clauses = scopeClauses(request);
+    const extraLimits = clauses.some(clause => scopeExclusion.test(clause) && !(scope && sameScopeClause.test(clause)));
+    const namedClauses = clauses.filter(clause => inspectionScopeClause.test(clause)
+        || !isOrdinaryRoutine(clause) && scopedCommand.test(clause));
+    return extraLimits || namedClauses.length > 1 && !scope;
+}
+export function namedInspectionRegion(request) {
+    const scope = explicitInspectionScope(request);
+    if (scope && /(?:区域|图层|网段|部门|区|层|部)$/u.test(scope))
+        return scope;
+}
 const fullDigest = /^[a-f0-9]{64}$/u;
 const isObject = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const sha256 = (value) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
@@ -41,14 +76,22 @@ export function inspectionResultQuestion(request) {
         return 'priorities';
 }
 export function inspectionIntent(request) {
-    if (inspectionResultQuestion(request))
+    if (inspectionResultQuestion(request)
+        || /^(?:请|帮我)?\s*(?:看(?:看|一下)?|查看|查询|回看|打开)?\s*(?:刚才|上次|本次|这次|最新)?(?:的)?(?:常规|深度)?巡检(?:的)?(?:报告|结果|进度|历史|记录)(?:给我看(?:一下)?|怎么样|如何)?[。！？?!\s]*$/u.test(request.trim())
+        || /^(?:上次|这次|本次)(?:的)?问题还有哪些(?:没解决|未恢复)[。！？?!\s]*$/u.test(request.trim()))
         return 'results';
+    if (/(?:取消|停止|撤销|暂停)\s*(?:常规|深度)巡检|(?:先别|别|不要|暂不|不必|无需)\s*(?:(?:做|开展|执行|进行)(?:一次)?)?(?:常规|深度)?巡检/u.test(request))
+        return 'preview';
     if (cancelInspection.test(request) || /(?:只|仅)(?:做|查?看|提供)?(?:预览|咨询)|巡检.{0,12}(?:检查哪些|包含哪些|覆盖哪些)/u.test(request))
         return 'preview';
     if (/(?:不要|暂不|不得|禁止|无需|先别|不)\s*(?:实际\s*)?(?:启动|执行|运行|开始)\s*(?=$|[，。；！、,.!;？?]|(?:本次|这次|当前|此次|周期|一次|常规|深度)?巡检|任务)/u.test(request))
         return 'preview';
     if (/(?:不要|暂不|不得|禁止|无需)\s*(?:实际\s*)?(?:创建|安排)\s*(?=$|[，。；！、,.!;？?]|(?:本次|这次|当前|此次|周期|一次|常规|深度)?巡检|任务|计划|自动化)/u.test(request))
         return 'preview';
+    if (/(?:每日|每天|每周|每月|每隔|定时|周期)[^。；;\n]{0,40}巡检|巡检[^。；;\n]{0,18}(?:每日|每天|每周|每月|每隔|定时|周期)/u.test(request))
+        return 'schedule';
+    if (isOrdinaryRoutine(request))
+        return 'inspection_routine';
     if (!/(?:核查|检查|巡检|验证|查一遍)/u.test(request))
         return;
     if (/深度巡检/u.test(request))
@@ -61,6 +104,8 @@ export function inspectionIntent(request) {
         return 'inspection_baseline';
     if (/^(?:请|帮我)?(?:做一次|执行一次|执行|启动)?\s*漏洞巡检/u.test(request))
         return 'inspection_vulnerabilities';
+    if (namedInspectionRegion(request))
+        return 'inspection_routine';
 }
 function batchTarget(request) {
     const references = [...request.matchAll(batchNumber)].map(match => match[1].toLowerCase());
@@ -385,6 +430,8 @@ export function inspectionExecution(raw, exec, context = activeInspection(exec))
         const route = inspectionIntent(request);
         if (route === 'preview' || route === 'results')
             throw new Error('本轮仅查看已有巡检结果、咨询、预览或取消，不能启动巡检');
+        if (route === 'schedule')
+            throw new Error('本轮是周期巡检请求，不能启动即时巡检');
         if (inspectionConfirmation.test(request.trim()) && cancelInspection.test(messageText(previous?.message))) {
             throw new Error('上一条巡检请求已取消，请明确新的巡检类型及范围');
         }
@@ -456,6 +503,32 @@ export function apply(ctx) {
                     }
                     if (batch.absent && batch.deniesStart)
                         throw new Error('纳管回执不会自动发起巡检，请先明确本轮检查内容及范围');
+                    const request = messageText(context.current.message);
+                    if (batch.absent && context.current.message.source.kind === 'user') {
+                        const scope = explicitInspectionScope(request);
+                        if (unresolvedInspectionLimits(request, scope)) {
+                            throw new Error('尚不能准确应用指定的巡检筛选或排除条件，请确认要查的范围。本轮未启动巡检。');
+                        }
+                        if (scope && (raw === allStatus || !isObject(args?.scope) || !Object.keys(args.scope).length || Object.hasOwn(args.scope, 'all'))) {
+                            throw new Error('用户指定了巡检范围，请核对实际设备或区域，不能默认巡检全部设备');
+                        }
+                        const targets = selectedAssetTargets(agent);
+                        if (namedInspectionRegion(request) && targets?.region?.query !== scope) {
+                            throw new Error('请先用当前 SOC 的区域目录核实指定范围。');
+                        }
+                        for (const role of ['region', 'device']) {
+                            const target = targets?.[role];
+                            const binding = role === 'region' ? target?.selected?.scope
+                                : target?.selected && { assetIds: [target.selected.assetId] };
+                            if (target && (target.state !== 'confirmed' || raw === allStatus
+                                || !binding || Object.entries(binding).some(([selector, values]) => {
+                                const actual = args?.scope?.[selector];
+                                return !Array.isArray(actual) || !exactMembers(actual.map(String), values.map(String));
+                            }))) {
+                                throw new Error('巡检范围须对应本次 SOC 已核实的区域或设备。');
+                            }
+                        }
+                    }
                     if (batch.absent && batch.unresolvedReference && (raw === allStatus || !isObject(args?.scope)
                         || !Object.keys(args.scope).length || Object.hasOwn(args.scope, 'all'))) {
                         throw new Error('当前请求指向部分设备，请核对具体范围后再巡检');
@@ -463,6 +536,8 @@ export function apply(ctx) {
                     if (raw === allStatus) {
                         if (!batch.absent)
                             throw new Error('本批设备状态请按已核实资产标识读取');
+                        if (inspectionIntent(request) !== undefined)
+                            throw new Error('本轮请求与全量设备状态巡检不一致');
                         return original.execute(args, exec);
                     }
                     const execution = inspectionExecution(raw, exec, context);
@@ -487,6 +562,13 @@ export function apply(ctx) {
                         if (batch.route !== raw)
                             throw new Error(batch.route === 'status' ? '本批只要求状态，请按已核实资产标识读取' : `当前批次请求请使用 ${batch.route}`);
                         args = batchCompositionArgs(args, original.parameters, batch.scope());
+                        execution.arguments = args;
+                    }
+                    else if (context.current.message.source.kind === 'user' && isOrdinaryRoutine(request)) {
+                        if (isObject(args?.scope) && Object.keys(args.scope).some(key => key !== 'all' || args.scope.all !== true)) {
+                            throw new Error('未指定巡检范围，本轮按当前 SOC 可见的已纳管设备执行常规巡检');
+                        }
+                        args = { ...args, scope: { all: true } };
                         execution.arguments = args;
                     }
                     let prior = starts.get(agent);
@@ -516,6 +598,14 @@ export function apply(ctx) {
         if (inbound.length !== 1 || inbound[0].source.kind !== 'user' || Object.hasOwn(inbound[0].source, 'dshUiReceipt'))
             return decision;
         const message = inbound[0], request = messageText(message);
+        if (isOrdinaryRoutine(request)) {
+            const entry = mounted.get(agent)?.get('inspection_routine');
+            const arguments_ = JSON.stringify({ scope: { all: true } });
+            batchReplies.set(agent.id, entry?.visible?.parameters?.properties?.scope?.properties?.all
+                ? { signal, name: entry.visible.name, arguments: arguments_ }
+                : { signal, text: '当前实例未提供可执行的常规巡检入口，本次巡检未启动。' });
+            return decision;
+        }
         const target = batchTarget(request), route = batchInspectionCommand(request);
         if (!target || target.mixed || !route || !runs.includes(route) || !/^(?:请\s*)?(?:帮我\s*)?(?:对|巡检|检查|核查|做|执行)/u.test(request))
             return decision;
@@ -540,6 +630,10 @@ export function apply(ctx) {
         if (!reply || reply.signal !== request.signal)
             return next();
         batchReplies.delete(request.sessionId);
+        // A registered MCP definition need not be admitted in this step.
+        // Leave discovery to the native model route when the step defers it.
+        if (reply.name && !request.tools?.some((tool) => tool.name === reply.name && tool.deferLoading !== true))
+            return next();
         return (async function* () {
             reply.signal.throwIfAborted();
             if (reply.name) {

@@ -164,3 +164,108 @@ test('证据目录保留同次 Run 脱敏回执，并提供统一的浮窗操作
   assert.match(html, /&lt;sample&gt;已脱敏&lt;\/sample&gt;/u)
   assert.doesNotMatch(html, /其他 Run 的回执/u)
 })
+
+test('短依据直接显示，多条依据按同次证据和设备逐条列出', () => {
+  const runId = 'run-inline-evidence'
+  const report = {
+    kind: 'business-access', run_id: runId,
+    scope: { source: { ip: '192.0.2.10' }, target: { ip: '198.51.100.20' }, protocol: 'tcp', port: 8080 },
+    items: [
+      {
+        id: 'port', run_id: runId, check: 'portEvidence', execution_status: 'completed',
+        observation_mode: 'SOC_LATEST', message: 'SOC暂无端口记录，待核查监听状态',
+        evidence: { status: 'NO_RECORD' },
+      },
+      { id: 'policy', run_id: runId, check: 'pathEvidence', execution_status: 'completed', candidate_policy_checks: [
+        { object: '防火墙 A（192.0.2.1）', message: '有 2 条规则还没解析' },
+        { object: '防火墙 B（192.0.2.2）', message: '有 1 条规则还没解析' },
+        { object: '另一防火墙（192.0.2.1）', message: '另一台设备的记录' },
+      ] },
+      { id: 'path', run_id: runId, check: 'configuration-path', execution_status: 'completed',
+        business_path: { complete: false }, gaps: [{ reason: '首跳还没查到' }, { reason: '回程还没查到' }] },
+      { id: 'prior', run_id: 'older', check: 'routeEvidence', execution_status: 'completed' },
+      { id: 'route', run_id: runId, check: 'routeEvidence', execution_status: 'completed',
+        evidence: { status: 'CANDIDATES', candidates: [{}] },
+        gaps: [{ reason: '首跳还没查到' }, { reason: 'SOC路由候选 status=CANDIDATES，candidates=1项' }] },
+    ],
+    causes: [{ id: 'service-not-listening', status: 'unknown' }, { id: 'link-abnormal', status: 'unknown' }],
+    unified_conclusion: {
+      primaryRecommendation: { title: '核对目标主机的监听服务', evidenceRefs: ['port'] },
+      followupRecommendations: [
+        {
+          title: '核对 192.0.2.1 和 192.0.2.2 的规则',
+          evidenceRefs: ['policy'],
+          evidenceObjects: [
+            { factId: 'policy', kind: 'candidate_policy_checks', object: '防火墙 A（192.0.2.1）' },
+            { factId: 'policy', kind: 'candidate_policy_checks', object: '防火墙 B（192.0.2.2）' },
+          ],
+        },
+        { title: '补齐链路证据', evidenceRefs: ['path', 'route', 'port', 'prior', 'port'] },
+      ],
+    },
+  }
+  const html = render(report)
+  const next = html.match(/<section[^>]+id="next-section"[^]*?<\/section>/u)?.[0]
+  assert.ok(next)
+  assert.doesNotMatch(next, /<details|查看本项依据|\[F4\]/u)
+  assert.match(next, /依据<\/span><div>还没查到这个端口的监听记录，先核对目标主机上的服务 [^]*?\[F1\]/u)
+  assert.match(next, /<li><strong[^>]*>防火墙 A（192\.0\.2\.1）<\/strong>.*<\/li><li><strong[^>]*>防火墙 B（192\.0\.2\.2）<\/strong>/u)
+  assert.doesNotMatch(next, /另一防火墙|另一台设备的记录/u)
+  assert.match(next, /<li>首跳还没查到 [^]*?\[F3\][^]*?<\/li><li>回程还没查到<\/li><li>查到候选路由，实际走哪一条还要核实/u)
+  assert.equal((next.match(/首跳还没查到/gu) ?? []).length, 1)
+  assert.doesNotMatch(next, /status=CANDIDATES/u)
+  assert.match(html, /目标服务监听状态（198\.51\.100\.20:8080\/TCP）/u)
+  assert.doesNotMatch(html, /目标服务未监听（198\.51\.100\.20:8080\/TCP）/u)
+  assert.match(html, /<div class="observation">[^]*?<ul class="evidence-rows"><li>[^]*?<\/li><li>/u)
+})
+
+test('候选路由说清查到什么，保留实际路径待核实', () => {
+  const runId = 'run-route-candidates'
+  const html = render({ kind: 'business-access', run_id: runId, causes: [{ id: 'link-abnormal' }],
+    items: [{ id: 'route', check: 'routeEvidence', run_id: runId, execution_status: 'completed',
+      evidence: { status: 'CANDIDATES', candidates: [{ id: 1 }, { id: 2 }] } }],
+  })
+  assert.match(html, /查到候选路由，实际走哪一条还要核实（共 2 条）/u)
+  assert.doesNotMatch(html, /CANDIDATES（未定义状态）/u)
+})
+
+test('设备排故概况区分 SOC 记录与业务影响，核查依据分开保留来源和每条缺口', () => {
+  const run_id = 'run-offline-render-fixture'
+  const asset = { assetId: 42, ip: '192.0.2.42' }
+  const base = { run_id, ...asset, execution_status: 'completed' }
+  const html = render({
+    kind: 'device-offline', run_id, scope: { asset },
+    items: [
+      { ...base, id: 'resolve', check: 'resolve' },
+      { ...base, id: 'status', check: 'soc-state', reported_state: 'OFFLINE' },
+      {
+        ...base, id: 'alerts', check: 'alerts', message: '读取了 SOC 告警记录',
+        gaps: [
+          { reason: '告警保留期未经核对' },
+          { reason: '应用值班交接记录尚未读取' },
+          { reason: '缺少该业务的可用性回执' },
+        ],
+      },
+      {
+        ...base, id: 'management', check: 'management-observation', execution_status: 'not_executed',
+        message: '本次未取得管理侧实时响应',
+      },
+      { ...base, id: 'old', run_id: 'older', check: 'soc-state', reported_state: 'ONLINE' },
+    ],
+    unified_conclusion: {
+      impactScope: { confirmedImpact: false },
+      primaryRecommendation: { title: '核对这台设备的现状', evidenceRefs: ['status', 'alerts', 'management', 'old'] },
+    },
+  })
+  const overview = html.match(/<section[^>]+id="overview-section"[^]*?<\/section>/u)?.[0]
+  assert.match(overview, /SOC 设备状态 OFFLINE（离线）<\/dd>/u)
+  assert.match(overview, /<dt>业务影响<\/dt><dd>待评估，尚未核实设备离线是否影响业务<\/dd>/u)
+  const next = html.match(/<section[^>]+id="next-section"[^]*?<\/section>/u)?.[0]
+  assert.match(next, /<li>[^<]*OFFLINE（离线）[^<]*<button[^>]*data-evidence-ref="F2"/u)
+  assert.match(next, /<li>[^<]*读取了 SOC 告警记录[^<]*<button[^>]*data-evidence-ref="F3"/u)
+  assert.match(next, /<li>管理侧观测 · 本轮未执行。 本次未取得管理侧实时响应 <button[^>]*data-evidence-ref="F4"/u)
+  for (const gap of ['告警保留期未经核对', '应用值班交接记录尚未读取', '缺少该业务的可用性回执']) {
+    assert.ok(next.includes('<li>' + gap + '</li>'))
+  }
+  assert.doesNotMatch(next, /data-evidence-ref="F5"/u)
+})

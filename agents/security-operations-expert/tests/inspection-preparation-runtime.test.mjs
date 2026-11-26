@@ -78,12 +78,12 @@ async function fixture(t, { nativeGroup = false, foreignOwner = false, unavailab
       return batch.results[0].result
     } finally { toolSet.dispose() }
   }
-  async function program(agent) {
+  async function program(agent, modelTools = ctx.tools.schemas(agent)) {
     const signal = new AbortController().signal
     const message = agent.session.snapshotEvents().at(-1).data
     await ctx.waterfall('agent/pre-step', { agent, step: 1, signal }, async () => ({ kind: 'enter', messages: [message] }))
     const blocks = []
-    for await (const chunk of ctx.waterfall('llm/stream', { sessionId: agent.id, signal }, async function* () {
+    for await (const chunk of ctx.waterfall('llm/stream', { sessionId: agent.id, signal, tools: modelTools }, async function* () {
       yield { type: 'ordinary-model-stream' }
     })) blocks.push(chunk)
     return blocks
@@ -444,4 +444,62 @@ test('an unavailable or foreign group directory never grants inspection trust or
     await assert.doesNotReject(f.prepare(agent))
     assert.equal((await f.execute(agent, 'inspection_deep', 'blocked')).isError, true)
   }
+})
+
+test('口语常规巡检落到同一个组合，既有结果、周期和取消不启动即时巡检', async t => {
+  const f = await fixture(t)
+  for (const request of ['帮我巡检', '帮我做一次巡检', '做常规巡检', '帮我做个例行检查']) {
+    assert.equal(preparation.inspectionIntent(request), 'inspection_routine', request)
+    const agent = f.agent(request, 0, request)
+    await f.prepare(agent)
+    assert.equal((await f.execute(agent, 'inspection_deep', 'wrong', { scope: { all: true } })).isError, true)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'right', {})).isError, false)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'duplicate', { scope: { all: true } })).isError, true)
+  }
+  for (const request of ['每天早上八点做常规巡检', '常规巡检报告给我看一下', '帮我取消常规巡检', '先别巡检']) {
+    const agent = f.agent(request, 0, request)
+    await f.prepare(agent)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'wrong', { scope: { all: true } })).isError, true, request)
+  }
+  assert.deepEqual(f.calls, Array.from({ length: 4 }, () => ({ raw: 'inspection_routine', args: { scope: { all: true } } })))
+})
+
+test('含名称的巡检范围解析失败时不得扩大为全部设备', async t => {
+  const f = await fixture(t)
+  for (const request of ['帮我巡检一下接入区', '请对研发一区做一次巡检', '对测试区做常规巡检']) {
+    const agent = f.agent(request, 0, request)
+    await f.prepare(agent)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'all', { scope: { all: true } })).isError, true, request)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'missing')).isError, true, request)
+  }
+  assert.deepEqual(f.calls, [])
+})
+
+test('口语巡检首步只有在当前模型工具集合准入时才程序发出组合', async t => {
+  const f = await fixture(t)
+  const agent = f.agent('native-admission', 0, '帮我巡检')
+  await f.prepare(agent)
+  const name = toolName('inspection_routine')
+  const deferred = [{ name, deferLoading: true }]
+  assert.deepEqual(await f.program(agent, deferred), [{ type: 'ordinary-model-stream' }])
+  const block = (await f.program(agent)).find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.equal(block?.name, name)
+  assert.deepEqual(JSON.parse(block.arguments), { scope: { all: true } })
+})
+
+test('compound regional limits cannot turn into fleet-wide or guessed-scope inspection', async t => {
+  const f = await fixture(t)
+  for (const request of [
+    '帮我巡检一下接入层，别查其他区域',
+    '给接入层做一次巡检',
+    '巡检一下，范围是接入层',
+    '帮我做一次常规巡检，排除研发区',
+  ]) {
+    const agent = f.agent(request, 0, request)
+    await f.prepare(agent)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'all', { scope: { all: true } })).isError, true, request)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'guessed', { scope: { deptIds: [2] } })).isError, true, request)
+  }
+  assert.equal(preparation.explicitInspectionScope('帮我巡检一下接入层，别查其他区域'), '接入层')
+  assert.deepEqual(f.calls, [])
 })

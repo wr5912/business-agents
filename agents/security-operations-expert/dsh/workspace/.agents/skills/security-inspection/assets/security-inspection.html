@@ -288,7 +288,8 @@ main.answer .priority-item + .priority-item {padding-top: 9px; border-top: 1px s
 main.answer .priority-list .no-priority {margin: 0; padding: 3px 0; color: var(--muted);}
 main.answer .check-section {padding: 8px 0; border: 0; margin: 0;}
 main.answer .check-section + .check-section {border-top: 1px solid var(--line);}
-main.answer .check-section :is(.check-conclusion,.check-note,.full-results) {margin: 2px 0 0 calc(var(--number-width) + var(--number-gap));}
+main.answer .check-section :is(.check-conclusion,.check-note,.full-results) {margin: 2px 0 0;}
+main.answer .check-section :is(.full-results,.result-host) {min-inline-size: 0;}
 main.answer .check-conclusion {font-size: 13px; color: var(--ink);}
 main.answer .check-note {font-size: 12px; color: var(--muted);}
 main.answer .full-results > summary {width: fit-content; min-height: 28px; padding: 4px 0; font-size: 12px;}
@@ -301,7 +302,6 @@ main.answer :is(.result-host,.record-host) th,main.answer .nested-table th {back
 main.answer .result-host :is(.table-scroll,.nested-scroll) {max-width: 100%; min-width: 0;}
 @media (max-width: 599px) {
   main.answer {--number-width: 25px; --number-gap: 7px;}
-  main.answer .check-section .full-results {margin-inline-start: 0;}
   main.answer .summary-line {grid-template-columns: minmax(0,1fr); gap: 1px;}
   main.answer .issue-evidence-link {min-height: 36px;}
 }
@@ -320,6 +320,16 @@ main.answer :is(.section-number,.item-number) {
   color:var(--ink); background:none; font:inherit; font-variant-numeric:tabular-nums; text-align:start;
 }
 .issue-fields {display:grid; gap:3px; margin:0 0 0 calc(var(--subheading-number-width) + var(--heading-gap));}
+main.answer .operator-overview > :is(.overall-verdict,.dimension-summaries),
+main.answer .priority-list .no-priority,
+main.answer .complete-section > .section-note,
+main.answer .check-section :is(.check-conclusion,.check-note,.full-results),
+main.answer .report-basis > :is(.disclosure,.prototype-footnote) {
+  margin-inline-start: calc(var(--subheading-number-width) + var(--heading-gap));
+}
+main.answer .operator-overview > .result-intro {
+  margin-inline-start: calc(var(--subheading-number-width) + var(--heading-gap)) !important;
+}
 .issue-fields > div {display:grid; grid-template-columns:4.35em minmax(0,1fr); gap:8px; align-items:baseline;}
 .issue-fields dt {color:var(--muted); font-size:12px; font-weight:500;}
 .issue-fields dd {margin:0; min-width:0; overflow-wrap:anywhere;}
@@ -369,6 +379,22 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
   main.print-report h2,main.print-report h3 {break-after:avoid;}
   main.print-report tr {break-inside:avoid;}
   main.print-report .nested-scroll {max-height:none; overflow:visible;}
+}
+@media screen {
+  main.answer .complete-section details:is(.full-results,.vulnerability-records) > summary {
+    position: relative; display: block; box-sizing: border-box;
+    width: auto; min-height: 28px; margin-inline: 0; padding-inline-end: 20px; list-style: none;
+  }
+  main.answer .complete-section :is(.full-results,.vulnerability-records) > summary::marker { content: ""; }
+  main.answer .complete-section :is(.full-results,.vulnerability-records) > summary::-webkit-details-marker { display: none; }
+  main.answer .complete-section :is(.full-results,.vulnerability-records) > summary::after {
+    content: ""; position: absolute; inset-inline-end: 3px; top: 50%;
+    width: 6px; height: 6px; border-inline-end: 1px solid var(--muted); border-bottom: 1px solid var(--muted);
+    transform: translateY(-50%) rotate(-45deg); pointer-events: none;
+  }
+  main.answer .complete-section :is(.full-results,.vulnerability-records)[open] > summary::after {
+    transform: translateY(-50%) rotate(45deg);
+  }
 }
 </style></head><body data-mode="b"><main class="answer" id="answer"></main><script id="inspection-data" type="application/json">__SECURITY_INSPECTION_DATA__</script><script>(function () {
   'use strict';
@@ -444,6 +470,52 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
     if (r.reasonCode === 'BASELINE_EVIDENCE_CONFLICT') return 'conflict';
     return r.status === 'normal' ? 'passed' : r.status === 'abnormal' ? 'abnormal' : 'unknown';
   }
+  function baselineReadFailures(raw) {
+    const sources = [['readiness', 'SOC 基线就绪接口'], ['report', 'SOC 最新基线报告接口']];
+    return sources.flatMap(function ([key, label]) {
+      const error = raw.facts?.[key]?.error;
+      if (typeof error !== 'string' || !error.trim()) return [];
+      const envelope = /上游 MCP 工具执行失败[：:]\s*(\{[^\r\n]*\})/u.exec(error);
+      let body;
+      if (envelope) {
+        try { body = JSON.parse(envelope[1]); } catch { /* 旧回执可只包含 HTTP 信息。 */ }
+      }
+      const responseLine = error.split(/\r?\n/u).find(function (line) { return line.startsWith('调用上游接口失败'); }) || '';
+      const status = /\bHTTP\s+([1-5]\d{2})\b/u.exec(responseLine)?.[1];
+      const request = /[（(](GET|POST)\s+https?:\/\/[^/\s)）]+(\/[^?#\s)）]*)/u.exec(responseLine);
+      const message = typeof body?.msg === 'string' ? body.msg.trim() : '';
+      const code = Number.isInteger(body?.code) ? String(body.code) : '';
+      const responseCode = [status && 'HTTP ' + status, code && code !== status && 'SOC 响应码 ' + code].filter(Boolean).join('，');
+      const time = Number.isFinite(body?.timestamp) ? new Date(body.timestamp) : null;
+      return [{
+        label, operation: request ? request[1] + ' ' + request[2] : label,
+        response: responseCode && message ? responseCode + '（' + message + '）' : responseCode || message,
+        time: Number.isFinite(time?.getTime()) ? time.toISOString() : undefined,
+        traceId: typeof body?.traceId === 'string' ? body.traceId : undefined,
+      }];
+    });
+  }
+  function baselineFailureSummary() {
+    const failed = current.baseline.filter(function (row) { return row.category === 'failed'; });
+    if (!failed.length) return;
+    const reasons = new Map();
+    let missing = 0, reports = 0;
+    for (const row of failed) {
+      if (!row.failures.length) missing++;
+      if (row.reportRead) reports++;
+      for (const failure of row.failures) {
+        const reason = failure.label + (failure.response ? '返回 ' + failure.response : '读取失败，回执未提供具体原因');
+        reasons.set(reason, (reasons.get(reason) || 0) + 1);
+      }
+    }
+    const parts = [failed.length + ' 台无法判定基线符合性'];
+    for (const [reason, affected] of reasons) {
+      parts.push(reasons.size === 1 && affected === failed.length ? reason : affected + ' 台设备的 ' + reason);
+    }
+    if (missing) parts.push(missing + ' 台设备的回执未提供具体失败信息');
+    if (reports) parts.push((reports === failed.length ? '这 ' : '其中 ') + reports + ' 台的最新基线报告已读取');
+    return parts.join('。') + '。';
+  }
   function observations(asset) {
     return (asset.findings || []).flatMap(function (finding, fi) {
       return (finding.observations || []).map(function (observation, oi) {
@@ -458,7 +530,15 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
       const online = raw.facts && raw.facts.online;
       return { key: 'status:' + raw.assetId, raw: raw, category: raw.status === 'failed' ? 'failed' : onlineLabels[online] ? online : 'missing' };
     });
-    const baseline = (checks.baseline.items || []).map(function (raw) { return { key: 'baseline:' + raw.assetId, raw: raw, category: baselineCategory(raw) }; });
+    const baseline = (checks.baseline.items || []).map(function (raw) {
+      const category = baselineCategory(raw);
+      const row = { key: 'baseline:' + raw.assetId, raw, category };
+      if (category === 'failed') {
+        row.failures = baselineReadFailures(raw);
+        row.reportRead = Boolean(raw.facts?.report?.run?.id) && !raw.facts.report.error;
+      }
+      return row;
+    });
     const byRule = new Map();
     (checks.reachability.items || []).forEach(function (raw) {
       const id = String(raw.ruleId);
@@ -638,15 +718,19 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
     });
     if(!list.children.length)list.append(el('li','no-priority','本次未发现需要优先处理的明确异常；各项结论及适用范围见下方完整结果。'));
     append(priorities,list); target.append(priorities);
-    const complete = el('section','complete-section'); append(complete,numberedHeading(2, '3', '全部巡检结果'),el('p','section-note','所有检查结果已包含在本次回复中；展开明细不会重新巡检。'));
+    const complete = el('section','complete-section'); append(complete,numberedHeading(2, '3', '全部巡检结果'),el('p','section-note','每项先给结论。点开明细可看具体设备或规则，展开时不会重新巡检。'));
     availableDimensions().forEach(function(d,index){
       const section=el('section','check-section'); section.dataset.resultDimension=d.id;
       append(section,numberedHeading(3, '3.' + (index + 1), d.title, 'check-heading'),el('p','check-conclusion',dimensionSummary(d.id)));
+      if (d.id === 'baseline') {
+        const note = baselineFailureSummary();
+        if (note) section.append(el('p', 'check-note', note));
+      }
       if(d.id==='vulnerabilities')section.append(el('p','check-note',current.records.length+' 条历史记录：严重 '+severityCount('critical')+'、高危 '+severityCount('high')+'、中危 '+severityCount('medium')+'、低危 '+severityCount('low')+'、信息 '+severityCount('informational')+'。仅核查已有记录，未执行新扫描。'));
       if(d.id==='reachability')section.append(el('p','check-note','保留 '+(current.data.checks?.reachability?.items || []).length+' 条来源记录；无适用对象单列，未执行主动连通探测。'));
       if (interactiveResults) {
         const details=el('details','full-results'), host=el('div','result-host');
-        append(details,el('summary','','查看全部 '+(d.id==='reachability'?current.rules.length+' 条业务规则':dimensionRows(d.id).length+' 台设备')+'明细'),host);
+        append(details,el('summary','','查看 '+(d.id==='reachability'?current.rules.length+' 条业务规则':dimensionRows(d.id).length+' 台设备')+'的明细'),host);
         renderResult(host,d.id); section.append(details);
       }
       complete.append(section);
@@ -654,12 +738,12 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
     target.append(complete);
     const reportBasis = el('section', 'report-basis'); reportBasis.append(numberedHeading(2, '4', '报告与依据'));
     const sources = el('div', 'disclosure');
-    sources.append(el('p', 'source-heading', '本次范围、统计口径与来源'));
+    sources.append(el('p', 'source-heading', '这次查了哪些设备，结果怎么统计'));
     const body = el('div', 'source-copy');
-    append(body, el('p', '', '范围：' + (current.data.scope?.requested?.all ? '全部纳管资产' : '本次冻结筛选范围') + '，共 ' + (current.data.scope?.count ?? '未返回') + ' 台；冻结时间：' + (current.data.scope?.frozen_at ?? '未返回') + '（Z表示UTC）。'),
-      el('p', '', '未绑定模板、未采集和完整无适用检查对不计通过，也不计真实执行缺口。真实读取失败、未执行、主体冲突或必需证据缺失单列。'),
-      el('p', '', '优先关注按已有严重级别、明确离线状态及结论缺口排列；未据此推断业务重要性或业务中断。历史漏洞记录数不等于独立漏洞种类数。'),
-      el('p', '', '数据来自本Run冻结范围内的原始明细；观测时间保留来源原值。所有维度已包含在本页，筛选和展开不产生新的查询或运行。'),
+    append(body, el('p', '', '范围：' + (current.data.scope?.requested?.all ? '全部纳管资产' : '本次选定的设备') + '，共 ' + (current.data.scope?.count ?? '未返回') + ' 台。检查范围确定于 ' + (current.data.scope?.frozen_at ?? '未返回') + '（Z表示UTC）。'),
+      el('p', '', '设备没绑定模板、SOC 没采到数据，或规则没有适用对象时，报告会单独列出。这些项目不计通过，也不计入执行缺口。读取失败、未执行、设备身份不一致和缺少关键证据，另列为检查缺口。'),
+      el('p', '', '优先事项根据已有记录的严重程度、明确离线的设备和还需要查证的问题排序。设备离线时，业务是否受影响仍需核实。漏洞统计按历史记录计数。'),
+      el('p', '', '本页使用这次巡检的原始明细，保留 SOC 记录的观测时间。筛选和展开只改变页面显示。'),
       el('p', 'run-source', '来源 Run：' + current.data.run_id));
     append(sources, body); reportBasis.append(sources);
     if (actions) reportActions(target, reportBasis);
@@ -733,7 +817,7 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
       renderReport(copy, {actions:false});
       const status = el('p', 'resource-status');
       status.setAttribute('role', 'status');
-      async function fileAction(action, control) {
+      async function fileAction(action, resource, control) {
         if (!window.dsh?.requestResource) {
           if (action === 'print') openPrint();
           return;
@@ -741,7 +825,7 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
         control.disabled = true;
         status.textContent = '正在核对报告文件…';
         try {
-          await window.dsh.requestResource(action, 'report');
+          await window.dsh.requestResource(action, resource);
           status.textContent='';
         } catch (error) {
           status.textContent=error?.message || '文件操作未完成，请使用本条回复的文件入口。';
@@ -749,8 +833,8 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
           control.disabled = false;
         }
       }
-      if (window.dsh?.requestResource) view.controls.append(button('下载原始 HTML', function (event) { void fileAction('download', event.currentTarget); }));
-      append(view.controls, button('打印', function (event) { void fileAction('print', event.currentTarget); }),
+      if (window.dsh?.requestResource) view.controls.append(button('下载原始 HTML', function (event) { void fileAction('download', 'report', event.currentTarget); }));
+      append(view.controls, button('打印', function (event) { void fileAction('print', 'print', event.currentTarget); }),
         button('关闭预览', function () { view.dialog.close(); }));
       append(view.body, status, copy);
       view.show();
@@ -858,7 +942,17 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
       detailFields(section, [['SOC原状态', raw.facts && raw.facts.online], ['观测时间', raw.observed_at], ['公开宿主资产ID', raw.hostAssetId], ['来源', '本Run已保存的SOC设备状态']]);
     } else if (dimension === 'baseline') {
       const report = raw.facts && raw.facts.report || {}, run = report.run || {}, findings = Array.isArray(report.findings) ? report.findings : [];
-      detailFields(section, [['原子结论', raw.message], ['原因码', raw.reasonCode], ['观测时间', raw.observed_at], ['已有报告ID / 模板ID', (run.id || '未返回') + ' / ' + (run.templateId || '未返回')]]);
+      const failures = r.failures || [];
+      const conclusion = failures.length && r.reportRead
+        ? '最新基线报告已读取。缺少基线就绪信息，无法判定基线符合性。' : raw.message;
+      const fields = [[failures.length ? '本次结论' : '原子结论', conclusion], ['原因码', raw.reasonCode],
+        ['观测时间', raw.observed_at], ['已有报告ID / 模板ID', (run.id || '未返回') + ' / ' + (run.templateId || '未返回')]];
+      for (const failure of failures) {
+        fields.push(['失败接口', failure.operation], ['接口返回', failure.response]);
+        if (failure.time) fields.push(['请求时间', failure.time]);
+        if (failure.traceId) fields.push(['追踪编号', failure.traceId]);
+      }
+      detailFields(section, fields);
       if (findings.length) {
         section.append(el('h4', '', '已有基线检查项（' + findings.length + ' 项）'));
         section.append(nestedTable(['检查项', '来源结果', '实际值', '要求值 / 依据'], findings.map(function (f) { return [f.itemName || f.itemId, f.status, f.actualValue, f.expectedValue || f.expected || '未单独返回；原始证据保留模板快照']; }), 'baseline-finding'));
@@ -891,6 +985,10 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
       const check = el('div', 'check-section');
       append(check, numberedHeading(3, '3.' + (index + 1), dim.title, 'check-heading'),
         el('p', 'check-conclusion', dimensionSummary(dim.id)));
+      if (dim.id === 'baseline') {
+        const note = baselineFailureSummary();
+        if (note) check.append(el('p', 'check-note', note));
+      }
       const views = dim.id === 'vulnerabilities' ? ['assets', 'records'] : ['assets'];
       views.forEach(function (view) {
         const table = el('table', 'print-table');

@@ -76,10 +76,26 @@ test('巡检从本 Run 区分范围、核实设备与规则异常，并直接显
     const results = page.locator('[data-result-dimension=reachability]')
     assert.equal(await results.locator('select').inputValue(), 'abnormal')
     assert.match(await results.locator('.evidence-row').innerText(), /核心区隔离规则/)
+    const toggle = results.locator('details.full-results > summary')
+    assert.match(await toggle.innerText(), /查看 1 条业务规则的明细/)
+    await page.addStyleTag({ content: 'main.answer .full-results > summary { margin-inline-start: 38px; }' })
+    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 760)
+    const direction = () => toggle.evaluate(el => getComputedStyle(el, '::after').transform)
+    const open = await direction()
+    assert.match(open, /^matrix\(0\.707107, 0\.707107,/)
+    const box = await toggle.boundingBox()
+    assert.ok(box.width > 300)
+    await toggle.click({ position: { x: box.width - 8, y: box.height / 2 } })
+    assert.equal(await page.evaluate(() => document.documentElement.scrollLeft), 0)
+    assert.equal(await results.locator('.result-host').isVisible(), false)
+    assert.equal(await results.locator('.check-conclusion').isVisible(), true)
+    assert.match(await direction(), /^matrix\(0\.707107, -0\.707107,/)
+    await toggle.press('Enter')
+    assert.equal(await results.locator('.result-host').isVisible(), true)
   })
 })
 
-test('巡检报告预览集中操作并按宿主合同请求同 Run 制品', async () => {
+test('巡检报告预览下载原始文件，打印请求同次巡检的打印文件', async () => {
   const bridge = '<script>window.calls=[];window.dsh={requestResource:(action,key)=>{calls.push([action,key]);return Promise.resolve()}};</script>'
   await inspect(renderInspectionDocument(inspection).replace('</head>', bridge + '</head>'), async page => {
     assert.deepEqual(await page.locator('.report-actions button').allTextContents(), ['完整证据目录', '预览报告'])
@@ -90,7 +106,67 @@ test('巡检报告预览集中操作并按宿主合同请求同 Run 制品', asy
     const dialog = page.getByRole('dialog', { name: '报告预览' })
     await dialog.getByRole('button', { name: '下载原始 HTML' }).click()
     await dialog.getByRole('button', { name: '打印', exact: true }).click()
-    assert.deepEqual(await page.evaluate(() => window.calls), [['download', 'report'], ['print', 'report']])
+    assert.deepEqual(await page.evaluate(() => window.calls), [['download', 'report'], ['print', 'print']])
+  })
+})
+
+test('巡检各章正文和展开面板在宽窄窗口都以第 2 章正文为准', async () => {
+  await inspect(renderInspectionDocument(inspection), async page => {
+    const results = page.locator('[data-result-dimension=status]')
+    await results.locator('.full-results > summary').click()
+    for (const width of [520, 680, 960]) {
+      await page.setViewportSize({ width, height: 920 })
+      const left = await page.locator([
+        '.priority-item .issue-fields dt', '.operator-overview > .overall-verdict',
+        '.operator-overview > .result-intro', '.operator-overview > .dimension-summaries',
+        '.complete-section > .section-note', '[data-result-dimension=status] .check-conclusion',
+        '[data-result-dimension=status] .full-results > summary', '[data-result-dimension=status] .result-host',
+        '[data-result-dimension=status] table', '.report-basis .source-copy',
+      ].join(', ')).evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().left)))
+      assert.ok(left.length >= 10)
+      assert.equal(new Set(left).size, 1, `正文左边界在 ${width}px 宽度应一致，实测 ${left}`)
+      assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
+    }
+    assert.deepEqual(await page.locator('.section-number').allTextContents(), ['1', '2', '3', '4'])
+  })
+})
+
+test('巡检基线按原回执区分失败接口，保留已读取报告及每台追踪编号', async () => {
+  const firstTrace = 'a'.repeat(32), secondTrace = 'b'.repeat(32)
+  const report = { run: { id: 17, templateId: 4 }, findings: [] }
+  const readinessFailure = traceId => ({ error: 'ai-soc-ingest/get_admin_baseline_readiness assetId=10：上游 MCP 工具执行失败：'
+    + JSON.stringify({ code: 500, msg: '系统繁忙，请稍后重试', timestamp: 1795664770696, traceId })
+    + '\n调用上游接口失败：HTTP 500 （GET http://example.invalid/admin/baseline/readiness?assetId=10）' })
+  const baseline = { items: [
+    { assetId: 10, hostname: '接入设备甲', status: 'failed', reasonCode: 'BASELINE_READ_FAILED', facts: { readiness: readinessFailure(firstTrace), report } },
+    { assetId: 11, hostname: '接入设备乙', status: 'failed', facts: { readiness: readinessFailure(secondTrace), report } },
+    { assetId: 12, hostname: '接入设备丙', status: 'failed', facts: { report: { error: '调用上游接口失败：HTTP 403 （GET http://example.invalid/admin/baseline/report/latest）' } } },
+    { assetId: 13, hostname: '旧版设备记录', status: 'failed', message: '保存的旧版读取失败记录' },
+  ] }
+  const data = { ...inspection, checks: { ...inspection.checks, baseline } }
+  await inspect(renderInspectionDocument(data), async page => {
+    const section = page.locator('[data-result-dimension=baseline]')
+    const note = await section.locator('.check-note').innerText()
+    assert.match(note, /4 台无法判定基线符合性/)
+    assert.match(note, /2 台设备的 SOC 基线就绪接口返回 HTTP 500（系统繁忙，请稍后重试）/)
+    assert.match(note, /1 台设备的 SOC 最新基线报告接口返回 HTTP 403/)
+    assert.match(note, /1 台设备的回执未提供具体失败信息/)
+    assert.match(note, /其中 2 台的最新基线报告已读取/)
+    assert.equal(note.split('HTTP 500').length - 1, 1)
+    await section.locator('.full-results > summary').click()
+    await section.locator('[data-asset-id="10"]').getByRole('button', { name: '查看详情' }).click()
+    const evidence = section.locator('.evidence-row .evidence-grid')
+    assert.match(await evidence.innerText(), /最新基线报告已读取/)
+    assert.match(await evidence.innerText(), /GET \/admin\/baseline\/readiness/)
+    assert.match(await evidence.innerText(), /2026-11-26T03:46:10\.696Z/)
+    assert.match(await evidence.innerText(), new RegExp(firstTrace))
+    assert.doesNotMatch(await evidence.innerText(), /example\.invalid/)
+    await section.locator('[data-asset-id="11"]').getByRole('button', { name: '查看详情' }).click()
+    assert.match(await evidence.innerText(), new RegExp(secondTrace))
+    assert.doesNotMatch(await evidence.innerText(), new RegExp(firstTrace))
+    await section.locator('[data-asset-id="13"]').getByRole('button', { name: '查看详情' }).click()
+    assert.match(await evidence.innerText(), /保存的旧版读取失败记录/)
+    assert.doesNotMatch(await evidence.innerText(), /HTTP|追踪编号/)
   })
 })
 
@@ -113,10 +189,11 @@ test('巡检打印报告默认只含摘要与明细，可勾选原始证据', as
 
 test('排故复验使用单列列表，作用不同的复验方式仍随所属操作显示', async () => {
   const template = await readFile(new URL('../dsh/workspace/.agents/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
-  const first = { title: '查看监听', owner: '主机管理人员', authorization: '只读核查', completionCriteria: '取得监听记录', verificationMethod: '复核目标端口' }
+  const first = { title: '查看监听', owner: '主机管理人员', authorization: '只读核查', completionCriteria: '取得监听记录', verificationMethod: '复核目标端口', evidenceRefs: ['port'] }
   const second = { title: '查看链路', owner: '网络管理人员', authorization: '只读核查', completionCriteria: '取得路径记录', verificationMethod: '复核回程' }
   const report = {
     run_id: runId, kind: 'business-access',
+    items: [{ id: 'port', check: 'portEvidence', run_id: runId, execution_status: 'completed', evidence: { status: 'NO_RECORD' } }],
     unified_conclusion: { primaryRecommendation: first, followupRecommendations: [second] },
   }
   const html = injectJsonData(template, '__FAULT_PRESENTATION_DATA__', { report, receipts: [] })
@@ -129,6 +206,16 @@ test('排故复验使用单列列表，作用不同的复验方式仍随所属�
     assert.match(await next.locator('.next-item').nth(0).innerText(), /复核目标端口/)
     assert.match(await next.locator('.next-item').nth(1).innerText(), /复核回程/)
     assert.equal(await page.getByText('具体缺口与未执行检查', { exact: true }).count(), 0)
+    const basis = next.locator('.next-evidence')
+    assert.equal(await basis.locator('[data-evidence-ref="F1"]').isVisible(), true)
+    await page.evaluate(() => { document.documentElement.dataset.dshFileAction = 'print' })
+    for (const media of ['screen', 'print']) {
+      await page.emulateMedia({ media })
+      assert.match(await basis.innerText(), /还没查到这个端口的监听记录/)
+      assert.equal(await basis.locator('[data-evidence-ref="F1"]').isVisible(), false)
+      assert.equal(await basis.locator('.print-reference').isVisible(), true)
+      assert.equal(await basis.locator('.print-reference').innerText(), '[F1]')
+    }
   })
 })
 
@@ -152,4 +239,31 @@ test('纳管清单可以补齐当前路线必填字段，附件缺部署形态�
       assert.equal(await page.locator('#body .pill').last().innerText(), '可提交')
     })
   }
+})
+
+test('已纳管标题、数量和待纳管章号持续显示，只切换设备表', async () => {
+  const preview = {
+    preview_digest: 'a'.repeat(64), session_id: 'asset-managed-fold',
+    table: { columns: [], rows: [] }, summary: { pending: 0 },
+    skipped: [{ ip: '192.0.2.20', name: '主机 A', assetId: 20 }, { ip: '192.0.2.21', name: '主机 B', assetId: 21 }],
+  }
+  await inspect(renderAssetPreview(preview, [['扫描范围', '本次清单']]), async page => {
+    const toggle = page.locator('#managed > summary')
+    const brief = page.locator('#managed-brief')
+    const table = page.getByRole('table', { name: '已纳管清单', includeHidden: true })
+    const direction = () => toggle.evaluate(el => getComputedStyle(el, '::after').transform)
+    assert.match(await brief.innerText(), /清单中有 2 台设备已在 SOC 登记/)
+    assert.equal(await table.isVisible(), false)
+    const left = await page.locator('#managed > summary,.pending-heading').evaluateAll(items =>
+      items.map(el => [...el.children].slice(0,2).map(child => Math.round(child.getBoundingClientRect().left))))
+    assert.deepEqual(left[0], left[1])
+    assert.match(await direction(), /^matrix\(0\.707107, -0\.707107,/)
+    await toggle.locator('#managed-title').click()
+    assert.equal(await table.locator('tbody tr:visible').count(), 2)
+    assert.match(await direction(), /^matrix\(0\.707107, 0\.707107,/)
+    await toggle.press('Enter')
+    assert.equal(await table.isVisible(), false)
+    assert.equal(await brief.isVisible(), true)
+    assert.equal(await page.locator('.pending-heading .section-number').innerText(), '3')
+  })
 })

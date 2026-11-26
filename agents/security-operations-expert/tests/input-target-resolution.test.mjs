@@ -1,0 +1,285 @@
+import assert from 'node:assert/strict'
+import test from 'node:test'
+import * as resolution from '../dsh/managed/input-target-resolution.mjs'
+
+const asset = (assetId, hostname, ip) => ({ assetId, hostname, ip, assetType: 'endpoint' })
+const issue = (rows, total = rows.length) => ({ rows, total })
+
+test('uses complete exact SOC identity and dynamically checks a single fuzzy match', async () => {
+  const target = asset(17, '运维席位-17', '192.0.2.17')
+  const queries = []
+  const read = args => {
+    queries.push(args)
+    return issue([target])
+  }
+  const exact = await resolution.findAssetTarget('运维席位-17', read)
+  assert.equal(exact.state, 'confirmed')
+  assert.deepEqual(exact.selected, target)
+  assert.equal(queries[0].hostname, target.hostname)
+
+  queries.length = 0
+  const fuzzy = await resolution.findAssetTarget('运维席位', read)
+  assert.equal(fuzzy.state, 'needs_selection')
+  assert.deepEqual(fuzzy.candidates, [target])
+  assert.equal(queries[1].keyword, '运维席位')
+})
+
+test('does not confuse several exact matches, unrelated keyword matches, and an incomplete page with a unique asset', async () => {
+  const first = asset(11, '巡管台', '192.0.2.11')
+  const second = asset(12, '巡管台', '192.0.2.12')
+  const foreign = { ...asset(13, '其它设备', '192.0.2.13'), vendor: '巡管台' }
+  const matches = await resolution.findAssetTarget('巡管台', () => issue([first, second]))
+  assert.equal(matches.state, 'needs_selection')
+  assert.equal(matches.candidates.length, 2)
+  assert.equal((await resolution.findAssetTarget('巡管台', () => issue([foreign]))).state, 'not_found')
+  assert.equal((await resolution.findAssetTarget('巡管台', () => issue([first], 51))).state, 'incomplete')
+  assert.equal((await resolution.findAssetTarget('巡管台', () => { throw Error('timeout') })).state, 'failed')
+  assert.equal((await resolution.findAssetTarget('999.0.0.1', () => issue([first]))).state, 'invalid')
+})
+
+test('returns exact bound choices only for the current ambiguity and keeps the confirmed side', async () => {
+  const first = asset(31, '备勤台一', '198.51.100.31')
+  const second = asset(32, '备勤台二', '198.51.100.32')
+  const output = {
+    source: { state: 'needs_selection', candidates: [first, second] },
+    target: { state: 'confirmed', selected: first },
+  }
+  const questions = resolution.targetQuestions('request-a', output)
+  assert.equal(questions.length, 1)
+  assert.match(questions[0].options[1].label, /备勤台二.*198.51.100.32/u)
+  assert.notEqual(questions[0].id, resolution.targetQuestions('request-b', output)[0].id)
+  const reply = { answers: [{ id: questions[0].id, selected: [questions[0].options[1].label] }] }
+  const selected = resolution.acceptTargetChoices(output, questions, reply)
+  assert.deepEqual(selected.source.selected, second)
+  assert.deepEqual(selected.target.selected, first)
+  const stale = resolution.acceptTargetChoices(output, questions, { answers: [{ id: 'old', selected: [questions[0].options[0].label] }] })
+  assert.equal(stale.source.state, 'needs_selection')
+})
+
+test('uses current business name and code and only accepts a registered transport endpoint', async () => {
+  const current = { bizId: 81, bizName: '报表中心', bizCode: 'REPORTS', runtimeEnv: 'test', status: 'active' }
+  const exact = query => resolution.findServiceTarget('报表中心', args =>
+    issue(args.filter.bizName ? [{ ...current, externalEndpoint: query }] : []))
+  assert.deepEqual((await exact('udp://198.51.100.81:12345')).selected.endpoint,
+    { ip: '198.51.100.81', protocol: 'UDP', port: 12345 })
+  for (const missing of [null, '198.51.100.81', 'https://report.example.test']) {
+    assert.equal((await exact(missing)).selected.endpoint, undefined)
+  }
+  const two = await resolution.findServiceTarget('报表', args =>
+    issue(args.filter.bizName ? [current, { ...current, bizId: 82, bizName: '报表平台', runtimeEnv: 'prod' }] : []))
+  assert.equal(two.state, 'needs_selection')
+  assert.equal(two.candidates.length, 2)
+})
+
+test('reads actual named layers and freezes filter kind instead of treating every layer as a network', async () => {
+  const rows = [
+    { id: 3, name: '汇聚层', category: 'network_tier' },
+    { id: 4, name: '实验网', category: 'ip_range', cidr: '198.51.100.0/24' },
+    { id: 5, name: '运维部门', category: 'dept', deptId: 9 },
+  ]
+  const hint = name => resolution.findRegionTarget(name, () => rows)
+  assert.deepEqual((await hint('汇聚层')).selected.scope, { layerIds: ['3'] })
+  assert.deepEqual((await hint('实验网')).selected.scope, { cidrs: ['198.51.100.0/24'] })
+  assert.deepEqual((await hint('运维部门')).selected.scope, { deptIds: [9] })
+  assert.equal((await hint('汇聚区')).state, 'needs_selection')
+  assert.equal((await hint('其他范围')).state, 'not_found')
+})
+
+test('binds current named access to the actual selected source and explicit registered endpoint', () => {
+  const request = '监控桌面到报表中心不通'
+  const source = asset(17, '监控桌面', '192.0.2.17')
+  const target = '198.51.100.81'
+  const args = { source, target: { ip: target }, protocol: 'udp', port: 12345 }
+  const targets = {
+    source: { state: 'confirmed', query: '监控桌面', selected: source },
+    service: { state: 'confirmed', query: '报表中心', selected: { endpoint: { ip: target, protocol: 'UDP', port: 12345 } } },
+  }
+  assert.deepEqual(resolution.namedAccessEndpoints(request), { source: '监控桌面', target: '报表中心' })
+  assert.match(resolution.targetBindingProblem(request, args, undefined), /源端/u)
+  assert.match(resolution.targetBindingProblem(request, args, { source: targets.source }), /业务目录/u)
+  assert.match(resolution.targetBindingProblem(request, { ...args, port: 443 }, targets), /端口/u)
+  assert.equal(resolution.targetBindingProblem(request, args, targets), undefined)
+})
+
+test('resolver groups candidates, then asks for missing parameters and retains the confirmed source', async () => {
+  const tools = []
+  const events = []
+  const user = (id, text) => events.push({ type: 'user/message', data: { id, source: { kind: 'user' }, content: [{ type: 'text', text }] } })
+  const catalog = [
+    ['list_soc_asset', ['hostname', 'keyword', 'ip', 'pageNum', 'pageSize']],
+    ['list_soc_biz_system', ['filter', 'pageNum', 'pageSize']],
+  ].map(([name, fields]) => ({ name, inputSchema: { properties: Object.fromEntries(fields.map(key => [key, {}])) },
+    _meta: { 'io.deepseek.dsh/mcp-group-tool': { kind: 'tool', serverId: 'ai-soc-master', sourceName: name } } }))
+  const manager = {
+    currentGroup: () => ({ targetDigest: 'actual-catalog' }),
+    listGroupTools: () => ({ tools: catalog, _meta: { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: 'actual-catalog' } } }),
+  }
+  const questions = []
+  const ctx = { tools: { register: tool => tools.push(tool), get: () => true }, get: name => name === 'mcpSessionManager' ? manager : {
+    ask: async ({ questions: items }) => {
+      questions.push(items)
+      return { answers: items.filter(question => question.options.length > 0)
+        .map(question => ({ id: question.id, selected: [question.options[0].label] })) }
+    },
+  } }
+  const actualSource = asset(53, '影像终端-53', '192.0.2.53')
+  const service = { bizId: 8, bizName: '收费台', status: 'active', externalEndpoint: null }
+  const calls = []
+  resolution.registerInputTargetResolution(ctx, (name, args) => {
+    calls.push([name, args])
+    return { value: name.includes('biz_system') ? issue(args.filter.bizName ? [service] : [])
+      : issue(args.keyword ? [actualSource] : []) }
+  })
+  const agent = { session: { id: 'exact-session', snapshotEvents: () => events } }
+  user('original', '影像终端到收费台不通')
+  const { targets } = await tools[0].execute({ source: '影像终端', service: '收费台' }, { agent, callId: 'read-only' })
+  assert.equal(questions.length, 2)
+  assert.equal(questions[0].length, 1)
+  assert.equal(questions[1].length, 1)
+  assert.match(questions[1][0].question, /访问地址、协议和端口/u)
+  assert.deepEqual(questions[1][0].options, [])
+  assert.deepEqual(targets.source.selected, actualSource)
+  assert.equal(targets.service.selected.endpoint, undefined)
+  assert.equal(calls.length, 4)
+  const args = { source: actualSource, target: { ip: '198.51.100.15' }, protocol: 'tcp', port: 8081 }
+  assert.match(resolution.targetBindingProblem('影像终端到收费台不通', args, targets), /入口|访问地址/u)
+  user('supplement', '访问地址是198.51.100.15，TCP/8081')
+  assert.equal(resolution.targetBindingProblem('访问地址是198.51.100.15，TCP/8081', args, resolution.selectedAssetTargets(agent)), undefined)
+  assert.match(resolution.targetBindingProblem('访问地址是198.51.100.15，TCP/8081',
+    { ...args, source: { ip: '192.0.2.54', assetId: 54 } }, resolution.selectedAssetTargets(agent)), /源端/u)
+  user('unrelated', '现在有多少设备')
+  assert.equal(resolution.selectedAssetTargets(agent), undefined)
+})
+
+test('only the current read-only SOC layer resource can resolve an inspection region', async () => {
+  let resolver
+  const tool = {
+    name: 'list_soc_layer', inputSchema: { properties: {} }, annotations: { readOnlyHint: true },
+    _meta: { 'io.deepseek.dsh/mcp-group-tool': {
+      kind: 'resource', serverId: 'ai-soc-master', sourceName: 'list_soc_layer', sourceUri: '/soc/layer/list',
+    } },
+  }
+  const context = {
+    tools: { get: () => true, register: definition => { resolver = definition } },
+    get: () => ({
+      currentGroup: () => ({ targetDigest: 'realm' }),
+      listGroupTools: () => ({ tools: [tool], _meta: { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: 'realm' } } }),
+    }),
+  }
+  const data = [{ id: 23, name: '值班接入区', category: 'network_tier' }]
+  const io = []
+  resolution.registerInputTargetResolution(context, (name, args) => {
+    io.push([name, args])
+    return { value: { structuredContent: { contents: [{ text: JSON.stringify({ code: 200, data }) }] } } }
+  })
+  const run = () => resolver.execute({ region: data[0].name }, { callId: 'resolve-region', agent: {
+    session: { id: 'inspection-session', snapshotEvents: () => [{ type: 'user/message', data: {
+      id: 'turn-region', source: { kind: 'user' }, content: [{ type: 'text', text: '巡检一下值班接入区' }],
+    } }] },
+  } })
+  const result = await run()
+  assert.deepEqual(result.targets.region.selected?.scope, { layerIds: ['23'] })
+  assert.deepEqual(result, JSON.parse(JSON.stringify(result)), 'runtime tool output must be lossless JSON')
+  assert.deepEqual(io, [['mcp__soc-readonly__list_soc_layer', {}]])
+  tool.annotations.readOnlyHint = false
+  assert.equal((await run()).targets.region.state, 'unavailable')
+  assert.equal(io.length, 1)
+})
+
+test('uses a natively admitted read-only definition when the first step has no V2 catalog target', async () => {
+  const agent = { session: { id: 'native-step', snapshotEvents: () => [{
+    type: 'user/message', data: { id: 'named-device', source: { kind: 'user' },
+      content: [{ type: 'text', text: '收银终端纳管了吗' }] },
+  }] } }
+  const mcpName = 'mcp__soc-readonly__list_soc_asset'
+  const admitted = { name: 'first-step-tool-set' }
+  const definition = { parameters: { properties: { hostname: {}, pageNum: {}, pageSize: {} } } }
+  let resolver
+  const ctx = {
+    get: () => ({ resolveTool: (group, raw) => group === 'soc-readonly' && raw === 'list_soc_asset' ? mcpName : undefined }),
+    tools: {
+      register: definition => { resolver = definition },
+      get: (name, _, toolSet) => name === mcpName && toolSet === admitted ? definition : undefined,
+    },
+  }
+  const result = asset(44, '收银终端', '192.0.2.44')
+  const calls = []
+  resolution.registerInputTargetResolution(ctx, (name, args) => { calls.push([name, args]); return { value: issue([result]) } })
+  assert.equal((await resolver.execute({ device: '收银终端' }, { agent, callId: 'native', toolSet: admitted })).targets.device.state, 'confirmed')
+  assert.equal(calls.length, 1)
+})
+
+function accessFixture(initial, nativeResponse) {
+  let resolver
+  const events = []
+  const user = (id, text) => events.push({ type: 'user/message', data: { id, source: { kind: 'user' }, content: [{ type: 'text', text }] } })
+  user('original', initial)
+  const queries = []
+  const source = asset(51, '前台终端', '192.0.2.51')
+  const definition = { parameters: { properties: { hostname: {}, pageNum: {}, pageSize: {} } } }
+  const tool = 'mcp__soc-readonly__list_soc_asset'
+  const agent = { session: { id: 'continued-fault', snapshotEvents: () => events } }
+  const ctx = {
+    tools: { register: value => { resolver = value }, get: name => name === tool ? definition : undefined },
+    get: name => name === 'mcpSessionManager' ? {
+      resolveTool: (group, raw) => group === 'soc-readonly' && raw === 'list_soc_asset' ? tool : undefined,
+    } : nativeResponse && { async ask({ questions }) {
+      queries.push(questions)
+      return { answers: [{ id: questions[0].id, selected: [], custom: nativeResponse }] }
+    } },
+  }
+  resolution.registerInputTargetResolution(ctx, () => ({ value: issue([source]) }))
+  return { agent, source, queries, user, resolve: () => resolver.execute({ source: source.hostname }, { agent, callId: 'opening-tool' }) }
+}
+
+test('free-text native supplement requests only missing fields and preserves the original diagnostic', async () => {
+  const f = accessFixture('前台终端到192.0.2.52不通', 'TCP/8080')
+  await f.resolve()
+  assert.equal(f.queries.length, 1)
+  const [question] = f.queries[0]
+  assert.match(question.question, /协议和端口/u)
+  assert.doesNotMatch(question.question, /443|8080|时间|访问地址/u)
+  assert.equal(question.options?.length ?? 0, 0)
+  const access = resolution.namedAccessProgress(f.agent)
+  assert.deepEqual(access.args, { source: { ip: f.source.ip, assetId: f.source.assetId }, target: { ip: '192.0.2.52' }, protocol: 'TCP', port: 8080 })
+  assert.equal(access.originId, 'original')
+  assert.equal(resolution.targetBindingProblem('前台终端到192.0.2.52不通', access.args, resolution.selectedAssetTargets(f.agent), false), undefined)
+})
+
+test('separate chat supplements retain confirmed data and conflicting or cancelled requests cannot submit', async () => {
+  const f = accessFixture('前台终端到工单系统不通')
+  await f.resolve()
+  f.user('address', '目的地址是192.0.2.52')
+  assert.deepEqual(resolution.namedAccessProgress(f.agent).missing, ['协议', '端口'])
+  f.user('transport', 'UDP/5353')
+  assert.equal(resolution.namedAccessProgress(f.agent).args.port, 5353)
+  assert.equal(resolution.namedAccessProgress(f.agent).args.protocol, 'UDP')
+  f.user('contradiction', 'TCP/8080 或 UDP/53')
+  assert.equal(resolution.namedAccessProgress(f.agent).state, 'conflict')
+  f.user('cancel', '取消排故')
+  assert.equal(resolution.namedAccessProgress(f.agent).state, 'cancelled')
+  f.user('old', 'TCP/8080')
+  assert.equal(resolution.namedAccessProgress(f.agent).state, 'cancelled')
+})
+
+test('a named fault with an explicit transport still requires verified endpoints', () => {
+  const request = '前台终端到工单系统的 TCP/8443 不通'
+  const args = { source: { ip: '192.0.2.51' }, target: { ip: '192.0.2.52' }, protocol: 'tcp', port: 8443 }
+  assert.equal(resolution.namedAccessEndpoints(request)?.target, '工单系统')
+  assert.match(resolution.targetBindingProblem(request, args, undefined, false), /核对源端/u)
+})
+
+test('rejecting inventory candidates stays unresolved and a supplied address becomes a lookup', async () => {
+  const original = '前台纳管了吗'
+  const candidates = [asset(51, '前台终端', '192.0.2.51')]
+  const questions = resolution.targetQuestions('inventory', { device: { state: 'needs_selection', candidates } })
+  const result = resolution.acceptTargetChoices({ device: { state: 'needs_selection', candidates } }, questions,
+    { answers: [{ id: questions[0].id, selected: ['以上都不是'] }] })
+  assert.match(resolution.inventoryResolutionText(result.device), /还不能确认.*准确.*IP/u)
+  assert.doesNotMatch(resolution.inventoryResolutionText(result.device), /未纳管/u)
+  assert.match(resolution.inventoryResolutionText({ state: 'not_found' }), /没有匹配.*核对/u)
+  assert.match(resolution.inventoryResolutionText({ state: 'denied' }), /权限/u)
+  assert.match(resolution.inventoryResolutionText({ state: 'incomplete' }), /读全/u)
+  assert.equal(resolution.namedInventoryTarget(original), '前台')
+  assert.equal(resolution.namedInventoryTarget('192.0.2.51 纳管了吗'), '192.0.2.51')
+})
