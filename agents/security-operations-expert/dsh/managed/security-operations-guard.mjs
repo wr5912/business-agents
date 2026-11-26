@@ -10,7 +10,8 @@ import { isAbsolute, resolve, sep } from 'node:path'
 import { canonicalToolName } from './mcp-tool-identity.mjs'
 import { inspectionIntent, isOrdinaryRoutine } from './inspection-preparation-runtime.mjs'
 import { assetOnboardingBackground, businessAccessRequest, deviceOfflineRequest, offlinePathEndpoints, inspectionOfflineHandoff, inventoryGapHandoff, readThreatInventoryTarget, THREAT_INVENTORY_TARGET } from './cross-module-evidence.mjs'
-import { namedAccessEndpoints, selectedAssetTargets, targetBindingProblem, TARGET_RESOLUTION } from './input-target-resolution.mjs'
+import { inventoryTargetForTurn, markNamedAccessSubmitted, namedAccessEndpoints, selectedAssetTargets,
+  targetBindingProblem, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 import { selectTroubleshootingRun } from './security-report-source.mjs'
 
 export const name = 'security-operations-guard'
@@ -811,6 +812,11 @@ export function apply(ctx, _config, dependencies = {}) {
   const faultStarts = new WeakMap()
   ctx.on('tools/execute', async (exec, next) => {
     const tool = canonicalName(exec.name)
+    if ((tool === 'mcp__asset-management__discover_assets' || tool === 'asset_onboarding'
+      && ['discover', 'resume', 'commit'].includes(exec.arguments?.action)) && inventoryTargetForTurn(exec.agent)) {
+      const message = '本次只核对设备纳管状态。'
+      return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+    }
     if (!exec.parent && compositionGetter(tool, 'get_composition_details') && exec.arguments?.node_id) {
       const { limit } = exec.arguments
       if (limit === undefined || limit > 5) exec.arguments = { ...exec.arguments, limit: limit === undefined ? 1 : 5 }
@@ -845,7 +851,12 @@ export function apply(ctx, _config, dependencies = {}) {
     }
     const offlineTool = tool.endsWith('__diagnose_device_offline')
     const request = userText(user)
-    if (offlineTool && (businessAccessRequest(request) || namedAccessEndpoints(request))) {
+    const targets = selectedAssetTargets(agent)
+    if ([...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])].some(message => message?.source?.kind === 'user')) {
+      const message = '收到新的用户消息，请先处理改参或取消。本次未发起排故。'
+      return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+    }
+    if (offlineTool && (businessAccessRequest(request) || namedAccessEndpoints(request) || targets?.access)) {
       const message = '本轮是业务访问异常，请按原端点和服务使用访问诊断。'
       return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
     }
@@ -878,7 +889,7 @@ export function apply(ctx, _config, dependencies = {}) {
           if (namedAccessEndpoints(request) || run?.workflow !== expected) throw Error('本轮与原排查不匹配')
         } catch { problem = '没有可核实的本会话原故障运行，无法沿这个编号继续排查。' }
       } else {
-        problem = targetBindingProblem(request, exec.arguments, selectedAssetTargets(agent), offlineTool)
+        problem = targetBindingProblem(request, exec.arguments, targets, offlineTool)
       }
       if (problem) return { isError: true, error: { message: problem }, content: [{ type: 'text', text: problem }] }
     }
@@ -895,6 +906,7 @@ export function apply(ctx, _config, dependencies = {}) {
     }
     if (window) exec.arguments = { ...exec.arguments, ...window }
     faultStarts.set(agent, { turnSeq: boundary.seq, userId, callId: exec.callId })
+    if (targets?.access?.state === 'ready') markNamedAccessSubmitted(agent, targets.access.originId)
     const result = await next()
     return handoff.state === 'confirmed' && isRecord(result)
       ? { ...result, meta: { ...result.meta, cross_module_evidence: handoff.candidate } } : result
