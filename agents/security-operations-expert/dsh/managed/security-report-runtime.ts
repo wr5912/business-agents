@@ -339,7 +339,15 @@ function faultSource(agent: any, turn: number, step: number, canonical: (name: s
     const run = selectTroubleshootingRun(agent.id, events, undefined, canonical)
     if (run?.request_seq === user.seq) return { runId: run.run_id, workflow: run.workflow, sourceId: user.data.id }
   } catch {
-    return { runId: '', workflow: '', sourceId: user.data.id, closingText: '本轮排故启动未取得可核对回执，已保留原调用。' }
+    const call = calls.findLast(event => event.data.step === step - 1
+      && canonical(event.data.name) === 'mcp__troubleshooting-compositions__diagnose_device_offline')
+    const rejection = call && scoped.find(event => event.type === 'tool/result' && event.seq > call.seq
+      && event.data.step === call.data.step && event.data.message?.source?.kind === 'tool'
+      && event.data.message.source.callId === call.data.callId && event.data.message.toolCallId === call.data.callId
+      && event.data.message.isError === true)
+    const choice = rejection?.data.meta?.inspection_offline_choice
+    return { runId: '', workflow: '', sourceId: user.data.id, closingText: typeof choice === 'string' ? choice
+      : '本轮排故启动未取得可核对回执，已保留原调用。' }
   }
   return undefined
 }

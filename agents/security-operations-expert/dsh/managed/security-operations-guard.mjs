@@ -873,12 +873,25 @@ export function apply(ctx, _config, dependencies = {}) {
     }
     const handoff = readInspectionHandoff(turn, agent)
     if (handoff.state !== 'unrelated') {
+      if (offlineTool && handoff.state === 'ambiguous') {
+        const choices = handoff.candidates.slice(0, 10)
+          .map(({ asset }) => `- ${asset.hostname || '未命名设备'} · ${asset.ip} · 资产编号 ${asset.assetId}`)
+        const omitted = handoff.candidates.length - choices.length
+        const example = handoff.candidates[0].asset.assetId
+        const message = [
+          `原巡检有 ${handoff.candidates.length} 条离线记录符合描述，请确认要查哪一台。本轮排故尚未启动。`,
+          ...choices,
+          ...(omitted ? [`另有 ${omitted} 条匹配记录，可补充设备名称或 IP 缩小范围。`] : []),
+          `例如回复「排查资产编号 ${example} 为什么离线」。`,
+        ].join('\n')
+        return { isError: true, error: { message }, content: [{ type: 'text', text: message }],
+          meta: { inspection_offline_choice: message } }
+      }
       const message = handoff.state === 'disallowed' ? '本轮缺少明确的巡检离线排故请求。'
         : !offlineTool ? '巡检离线接续须使用设备离线诊断。'
-          : handoff.state === 'ambiguous' ? '巡检发现多台离线设备，请从原巡检对象中明确一台。'
-            : handoff.state === 'unknown' ? handoff.next_read ? inspectionReadInstruction(handoff.next_read)
-              : '未取得原巡检运行的同次完整状态明细或唯一离线资产。请先核对原运行明细。'
-              : undefined
+          : handoff.state === 'unknown' ? handoff.next_read ? inspectionReadInstruction(handoff.next_read)
+            : '未取得原巡检运行的同次完整状态明细或唯一离线资产。请先核对原运行明细。'
+            : undefined
       if (message) return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
       const { assetId, ip } = handoff.candidate.asset
       const selected = exec.arguments?.asset

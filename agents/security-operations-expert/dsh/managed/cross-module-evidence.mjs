@@ -354,13 +354,19 @@ export function inspectionOfflineHandoff(events, resolveTool, acceptsOrdinal = t
   const previousUser = context(prior).user
   const seenInPreviousTurn = previousUser && (origin.call.seq > previousUser.seq
     || details.some(record => record.call.seq > previousUser.seq && record.receipt?.seq < user.seq))
-  const candidates = byCurrentTarget([...observed.values()].filter(({ item, conflict }) =>
+  const available = [...observed.values()].filter(({ item, conflict }) =>
     !conflict && item.status === 'abnormal' && item.facts.online === 'offline').map(({ item, callId }) => ({
       asset: { assetId: item.assetId, ip: item.ip, ...(typeof item.hostname === 'string' && { hostname: item.hostname }) },
       observed_at: item.observed_at, anomaly: 'offline', scope,
       source: { tool: callId === report?.callId ? 'export_security_report' : `mcp__${INSPECTION}__${detailsTool}`,
         call_id: callId, run_id: run.run_id, node_id: node },
-    })), request, item => item.asset, seenInPreviousTurn && !requestSubject(request, implicitOfflineWords), implicitOfflineWords)
+    }))
+  const ids = [...new Set([...request.matchAll(/(?:资产(?:编号|ID)?|设备(?:编号|ID))\s*[:：]?\s*([1-9][0-9]{0,19})(?![\d.])/giu)]
+    .map(match => match[1]))]
+  const ips = requestedIps(request)
+  const candidates = ids.length
+    ? available.filter(({ asset }) => ids.includes(String(asset.assetId)) && (!ips.length || ips.includes(ipIdentity(asset.ip))))
+    : byCurrentTarget(available, request, item => item.asset, seenInPreviousTurn && !requestSubject(request, implicitOfflineWords), implicitOfflineWords)
   if (candidates.length === 1) return { state: 'confirmed', candidate: candidates[0] }
   return candidates.length ? { state: 'ambiguous', candidates } : { state: 'unknown', run_id: run.run_id }
 }

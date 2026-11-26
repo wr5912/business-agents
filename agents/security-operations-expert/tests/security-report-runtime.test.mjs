@@ -738,6 +738,16 @@ test('深度巡检入口不可用后，泛问优先事项沿原请求说明未�
   assert.deepEqual(f.readCalls, [])
 })
 
+test('排故歧义保留原业务门禁的候选提示', async t => {
+  const f = await fixture(t, 'fault', { faultKind: 'device-offline', request: '刚才发现防火墙虚拟机离线，帮我查一下原因' })
+  const choice = '找到两条离线记录，请选择一条。\n- 防火墙虚拟机 · 资产编号 11\n- 防火墙虚拟机 · 资产编号 12'
+  f.events[3].data.message.isError = true
+  f.events[3].data.meta = { inspection_offline_choice: choice }
+  const reply = await f.step(2)
+  assert.equal(reply.find(chunk => chunk.type === 'text-delta')?.text, choice)
+  assert.deepEqual(f.readCalls, [])
+})
+
 test('排故入口不可用后，追问进度如实沿原明确的排故请求', async t => {
   const f = await fixture(t, 'fault', { request: '帮我排查 192.0.2.189 为什么不在线' })
   f.events.splice(2)

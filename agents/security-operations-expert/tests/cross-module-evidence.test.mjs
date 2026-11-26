@@ -128,6 +128,20 @@ test('a delivered inspection report supplies its verified status to a named offl
   assert.equal(handoff.candidate.asset.assetId, 11)
   assert.equal(handoff.candidate.source.call_id, 'report-call')
   const meta = f.events.find(event => event.data.meta).data.meta
+  meta.inspection_handoff.items[1] = { ...secondOffline, ip: offline.ip, hostname: '防火墙虚拟机' }
+  const callbacks = new Map()
+  apply({ tools: { guard() {} }, mcpSessionManager: { resolveTool: actual }, on: (event, cb) => callbacks.set(event, cb) })
+  const execute = callbacks.get('tools/execute')
+  const call = { name: actual('troubleshooting-compositions', 'diagnose_device_offline'),
+    agent: f.agent, callId: 'offline-follow-up', arguments: { asset: { assetId: 11, ip: offline.ip } } }
+  const blocked = await execute(call, () => assert.fail('同名同 IP 时不能替用户选择'))
+  assert.equal(blocked.isError, true)
+  assert.match(blocked.meta.inspection_offline_choice, /防火墙虚拟机.*资产编号 11/u)
+  assert.match(blocked.meta.inspection_offline_choice, /防火墙虚拟机.*资产编号 12/u)
+  f.user('排查资产编号 11 为什么离线')
+  assert.equal(inspectionOfflineHandoff(f.events, actual).candidate?.asset.assetId, 11)
+  f.user('排查资产编号 44 为什么离线')
+  assert.equal(inspectionOfflineHandoff(f.events, actual).state, 'unknown')
   meta.inspection_handoff.run_id = 'other-run'
   assert.notEqual(inspectionOfflineHandoff(f.events, actual).state, 'confirmed')
 })
