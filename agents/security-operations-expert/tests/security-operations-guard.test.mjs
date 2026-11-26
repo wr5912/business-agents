@@ -78,6 +78,22 @@ test('both fault starts overwrite relative times from the trusted message clock'
   await execute(detail, () => assert.deepEqual(detail.arguments, { run_id: 'run-fixture', node_id: 'node-1', offset: 10, limit: 5 }))
 })
 
+test('a port reply keeps the intermittent symptom window tied to the earlier request time', async () => {
+  const observers = new Map()
+  apply({ tools: { guard() {} }, on: (event, fn) => observers.set(event, fn) })
+  const timestamp = Date.parse('2026-11-20T22:30:00+08:00')
+  const agent = activeRequest('服务时好时坏，查过去半小时', timestamp)
+  agent.session.snapshotEvents().push({ type: 'turn/start', seq: 3 }, {
+    type: 'user/message', seq: 4, time: timestamp + 60_000, data: {
+      id: 'port-reply', source: { kind: 'user' }, content: [{ type: 'text', text: 'TCP/443' }],
+    },
+  })
+  const call = { agent, name: 'mcp__troubleshooting-compositions__diagnose_business_access', arguments: {} }
+  await observers.get('tools/execute')(call, () => {
+    assert.deepEqual(call.arguments, { from: '2026-11-20T14:00:00.000Z', to: '2026-11-20T14:30:00.000Z' })
+  })
+})
+
 test('主会话的 Skill 切换不阻断已注册 MCP、定时任务及用户后续问题', () => {
   const registered = new Set(['mcp__inspection__list_executable_inspections', 'mcp__new-service__query'])
   const guard = createSecurityOperationsGuard({ registeredMcp: exec => registered.has(exec.name) })
