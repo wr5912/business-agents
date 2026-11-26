@@ -310,9 +310,9 @@ async function socBindings(ctx, agent, signal) {
   return Object.fromEntries([LIST, SERVICE_LIST, LAYER_LIST].flatMap(operation => {
     const tools = (catalog.tools ?? []).filter(tool => {
       const owner = tool?._meta?.['io.deepseek.dsh/mcp-group-tool']
-      const sourceKind = operation === LAYER_LIST ? 'resource' : 'tool'
-      return owner?.kind === sourceKind && owner.serverId === 'ai-soc-master' && owner.sourceName === operation
-        && (sourceKind !== 'resource' || tool.annotations?.readOnlyHint === true)
+      if (owner?.serverId !== 'ai-soc-master' || owner.sourceName !== operation) return false
+      return owner.kind === 'tool' || operation === LAYER_LIST && owner.kind === 'resource'
+        && tool.annotations?.readOnlyHint === true && /(?:^|\/)soc\/layer\/list$/u.test(owner.sourceUri ?? '')
     })
     if (tools.length !== 1) return []
     const [tool] = tools
