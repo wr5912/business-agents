@@ -76,7 +76,7 @@ asset_builds:
       - path: dsh/managed/asset-onboarding-presentation.mjs
         sha256: 478efd3b7808b7e6ec822679fa142ec4913176bee5ad383761e5498082b0c8a8
       - path: dsh/managed/asset-onboarding-runtime.ts
-        sha256: 6876d58078316cdcdd648aed57531aed4ca3866d33c1889af9b0edb605b9823d
+        sha256: 4eecfbb8adceeb51da0a61aca545617fa526b798d3d816ef3c356941b3b776fd
       - path: dsh/managed/asset-workbook.d.mts
         sha256: c32d658aeb5d00f3dc0a2885b21da3f93973ae45ec9e1e53863008b5561c6ae8
       - path: dsh/managed/asset-workbook.mjs
@@ -99,7 +99,7 @@ asset_builds:
         sha256: 32a1475016b9fa2abbba93ac326e02afcb94b95cda1a2f3852f92034a98d5665
       - path: dsh/managed/security-report-source.mjs
         sha256: 9ece44f9612b5684ecdaa4f0156605ceebf7e709a45082db1db9d94398f58172
-    source_sha256: 111fe7ba36d7fa663eb0e54b69d42fed6886bcdaab27b6d48cb4fbbf7ba5d972
+    source_sha256: 08d3cd36c86e6002b7e896f6724868eab7945f908c87391cb2f173aed066ea86
     platform_sources:
       - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
         sha256: c3d4718333809081e677a75e0b25809f34bae272e5a5d4c55833f99f5fd8d3d4
@@ -116,5 +116,5 @@ asset_builds:
       - node:zlib
       - node:fs
       - node:module
-    build_digest: 96bdbbfa477cdf6b69a6c171269e0bcabacd1dcff5de0314742ca4c5fdb249d0
-    esm_sha256: f945f174f7ea880de92778e5bca312230648def858a5415693351f026638758a
+    build_digest: 740d627b4bc1cc07fd260f153bb5d66b7be0de8956c4e1378d6338a5895c5bcf
+    esm_sha256: 8229d1800ef8be6d9b4befea9ea7cc06b791668104d122ba4520c48f37fc4337

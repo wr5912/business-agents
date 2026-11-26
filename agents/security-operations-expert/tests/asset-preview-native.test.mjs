@@ -552,6 +552,7 @@ test('asset preview separates scan skips, verified managed assets, and draft row
   assert.equal(result.isError, false, JSON.stringify(result.content))
   assert.equal(result.value.summary.already_managed, 1)
   assert.equal(result.value.summary.pending, 0)
+  assert.equal(result.value.skipped[0].lookup_verified, true)
   assert.deepEqual(f.reads, ['list_soc_asset'])
   const html = f.calls[0].args.html
   assert.match(html, /<h2[^>]*>[^]*?<span>概览<\/span><\/h2>[^]*?<summary[^>]*>[^]*?<span id="managed-title">已纳管清单<\/span>\s*<span id="managed-brief"[^>]*><\/span>\s*<\/summary>[^]*?<h2[^>]*>[^]*?<span>待纳管清单<\/span><\/h2>/u)
@@ -604,6 +605,7 @@ test('a completed native run can show verified managed findings with no pending 
   assert.equal(preview.isError, false, JSON.stringify(preview.content))
   assert.equal(preview.value.summary.already_managed, 1)
   assert.deepEqual(preview.value.assets, [])
+  assert.notEqual(preview.value.skipped[0].lookup_verified, true)
   const data = JSON.parse(f.calls[0].args.html.match(/id="asset-preview-data"[^>]*>([\s\S]*?)<\/script>/)[1])
   assert.deepEqual(data.managed, [{ip: '192.0.2.1', name: '', assetId: '4321'}])
   assert.deepEqual(data.table.rows, [])
@@ -820,6 +822,7 @@ test('原发现运行经原生 SDK 续查，交付待纳管候选和范围内已
       assert.equal(result.value.summary.baseline_unknown, 0)
       if (eligible) assert.equal(result.value.assets[0].findingId, facts.findings[0].findingId)
       assert.equal(result.value.summary.already_managed, lookupFailed ? 0 : skipped)
+      assert.deepEqual(result.value.skipped.map(row => row.lookup_verified), skipped && !lookupFailed ? [true] : [])
       const markup = f.calls[0].args.html
       assert.doesNotMatch(markup, /范围外设备/u)
       if (skipped && !lookupFailed) assert.match(markup, /范围内设备/u)

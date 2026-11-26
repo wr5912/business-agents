@@ -300,6 +300,12 @@ test('a fully managed batch with a bound inventory target admits only the origin
     [previewUser, ...assetResult(session, 'preview', { ...preview, inventory_target_digest: 'c'.repeat(64) })])
   await f.prepare(tampered)
   assert.equal((await f.execute(tampered, 'inspection_routine', 'tampered', args)).isError, true)
+  const incomplete = f.agent(session, 0, '帮我巡检一下这批设备', [
+    previewUser, ...assetResult(session, 'preview', { ...preview, summary: { ...preview.summary,
+      scope_inventory: { skipped: 3, matched: 2, checked_at: '2026-11-24T17:03:00.000Z' } } }),
+  ])
+  await f.prepare(incomplete)
+  assert.equal((await f.execute(incomplete, 'inspection_routine', 'incomplete', args)).isError, true)
   assert.equal(f.calls.length, 0)
   const valid = f.agent(session, 0, '帮我巡检一下这批设备', [
     previewUser, ...assetResult(session, 'preview', preview), '这份清单里还有哪些没纳管？',
