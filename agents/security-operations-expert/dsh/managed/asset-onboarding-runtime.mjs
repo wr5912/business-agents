@@ -1,17 +1,17 @@
-// business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
+// agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
 import { createHash as createHash4, randomUUID } from "node:crypto";
 import { isIP as isIP3 } from "node:net";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-// business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
+// agents/security-operations-expert/dsh/managed/asset-workbook.mjs
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 
-// business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/zip-reader.mjs
+// agents/security-operations-expert/dsh/managed/attachment-reader/zip-reader.mjs
 import { inflateRawSync } from "node:zlib";
 var LIMITS = Object.freeze({
   maxBytes: 5 * 1024 * 1024,
@@ -137,7 +137,7 @@ function stripMarkup(text3) {
   return stripTags(text3);
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-xml.mjs
+// agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-xml.mjs
 function columnToIndex(letters) {
   let value = 0;
   for (const char of letters) {
@@ -190,7 +190,7 @@ function parseSharedStrings(buffer, byName, limits) {
   return strings;
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-extract.mjs
+// agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-extract.mjs
 function parseSheet(buffer, entry, sharedStrings, limits, issues, sheetName) {
   const xml = readEntry(buffer, entry, limits).toString("utf8");
   const rows = [];
@@ -288,7 +288,7 @@ function extractWorkbook(buffer, options = {}) {
   return { sheets, issues, features };
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
+// agents/security-operations-expert/dsh/managed/asset-workbook.mjs
 var ASSET_WORKBOOK_LIMITS = Object.freeze({
   ...LIMITS,
   maxOutputRows: 200,
@@ -1168,11 +1168,11 @@ async function readAssetWorkbooks(ctx, exec, attachmentIds, options) {
   }
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/cross-module-evidence.mjs
+// agents/security-operations-expert/dsh/managed/cross-module-evidence.mjs
 import { createHash as createHash3 } from "node:crypto";
 import { isIP as isIP2 } from "node:net";
 
-// business-agents/agents/security-operations-expert/dsh/managed/security-report-source.mjs
+// agents/security-operations-expert/dsh/managed/security-report-source.mjs
 import { createHash as createHash2 } from "node:crypto";
 var inspectionTools = new Map(["status", "baseline", "vulnerabilities", "reachability", "routine", "deep"].map((kind) => [`mcp__inspection-compositions__inspection_${kind}`, `inspection-${kind}`]));
 var troubleshootingTools = /* @__PURE__ */ new Map([
@@ -1210,7 +1210,7 @@ var savedIdentityFields = [
 ];
 var savedPublicFields = [...savedIdentityFields, "generated_at", "message"];
 
-// business-agents/agents/security-operations-expert/dsh/managed/cross-module-evidence.mjs
+// agents/security-operations-expert/dsh/managed/cross-module-evidence.mjs
 var ASSET_LIST = "list_soc_asset";
 var THREAT_INVENTORY_TARGET = "threat-inventory-target";
 var object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -1476,7 +1476,7 @@ function inventoryGapHandoff(events, resolveTool) {
   return { state: candidates.length > 1 ? "ambiguous" : "unknown" };
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/business-html.mjs
+// agents/security-operations-expert/dsh/managed/business-html.mjs
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
@@ -1511,7 +1511,7 @@ function injectJsonData(template, placeholder, data) {
   return template.replace(island, (_match, opening, closing) => opening + json + closing);
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-presentation.mjs
+// agents/security-operations-expert/dsh/managed/asset-onboarding-presentation.mjs
 function renderAssetPreview(preview, overview) {
   if (!/^[a-f0-9]{64}$/.test(preview?.preview_digest) || !preview.session_id || !Array.isArray(preview.table?.columns) || !Array.isArray(preview.table?.rows)) {
     throw new Error("\u7F3A\u5C11\u5F53\u524D\u4F1A\u8BDD\u5B8C\u6574\u7684\u51BB\u7ED3\u8D44\u4EA7\u6E05\u5355");
@@ -1526,7 +1526,7 @@ function assetPreviewData(preview, overview) {
   return { preview_digest, session_id, source_file, table, summary, overview, managed, review, blocked: preview.blocked === true, requires_deploy_form: preview.route !== "manual" };
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/runtime-require.mjs
+// agents/security-operations-expert/dsh/managed/runtime-require.mjs
 import { createRequire } from "node:module";
 function runtimeRequire() {
   if (process.env.DSH_MCP_CLIENT_ANCHOR) return createRequire(process.env.DSH_MCP_CLIENT_ANCHOR);
@@ -1540,7 +1540,7 @@ function runtimeRequire() {
   }
 }
 
-// business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
+// agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
 var name = "asset-onboarding-runtime";
 var inject = ["tools", "mcpSessionManager"];
 var TOOL_NAME = "asset_onboarding";
@@ -2402,6 +2402,8 @@ async function loadVerifiedSource(identity, source) {
 }
 function managedDiscoveryRows(facts) {
   const rows = /* @__PURE__ */ new Map();
+  const scopeRows = facts?.scope_inventory?.rows;
+  for (const row of Array.isArray(scopeRows) ? scopeRows : []) rows.set(`${row.ip}/${row.assetId}`, row);
   for (const finding of Array.isArray(facts?.findings) ? facts.findings : []) {
     if (!canonicalIpv4(finding?.ip) || !validAssetId(finding?.adoptedAssetId)) continue;
     const { ip, adoptedAssetId } = finding;
@@ -2411,7 +2413,7 @@ function managedDiscoveryRows(facts) {
   return [...rows.values()];
 }
 function previewCandidates(source, assets) {
-  if (Array.isArray(assets) && assets.length === 0 && nativeRunId(source.native_run_id) && source.raw_evidence && managedDiscoveryRows(source.facts).length) return [];
+  if (Array.isArray(assets) && assets.length === 0 && nativeRunId(source.native_run_id) && source.raw_evidence && (source.facts?.scope_inventory || managedDiscoveryRows(source.facts).length)) return [];
   return normalizeAssets(assets);
 }
 function missingRegistrationFields(asset, route) {
@@ -2593,6 +2595,11 @@ function buildAssetPreview(identity, args, source, candidates, managed, workbook
     ranges: frozenScanOverview(source).ranges,
     taskId,
     ...workbook && { workbook_scope: workbook.coverage },
+    ...source.facts?.scope_inventory && { scope_inventory: {
+      skipped: source.facts.scope_inventory.skipped,
+      matched: source.facts.scope_inventory.rows.length,
+      checked_at: source.facts.scope_inventory.checked_at
+    } },
     candidates: candidates.length + observedManaged.length,
     already_managed: skipped.length,
     pending: pending.length,
@@ -2727,6 +2734,39 @@ function ipInDiscoveryScope(ip, ranges) {
     const base = number(network), size = bits === void 0 ? 1 : 2 ** (32 - Number(bits));
     return address >= base && address < base + size;
   });
+}
+async function visitInventoryPages(read, visit) {
+  const seen = /* @__PURE__ */ new Set(), pageSize = 200, maxPages = 50;
+  let expected;
+  for (let pageNum = 1; pageNum <= maxPages; pageNum++) {
+    const page = await read({ pageNum, pageSize });
+    if (!Number.isSafeInteger(page?.total) || page.total < 0 || page.total > pageSize * maxPages || !Array.isArray(page.rows) || expected !== void 0 && expected !== page.total || page.rows.length !== Math.min(pageSize, page.total - seen.size)) throw Error("\u53F0\u8D26\u603B\u6570\u6216\u5206\u9875\u56DE\u6267\u4E0D\u4E00\u81F4\u3002");
+    expected = page.total;
+    for (const row of page.rows) {
+      const id2 = row?.assetId ?? row?.id;
+      if (!validAssetId(id2) || seen.has(String(id2))) throw Error("\u53F0\u8D26\u5B58\u5728\u7F3A\u5931\u6216\u91CD\u590D\u8D44\u4EA7\u6807\u8BC6\u3002");
+      seen.add(String(id2));
+      visit(row, String(id2));
+    }
+    if (seen.size === expected) return expected;
+  }
+  throw Error("\u53F0\u8D26\u8D85\u51FA\u672C\u8F6E\u5B8C\u6574\u8BFB\u53D6\u4E0A\u9650\u3002");
+}
+async function readScopeInventory(source, skipped, read, signal) {
+  const matched = /* @__PURE__ */ new Map();
+  const found = new Set(source.facts.findings.map((row) => row.ip));
+  try {
+    await visitInventoryPages(read, (row, assetId2) => {
+      const ip = row.ip;
+      if (!canonicalIpv4(ip) || found.has(ip) || !ipInDiscoveryScope(ip, source.ranges) || ipInDiscoveryScope(ip, source.excluded_ranges)) return;
+      matched.set(ip, matched.has(ip) ? null : { ip, assetId: assetId2, name: typeof row.hostname === "string" ? row.hostname : "", reason: "\u539F\u8303\u56F4\u5185\u5F53\u524D SOC \u53F0\u8D26\u552F\u4E00\u767B\u8BB0" });
+    });
+    signal?.throwIfAborted();
+    return { rows: [...matched.values()].filter((row) => row !== null), skipped, checked_at: (/* @__PURE__ */ new Date()).toISOString() };
+  } catch {
+    signal?.throwIfAborted();
+    return { rows: [], skipped, checked_at: null };
+  }
 }
 async function readDiscoveryArtifact(runId, published, schema, read) {
   const reference = { run_id: runId, artifactId: "discovery" };
@@ -3104,13 +3144,15 @@ function scanOverviewRows(value) {
   const candidate = scan.candidates ?? summary.candidates;
   const found = [finite(candidate) ? excel ? `\u4ECE\u9644\u4EF6\u8BFB\u53D6 ${candidate} \u6761\u8D44\u4EA7\u5019\u9009` : `\u672C\u6B21\u53D1\u73B0 ${candidate} \u53F0\u8BBE\u5907` : excel ? "\u9644\u4EF6\u5019\u9009\u6570\u91CF\u672A\u77E5" : "\u53D1\u73B0\u8BBE\u5907\u6570\u91CF\u672A\u77E5", !excel && (finite(scan.unreachable) ? `${scan.unreachable} \u4E2A\u5730\u5740\u672A\u54CD\u5E94` : "\u672A\u54CD\u5E94\u6570\u91CF\u672A\u77E5")].filter(Boolean).join("\uFF0C") + (state === "completed" || excel ? "\u3002" : "\uFF1B\u7ED3\u679C\u5C1A\u672A\u5B8C\u6574\u3002");
   const result = value.kind === "receipt" ? receiptSummary(value) : value.kind === "cancelled" || value.cancelled ? "\u5DF2\u53D6\u6D88\u672C\u6B21\u7EB3\u7BA1\uFF0C\u672A\u63D0\u4EA4\u672C\u6279\u6B21\u3002" : value.kind === "preview" && previewOutcome(value) ? previewOutcome(value) : value.submission === "prepared_not_started" ? "\u5DF2\u6536\u5230\u51C6\u5907\u56DE\u6267\uFF0C\u626B\u63CF\u542F\u52A8\u8BF7\u6C42\u672A\u53D1\u9001\u3002" : state === "not_submitted" ? "\u672A\u63D0\u4EA4\u53D1\u73B0\u4EFB\u52A1\uFF0C\u672A\u767B\u8BB0\u8D44\u4EA7\u3002" : noPreviewCandidates(value) ? "\u672A\u767B\u8BB0\u8D44\u4EA7\u3002" : "\u5C1A\u672A\u65B0\u589E\u8D44\u4EA7\uFF0C\u6838\u5BF9\u6E05\u5355\u5E76\u786E\u8BA4\u540E\u624D\u63D0\u4EA4\u3002";
-  const candidateScope = finite(summary.already_managed) ? `\u5019\u9009\u4E2D\u5DF2\u7EB3\u7BA1 ${summary.already_managed} \u53F0\uFF0C\u786E\u8BA4\u5F85\u7EB3\u7BA1 ${summary.pending} \u53F0\uFF0C\u51B2\u7A81 ${summary.conflicts} \u53F0\uFF0C\u5F85\u6838\u5B9E ${finite(summary.baseline_unknown) ? summary.baseline_unknown : "\u672A\u77E5"} \u53F0\uFF1B\u4E0D\u542B\u8303\u56F4\u8DF3\u8FC7\u3002` : "";
+  const reviewed = summary.scope_inventory;
+  const scopeNote = !reviewed ? "" : reviewed.checked_at ? `\u5728\u539F\u8303\u56F4\u7684\u5F53\u524D SOC \u53F0\u8D26\u53E6\u6838\u5B9E ${reviewed.matched} \u4E2A\u5DF2\u767B\u8BB0\u5730\u5740\u3002\u539F\u53D1\u73B0\u56DE\u6267\u4EC5\u8BB0\u5F55\u8DF3\u8FC7\u6570\u91CF\uFF0C\u65E0\u6CD5\u9010\u6761\u6BD4\u5BF9\u3002` : `\u539F\u53D1\u73B0\u8DF3\u8FC7 ${reviewed.skipped} \u4E2A\u5DF2\u7EB3\u7BA1\u5730\u5740\uFF0C\u53F0\u8D26\u8BFB\u53D6\u5931\u8D25\uFF0C\u8DF3\u8FC7\u5730\u5740\u660E\u7EC6\u672A\u80FD\u6838\u5B9E\u3002`;
+  const candidateScope = finite(summary.already_managed) ? `${reviewed ? "\u6E05\u5355\u4E2D" : "\u5019\u9009\u4E2D"}\u5DF2\u7EB3\u7BA1 ${summary.already_managed} \u53F0\uFF0C\u786E\u8BA4\u5F85\u7EB3\u7BA1 ${summary.pending} \u53F0\uFF0C\u51B2\u7A81 ${summary.conflicts} \u53F0\uFF0C\u5F85\u6838\u5B9E ${finite(summary.baseline_unknown) ? summary.baseline_unknown : "\u672A\u77E5"} \u53F0${reviewed ? "\u3002" : "\uFF1B\u4E0D\u542B\u8303\u56F4\u8DF3\u8FC7\u3002"}` : "";
   return [
     ["\u626B\u63CF\u8303\u56F4", ranges ? cell(ranges) : pasted ? "\u672C\u8F6E\u7C98\u8D34\u7684\u8D44\u4EA7\u8868" : excel ? "\u672C\u4F1A\u8BDD\u4E0A\u4F20\u7684\u8D44\u4EA7\u8868" : "\u5C1A\u672A\u53D6\u5F97\u8303\u56F4\u4FE1\u606F"],
     ["\u626B\u63CF\u72B6\u6001", `${status}${finite(scan.done) ? `\uFF0C\u5DF2\u5B8C\u6210 ${scan.done} \u4E2A\u5730\u5740` : ""}`],
     ["\u5730\u5740\u6982\u51B5", address],
     ["\u53D1\u73B0\u7ED3\u679C", excel && summary.workbook_scope ? workbookScopeText(summary.workbook_scope) : found],
-    ["\u7EB3\u7BA1\u6982\u8981", candidateScope + result]
+    ["\u7EB3\u7BA1\u6982\u8981", candidateScope + scopeNote + result]
   ];
 }
 function scanOverviewMarkdown(value) {
@@ -3218,6 +3260,10 @@ function previewClosure(value) {
   if (value.summary.baseline_unknown > 0) {
     return "\u5DF2\u8BFB\u53D6\u8FD9\u4EFD\u6E05\u5355\uFF0C\u90E8\u5206\u8BBE\u5907\u7684 SOC \u53F0\u8D26\u6682\u672A\u6838\u5B9E\u3002\u672C\u6B21\u6CA1\u6709\u65B0\u589E\u8D44\u4EA7\uFF0C\u8BF7\u6838\u5BF9\u540E\u518D\u63D0\u4EA4\u3002";
   }
+  const scope = value.summary.scope_inventory;
+  if (scope && (!scope.checked_at || scope.matched < scope.skipped)) {
+    return `\u672C\u6B21\u6838\u5B9E\u5DF2\u7EB3\u7BA1 ${managed} \u53F0\uFF0C\u5F85\u7EB3\u7BA1 ${pending} \u53F0\u3002\u90E8\u5206\u8DF3\u8FC7\u5730\u5740\u7684\u53F0\u8D26\u660E\u7EC6\u672A\u80FD\u6838\u5B9E\uFF0C\u5C1A\u672A\u65B0\u589E\u8D44\u4EA7\u3002`;
+  }
   return `\u5DF2\u6838\u5BF9\u8FD9\u4EFD\u6E05\u5355\uFF0C\u5DF2\u7EB3\u7BA1 ${managed} \u53F0\uFF0C\u5F85\u7EB3\u7BA1 ${pending} \u53F0\u3002${pending ? "\u5C1A\u672A\u65B0\u589E\u8D44\u4EA7\u3002" : "\u65E0\u9700\u65B0\u589E\u3002"}`;
 }
 function previewPresentationReply(agent, turn, step, signal) {
@@ -3241,7 +3287,7 @@ function previewPresentationReply(agent, turn, step, signal) {
 
 ${value.markdown}`;
     if (value.presentation?.native_card !== true || meta?.status !== "presented" || meta.ui_id !== callId || meta.presentation?.schema !== "asset-preview/v1" || typeof meta.html !== "string" || !htmlMatchesPreview(htmlPreviewData(meta.html), value)) return void 0;
-    return value.inventory_evidence && value.user_message ? value.user_message : [scanOverviewMarkdown(value), previewClosure(value)].join("\n\n");
+    return value.inventory_evidence && value.user_message ? value.user_message : previewClosure(value);
   } catch {
     return void 0;
   }
@@ -4361,39 +4407,29 @@ function apply(ctx) {
       const base = { kind: "inventory", inventory_user_message_id: identity.messageId, saved: false };
       if (scope.error) return respond({ ...base, complete: false, message: scope.error });
       const filters = scope.filters ?? {};
-      const seen = /* @__PURE__ */ new Set(), counts = /* @__PURE__ */ Object.create(null);
-      const pageSize = 200;
-      let expected, selected = 0, locationUnknown = 0;
+      const counts = /* @__PURE__ */ Object.create(null);
+      let selected = 0, locationUnknown = 0;
       try {
-        for (let pageNum = 1; pageNum <= 50; pageNum++) {
-          const page = await readAsset(ASSET_LIST2, { pageNum, pageSize }, exec, filters);
-          if (!Number.isSafeInteger(page?.total) || page.total < 0 || page.total > pageSize * 50 || !Array.isArray(page.rows) || expected !== void 0 && expected !== page.total || page.rows.length !== Math.min(pageSize, page.total - seen.size)) throw Error("\u53F0\u8D26\u603B\u6570\u6216\u5206\u9875\u56DE\u6267\u4E0D\u4E00\u81F4\u3002");
-          expected = page.total;
-          for (const row of page.rows) {
-            const id2 = row?.assetId ?? row?.id;
-            if (!validAssetId(id2) || seen.has(String(id2))) throw Error("\u53F0\u8D26\u5B58\u5728\u7F3A\u5931\u6216\u91CD\u590D\u8D44\u4EA7\u6807\u8BC6\u3002");
-            seen.add(String(id2));
-            if (scope.location && row.location !== scope.location) {
-              if (typeof row.location !== "string" || !row.location.trim()) locationUnknown++;
-              continue;
-            }
-            selected++;
-            const type = typeof row.assetType === "string" ? displayCell("\u8BBE\u5907\u7C7B\u578B", row.assetType) : "";
-            const category = Object.hasOwn(ASSET_TYPE_LABELS, type) ? type : "unclassified";
-            counts[category] = (counts[category] ?? 0) + 1;
+        const expected = await visitInventoryPages((args2) => readAsset(ASSET_LIST2, args2, exec, filters), (row) => {
+          if (scope.location && row.location !== scope.location) {
+            if (typeof row.location !== "string" || !row.location.trim()) locationUnknown++;
+            return;
           }
-          if (seen.size === expected) return respond({
-            ...base,
-            complete: true,
-            checked_at: (/* @__PURE__ */ new Date()).toISOString(),
-            scope: scope.location || Object.keys(filters).length ? { filters, ...scope.location && { location: scope.location } } : "visible_soc_inventory",
-            inventory_total: selected,
-            network_total: (counts.switch ?? 0) + (counts.router ?? 0) + (counts.firewall ?? 0),
-            ...scope.location && { location_unassigned: locationUnknown, inventory_rows_checked: expected },
-            type_counts: counts
-          });
-        }
-        throw Error("\u53F0\u8D26\u8D85\u51FA\u672C\u8F6E\u5B8C\u6574\u8BFB\u53D6\u4E0A\u9650\u3002");
+          selected++;
+          const type = typeof row.assetType === "string" ? displayCell("\u8BBE\u5907\u7C7B\u578B", row.assetType) : "";
+          const category = Object.hasOwn(ASSET_TYPE_LABELS, type) ? type : "unclassified";
+          counts[category] = (counts[category] ?? 0) + 1;
+        });
+        return respond({
+          ...base,
+          complete: true,
+          checked_at: (/* @__PURE__ */ new Date()).toISOString(),
+          scope: scope.location || Object.keys(filters).length ? { filters, ...scope.location && { location: scope.location } } : "visible_soc_inventory",
+          inventory_total: selected,
+          network_total: (counts.switch ?? 0) + (counts.router ?? 0) + (counts.firewall ?? 0),
+          ...scope.location && { location_unassigned: locationUnknown, inventory_rows_checked: expected },
+          type_counts: counts
+        });
       } catch (error) {
         exec.signal?.throwIfAborted();
         return respond({ ...base, complete: false, inventory_total: null, network_total: null, message: safeDiagnostic(error.message) });
@@ -4647,8 +4683,22 @@ function apply(ctx) {
         if (reports.length !== 1 || typeof published.filename !== "string" || !positive(published.bytes)) throw Error("\u539F\u8FD0\u884C\u672A\u53D1\u5E03\u552F\u4E00\u7684\u53EF\u6838\u5BF9\u53D1\u73B0\u4EA7\u7269");
         const artifactStarted = performance.now();
         const artifact = await discoveryArtifact(runId, published, digest, exec);
-        const { facts, taskId, ...verified } = nativeDiscoveryEvidence(artifact, original);
+        const { facts: sourceFacts, taskId, ...verified } = nativeDiscoveryEvidence(artifact, original);
         timings.discovery_artifact_read = durationMs(artifactStarted);
+        const { scope_inventory: _ignoredScopeInventory, ...discovered } = sourceFacts;
+        const skipped = frozenScanOverview({ facts: discovered }).managed_skipped;
+        let facts = discovered;
+        if (taskId && skipped > 0) {
+          const inventoryStarted = performance.now();
+          const scopeInventory = await readScopeInventory(
+            { ...original, facts: discovered },
+            skipped,
+            (args2) => readAsset(ASSET_LIST2, args2, exec),
+            exec.signal
+          );
+          facts = { ...discovered, scope_inventory: scopeInventory };
+          timings.inventory_check = durationMs(inventoryStarted);
+        }
         const evidenceId = hash([identity.sessionId, taskId, facts]);
         const directory2 = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]));
         await mkdir(directory2, { recursive: true, mode: 448 });
@@ -4677,7 +4727,7 @@ function apply(ctx) {
             single_connectivity: connectivity,
             user_message: connectivity === "no_response" ? "\u672C\u6B21\u672A\u53D6\u5F97\u8BE5\u5730\u5740\u7684\u54CD\u5E94\uFF0C\u4E0D\u4EE3\u8868\u8BBE\u5907\u4E0D\u5B58\u5728\uFF1B\u672A\u751F\u6210\u5F85\u7EB3\u7BA1\u6E05\u5355\uFF0C\u4E5F\u672A\u767B\u8BB0\u8D44\u4EA7\u3002" : "\u8BE5\u5730\u5740\u7684\u8FDE\u901A\u6027\u6216\u8BBE\u5907\u8EAB\u4EFD\u672A\u80FD\u6838\u5B9E\uFF1B\u672A\u751F\u6210\u5F85\u7EB3\u7BA1\u6E05\u5355\uFF0C\u4E5F\u672A\u767B\u8BB0\u8D44\u4EA7\u3002"
           });
-        } else if (!nativePreviewAssets({ facts, taskId }).length && !managedDiscoveryRows(facts).length) return respond({
+        } else if (!facts.scope_inventory && !nativePreviewAssets({ facts, taskId }).length && !managedDiscoveryRows(facts).length) return respond({
           ...record2,
           candidate_summary: [],
           native_no_candidates: true,

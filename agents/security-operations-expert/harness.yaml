@@ -68,7 +68,7 @@ asset_builds:
       typescript: 5.9.3
       esbuild: 0.25.12
       platform_lock_sha256: 05206b4b4d8111fd5143da66626158e2ef9c4c3e747215dea92934c4ea5a2901
-      standard_lock_sha256: 1d354daec354933570e3ea66bc0e6a017debeb05a822b7c543ffb4d79ff2afb0
+      standard_lock_sha256: 13edfd6e0dc7362aa30a862ca345596a56586aa8713f30e54c6b07ea9421d4bd
     dependencies_sha256: null
     source_files:
       - path: dsh/managed/asset-onboarding-presentation.d.mts
@@ -76,7 +76,7 @@ asset_builds:
       - path: dsh/managed/asset-onboarding-presentation.mjs
         sha256: 478efd3b7808b7e6ec822679fa142ec4913176bee5ad383761e5498082b0c8a8
       - path: dsh/managed/asset-onboarding-runtime.ts
-        sha256: 848ebaa86e8b3ec161206a976223705759699e15c85acdebb6421d511843e31a
+        sha256: 6876d58078316cdcdd648aed57531aed4ca3866d33c1889af9b0edb605b9823d
       - path: dsh/managed/asset-workbook.d.mts
         sha256: c32d658aeb5d00f3dc0a2885b21da3f93973ae45ec9e1e53863008b5561c6ae8
       - path: dsh/managed/asset-workbook.mjs
@@ -99,7 +99,7 @@ asset_builds:
         sha256: 32a1475016b9fa2abbba93ac326e02afcb94b95cda1a2f3852f92034a98d5665
       - path: dsh/managed/security-report-source.mjs
         sha256: 9ece44f9612b5684ecdaa4f0156605ceebf7e709a45082db1db9d94398f58172
-    source_sha256: 98bdd971ee755ebd405e80dd2ab098558d85c013b8a41e6538c67e0e36b5ce1f
+    source_sha256: 111fe7ba36d7fa663eb0e54b69d42fed6886bcdaab27b6d48cb4fbbf7ba5d972
     platform_sources:
       - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
         sha256: c3d4718333809081e677a75e0b25809f34bae272e5a5d4c55833f99f5fd8d3d4
@@ -116,5 +116,5 @@ asset_builds:
       - node:zlib
       - node:fs
       - node:module
-    build_digest: 4a5a2b7068d6fc28c896dbd48af0cb63818a4c08afbab9e84295012b30e92b71
-    esm_sha256: 5be99b7f62b349a26b943d975459dfa5c4852d7b49ab19b6bb78eefeee3acd2c
+    build_digest: 96bdbbfa477cdf6b69a6c171269e0bcabacd1dcff5de0314742ca4c5fdb249d0
+    esm_sha256: f945f174f7ea880de92778e5bca312230648def858a5415693351f026638758a
