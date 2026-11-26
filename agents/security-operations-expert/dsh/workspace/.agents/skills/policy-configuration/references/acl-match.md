@@ -4,7 +4,7 @@
 
 ## 单条 ACL 新增：简化输入
 
-当前组合 Schema 提供 `aclAdd`，且规则符合单源、单目的 IPv4、任意源端口、TCP/UDP 单目的端口、不取反、全局、FIRST 时，使用该对象。组合读取所选设备的实时配置和字段合同并生成完整结构。预览确认后原样带回同一 `aclAdd` 和 `aclPreviewFingerprint`，不让模型重写渲染结构；另有风险时仍按 Skill 传 `riskAck`。
+当前组合 Schema 提供 `aclAdd`，且规则符合单源、单目的 IPv4、任意源端口、TCP/UDP 单目的端口、不取反、全局、FIRST 时，使用该对象。组合读取所选设备的实时配置和字段合同并生成完整结构。预览确认后按本 Skill 原样带回同一 `aclAdd`、`aclPreviewFingerprint` 和 `dispatchPreviewFingerprint`，不让模型重写渲染结构；另有风险时仍按 Skill 传 `riskAck`。
 
 ```json
 {
