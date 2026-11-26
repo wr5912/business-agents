@@ -78,7 +78,7 @@ test('已确认根因优先交付并引用同次证据，未覆盖项继续如�
   })
   assert.ok(html.includes(`<strong class="judgement-lead">已确认根因 · ${title}</strong>`))
   assert.match(html, /class="reading-note">同次排查依据 F1。<\/p>/u)
-  assert.match(html, /尚未覆盖/u)
+  assert.match(html, /本次未检查/u)
 })
 
 test('缺少同次证据的根因结论交付为待核对', () => {
@@ -268,4 +268,33 @@ test('设备排故概况区分 SOC 记录与业务影响，核查依据分开保
     assert.ok(next.includes('<li>' + gap + '</li>'))
   }
   assert.doesNotMatch(next, /data-evidence-ref="F5"/u)
+})
+
+test('探测可达与旧心跳分别显示，候选设备不串成已确认路径', () => {
+  const runId = 'run-probe-and-path'
+  const fixture = {
+    kind: 'business-access', run_id: runId, scope: { protocol: 'tcp', port: 8080 },
+    causes: [{ id: 'target-offline', status: 'unknown' }, { id: 'authentication', status: 'unknown' }],
+    items: [
+      { id: 'target', run_id: runId, check: 'target-soc-state', execution_status: 'completed', online: 'online',
+        stateEvidence: { signals: [
+          { source: 'PROBE_OR_COLLECTION_CONFIRMATION', outcome: 'reachable', validity: 'CURRENT', supportsOnline: true, observedAt: '2026-11-26T06:28:53Z' },
+          { source: 'AGENT_HEARTBEAT', validity: 'EXPIRED', observedAt: '2026-11-10T00:57:59Z' },
+        ] } },
+      { id: 'path', run_id: runId, check: 'configuration-path', execution_status: 'completed',
+        business_path: { complete: false, nodes: [{ name: '源端' }, { name: '目标' }] },
+        related_devices: [{ id: 'fw-a', name: '候选防火墙甲' }, { id: 'fw-b', name: '候选防火墙乙' }] },
+    ],
+  }
+  const html = render(fixture)
+  assert.match(html, /data-state="pending">探测可达/u)
+  assert.match(html, /SOC 探测记录为可达.*代理心跳已过期/u)
+  assert.match(html, /TCP\/8080 是否可用仍需核实/u)
+  assert.match(html, /本次未检查应用登录/u)
+  assert.match(html, /<dt>候选设备<\/dt><dd>候选防火墙甲、候选防火墙乙/u)
+  assert.doesNotMatch(html, /<dt>业务路径<\/dt><dd>[^<]*→/u)
+  const path = fixture.items[1].business_path
+  path.complete = true
+  path.nodes.splice(1, 0, { name: '已核对设备' })
+  assert.match(render(fixture), /<dt>业务路径<\/dt><dd>源端 → 已核对设备 → 目标/u)
 })

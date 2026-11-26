@@ -59,7 +59,11 @@ test('资产卡片显示连续的章号并保持紧凑字体间距', async () =>
         return { x: Math.round(range.getBoundingClientRect().left), gap: Math.round(title.getBoundingClientRect().left - range.getBoundingClientRect().right) }
       }))
       assert.equal(new Set(left.map(row => row.x)).size, 1)
-      assert.ok(left.every(row => row.gap >= 5 && row.gap <= 10))
+      assert.equal(await page.locator('h1').innerText(), '资产纳管核对结果')
+      assert.equal(await page.locator('.table-wrap').isVisible(), false)
+      assert.equal(await page.locator('#hint').innerText(), '没有待纳管设备。')
+      assert.equal(await page.locator('.toolbar').isVisible(), false)
+      assert.ok(left.every(row => row.gap >= 5 && row.gap <= 21))
     })
   }
 })
@@ -72,27 +76,49 @@ test('巡检从本 Run 区分范围、核实设备与规则异常，并直接显
     assert.match(await first.innerText(), /核心区隔离规则.*192\.0\.2\.10\s*→\s*192\.0\.2\.20/)
     assert.match(await page.locator('[data-summary-dimension=reachability]').innerText(), /不符合要求\s*1\s*条/)
     assert.match(await page.locator('[data-result-dimension=reachability] .check-conclusion').innerText(), /不符合规则 1 条/)
-    await first.getByRole('button', { name: /查看不符合要求的规则/ }).click()
-    const results = page.locator('[data-result-dimension=reachability]')
+    const entry = first.getByRole('button', { name: /查看不符合要求的规则/ })
+    await entry.scrollIntoViewIfNeeded()
+    const originalTop = await page.evaluate(() => scrollY)
+    await entry.click()
+    const results = page.getByRole('dialog')
     assert.equal(await results.locator('select').inputValue(), 'abnormal')
     assert.match(await results.locator('.evidence-row').innerText(), /核心区隔离规则/)
-    const toggle = results.locator('details.full-results > summary')
-    assert.match(await toggle.innerText(), /查看 1 条业务规则的明细/)
-    await page.addStyleTag({ content: 'main.answer .full-results > summary { margin-inline-start: 38px; }' })
-    assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 760)
-    const direction = () => toggle.evaluate(el => getComputedStyle(el, '::after').transform)
-    const open = await direction()
-    assert.match(open, /^matrix\(0\.707107, 0\.707107,/)
-    const box = await toggle.boundingBox()
-    assert.ok(box.width > 300)
-    await toggle.click({ position: { x: box.width - 8, y: box.height / 2 } })
-    assert.equal(await page.evaluate(() => document.documentElement.scrollLeft), 0)
-    assert.equal(await results.locator('.result-host').isVisible(), false)
-    assert.equal(await results.locator('.check-conclusion').isVisible(), true)
-    assert.match(await direction(), /^matrix\(0\.707107, -0\.707107,/)
-    await toggle.press('Enter')
-    assert.equal(await results.locator('.result-host').isVisible(), true)
+    assert.equal(await page.evaluate(() => scrollY), originalTop)
+    await results.getByRole('button', { name: '关闭', exact: true }).click()
+    assert.equal(await page.evaluate(() => scrollY), originalTop)
+    assert.ok(await entry.evaluate(node => node === document.activeElement))
+    await page.locator('[data-result-dimension=status]').getByRole('button', { name: /查看明细/ }).click()
+    assert.equal(await page.getByRole('dialog').locator('select').inputValue(), 'all')
+    assert.equal(await page.getByRole('dialog').locator('.table-count').isVisible(), false)
+    await page.keyboard.press('Escape')
+    assert.equal(await results.isVisible(), false)
   })
+})
+
+test('聊天嵌入窗口打开巡检明细保持滚动位置，输入区上方可见', async () => {
+  const page = await browser.newPage({ viewport: { width: 900, height: 680 } })
+  try {
+    await page.setContent('<style>#chat{height:480px;overflow:auto;width:660px;margin:56px auto}iframe{width:100%;border:0;display:block}</style>'
+      + '<div id="chat"><div style="height:320px"></div><iframe height="1500"></iframe></div>')
+    const frame = await (await page.locator('iframe').elementHandle()).contentFrame()
+    await frame.setContent(renderInspectionDocument(inspection))
+    const entry = frame.getByRole('button', { name: /查看不符合要求的规则/ })
+    await entry.scrollIntoViewIfNeeded()
+    const before = await page.evaluate(() => {
+      const chat = document.querySelector('#chat')
+      const frame = chat.querySelector('iframe')
+      const clip = chat.getBoundingClientRect(), bounds = frame.getBoundingClientRect()
+      frame.contentWindow.dsh = { layout: { visibleTop: clip.top - bounds.top, visibleBottom: clip.bottom - bounds.top, maxHeight: clip.height } }
+      return chat.scrollTop
+    })
+    await entry.click()
+    const results = frame.getByRole('dialog', { name: /不符合要求的规则/ })
+    const bounds = await results.boundingBox(), clip = await page.locator('#chat').boundingBox()
+    assert.ok(bounds && bounds.y >= clip.y && bounds.y + bounds.height <= clip.y + clip.height)
+    assert.equal(await page.locator('#chat').evaluate(n => n.scrollTop), before)
+    await results.getByRole('button', { name: '关闭', exact: true }).click()
+    assert.equal(await page.locator('#chat').evaluate(n => n.scrollTop), before)
+  } finally { await page.close() }
 })
 
 test('巡检报告预览下载原始文件，打印请求同次巡检的打印文件', async () => {
@@ -101,7 +127,10 @@ test('巡检报告预览下载原始文件，打印请求同次巡检的打印�
     assert.deepEqual(await page.locator('.report-actions button').allTextContents(), ['完整证据目录', '预览报告'])
     await page.getByRole('button', { name: '完整证据目录' }).click()
     await page.getByRole('dialog', { name: '完整证据目录' }).getByRole('button', { name: /业务互联可达性/ }).click()
-    assert.equal(await page.locator('[data-result-dimension=reachability] details.full-results').evaluate(row => row.open), true)
+    const results = page.getByRole('dialog', { name: '业务互联可达性' })
+    await results.waitFor()
+    assert.equal(await results.locator('tbody .device-row').count(), 1)
+    await results.getByRole('button', { name: '关闭', exact: true }).click()
     await page.getByRole('button', { name: '预览报告' }).click()
     const dialog = page.getByRole('dialog', { name: '报告预览' })
     await dialog.getByRole('button', { name: '下载原始 HTML' }).click()
@@ -113,17 +142,23 @@ test('巡检报告预览下载原始文件，打印请求同次巡检的打印�
 test('巡检各章正文和展开面板在宽窄窗口都以第 2 章正文为准', async () => {
   await inspect(renderInspectionDocument(inspection), async page => {
     const results = page.locator('[data-result-dimension=status]')
-    await results.locator('.full-results > summary').click()
+    assert.match(await page.locator('.report-heading p').innerText(), /本次检查.*设备在线状态.*设备基线.*业务互联/)
+    assert.equal(await page.locator('.report-heading nav a').count(), 4)
+    assert.equal(await page.locator('.report-heading .report-id').count(), 0)
+    assert.equal(await page.locator('.report-footer .report-id').innerText(), runId)
+    const scopeNote = page.locator('.report-basis .source-copy > p:last-child')
+    assert.match(await scopeNote.innerText(), /本次未执行扫描/)
+    assert.ok(await scopeNote.evaluate(n => n.compareDocumentPosition(n.closest('.report-basis').querySelector('footer')) & Node.DOCUMENT_POSITION_FOLLOWING))
     for (const width of [520, 680, 960]) {
       await page.setViewportSize({ width, height: 920 })
       const left = await page.locator([
         '.priority-item .issue-fields dt', '.operator-overview > .overall-verdict',
         '.operator-overview > .result-intro', '.operator-overview > .dimension-summaries',
-        '.complete-section > .section-note', '[data-result-dimension=status] .check-conclusion',
-        '[data-result-dimension=status] .full-results > summary', '[data-result-dimension=status] .result-host',
-        '[data-result-dimension=status] table', '.report-basis .source-copy',
+        '[data-result-dimension=status] .check-conclusion',
+        '[data-result-dimension=status] .inspection-details-link', '.report-basis .source-copy',
+        '[data-result-dimension=status] h3 .heading-title', '.operator-overview h2 .heading-title',
       ].join(', ')).evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().left)))
-      assert.ok(left.length >= 10)
+      assert.ok(left.length >= 9)
       assert.equal(new Set(left).size, 1, `正文左边界在 ${width}px 宽度应一致，实测 ${left}`)
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width)
     }
@@ -153,18 +188,20 @@ test('巡检基线按原回执区分失败接口，保留已读取报告及每�
     assert.match(note, /1 台设备的回执未提供具体失败信息/)
     assert.match(note, /其中 2 台的最新基线报告已读取/)
     assert.equal(note.split('HTTP 500').length - 1, 1)
-    await section.locator('.full-results > summary').click()
-    await section.locator('[data-asset-id="10"]').getByRole('button', { name: '查看详情' }).click()
-    const evidence = section.locator('.evidence-row .evidence-grid')
+    await section.getByRole('button', { name: /查看明细/ }).click()
+    const results = page.getByRole('dialog')
+    assert.match(await results.locator('[data-asset-id="10"]').innerText(), /HTTP 500/)
+    await results.locator('[data-asset-id="10"]').getByRole('button', { name: '查看详情' }).click()
+    const evidence = results.locator('.evidence-row .evidence-grid')
     assert.match(await evidence.innerText(), /最新基线报告已读取/)
     assert.match(await evidence.innerText(), /GET \/admin\/baseline\/readiness/)
     assert.match(await evidence.innerText(), /2026-11-26T03:46:10\.696Z/)
     assert.match(await evidence.innerText(), new RegExp(firstTrace))
     assert.doesNotMatch(await evidence.innerText(), /example\.invalid/)
-    await section.locator('[data-asset-id="11"]').getByRole('button', { name: '查看详情' }).click()
+    await results.locator('[data-asset-id="11"]').getByRole('button', { name: '查看详情' }).click()
     assert.match(await evidence.innerText(), new RegExp(secondTrace))
     assert.doesNotMatch(await evidence.innerText(), new RegExp(firstTrace))
-    await section.locator('[data-asset-id="13"]').getByRole('button', { name: '查看详情' }).click()
+    await results.locator('[data-asset-id="13"]').getByRole('button', { name: '查看详情' }).click()
     assert.match(await evidence.innerText(), /保存的旧版读取失败记录/)
     assert.doesNotMatch(await evidence.innerText(), /HTTP|追踪编号/)
   })
@@ -205,6 +242,8 @@ test('排故复验使用单列列表，作用不同的复验方式仍随所属�
     assert.equal((await next.innerText()).split('只读核查').length - 1, 1)
     assert.match(await next.locator('.next-item').nth(0).innerText(), /复核目标端口/)
     assert.match(await next.locator('.next-item').nth(1).innerText(), /复核回程/)
+    assert.equal(await next.locator('.next-fields dd').first().evaluate(n => getComputedStyle(n).fontSize), '14px')
+    assert.equal(await page.locator('.report-footer .report-id').innerText(), runId)
     assert.equal(await page.getByText('具体缺口与未执行检查', { exact: true }).count(), 0)
     const basis = next.locator('.next-evidence')
     assert.equal(await basis.locator('[data-evidence-ref="F1"]').isVisible(), true)

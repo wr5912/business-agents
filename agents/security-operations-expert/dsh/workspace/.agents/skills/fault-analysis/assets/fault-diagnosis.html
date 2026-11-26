@@ -4,13 +4,13 @@
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="referrer" content="no-referrer"><meta name="dsh-ui-presentation" content="embedded"><title>{{TITLE}}</title>
 <style>
 :root { color-scheme:light dark; }
-html[data-fault-rendered],html[data-fault-rendered] body { margin:0; background:light-dark(#fff,#1c241f); }
+html[data-fault-rendered],html[data-fault-rendered] body { margin:0; background:light-dark(#fff,#1e2329); }
 html[data-fault-rendered] body > :is(header.mast,main.report-fault) { display:none; }
 main.fault-answer {
-  --paper:light-dark(#fff,#1c241f); --ink:light-dark(#202e25,#e7efe9); --muted:light-dark(#69766d,#a4b1a7);
-  --line:light-dark(#e0e6e0,#354239); --tint:light-dark(#f5f8f4,#252e28);
+  --paper:light-dark(#fff,#1e2329); --ink:light-dark(#26313a,#e6ebf0); --muted:light-dark(#52616d,#b0bac5);
+  --line:light-dark(#dce2e7,#39444d); --tint:light-dark(#f1f3f5,#292f36);
   --accent:light-dark(#247343,#9ad5aa); --outline:#78a988;
-  --chapter-number-width:10px; --number-width:21px; --number-gap:5px; --title-inset:calc(var(--number-width) + var(--number-gap));
+  --number-width:22px; --number-gap:5px; --title-inset:calc(var(--number-width) + var(--number-gap));
   box-sizing:border-box; width:100%; max-width:1040px; min-width:0; margin:0 auto; padding:12px 12px 18px;
   background:var(--paper); color:var(--ink); font:13px/1.65 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;
   font-variant-numeric:tabular-nums; overflow-wrap:anywhere;
@@ -31,7 +31,7 @@ main.fault-answer {
   display:grid; grid-template-columns:var(--number-width) minmax(0,1fr); column-gap:var(--number-gap); align-items:baseline;
 }
 .fault-answer .reply-section-title {
-  grid-template-columns:var(--chapter-number-width) minmax(0,1fr);
+  grid-template-columns:var(--number-width) minmax(0,1fr);
   margin:0 0 9px; font-size:14px; line-height:1.65; font-weight:600;
 }
 .fault-answer :is(.section-number,.item-number) { color:var(--ink); font:inherit; text-align:start; font-variant-numeric:tabular-nums; white-space:nowrap; }
@@ -153,11 +153,58 @@ html[data-dsh-file-action=print] .fault-answer .report-heading > :is(h1,p,nav) {
   color:var(--ink); font-size:12px; white-space:nowrap; cursor:pointer;
 }
 .fault-answer .print-control input { margin:0; accent-color:var(--accent); cursor:pointer; }
+html body main.fault-answer[data-fault-business] {padding:0 12px 12px;font-size:14px;line-height:1.65}
+html body main.fault-answer[data-fault-business] .report-heading {
+  padding:0 0 16px; margin:0 0 24px; border-bottom:1px solid var(--line);
+}
+html body main.fault-answer[data-fault-business] .report-heading h1 {margin:0;font-size:20px;line-height:1.4;font-weight:700;color:var(--ink)}
+html body main.fault-answer[data-fault-business] .report-heading p {margin:3px 0 0;font-size:12px;color:var(--muted)}
+html body main.fault-answer[data-fault-business] .report-toc {font-size:12px}
+html body main.fault-answer[data-fault-business] .answer-section {position:relative;margin:24px 0 0}
+html body main.fault-answer[data-fault-business] #overview-section {margin-top:0}
+html body main.fault-answer[data-fault-business] .answer-section + .answer-section::before {
+  content:"";position:absolute;inset-inline:0;top:-12px;border-top:1px solid var(--line);
+}
+html body main.fault-answer[data-fault-business] :is(.reply-section-title,.check-heading,.next-heading) {
+  grid-template-columns:var(--number-width) minmax(0,1fr);column-gap:var(--number-gap);
+  font-size:14px;line-height:1.55;font-weight:650;color:var(--ink);
+}
+html body main.fault-answer[data-fault-business] .reply-section-title {font-size:16px}
+html body main.fault-answer[data-fault-business] .check-heading {grid-template-columns:var(--number-width) minmax(0,1fr) auto}
+html body main.fault-answer[data-fault-business] :is(.check-heading h3,.next-heading h3,.section-number,.item-number) {font:inherit;color:inherit}
+html body main.fault-answer[data-fault-business] #overview-section > h2 {margin-bottom:0}
+html body main.fault-answer[data-fault-business] :is(.overall-verdict,.overview-facts,.check-body,.next-fields,.next-evidence,#next-section > .section-note) {
+  margin-inline-start:var(--title-inset);
+}
+html body main.fault-answer[data-fault-business] .overall-verdict {margin-block:12px 10px;padding:0;background:transparent}
+html body main.fault-answer[data-fault-business] .judgement-lead {
+  display:block;padding:3px 8px;font-size:14px;line-height:1.55;font-weight:650;
+  border-radius:3px;background:light-dark(#fdf4e4,#3d3221);color:var(--ink);
+}
+html body main.fault-answer[data-fault-business] :is(.reading-note,.root-evidence) {margin-top:4px}
+html body main.fault-answer[data-fault-business] :is(.reading-note,.root-evidence,.section-note,.overview-facts dt,.overview-facts dd,
+  .overview-facts dd small,.check-body,.check-reason,.line-label,.observation,.next-fields,.next-fields dt,.next-fields dd,
+  .next-evidence,.evidence-caption,.policy-facts span) {font-size:14px;line-height:1.65;color:var(--ink)}
+html body main.fault-answer[data-fault-business] :is(.observation,.check-reason,.next-fields > div,.next-evidence) {
+  grid-template-columns:62px minmax(0,1fr);column-gap:8px;
+}
+html body main.fault-answer[data-fault-business] .report-footer .report-identity {
+  display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 8px;color:var(--muted);
+}
+html body main.fault-answer[data-fault-business] .report-id {font-size:12px;overflow-wrap:anywhere}
+@media(max-width:560px) {
+  html body main.fault-answer[data-fault-business] .report-footer {flex-direction:column;align-items:flex-start;gap:8px}
+}
+@media(max-width:460px) {
+  html body main.fault-answer[data-fault-business] .check-heading .check-state {
+    grid-column:2 / -1;max-width:none;margin:0;text-align:start;
+  }
+}
 @media print {
   html[data-dsh-file-action=print] .fault-answer .report-heading { display:block; }
   .fault-answer :is(.report-toc a,.ref) { display:none !important; }
   .fault-answer .print-reference { display:inline; }
-  main.fault-answer { max-width:none; padding:0; }
+  html body main.fault-answer[data-fault-business] { max-width:none; padding:0; }
   .fault-answer :is(.report-actions,.preview-dialog,.evidence-panel,.resource-status,.print-control) { display:none !important; }
   .fault-answer :is(.check-item,.next-item) { break-inside:avoid; }
 }
@@ -175,13 +222,13 @@ html[data-dsh-file-action=print] .fault-answer .report-heading > :is(h1,p,nav) {
     <section class="answer-section" id="overview-section">
       <h2 class="reply-section-title"><span class="section-number">1</span><span>{{OVERVIEW_TITLE}}</span></h2>
       <div class="overall-verdict"><strong class="judgement-lead">{{ROOT_TITLE}}</strong>{{ROOT_EVIDENCE}}<p class="reading-note">{{ROOT_NOTE}}</p></div>
-      <dl class="overview-facts"><div><dt>{{OBJECT_LABEL}}</dt><dd>{{CONNECTION}}</dd></div>{{IMPACT}}{{PATH}}{{RELATED}}<div><dt>排查进展</dt><dd class="progress-counts"><span><b>{{EXCLUDED}}</b> 项已排除</span><span><b>{{REMAINING_COUNT}}</b> 项待核查</span><span><b>{{UNCOVERED}}</b> 项尚未覆盖</span></dd></div></dl>
+      <dl class="overview-facts"><div><dt>{{OBJECT_LABEL}}</dt><dd>{{CONNECTION}}</dd></div>{{IMPACT}}{{PATH}}{{RELATED}}<div><dt>排查进展</dt><dd class="progress-counts"><span>已排除 <b>{{EXCLUDED}}</b> 项</span><span>有检查结果、仍需判断 <b>{{REMAINING_COUNT}}</b> 项</span><span>本次未检查 <b>{{UNCOVERED}}</b> 项</span></dd></div></dl>
     </section>
     <section class="answer-section" id="checks-section"><h2 class="reply-section-title"><span class="section-number">2</span><span>{{CHECKS_TITLE}}</span></h2><div class="check-list">{{CHECKS}}</div></section>
     {{NEXT_SECTION}}
   </div>
   <footer class="report-footer">
-    <span class="report-identity"><strong>报告信息</strong>Run {{RUN_ID}} · {{EVIDENCE_COUNT}} 项证据</span>
+    <span class="report-identity"><span>报告编号</span><code class="report-id">{{RUN_ID}}</code><span>· {{EVIDENCE_COUNT}} 项证据</span></span>
     <div class="report-actions" data-fault-report-actions="embedded-v1"><button type="button" data-evidence-index aria-haspopup="dialog" aria-expanded="false">完整证据目录</button><button type="button" data-report-preview aria-haspopup="dialog">预览报告</button></div>
   </footer>
   <div data-fault-evidence-items hidden>{{EVIDENCE_ROWS}}</div>
@@ -204,7 +251,7 @@ html[data-dsh-file-action=print] .fault-answer .report-heading > :is(h1,p,nav) {
 <template data-fault-part="object"><li><strong>{{OBJECT}}</strong><span>{{MESSAGE}}{{INTERFACE}}</span></li></template>
 <template data-fault-part="reference"><button type="button" class="ref" data-evidence-ref="{{ALIAS}}" aria-haspopup="dialog" aria-expanded="false" aria-label="查看证据 {{ALIAS}} {{CHECK}}">[{{ALIAS}}]</button><span class="print-reference">[{{ALIAS}}]</span></template>
 <template data-fault-part="path"><div><dt>业务路径</dt><dd>{{NODES}} {{REFERENCE}}</dd></div></template>
-<template data-fault-part="related"><div><dt>相关设备</dt><dd>{{DEVICES}}<small>以上为已查询的相关设备，经过顺序待路径确认。</small></dd></div></template>
+<template data-fault-part="related"><div><dt>{{LABEL}}</dt><dd>{{DEVICES}}<small>{{NOTE}}</small></dd></div></template>
 <template data-fault-part="next-section"><section class="answer-section" id="next-section"><h2 class="reply-section-title"><span class="section-number">3</span><span>{{NEXT_TITLE}}</span></h2><p class="section-note">{{NEXT_NOTE}}</p><ol class="next-list">{{NEXT_STEPS}}</ol>{{RECOVERY}}</section></template>
 <template data-fault-part="next"><li class="next-item"><div class="next-heading"><span class="item-number">3.{{INDEX}}</span><h3>{{TITLE}}</h3></div><dl class="next-fields">{{FIELDS}}</dl>{{DETAIL}}</li></template>
 <template data-fault-part="next-evidence"><div class="next-evidence"><span class="evidence-caption">依据</span><div>{{ROWS}}</div></div></template>
@@ -453,18 +500,33 @@ if(rows.length)applyFilter();
     if (typeof value === "string" && /^(?:true|false)$/iu.test(value)) return value + "（" + latestOnline(value) + "）";
     return socState(value);
   }
-  function endpointObservation(item) {
-    const signals = records(item.stateEvidence?.signals ?? item.evidence?.stateEvidence?.signals);
-    const current = signals.find(signal => ["CURRENT", "VALID"].includes(signal.validity)
-      && typeof signal.observedAt === "string" && signal.observedAt.trim());
-    const time = current?.observedAt;
-    const rawTime = time && (/(?:Z|[+-]\d{2}:\d{2})$/iu.test(time) ? time : time + "（SOC 原值，时区未标明）");
-    const expiredHeartbeat = signals.some(signal => signal.source === "AGENT_HEARTBEAT" && signal.validity === "EXPIRED");
+  function endpointSignals(item) {
+    return records(item.stateEvidence?.signals ?? item.evidence?.stateEvidence?.signals);
+  }
+  function validSignal(signal) {
+    return ["CURRENT", "VALID"].includes(signal.validity)
+      && typeof signal.observedAt === "string" && signal.observedAt.trim();
+  }
+  function reachableProbe(item) {
+    return endpointSignals(item).find(signal => signal.source === "PROBE_OR_COLLECTION_CONFIRMATION"
+      && validSignal(signal) && signal.supportsOnline === true && String(signal.outcome).toLowerCase() === "reachable");
+  }
+  function observedTime(time) {
+    return /(?:Z|[+-]\d{2}:\d{2})$/iu.test(time) ? time : time + "（SOC 原值，时区未标明）";
+  }
+  function endpointObservationLines(item) {
+    const signals = endpointSignals(item);
+    const probe = reachableProbe(item);
+    const current = probe || signals.find(validSignal);
+    const expired = signals.find(signal => signal.source === "AGENT_HEARTBEAT" && signal.validity === "EXPIRED");
     return [
-      "SOC 返回状态为 " + onlineEvidence(item),
-      rawTime && "有效观测时间 " + rawTime,
-      expiredHeartbeat && "心跳已过期",
-    ].filter(Boolean).join("，") + "。";
+      "SOC 返回状态为 " + onlineEvidence(item) + (current && !probe ? "，有效观测时间 " + observedTime(current.observedAt) : "") + "。",
+      probe && "SOC 探测记录为可达，观测时间 " + observedTime(probe.observedAt) + "。排查时该探测记录有效。",
+      expired && ("代理心跳已过期" + (expired.observedAt ? "，最后记录时间 " + observedTime(expired.observedAt) : "") + "。"),
+    ].filter(Boolean);
+  }
+  function endpointObservation(item) {
+    return endpointObservationLines(item).join(" ");
   }
   function conclusionText(value, fallback) {
     const message = text(value, fallback);
@@ -677,16 +739,34 @@ if(rows.length)applyFilter();
     const excluded = causeRows.filter(refutedOf);
     const uncoveredItems = causeRows.filter((cause) => !coveredOf(cause)).map((cause) => String(cause.id));
     const remaining = causeRows.filter((cause) => !refutedOf(cause) && !uncoveredItems.includes(String(cause.id)));
+    const endpointOf = (cause) => factsFor(cause).find(entry => sameRun(entry)
+      && entry.item.execution_status === "completed" && /(?:^|-)soc-state$/u.test(entry.item.check))?.item;
+    const listeningUnrecorded = facts => facts.some(entry => sameRun(entry) && entry.item.execution_status === "completed"
+      && entry.item.check === "portEvidence" && String(entry.item.evidence?.status).toUpperCase() === "NO_RECORD");
     const stateCn = (cause) => {
       const id = String(cause.id);
-      if (excluded.some((item) => String(item.id) === id)) return "\u5DF2\u6392\u9664";
-      if (uncoveredItems.includes(id)) return "\u672A\u8986\u76D6";
-      const status = String(cause.status);
-      if (status === "confirmed") return "\u5DF2\u786E\u8BA4";
-      if (status === "conflict") return "\u8BC1\u636E\u51B2\u7A81";
-      if (status === "insufficient_capability") return "\u80FD\u529B\u4E0D\u8DB3";
-      if (status === "supported") return "\u53D1\u73B0\u5F02\u5E38\uFF0C\u5F85\u786E\u8BA4\u539F\u56E0";
-      return "\u5F85\u6838\u67E5";
+      if (refutedOf(cause)) return "已排除";
+      if (uncoveredItems.includes(id)) return id === "authentication" ? "本次未检查应用登录" : "本次未检查";
+      if (cause.status === "confirmed") return "已确认";
+      if (cause.status === "conflict") return "证据冲突";
+      if (cause.status === "insufficient_capability") return "当前无法执行此项检查";
+      const endpoint = endpointOf(cause);
+      if (endpoint) {
+        if (reachableProbe(endpoint)) return "探测可达";
+        const value = onlineValue(endpoint);
+        if (value === true || /^(?:online|true)$/iu.test(value)) return "查到在线记录";
+        if (value === false || /^(?:offline|false|down)$/iu.test(value)) return "查到离线记录";
+        if (/^NO_RECORD$/iu.test(value)) return "没有设备状态记录";
+        if (endpointSignals(endpoint).some(signal => signal.source === "AGENT_HEARTBEAT" && signal.validity === "EXPIRED")) return "代理心跳已过期";
+      }
+      const facts = factsFor(cause).filter(sameRun);
+      if (id === "service-not-listening" && listeningUnrecorded(facts)) return "没有端口监听记录";
+      if (id === "policy-block") return "规则是否影响连接尚未确认";
+      if (id === "link-abnormal" && !facts.some(entry => entry.item.business_path?.complete === true)) return "缺少实际经过设备和接口";
+      if (facts.some(entry => entry.item.execution_status === "failed")) return "检查失败";
+      if (facts.some(entry => entry.item.execution_status === "unavailable")) return "当前无法执行此项检查";
+      if (cause.status === "supported") return "发现异常，根因尚未确认";
+      return "证据不足，无法判断";
     };
     const alias = new Map(evidence.map((entry, index) => [String(entry.id), `F${index + 1}`]));
     const cite = (entry) => faultFill("reference", { ALIAS: alias.get(String(entry?.id)) ?? "F?", CHECK: String(entry?.item?.check ?? "") });
@@ -701,12 +781,20 @@ if(rows.length)applyFilter();
     };
     const reasonOf = (cause) => {
       const facts = factsFor(cause), id = String(cause.id);
-      if (uncoveredItems.includes(id)) return "\u672C\u9879\u672A\u8986\u76D6\uFF0C\u4FDD\u7559\u4E3A\u5C1A\u672A\u68C0\u67E5\u7684\u65B9\u5411\u3002";
+      if (uncoveredItems.includes(id)) return id === "authentication" ? "本次没有检查应用登录，无法判断连接建立后的认证是否正常。" : "本次没有执行这项检查，现有结果无法判断这一原因。";
       if (refutedOf(cause)) {
         if (["source-abnormal", "target-offline"].includes(id) && facts.some((entry) => entry.item.observation_mode === "SOC_LATEST" && latestOnline(entry.item.online) === "\u5728\u7EBF")) return `SOC\u8FD4\u56DE\u5728\u7EBF\uFF0C\u6392\u9664\u672C\u8F6E\u7684${id === "source-abnormal" ? "\u6E90\u7AEF" : "\u76EE\u6807"}\u79BB\u7EBF\u5047\u8BBE\u3002`;
         return "\u5B58\u5728\u540C Run\u3001\u540C\u5BF9\u8C61\u7684\u9002\u7528\u53CD\u8BC1\uFF0C\u6392\u9664\u672C\u9879\u5047\u8BBE\u3002";
       }
       if (cause.status === "confirmed") return "\u652F\u6301\u4E0E\u786E\u8BA4\u5224\u636E\u5747\u6EE1\u8DB3\u3002";
+      const endpoint = endpointOf(cause);
+      if (endpoint && reachableProbe(endpoint)) {
+        return offline ? "SOC 的探测记录支持排查时设备地址可达。采集与心跳状态分别以各自证据判断。"
+          : "SOC 的探测记录支持排查时设备地址可达。" + (id === "target-offline" && present(port)
+            ? protocol + "/" + port + " 是否可用仍需核实。" : "本次业务连接是否可用仍需核实。");
+      }
+      if (endpoint && ["查到在线记录","查到离线记录"].includes(stateCn(cause))) return "这是 SOC 保存的设备状态记录，业务连接是否受到影响仍需核实。";
+      if (id === "service-not-listening" && listeningUnrecorded(facts)) return "SOC 未返回该端口的监听记录，请在目标主机核对监听和服务进程。";
       if (id === "policy-block") {
         const checks2 = facts.flatMap((entry) => records(entry.item.policy_checks));
         if (checks2.some((check) => check.status === "abnormal")) return "发现策略拒绝线索，实际阻断待核实。";
@@ -728,9 +816,14 @@ if(rows.length)applyFilter();
       return item.check === "configuration-path" && item.business_path?.complete === false ? evidenceGaps(item) : [];
     }
     function checkObservations(entries) {
-      return renderInlineEvidenceList(entries.map(entry => faultFill("fact", {
-        REFERENCE: fragment(cite(entry)), SUMMARY: pathGaps(entry)[0] ?? observationSummary(entry)
-      })));
+      return renderInlineEvidenceList(entries.flatMap(entry => {
+        const item = entry.item;
+        const lines = sameRun(entry) && item.execution_status === "completed" && /(?:^|-)soc-state$/u.test(item.check)
+          ? endpointObservationLines(item) : [pathGaps(entry)[0] ?? observationSummary(entry)];
+        return lines.map((line,index) => faultFill("fact", {
+          REFERENCE: fragment(index === 0 ? cite(entry) : ""), SUMMARY: line
+        }));
+      }));
     }
     function recommendationEvidence(step, refs) {
       const evidenceObjects = records(step.evidenceObjects);
@@ -764,22 +857,41 @@ if(rows.length)applyFilter();
         detail = checkObservations([byCheck.get("configuration-path"), candidate].filter(Boolean));
       }
       const rows = cause.id === "policy-block" ? facts.flatMap((entry) => [...records(entry.item.policy_checks), ...records(entry.item.candidate_policy_checks)]) : cause.id === "link-abnormal" ? facts.flatMap((entry) => records(entry.item.link_checks)) : [];
-      const objectRows = rows.length ? `<ul class="policy-facts">${rows.map((check) => faultFill("object", { OBJECT: text(check.object), MESSAGE: socStateInEvidence(check.message), INTERFACE: check.interface ? ` \xB7 \u63A5\u53E3 ${text(check.interface)}` : "" })).join("")}</ul>` : "";
+      const objectRows = rows.length ? `<ul class="policy-facts">${rows.map((check) => faultFill("object", { OBJECT: text(check.object),
+        MESSAGE: check.message === "策略数据待核查" ? "现有策略记录不足，无法判断是否影响本次连接。" : socStateInEvidence(check.message), INTERFACE: check.interface ? ` \xB7 \u63A5\u53E3 ${text(check.interface)}` : "" })).join("")}</ul>` : "";
       const flows = cause.id === "policy-block" ? facts.filter((entry) => entry.item.check === "policyEvidence").map((entry) => `<p class="flow-fact">\u6D41\u91CF\u8BB0\u5F55\uFF1A${escapeHtml(observationSummary(entry))} ${cite(entry)}</p>`).join("") : "";
       const tone = refutedOf(cause) ? "refuted" : uncoveredItems.includes(String(cause.id)) ? "uncovered" : cause.status === "confirmed" ? "confirmed" : "pending";
       return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: tone, STATE: stateCn(cause), FACTS: fragment(detail), OBJECTS: fragment(objectRows + flows), REASON: reasonOf(cause) });
     }).join("") || empty("\u672A\u4FDD\u5B58\u672C\u8F6E\u5019\u9009\u53CA\u9010\u9879\u68C0\u67E5\u3002");
-    const pathEntry = evidence.find((entry) => entry.item.business_path);
+    const pathEntry = evidence.find(entry => entry.item.business_path && sameRun(entry) && entry.item.execution_status === "completed");
     const path = asObject(pathEntry?.item.business_path ?? report.business_path);
-    const relatedDevices = evidence.flatMap((entry) => records(entry.item.related_devices));
-    const relatedText = relatedDevices.length ? faultFill("related", { DEVICES: relatedDevices.map((node) => `${node.name || node.id}\uFF08${node.ip || node.id}\uFF09`).join("\u3001") }) : "";
-    const pathText = records(path.nodes).map((node) => [node.name || node.id, node.ip ? `\uFF08${node.ip}\uFF09` : ""].join("")).join(" \u2192 ");
-    const pathOverview = offline ? "" : faultFill("path", { NODES: path.complete && pathText ? pathText : `${sourceIp ?? "\u6E90\u7AEF"} \u2192 \u8DEF\u5F84\u8BBE\u5907\u5F85\u8865\u9F50 \u2192 ${targetIp ?? "\u76EE\u6807"}`, REFERENCE: fragment(pathEntry ? cite(pathEntry) : "") });
+    const routeEntry = evidence.find(entry => entry.item.check === "routeEvidence" && sameRun(entry) && entry.item.execution_status === "completed");
+    const candidates = records(routeEntry?.item.evidence?.candidates);
+    const pathNodes = records(path.nodes).filter(node => node.name || node.id || node.ip);
+    const completePath = path.complete === true && pathNodes.length > 1;
+    const pathText = pathNodes.map(node => node.name || node.id
+      ? (node.name || node.id) + (node.ip ? "（"+node.ip+"）" : "") : node.ip).join(" → ");
+    const verifiedLinks = records(pathEntry?.item.link_checks).filter(check => ["normal","abnormal"].includes(check.status)
+      && typeof check.object === "string" && check.object.includes("→")).map(check => check.object);
+    const pathSummary = completePath ? pathText
+      : (verifiedLinks.length ? "已核对的相邻链路 "+[...new Set(verifiedLinks)].join("、")+"。" : "")
+        + "尚未确认本次连接的完整路径。"
+        + (candidates.length ? "SOC 返回 "+candidates.length+" 条候选路由。" : "");
+    const relatedDevices = [...new Map(evidence.filter(sameRun).flatMap(entry => records(entry.item.related_devices))
+      .map(node => [node.id ?? node.ip ?? node.name, node])).values()];
+    const relatedText = relatedDevices.length ? faultFill("related", {
+      LABEL: completePath ? "相关设备记录" : "候选设备",
+      DEVICES: relatedDevices.map(node => node.ip && node.ip !== node.name ? `${node.name || node.id}（${node.ip}）` : node.name || node.id || node.ip).join("、"),
+      NOTE: "共 "+relatedDevices.length+" 条设备记录，实际经过顺序以业务路径的证据为准。"
+    }) : "";
+    const pathOverview = offline ? "" : faultFill("path", { NODES: pathSummary, REFERENCE: fragment(
+      [pathEntry, completePath ? null : routeEntry].filter(Boolean).map(cite).join(" ")
+    ) });
     const flowItem = byCheck.get("policyEvidence");
     const flows = flowItem?.item.execution_status === "completed" && sameRun(flowItem) ? asObject(flowItem.item.flow_summary) : {};
-    const connectionStatus = flows.passed_count > 0 && flows.failed_count > 0 ? "有放行和阻断记录，当前连接待核实"
-      : flows.failed_count > 0 ? "有阻断记录，当前连接待核实"
-      : flows.passed_count > 0 ? "有放行记录，当前连接待核实" : "尚未核实该连接是否失败";
+    const connectionStatus = flows.passed_count > 0 && flows.failed_count > 0 ? "有放行和阻断记录，当前连接尚未确认"
+      : flows.failed_count > 0 ? "有阻断记录，当前连接尚未确认"
+      : flows.passed_count > 0 ? "有放行记录，当前连接尚未确认" : "尚未核实该连接是否失败";
     const nextSteps = [asObject(c.primaryRecommendation), ...records(c.followupRecommendations)]
       .filter((item) => typeof item.title === "string" && item.title.trim());
     const rootStatus = root.statusCode;
@@ -792,7 +904,12 @@ if(rows.length)applyFilter();
       ...resolvedAtoms(rootIds).map(({ entry }) => entry)
     ])];
     let judgementTitle = rootTitle;
-    let judgementNote = text(root.note, "判断沿用本 Run 已保存结论；剩余候选仍需对应证据确认。");
+    const observations = offline ? [] : [
+      flows.passed_count > 0 || flows.failed_count > 0 ? connectionStatus : "",
+      completePath ? "" : "实际经过路径尚未确认",
+      listeningUnrecorded(evidence) ? "SOC 没有目标端口的监听记录" : ""
+    ].filter(Boolean);
+    let judgementNote = rootStatus !== "SUPPORTED" && observations.length ? observations.join("。") + "。" : text(root.note, "本次证据仍不足以确定原因。");
     if (rootStatus === "CONFIRMED") {
       const hasTitle = typeof root.title === "string" && root.title.trim() && !/^undefine(d)?$/iu.test(root.title.trim());
       if (hasTitle && rootFacts.length) {
@@ -866,7 +983,7 @@ if(rows.length)applyFilter();
       TITLE: title,
       SUBTITLE: offline ? "\u8BBE\u5907\u5728\u7EBF\u5F02\u5E38 \xB7 \u53EA\u8BFB\u8BB0\u5F55" : `\u4E1A\u52A1\u8BBF\u95EE\u6392\u67E5 \xB7 ${protocol}/${text(port, "?")} \xB7 \u53EA\u8BFB\u8BB0\u5F55`,
       OBJECT_LABEL: offline ? "\u5F02\u5E38\u5BF9\u8C61" : "\u8BBF\u95EE\u5BF9\u8C61",
-      CONNECTION: offline ? `设备 ${text(objects.asset ?? asset.ip, "未核")}${offlineStatus}` : `${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")} \xB7 ${protocol}/${text(port, "?")} \xB7 ${connectionStatus}`,
+      CONNECTION: offline ? `设备 ${text(objects.asset ?? asset.ip, "未核")}${offlineStatus}` : `${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")} \xB7 ${protocol}/${text(port, "?")}`,
       IMPACT: fragment(offline ? "<div><dt>业务影响</dt><dd>" + escapeHtml(businessImpact) + "</dd></div>" : ""),
       PATH: fragment(pathOverview),
       RELATED: fragment(relatedText),
