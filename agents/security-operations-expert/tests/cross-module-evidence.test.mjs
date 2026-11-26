@@ -317,6 +317,24 @@ test('a current business access request cannot be misrouted into offline diagnos
   assert.equal(result.isError, true)
 })
 
+test('short business symptoms cannot reuse the offline device from an earlier inspection', async () => {
+  const callbacks = new Map(), registered = new Map()
+  apply({ tools: { guard() {}, register(tool) { registered.set(tool.name, tool) } },
+    mcpSessionManager: { resolveTool: actual }, on: (name, cb) => callbacks.set(name, cb) })
+  for (const query of ['业务不通，帮我查原因', '服务时好时坏，帮我排查', '业务服务间歇不可用', '报账业务不通']) {
+    const f = journal()
+    f.inspection([offline])
+    f.user(query)
+    const result = await callbacks.get('tools/execute')({
+      name: actual('troubleshooting-compositions', 'diagnose_device_offline'),
+      agent: f.agent, arguments: { asset: { ip: '192.0.2.11' } },
+    }, () => assert.fail(`started the wrong diagnosis for ${query}`))
+    assert.equal(result.isError, true)
+    const evidence = await registered.get('read_cross_module_evidence').execute({ domain: 'inspection-offline' }, { agent: f.agent })
+    assert.equal(evidence.state, 'unrelated')
+  }
+})
+
 test('v2 inspection receipts can be bound through the registered trusted wrapper without a direct alias', async () => {
   const registered = new Map()
   const marker = Symbol.for('security-operations.inspection.runtime')

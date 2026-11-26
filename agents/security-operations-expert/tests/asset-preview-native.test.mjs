@@ -554,7 +554,7 @@ test('asset preview separates scan skips, verified managed assets, and draft row
   assert.equal(result.value.summary.pending, 0)
   assert.deepEqual(f.reads, ['list_soc_asset'])
   const html = f.calls[0].args.html
-  assert.match(html, /<h2[^>]*>[^]*?<span>概览<\/span><\/h2>[^]*?<summary[^>]*>[^]*?<span>已纳管清单<\/span><\/summary>[^]*?<h2[^>]*>[^]*?<span>待纳管清单<\/span><\/h2>/u)
+  assert.match(html, /<h2[^>]*>[^]*?<span>概览<\/span><\/h2>[^]*?<summary[^>]*>[^]*?<span id="managed-title">已纳管清单<\/span>\s*<span id="managed-brief"[^>]*><\/span>\s*<\/summary>[^]*?<h2[^>]*>[^]*?<span>待纳管清单<\/span><\/h2>/u)
   const data = JSON.parse(html.match(/id="asset-preview-data"[^>]*>([\s\S]*?)<\/script>/)[1])
   assert.match(data.overview.find(([label]) => label === '地址概况')[1], /已跳过 4 个已纳管地址/u)
   assert.match(data.overview.find(([label]) => label === '纳管概要')[1], /候选中已纳管 1 台/u)

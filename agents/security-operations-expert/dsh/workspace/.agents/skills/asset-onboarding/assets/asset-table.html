@@ -5,16 +5,21 @@
 <meta name="viewport" content="width=device-width, initial-scale=1" />
 <meta name="dsh-ui-presentation" content="embedded" />
 <style>
-  :root { color-scheme: light dark; --paper: light-dark(#fff, #1c241f); --ink: light-dark(#202e25, #e7efe9); --muted: light-dark(#69766d, #a4b1a7); --line: light-dark(#e0e6e0, #354239); --soft: light-dark(#f5f8f4, #252e28); --green: light-dark(#247343, #9ad5aa); }
+  :root { color-scheme: light dark; --paper: light-dark(#fff, #1e2329); }
+  body .simple-list[data-asset-draft] {
+    --paper: light-dark(#fff, #1e2329); --ink: light-dark(#26313a, #e6ebf0); --muted: light-dark(#52616d, #b0bac5);
+    --line: light-dark(#dce2e7, #39444d); --soft: light-dark(#f1f3f5, #292f36); --green: light-dark(#247343, #9ad5aa);
+    font: 14px/1.65 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--ink);
+  }
   * { box-sizing: border-box; }
-  body { margin: 0; padding: 0; font: 13px/1.65 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; color: var(--ink); background: var(--paper); }
-  .simple-list { min-width: 0; min-height: 0; display: flex; flex-direction: column; max-height: var(--dsh-ui-max-height, 720px); background: var(--paper); }
+  body { margin: 0; padding: 0; font: 14px/1.65 "Noto Sans CJK SC", "PingFang SC", "Microsoft YaHei", sans-serif; background: var(--paper); }
+  .simple-list { --heading-offset: 27px; --section-inset: 12px; font: inherit; color: var(--ink); min-width: 0; min-height: 0; display: flex; flex-direction: column; max-height: var(--dsh-ui-max-height, 720px); background: var(--paper); }
   .simple-list > :not(.table-wrap) { flex-shrink: 0; }
   .table-wrap { overflow: auto; min-height: 0; overscroll-behavior: contain; }
   table { width: 100%; min-width: 760px; table-layout: fixed; border-collapse: collapse; }
   [hidden] { display: none !important; }
-  th { position: sticky; top: 0; z-index: 1; padding: 10px 5px; background: var(--soft); color: var(--muted); font-size: 11px; font-weight: 500; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
-  td { padding: 10px 5px; height: 56px; vertical-align: middle; border-bottom: 1px solid var(--line); }
+  th { position: sticky; top: 0; z-index: 1; padding: 10px 8px; background: var(--soft); color: var(--ink); font-size: 14px; font-weight: 600; text-align: left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 10px 8px; height: 56px; vertical-align: middle; border-bottom: 1px solid var(--line); }
   tr:last-child td { border-bottom: 0; }
   .col-idx { width: 5%; } .col-ip { width: 18%; } .col-name { width: 21%; } .col-type { width: 13%; } .col-os { width: 14%; } .col-deploy { width: 16%; } .col-status { width: 13%; }
   .idx { color: var(--muted); font-size: 11px; }
@@ -30,32 +35,53 @@
   .p-blue { color: light-dark(#386b91, #a3c5de); background: light-dark(#eef5fa, #263440); }
   .p-red { color: light-dark(#ae4036, #f0a299); background: light-dark(#fff0ee, #3e2928); }
   .p-gray { color: var(--muted); background: var(--soft); }
-  .preview-status { padding: 10px 12px; border-bottom: 1px solid var(--line); }
-  .overview, .managed-list { padding: 10px 12px; border-bottom: 1px solid var(--line); }
-  .preview-heading { display:grid; grid-template-columns:10px minmax(0,1fr); column-gap:5px; align-items:baseline; margin:0; font-size:14px; font-weight:600; }
+  .asset-masthead { margin: 0 var(--section-inset) 24px; padding: 0 0 16px; border-bottom: 1px solid var(--line); }
+  .asset-masthead h1 { margin: 0; font-size: 20px; line-height: 1.4; font-weight: 700; }
+  .asset-masthead p { margin: 3px 0 0; font-size: 12px; color: var(--muted); }
+  .preview-status { padding: 6px var(--section-inset) 0 calc(var(--section-inset) + var(--heading-offset)); }
+  .overview, .managed-list { padding: 0 var(--section-inset); }
+  .overview:not([hidden]) + .managed-list, .simple-list:has(.overview:not([hidden]), .managed-list:not([hidden])) .pending-heading {
+    position: relative; margin-top: 24px;
+  }
+  .overview:not([hidden]) + .managed-list::before, .simple-list:has(.overview:not([hidden]), .managed-list:not([hidden])) .pending-heading::before {
+    content: ""; position: absolute; inset-inline: var(--section-inset); top: -12px; border-top: 1px solid var(--line);
+  }
+  .asset-verdict { margin: 12px 0 10px var(--heading-offset); font-weight: 650; }
+  .simple-list > .table-wrap { margin: 6px var(--section-inset) 0 calc(var(--section-inset) + var(--heading-offset)); }
+  body .simple-list[data-asset-draft] :is(table,th,td,.hint) { font-size: 14px; color: var(--ink); }
+  body .simple-list[data-asset-draft] th { background: var(--soft); }
+  body .simple-list[data-asset-draft] .asset-masthead h1 { font-size: 20px; line-height: 1.4; font-weight: 700; color: var(--ink); }
+  .preview-heading { display:grid; grid-template-columns:22px minmax(0,1fr); column-gap:5px; align-items:baseline; margin:0; font-size:16px; line-height:1.55; font-weight:650; }
   .section-number { font-variant-numeric:tabular-nums; }
-  .managed-list .preview-heading { grid-template-columns:10px minmax(0,1fr) auto; list-style:none; }
+  .managed-list .preview-heading { grid-template-columns:22px minmax(0,1fr) auto; list-style:none; }
   .managed-list .preview-heading::-webkit-details-marker { display:none; }
   .managed-list .preview-heading::after {
     content:""; width:6px; height:6px; margin:0 3px 2px 0; transform:rotate(45deg);
     border-right:1px solid var(--muted); border-bottom:1px solid var(--muted);
   }
   .managed-list[open] .preview-heading::after { margin-bottom:0; transform:rotate(225deg); }
-  .overview dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 6px 0 0; }
-  .overview dt { color: var(--muted); }
+  #managed > .preview-heading { row-gap: 6px; }
+  #managed > .preview-heading::after {
+    grid-row: 1; grid-column: 3; justify-self: end; align-self: center;
+    margin-bottom: 0; transform: rotate(-45deg);
+  }
+  #managed[open] > .preview-heading::after { transform: rotate(45deg); }
+  #managed-brief { grid-row: 2; grid-column: 2 / -1; font-weight: 400; line-height: 1.6; }
+  .overview dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 10px; margin: 6px 0 0 var(--heading-offset); }
+  .overview dt { color: var(--ink); }
   .overview dd { margin: 0; overflow-wrap: anywhere; }
   .managed-list summary { cursor: pointer; }
-  .managed-scroll { max-height: min(180px, 26dvh); margin-top: 6px; overflow: auto; overscroll-behavior: contain; }
+  .managed-scroll { max-height: min(180px, 26dvh); margin: 6px 0 0 var(--heading-offset); overflow: auto; overscroll-behavior: contain; }
   .managed-table { min-width: 0; }
   .managed-table td { height: auto; overflow-wrap: anywhere; }
-  .pending-heading { padding: 10px 12px 0; }
+  .pending-heading { padding: 0 var(--section-inset); }
   .status-line { display: flex; align-items: center; gap: 8px; }
   .status-line .hint { flex: 1; }
   .pagination { display: flex; align-items: center; gap: 6px; color: var(--muted); font-size: 12px; }
   .pagination button, button.locate { width: auto; height: 32px; font-weight: 500; }
   .empty { text-align: center; color: var(--muted); padding: 18px; }
   .notice { padding-top: 6px; font-size: 12px; color: light-dark(#885c1e, #e5bd7e); }
-  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-top: 1px solid var(--line); }
+  .toolbar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 10px 12px; border-top: 1px solid var(--line); }
   .hint { min-width: 0; font-size: 12px; color: var(--muted); overflow-wrap: anywhere; }
   .button-group { display: flex; gap: 8px; flex-shrink: 0; margin-left: auto; }
   button { width: auto; height: 36px; padding: 0 10px; border: 1px solid #247343; border-radius: 6px; background: #247343; color: #fff; font: inherit; font-size: 12px; font-weight: 600; cursor: pointer; white-space: nowrap; touch-action: manipulation; }
@@ -90,12 +116,21 @@
 <body>
 <script type="application/json" id="asset-preview-data">__ASSET_PREVIEW_DATA__</script>
 <div class="simple-list" data-asset-draft="local">
+  <header class="asset-masthead">
+    <h1>资产纳管核对结果</h1>
+    <p id="asset-scope" hidden></p>
+  </header>
   <section class="overview" id="overview" aria-labelledby="overview-heading" hidden>
     <h2 class="preview-heading" id="overview-heading"><span class="section-number"></span><span>概览</span></h2>
+    <p class="asset-verdict" id="asset-verdict" hidden></p>
     <dl id="overview-facts"></dl>
   </section>
   <details class="managed-list" id="managed" hidden>
-    <summary class="preview-heading"><span class="section-number"></span><span>已纳管清单</span></summary>
+    <summary class="preview-heading" aria-labelledby="managed-title" aria-describedby="managed-brief">
+      <span class="section-number" aria-hidden="true"></span>
+      <span id="managed-title">已纳管清单</span>
+      <span id="managed-brief" class="hint"></span>
+    </summary>
     <div class="managed-scroll">
       <table class="managed-table" aria-label="已纳管清单">
         <thead><tr><th scope="col">IP 地址</th><th scope="col">资产名称</th><th scope="col">资产 ID</th></tr></thead>
@@ -140,13 +175,40 @@
   const displayLabels = ['序号', 'IP 地址', '资产名称', '设备类型', '操作系统', '部署形态', '状态'];
   const rows = Array.isArray(data.table?.rows) ? data.table.rows : [];
   const summary = data.summary || {};
+  const pending = Number(summary.pending ?? rows.length);
+  const conflicts = Number(summary.conflicts ?? 0);
+  const baselineUnknown = Number(summary.baseline_unknown ?? 0);
+  const blocked = data.blocked === true || conflicts > 0;
+  const baselineBlocked = baselineUnknown > 0;
+  const overLimit = rows.length > 200;
+  const empty = Array.isArray(data.table?.rows) && summary.pending != null && pending === 0 && rows.length === 0 && !blocked && !baselineBlocked;
+  const { candidates, already_managed: managed } = summary;
+  const verified = [candidates, managed, pending].every(n => Number.isSafeInteger(n) && n >= 0)
+    && managed + pending === candidates && !blocked && !baselineBlocked;
   if (Array.isArray(data.overview) && data.overview.length) {
     const facts = document.getElementById('overview-facts');
+    const scope = data.overview.find(([label]) => label === '扫描范围')?.[1];
+    const imported = data.overview.some(([label, detail]) => label === '扫描状态' && detail === '未执行网络扫描');
+    const scopeLine = document.getElementById('asset-scope');
+    if (scope) {
+      scopeLine.textContent = (imported ? '清单来源 · ' : '核对范围 · ') + scope;
+      scopeLine.hidden = false;
+    }
     for (const [label, detail] of data.overview) {
+      if (label === '扫描范围' && scope || label === '地址概况' && imported) continue;
       const term = document.createElement('dt');
       const description = document.createElement('dd');
       term.textContent = label;
       description.textContent = detail;
+      if (imported && label === '扫描状态') term.textContent = '网络扫描';
+      if (imported && label === '发现结果' && Number.isSafeInteger(candidates) && candidates >= 0) {
+        term.textContent = '清单条目';
+        description.textContent = '从清单读到 ' + candidates + ' 条设备记录。';
+      }
+      if (label === '纳管概要' && empty && verified) {
+        term.textContent = '核对结果';
+        description.textContent = '未发现台账冲突。本次未新增资产。';
+      }
       facts.append(term, description);
     }
     document.getElementById('overview').hidden = false;
@@ -161,6 +223,8 @@
         cell.textContent = value;
       }
     }
+    document.getElementById('managed-brief').textContent =
+      '清单中有 ' + data.managed.length + ' 台设备已在 SOC 登记，无需重复纳管。';
     document.getElementById('managed').hidden = false;
   }
   if (Array.isArray(data.review) && data.review.length) {
@@ -209,12 +273,15 @@
   const STATUS_CLASS = { '可提交': 'p-green', '待补全': 'p-yellow', '校验中': 'p-blue', '提交失败': 'p-red', '待核对': 'p-gray', '已跳过': 'p-gray', '已提交': 'p-green' };
   const emptyValue = value => value == null || ['未知', '未识别'].includes(String(value)) ? '' : String(value);
   const draftRows = rows.map(row => [String(row[1]), emptyValue(row[2]), typeEmit(typeDisplay(row[3])), emptyValue(row[4]), DEPLOY_VALUE[emptyValue(row[5])] || emptyValue(row[5])]);
-  const pending = Number(summary.pending ?? rows.length);
-  const conflicts = Number(summary.conflicts ?? 0);
-  const baselineUnknown = Number(summary.baseline_unknown ?? 0);
-  const blocked = data.blocked === true || conflicts > 0;
-  const baselineBlocked = baselineUnknown > 0;
-  const overLimit = rows.length > 200;
+  document.querySelector('.table-wrap').hidden = rows.length === 0;
+  document.querySelector('.toolbar').hidden = empty;
+  if (verified) {
+    const verdict = document.getElementById('asset-verdict');
+    verdict.textContent = empty && managed > 0
+      ? managed + ' 台设备均已在 SOC 登记，无需新增。'
+      : '已纳管 ' + managed + ' 台，待纳管 ' + pending + ' 台。';
+    verdict.hidden = false;
+  }
   const PAGE_SIZE = 10;
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   let page = 0;
@@ -260,6 +327,7 @@
     else if (pendingAction === 'cancel') hint.textContent = '正在取消…请等待服务端确认。';
     else if (pendingAction === 'confirm') hint.textContent = '确认请求已发送，请等待服务端结果。';
     else if (bridgeSending) hint.textContent = '请求处理中，请等待服务端结果。';
+    else if (empty) hint.textContent = '没有待纳管设备。';
     else if (!bridgeReady()) hint.textContent = '交互通道未就绪，暂不可操作。';
     else if (blocked || baselineBlocked) hint.textContent = '本批暂不可提交，请先核对冲突或登记状态待核实的设备。';
     else if (overLimit) hint.textContent = '超过单批上限，请拆分后重新预览。';

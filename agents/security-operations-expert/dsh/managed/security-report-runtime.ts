@@ -5,9 +5,11 @@ import { runtimeRequire } from './runtime-require.mjs'
 import { selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs'
 import { renderInspectionChat } from './inspection-report-card/presentation.mjs'
 import { registerDeviceStatus } from './device-status-runtime.mjs'
-import { inspectionIntent, inspectionResultQuestion } from './inspection-preparation-runtime.mjs'
+import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedInspectionRegion } from './inspection-preparation-runtime.mjs'
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs'
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs'
+import { inventoryResolutionText, inventoryTargetForTurn, namedAccessEndpoints, namedAccessProgress,
+  registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 
 type RecordValue = Record<string, any>
 export const name = 'security-report-runtime'
@@ -197,6 +199,8 @@ type ReportDelivery = {
   kind: 'inspection' | 'fault'; turn: number; step: number; runId: string; workflow: string; callId: string; sourceId: string;
   resumed?: boolean; view?: 'summary'; intent?: string; emitted?: boolean; claimed?: boolean; closingText?: string; failure?: string
   start?: { name: string; args: RecordValue }
+  resolveInput?: 'inventory' | 'access'
+  requiresAdmission?: boolean
 }
 
 function inspectionExecutionRequested(text: string) {
@@ -341,13 +345,14 @@ function faultSource(agent: any, turn: number, step: number, canonical: (name: s
 }
 
 function operatorInspectionStart(prompt: string) {
+  if (isOrdinaryRoutine(prompt)) return 'inspection_routine'
   if (!/^(?:请\s*|帮我\s*|麻烦\s*)?(?:重新|再)?(?:做|进行|发起|启动|执行)?\s*(?:一(?:遍|次))?\s*(?:常规|深度)巡检[。！!]*$/u.test(prompt.trim())) return
   return inspectionIntent(prompt)
 }
 
 function operatorFaultStart(prompt: string) {
   if (deviceOfflineRequest(prompt)) return 'diagnose_device_offline'
-  if (businessAccessRequest(prompt) && !/取消|停止|暂不|无需|先别|不要|(?:如何|怎么)(?:排查|诊断)/u.test(prompt)) return 'diagnose_business_access'
+  if ((businessAccessRequest(prompt) || namedAccessEndpoints(prompt)) && !/取消|停止|暂不|无需|先别|不要|(?:如何|怎么)(?:排查|诊断)/u.test(prompt)) return 'diagnose_business_access'
 }
 
 function singleOfflineTarget(prompt: string) {
@@ -366,6 +371,31 @@ function operatorReportQuestion(prompt: string) {
   return /巡检报告/u.test(prompt) ? 'inspection' : 'fault'
 }
 
+function namedAccessDelivery(ctx: any, agent: any, sourceId: string, progress: ReturnType<typeof namedAccessProgress>) {
+  if (!progress) return
+  const base = { sourceId, kind: 'fault' as const, runId: '', workflow: '' }
+  if (progress.state === 'ready') {
+    const operation = 'diagnose_business_access', group = 'troubleshooting-compositions'
+    const name = ctx.get('mcpSessionManager')?.resolveTool?.(group, operation) ?? `mcp__${group}__${operation}`
+    if (!ctx.tools.get(name, agent)) return { ...base, closingText: '当前实例没有可用的访问排故入口，本次未启动。' }
+    const args = { ...progress.args, protocol: progress.args.protocol.toLowerCase() }
+    return { ...base, start: { name, args }, requiresAdmission: true }
+  }
+  const closingText = progress.state === 'cancelled' ? '本次排故已取消。'
+    : progress.state === 'submitted' ? '本次排故已提交，请查看原运行。'
+      : progress.state === 'conflict' ? '收到的访问参数有冲突。请重新说清两端、协议和端口，本次未启动排故。'
+        : progress.state === 'needs_source' ? sourceLookupText(progress.sourceState)
+          : `还需要${progress.missingText}。请在聊天中补充，本次还未启动排故。`
+  return { ...base, closingText }
+}
+
+function sourceLookupText(state?: string) {
+  if (['unavailable', 'failed', 'denied', 'incomplete'].includes(state ?? '')) {
+    return '本次没能从 SOC 台账核实源端设备，排故还未启动。'
+  }
+  return '还不能确认从哪台设备访问。请提供准确的源设备名或 IP。'
+}
+
 function operatorResultSource(ctx: any, agent: any, turn: number, step: number, canonical: (name: string) => string, inbound?: any) {
   if (step !== 1) return
   const { events } = reportSession(agent)
@@ -379,6 +409,18 @@ function operatorResultSource(ctx: any, agent: any, turn: number, step: number, 
   const fault = operatorFaultQuestion(prompt)
   const report = operatorReportQuestion(prompt)
   if (!inspection && !fault && !report) {
+    const accessContinuation = namedAccessDelivery(ctx, agent, user.data.id, namedAccessProgress(agent, user.data))
+    if (accessContinuation) return accessContinuation
+    if (ctx.tools.get(TARGET_RESOLUTION, agent)) {
+      const access = namedAccessEndpoints(prompt), inventory = inventoryTargetForTurn(agent, user.data)
+      const region = namedInspectionRegion(prompt)
+      const args = access ? {
+        ...(!isIP(access.source) && { source: access.source }),
+        ...(!isIP(access.target) && { service: access.target }),
+      } : inventory ? { device: inventory } : region ? { region } : undefined
+      if (args) return { sourceId: user.data.id, kind: access ? 'fault' : 'inspection', runId: '', workflow: '',
+        start: { name: TARGET_RESOLUTION, args }, resolveInput: access ? 'access' : inventory ? 'inventory' : undefined } as const
+    }
     const inspectionStart = operatorInspectionStart(prompt)
     const faultStart = operatorFaultStart(prompt)
     const operation = inspectionStart ?? faultStart
@@ -504,6 +546,18 @@ export function apply(ctx: any) {
       return decision
     }
     const current = deliveries.get(agent.id)
+    if (current?.turn === turn && current.step + 1 === step && current.resolveInput) {
+      const nextInput = current.resolveInput === 'inventory'
+        ? { sourceId: current.sourceId, kind: 'inspection' as const, runId: '', workflow: '',
+          closingText: inventoryResolutionText(selectedAssetTargets(agent)?.device) }
+        : namedAccessDelivery(ctx, agent, current.sourceId, namedAccessProgress(agent))
+      if (nextInput) {
+        const delivery = { ...nextInput, turn, step, callId: `${nextInput.kind}-report-${randomUUID()}` }
+        deliveries.set(agent.id, delivery)
+        ready.set(agent.id, delivery)
+        return decision
+      }
+    }
     if (current?.turn === turn && current.step + 1 === step && current.emitted) {
       const receipt = agent.session.snapshotEvents().findLast((event: any) => event.type === 'tool/result'
         && event.data.turn === turn && event.data.step === current.step && event.data.message?.source?.callId === current.callId
@@ -554,6 +608,8 @@ export function apply(ctx: any) {
     const delivery = ready.get(request.sessionId)
     if (!delivery) return next()
     ready.delete(request.sessionId)
+    if (delivery.requiresAdmission && !request.tools?.some((tool: RecordValue) => tool.name === delivery.start?.name
+      && tool.deferLoading !== true)) return next()
     return programReportStream(delivery, request.signal)
   })
   const clearDelivery = (id: string) => { ready.delete(id); deliveries.delete(id) }
@@ -600,6 +656,8 @@ export function apply(ctx: any) {
     return tool
   }
   registerDeviceStatus(ctx, (name: string, args: RecordValue, callId: string, exec: any) =>
+    readTool(name, args, callId, exec, undefined, false))
+  registerInputTargetResolution(ctx, (name: string, args: RecordValue, callId: string, exec: any) =>
     readTool(name, args, callId, exec, undefined, false))
   ctx.tools.register({
     name: exportTool,
