@@ -105,5 +105,14 @@
         tools:
           mode: selected
           names: []
-      groups: []
+      # 本地目录只投影解析器所需成员；真实调用仍由以上已发布分组及原生权限处理。
+      groups:
+      - id: soc-readonly
+        members:
+        - serverId: ai-soc-master
+          names:
+          - list_soc_asset
+          - list_soc_biz_system
+          resourceUris:
+          - /soc/layer/list
       sharedToken: ''
