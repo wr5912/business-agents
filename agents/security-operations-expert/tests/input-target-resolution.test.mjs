@@ -146,3 +146,36 @@ test('resolver uses actual bound tools, one native question round, and retains a
   user('unrelated', '现在有多少设备')
   assert.equal(resolution.selectedAssetTargets(agent), undefined)
 })
+
+test('only the current read-only SOC layer resource can resolve an inspection region', async () => {
+  let resolver
+  const tool = {
+    name: 'list_soc_layer', inputSchema: { properties: {} }, annotations: { readOnlyHint: true },
+    _meta: { 'io.deepseek.dsh/mcp-group-tool': {
+      kind: 'resource', serverId: 'ai-soc-master', sourceName: 'list_soc_layer', sourceUri: '/soc/layer/list',
+    } },
+  }
+  const context = {
+    tools: { get: () => true, register: definition => { resolver = definition } },
+    get: () => ({
+      currentGroup: () => ({ targetDigest: 'realm' }),
+      listGroupTools: () => ({ tools: [tool], _meta: { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: 'realm' } } }),
+    }),
+  }
+  const data = [{ id: 23, name: '值班接入区', category: 'network_tier' }]
+  const io = []
+  resolution.registerInputTargetResolution(context, (name, args) => {
+    io.push([name, args])
+    return { value: { structuredContent: { contents: [{ text: JSON.stringify({ code: 200, data }) }] } } }
+  })
+  const run = () => resolver.execute({ region: data[0].name }, { callId: 'resolve-region', agent: {
+    session: { id: 'inspection-session', snapshotEvents: () => [{ type: 'user/message', data: {
+      id: 'turn-region', source: { kind: 'user' }, content: [{ type: 'text', text: '巡检一下值班接入区' }],
+    } }] },
+  } })
+  assert.deepEqual((await run()).targets.region.selected?.scope, { layerIds: ['23'] })
+  assert.deepEqual(io, [['mcp__soc-readonly__list_soc_layer', {}]])
+  tool.annotations.readOnlyHint = false
+  assert.equal((await run()).targets.region.state, 'unavailable')
+  assert.equal(io.length, 1)
+})
