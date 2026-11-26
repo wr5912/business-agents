@@ -177,7 +177,9 @@ test('only the current read-only SOC layer resource can resolve an inspection re
       id: 'turn-region', source: { kind: 'user' }, content: [{ type: 'text', text: '巡检一下值班接入区' }],
     } }] },
   } })
-  assert.deepEqual((await run()).targets.region.selected?.scope, { layerIds: ['23'] })
+  const result = await run()
+  assert.deepEqual(result.targets.region.selected?.scope, { layerIds: ['23'] })
+  assert.deepEqual(result, JSON.parse(JSON.stringify(result)), 'runtime tool output must be lossless JSON')
   assert.deepEqual(io, [['mcp__soc-readonly__list_soc_layer', {}]])
   tool.annotations.readOnlyHint = false
   assert.equal((await run()).targets.region.state, 'unavailable')

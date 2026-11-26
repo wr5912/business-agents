@@ -289,7 +289,10 @@ export function namedAccessProgress(agent, message) {
   if (record.cancelledBy || record.nativeAccessCancelled) return { originId, state: 'cancelled' }
   if (record.accessSubmitted) return { originId, state: 'submitted' }
   if (conflict) return { originId, state: 'conflict' }
-  if (!source) return { originId, state: 'needs_source' }
+  if (!source) {
+    const sourceState = targets.source?.state
+    return { originId, state: 'needs_source', ...(sourceState && { sourceState }) }
+  }
   const missing = Object.entries(accessMissing).filter(([key]) => fields[key] === undefined).map(([, label]) => label)
   if (missing.length) return { originId, state: 'needs_parameters', missing, missingText: accessFieldList.format(missing) }
   return { originId, state: 'ready', args: {
@@ -529,7 +532,8 @@ export function registerInputTargetResolution(ctx, readTool) {
       signal?.throwIfAborted()
       if (currentUser(agent)?.id !== current.id) return { state: 'superseded' }
       for (const binding of Object.values(directory ?? {})) binding.assertCurrent()
-      return { state: 'resolved', targets: resolved, access: namedAccessProgress(agent) }
+      const progress = namedAccessProgress(agent)
+      return { state: 'resolved', targets: resolved, ...(progress && { access: progress }) }
     },
   })
 }
