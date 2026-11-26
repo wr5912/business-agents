@@ -320,6 +320,7 @@ test('asset preview separates scan skips, verified managed assets, and draft row
   assert.equal(result.isError, false, JSON.stringify(result.content))
   assert.equal(result.value.summary.already_managed, 1)
   assert.equal(result.value.summary.pending, 0)
+  assert.equal(result.value.skipped[0].lookup_verified, undefined)
   assert.deepEqual(f.reads, ['list_soc_asset'])
   const html = f.calls[0].args.html
   assert.match(html, /<h2[^>]*>[^]*?<span>概览<\/span><\/h2>[^]*?<summary[^>]*>[^]*?<span id="managed-title">已纳管清单<\/span>\s*<span id="managed-brief"[^>]*><\/span>\s*<\/summary>[^]*?<h2[^>]*>[^]*?<span>待纳管清单<\/span><\/h2>/u)
@@ -333,6 +334,7 @@ test('asset preview separates scan skips, verified managed assets, and draft row
 test('同IP同名称的主机和host等价，真实类型差异和多资产ID仍阻断', async t => {
   for (const [kind, rows, expected] of [
     ['equivalent', [{ assetType: 'host', assetId: '21' }], false],
+    ['duplicate', [{ assetType: 'host', assetId: '21' }, { assetType: 'host', assetId: '21' }], false],
     ['different', [{ assetType: 'router', assetId: '21' }], true],
     ['multiple', [{ assetType: 'host', assetId: '21' }, { assetType: 'host', assetId: '22' }], true],
   ]) await t.test(kind, async t => {
@@ -345,6 +347,7 @@ test('同IP同名称的主机和host等价，真实类型差异和多资产ID仍
     assert.equal(result.isError, false)
     assert.equal(result.value.blocked, expected)
     assert.equal(result.value.summary.already_managed, expected ? 0 : 1)
+    assert.equal(result.value.skipped[0]?.lookup_verified, kind === 'equivalent' ? true : undefined)
     assert.equal(result.value.summary.pending, 0)
   })
 })

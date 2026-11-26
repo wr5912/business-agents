@@ -939,8 +939,12 @@ export function previewAssets(identity: any, args: any, managed?: Map<string, an
     const ids = new Set(rows.map((row: any) => row.assetId ?? row.id).filter(validAssetId).map(String))
     const differing = consistent.length !== rows.length
     if (!differing && ids.size === 1 && rows.every((row: any) => validAssetId(row.assetId ?? row.id))) {
-      skipped.push({ ip: asset.ip, name: consistent[0].hostname ?? '', assetId: [...ids][0],
-        lookup_verified: rows.every((row: any) => row.ip === asset.ip), reason: 'SOC已有身份一致资产' })
+      const [row] = consistent
+      // 与 R4 同一交接口径：完整且唯一的台账记录，候选与台账的名称、类型均有值且一致。
+      const lookupVerified = rows.length === 1 && Boolean(asset.hostname && row.hostname && asset.assetType && row.assetType)
+        && asset.hostname === row.hostname && sameAssetType(asset.assetType, row.assetType)
+      skipped.push({ ip: asset.ip, name: row.hostname ?? '', assetId: [...ids][0],
+        ...(lookupVerified && { lookup_verified: true }), reason: 'SOC已有身份一致资产' })
       continue
     }
     if (differing || ids.size > 1) {

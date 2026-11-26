@@ -68,7 +68,7 @@ asset_builds:
       typescript: 5.9.3
       esbuild: 0.25.12
       platform_lock_sha256: 05206b4b4d8111fd5143da66626158e2ef9c4c3e747215dea92934c4ea5a2901
-      standard_lock_sha256: 13edfd6e0dc7362aa30a862ca345596a56586aa8713f30e54c6b07ea9421d4bd
+      standard_lock_sha256: 1d354daec354933570e3ea66bc0e6a017debeb05a822b7c543ffb4d79ff2afb0
     dependencies_sha256: null
     source_files:
       - path: dsh/managed/asset-onboarding-presentation.d.mts
@@ -76,7 +76,7 @@ asset_builds:
       - path: dsh/managed/asset-onboarding-presentation.mjs
         sha256: fd56a8348b52819b3208efdbd8064fa140dbc7c2264a81bf7ad25a9dc739ae7a
       - path: dsh/managed/asset-onboarding-runtime.ts
-        sha256: 610149da963e4efecf83e3002433f55b07b6046355d2486d8155aa2859b3fc2e
+        sha256: f246766992bb064ca2a9655b040f429e8b875cc702d832afe5b84662d4a68863
       - path: dsh/managed/asset-workbook.d.mts
         sha256: c32d658aeb5d00f3dc0a2885b21da3f93973ae45ec9e1e53863008b5561c6ae8
       - path: dsh/managed/asset-workbook.mjs
@@ -99,7 +99,7 @@ asset_builds:
         sha256: 32a1475016b9fa2abbba93ac326e02afcb94b95cda1a2f3852f92034a98d5665
       - path: dsh/managed/security-report-source.mjs
         sha256: 9ece44f9612b5684ecdaa4f0156605ceebf7e709a45082db1db9d94398f58172
-    source_sha256: 533d2f0e424c4c38697c4aadd2e42ed7064c3ed5f923576303ed50b41fe4a215
+    source_sha256: 7f0c013033a967efeec885eb7689641ce101e2456570dba637b48dce9fad60a2
     platform_sources:
       - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
         sha256: c3d4718333809081e677a75e0b25809f34bae272e5a5d4c55833f99f5fd8d3d4
@@ -116,5 +116,5 @@ asset_builds:
       - node:zlib
       - node:fs
       - node:module
-    build_digest: a8db5d28b0292e7c2ff9544793ddfc0e849e058f32863a7912d1319b39e5364e
-    esm_sha256: 8057925c5b95e3749a43df01a8268933dcde2133b3f6f40349f839df4a5ac69d
+    build_digest: 0e4ec662ff20340c5abd57d635410f052f0edb4f188236f5c47f99d13505bba5
+    esm_sha256: 09c798b681eaad20c36b366cb81b8122328a495162a00dbfc4ebdda904a41b42

@@ -682,7 +682,7 @@ export function apply(ctx: any) {
         : value) }],
       presentationMeta: (_args: any, value: any) => {
         if (!['fault-chat/v1', 'inspection-chat/v1'].includes(value.presentation?.schema)) return value
-        const { html: originalHtml, ...presentation } = value.presentation
+        const { html: originalHtml, printResource, ...presentation } = value.presentation
         const html = originalHtml ?? value.html
         // dsh-ui-html's existing turn-card contract consumes top-level HTML.
         // It renders a static card without a second tool call or model copying.
@@ -690,7 +690,7 @@ export function apply(ctx: any) {
           v: 1, status: 'static', html, title: value.kind === 'inspection' ? '安全巡检报告' : '逐项排查说明', description: '', waitForInteraction: false,
           ...(value.kind === 'inspection' ? { deferUntilTurnEnd: true } : {}), resources: { report: {
             session_id: value.session_id, file_path: value.file_path, filename: value.filename, bytes: value.bytes, sha256: value.sha256,
-          } } }
+          }, ...(value.kind === 'inspection' && printResource ? { print: printResource } : {}) } }
       },
     },
     async execute(args: RecordValue, exec: any) {
@@ -812,6 +812,7 @@ export function apply(ctx: any) {
       let html: string, source: RecordValue, filename: string
       let expectedInspectionBytes: number | undefined
       let inspectionPresentation: RecordValue | undefined
+      let inspectionPrint: { filename: string; data: Buffer } | undefined
       let faultPresentation: RecordValue | undefined
       const skippedInspectionRuns: { run_id: string, status: string }[] = []
       if (args.kind === 'inspection') {
@@ -885,10 +886,17 @@ export function apply(ctx: any) {
           const detailResult = await read(actual, { run_id: selected.run_id, artifactId: 'details' }, `${exec.callId}:details`)
           if (detailResult.isError) throw new Error('同次巡检展示明细读取失败，未交付混合来源')
           const detail = reportValue(detailResult.value)
-          if (detail.filename !== detailArtifact.filename || typeof detail.body !== 'string') throw new Error('巡检展示明细与原产物不一致')
+          if (detail.filename !== detailArtifact.filename || detail.contentType !== detailArtifact.contentType
+            || typeof detail.body !== 'string' || Buffer.byteLength(detail.body) !== detailArtifact.bytes
+            || detail.run_id !== undefined && detail.run_id !== selected.run_id) throw new Error('巡检展示明细与原产物不一致')
           const data = JSON.parse(detail.body)
           if (data.run_id !== selected.run_id || `inspection-${data.kind}` !== selected.workflow || !record(data.checks) && !Array.isArray(data.items)) throw new Error('巡检展示明细不属于本次运行')
-          inspectionPresentation = { schema: 'inspection-chat/v1', run_id: selected.run_id, readonly: true, html: renderInspectionChat(data) }
+          const presentationHtml = renderInspectionChat(data)
+          inspectionPresentation = { schema: 'inspection-chat/v1', run_id: selected.run_id, readonly: true, html: presentationHtml }
+          if (data.kind === 'routine' || data.kind === 'deep') {
+            // 宿主验证附件后设置打印标记；巡检模板据此进入既有 renderPrint()。
+            inspectionPrint = { filename: `inspection-print-${selected.run_id}.html`, data: Buffer.from(presentationHtml, 'utf8') }
+          }
         }
         binding.assertCurrent()
         if (autoInspection) requireDelivery()
@@ -977,6 +985,16 @@ export function apply(ctx: any) {
         throw new Error('HTML已保存但原生附件filename或SHA与原故障产物不一致，未声明成功交付。')
       }
       exec.signal?.throwIfAborted()
+      if (inspectionPresentation && inspectionPrint) {
+        const { filename: printName, data: printData } = inspectionPrint
+        const sha256 = createHash('sha256').update(printData).digest('hex')
+        const printAttachment = await attachments.saveFile({ name: printName, data: printData })
+        exec.signal?.throwIfAborted()
+        const printPath = attachments.fileHostPath(printAttachment)
+        if (!printPath || printPath === path || printAttachment.name !== printName || printAttachment.bytes !== printData.byteLength
+          || printAttachment.attachmentId !== `sha256:${sha256}`) throw new Error('同次巡检打印附件的名称、路径、字节数或摘要不一致，未交付打印资源。')
+        inspectionPresentation.printResource = { session_id: agent.id, file_path: printPath, filename: printName, bytes: printData.byteLength, sha256 }
+      }
       if (faultPresentation) exec.concludeTurn()
       return { schema_version: 'security-report/v1', kind: args.kind, session_id: agent.id,
         file_path: path, filename: attachment.name, content_type: 'text/html; charset=utf-8', bytes: attachment.bytes,
