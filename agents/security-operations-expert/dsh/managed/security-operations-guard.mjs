@@ -481,6 +481,10 @@ function userText(event) {
   return event?.data?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n') ?? ''
 }
 
+function shortBusinessSymptom(request) {
+  return /^\s*(?:请\s*)?(?:帮我\s*)?(?:排查\s*)?(?:(?:刚才|最近[^，。\n]{1,12}?)[，,\s]*)?[\p{L}\p{N}·_-]{0,20}(?:业务(?:服务)?|服务)\s*(?:访问不通|不通|不可用|时好时坏|时通时断|间歇(?:异常|失败|不可用))(?!常)/u.test(request)
+}
+
 function asksForRecoveryCandidates(request) {
   return /列|找|查询|查看|筛选/u.test(request) && /(?:访问|连接)(?:异常|失败|不通)/u.test(request)
     && /恢复/u.test(request) && /候选|选择|让我选|先不要修改|仅只读/u.test(request)
@@ -694,8 +698,10 @@ export function apply(ctx, _config, dependencies = {}) {
     if (group === 'inspection-compositions' && manager?.currentGroup?.(group, 2)?.targetDigest
       && ctx.tools.get?.(candidate, agent)?.[Symbol.for('security-operations.inspection.runtime')] === true) return candidate
   }
+  const readInspectionHandoff = ({ events, user }, agent) => shortBusinessSymptom(userText(user))
+    ? { state: 'unrelated' } : inspectionOfflineHandoff(events, resolveEvidenceTool(agent))
   const evidenceReaders = {
-    'inspection-offline': ({ events }, agent) => inspectionOfflineHandoff(events, resolveEvidenceTool(agent)),
+    'inspection-offline': readInspectionHandoff,
     'inventory-gap': ({ events }, agent) => inventoryGapHandoff(events, resolveEvidenceTool(agent)),
     'asset-background': ({ events }, agent) => assetOnboardingBackground(events, agent.id),
     [THREAT_INVENTORY_TARGET]: ({ events }, agent, { signal }) => readThreatInventoryTarget(events, async incidentId => {
@@ -816,7 +822,7 @@ export function apply(ctx, _config, dependencies = {}) {
       'mcp__troubleshooting-compositions__get_composition_details'].includes(tool)) {
       const turn = activeUserTurn(exec.agent)
       if (turn) {
-        const evidence = inspectionOfflineHandoff(turn.events, resolveEvidenceTool(exec.agent))
+        const evidence = readInspectionHandoff(turn, exec.agent)
         if (evidence.next_read && exec.arguments?.run_id === evidence.run_id) {
           const message = inspectionReadInstruction(evidence.next_read)
           return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
@@ -841,11 +847,12 @@ export function apply(ctx, _config, dependencies = {}) {
         meta: { fault_start: { state: 'blocked_duplicate', first_call_id: first.callId } } }
     }
     const offlineTool = tool.endsWith('__diagnose_device_offline')
-    if (offlineTool && businessAccessRequest(userText(user))) {
-      const message = '本轮是业务访问异常，请按原端点和服务使用访问诊断。'
+    const request = userText(user)
+    if (offlineTool && (shortBusinessSymptom(request) || businessAccessRequest(request))) {
+      const message = '本轮是业务访问异常。请先核对实际发起端、访问目标、协议和目标端口，再做访问排查。'
       return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
     }
-    const handoff = inspectionOfflineHandoff(events, resolveEvidenceTool(agent))
+    const handoff = readInspectionHandoff(turn, agent)
     if (handoff.state !== 'unrelated') {
       const message = handoff.state === 'disallowed' ? '本轮缺少明确的巡检离线排故请求。'
         : !offlineTool ? '巡检离线接续须使用设备离线诊断。'
@@ -870,7 +877,10 @@ export function apply(ctx, _config, dependencies = {}) {
       const barePort = /^(?:端口\s*[:：]?\s*)?(?:(?:tcp|udp)\s*(?:[/／:]\s*)?)?\d{1,5}\s*[。.]?$/iu.test(userText(user).trim())
       if (!window && barePort && tool.endsWith('__diagnose_business_access')) {
         const earlier = events.findLast(event => event.seq < boundary.seq && event.type === 'user/message' && event.data?.source?.kind === 'user')
-        if (/访问|连接/u.test(userText(earlier)) && /排查|失败|不通/u.test(userText(earlier))) window = relativeFaultWindow(earlier)
+        const previous = userText(earlier)
+        if (shortBusinessSymptom(previous) || (/访问|连接/u.test(previous) && /排查|失败|不通/u.test(previous))) {
+          window = relativeFaultWindow(earlier)
+        }
       }
     } catch (error) {
       return { isError: true, error: { message: error.message }, content: [{ type: 'text', text: error.message }] }
