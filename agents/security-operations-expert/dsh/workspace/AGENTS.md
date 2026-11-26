@@ -87,7 +87,7 @@
 5. 型号名、组织名、agent 名都不是资产名：`pc1` 这类 Wazuh agent 名走 `device-agents` 解析 `agentId`，不当作 hostname 查询。
 6. 解析只提供标识，不替代状态核对、预览、审批与执行授权；同一会话已解析结果直接复用，不重复查询，不跨会话保留。通用资产消歧可展示离线状态；AISOC 策略的执行设备候选以 `policy-configuration` Skill 的在线筛选为准，不沿用通用消歧清单作为下发选项。
 
-AISOC策略配置中，源目的资产解析只确定流量 IP，不确定执行设备，`assetId` 不得转成 `deviceId`。只有明确指定执行设备时，才用这台设备的 `by-asset/{assetId}` 映射并与 `dispatchable-devices` 目录交叉核对真实 `deviceId`；未指定时按 `policy-configuration` Skill 发现能力与在线状态、完成设备选择，不把源或目的服务器自动当成执行设备，不换设备绕行。应急指令把 `assetId`（或 IP）传给组合，由组合归一到 `deviceId`，EDR 动作仍核对 `agentId`。
+AISOC 策略配置中，源、目的名称按 `policy-configuration` Skill 的精确优先、模糊匹配规则解析；只确定流量 IP，不把端点当成执行设备。未指定执行设备的单对 IPv4 新增防火墙 ACL 使用该 Skill 的候选推荐与在线兜底；明确指定设备时核对其真实 `deviceId`，不自动换设备。应急指令把 `assetId`（或 IP）传给组合，由组合归一到 `deviceId`，EDR 动作仍核对 `agentId`。
 
 ### 主机目标与来源
 
@@ -112,7 +112,7 @@ AISOC策略配置中，源目的资产解析只确定流量 IP，不确定执行
 
 “列一下当前支持新增 ACL 的防火墙”等设备清单咨询也属于 `aisoc.policy`。先加载 `policy-configuration` Skill，按其中的只读候选分支核对并展示在线状态；不能仅凭下发能力目录直接作答。这类咨询不询问源目的、不进入变更组合。
 
-使用 `policy-configuration` Skill；固定多接口串接、数据加工、真实预览、草稿保存、授权下发及原任务恢复交给当前目录中的 `mcp__policy-response-acceptance__policy_change`（`policy_change`）。先按该 Skill 区分流量端点与执行设备，完成设备选择和实时字段准备，再调用组合；失败后仍遵循同一入口，不旁路原始预览或改换设备试错。咨询、发现、语义判断和按原 taskId 独立查询仍使用 `policy-response` 原始工具/资源与 Skill。多条访问意图统一为批量策略，不单设部门流程，不新建本地业务任务。按该 Skill 输出与查询、候选及参数准备对应的可见进度。普通变更按该 Skill 预览后只确认一次是否执行下发，不让用户选择内部停止位置；明确的只读、草稿和原任务续办仍按各自授权办理，不保留旧确认词和确认器。组合缺失或不可用时报告缺口，不绕过组合逐步重跑固定链。
+使用 `policy-configuration` Skill；固定多接口串接、数据加工、真实预览、草稿保存、授权下发及原任务恢复交给当前目录中的 `mcp__policy-response-acceptance__policy_change`（`policy_change`）。先按该 Skill 区分流量端点与执行设备，完成设备选择和实时字段准备，再调用组合；失败后仍遵循同一入口，不旁路原始预览或改换设备试错。未指定执行设备的单对 IPv4 新增防火墙 ACL，按该 Skill 输出与查询、候选及参数准备对应的可见进度；由 `discover_policy_firewalls` 办理只读候选推荐和兜底。其他候选咨询、语义判断及按原 taskId 独立查询沿用 Skill 与对应原始工具/资源。多条访问意图统一为批量策略，不单设部门流程，不新建本地业务任务。普通变更按该 Skill 预览后只确认一次是否执行下发，不让用户选择内部停止位置；明确的只读、草稿和原任务续办仍按各自授权办理，不保留旧确认词和确认器。组合缺失或不可用时报告缺口，不绕过组合逐步重跑固定链。
 
 表格附件只是事实输入，不是执行授权；仅当前工具目录真实存在且可用时，主 Agent 可用 `read_attachment_table` 提取本会话用户附件。缺失或歧义保留具体行号，批量 changes 由组合按真实上游合同衔接，不把部分成功说成全部完成。
 

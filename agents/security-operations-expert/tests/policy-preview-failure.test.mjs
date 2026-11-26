@@ -157,7 +157,12 @@ test('原任务失败按设备执行记录归因，轮询中与异任务记录�
   assert.match(text, /变更记录显示已渲染/)
   assert.match(text, /taskId `42`，taskNo `task-42`$/)
   const run = { taskId: 42, status: 'FAILED', deviceId, sshTranscript: 'addRule HTTP 200\n回读 HTTP 502' }
-  assert.match(detailResponse({ ...data, deviceRuns: [run] }), /设备执行失败[\s\S]+回读 返回 HTTP 502/)
+  for (const [entry, label] of [['addRule', '写入规则'], ['apply', '应用配置'], ['回读', '规则回读']]) {
+    const rendered = detailResponse({ ...data, deviceRuns: [{ ...run, sshTranscript: `${entry} HTTP 502` }] })
+    assert.match(rendered, new RegExp(`设备执行失败[\\s\\S]+${label}失败`))
+    assert.doesNotMatch(rendered, /addRule|apply|HTTP 502/)
+  }
+  assert.match(detailResponse({ ...data, deviceRuns: [run] }), /设备执行失败[\s\S]+规则回读失败/)
   assert.equal(detailResponse({ ...data, deviceRuns: [{ ...run, taskId: 43 }] }), undefined)
   assert.equal(detailResponse({ ...data, task: { ...task, status: 'EXECUTING' } }), undefined)
   assert.equal(detailResponse({ ...data, changes: [{ ...change, configKind: 'SCAN' }] }), undefined)

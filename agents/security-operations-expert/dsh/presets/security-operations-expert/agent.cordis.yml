@@ -50,6 +50,10 @@
   name: /opt/dsh-managed/source-tcp-runtime.mjs
   disabled: false
 
+- id: policy-candidate-runtime
+  name: /opt/dsh-managed/policy-candidate-runtime.mjs
+  disabled: false
+
 - id: policy-preview-failure
   name: /opt/dsh-managed/policy-preview-failure.mjs
   disabled: false

@@ -31,6 +31,7 @@ export const TOOL_ROUTES = Object.freeze({
   ]),
   attachment: Object.freeze(['read_attachment_table']),
   policyResponse: Object.freeze([
+    'discover_policy_firewalls',
     'mcp__policy-response-acceptance__policy_change',
     'mcp__policy-response-acceptance__emergency_action',
     'mcp__policy-response__preview_admin_dispatch_task',
