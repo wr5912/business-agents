@@ -415,9 +415,15 @@ function namedAccessDelivery(ctx, agent, sourceId, progress) {
     const closingText = progress.state === 'cancelled' ? '本次排故已取消。'
         : progress.state === 'submitted' ? '本次排故已提交，请查看原运行。'
             : progress.state === 'conflict' ? '收到的访问参数有冲突。请重新说清两端、协议和端口，本次未启动排故。'
-                : progress.state === 'needs_source' ? '还不能确认从哪台设备访问。请提供准确的源设备名或 IP。'
+                : progress.state === 'needs_source' ? sourceLookupText(progress.sourceState)
                     : `还需要${progress.missingText}。请在聊天中补充，本次还未启动排故。`;
     return { ...base, closingText };
+}
+function sourceLookupText(state) {
+    if (['unavailable', 'failed', 'denied', 'incomplete'].includes(state ?? '')) {
+        return '本次没能从 SOC 台账核实源端设备，排故还未启动。';
+    }
+    return '还不能确认从哪台设备访问。请提供准确的源设备名或 IP。';
 }
 function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
     if (step !== 1)
