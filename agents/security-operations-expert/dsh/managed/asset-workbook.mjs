@@ -395,7 +395,7 @@ function bounded(value, limits = ASSET_WORKBOOK_LIMITS) {
 const ASSET_HEADERS = {
   ip: ['ip', 'ip地址', '设备ip', '资产ip', 'ipv4', 'ipv4地址', '设备地址', '资产地址',
     '管理地址', '管理ip', '管理ip地址', '业务地址', '业务ip', '业务ip地址'],
-  hostname: ['hostname', 'name', '名称', '主机名', '设备名称', '资产名称', '设备名', '资产名'],
+  hostname: ['hostname', 'name', '名称', '主机名', '设备名称', '资产名称', '终端名称', '设备名', '资产名', '终端名'],
   assetType: ['assettype', 'type', '类型', '设备类型', '资产类型', '设备类别', '资产类别', '类别'],
   os: ['os', '操作系统', '系统'],
   deployForm: ['deployform', '部署形态', '部署方式'],

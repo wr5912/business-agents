@@ -80,7 +80,7 @@ asset_builds:
       - path: dsh/managed/asset-workbook.d.mts
         sha256: c32d658aeb5d00f3dc0a2885b21da3f93973ae45ec9e1e53863008b5561c6ae8
       - path: dsh/managed/asset-workbook.mjs
-        sha256: 09c55bca7fbd573fcb11a94f0be951e174becbb80d314dc9a9065c2fcac8c53c
+        sha256: 05cc388d998832b80e6886dc435a4c7ba74fea9cc10d89ebc35e3ab632fc623b
       - path: dsh/managed/attachment-reader/xlsx-extract.mjs
         sha256: cc42b0995351cb64566f68a10b8dd517c08e0dd26a9f1e1f9740527f439db3c3
       - path: dsh/managed/attachment-reader/xlsx-xml.mjs
@@ -92,14 +92,14 @@ asset_builds:
       - path: dsh/managed/cross-module-evidence.d.mts
         sha256: 358ea0b085623a210a3c29d6e5d5546ebc3ccbacb90f0df54ea6cc895f75c575
       - path: dsh/managed/cross-module-evidence.mjs
-        sha256: 258cfcc9ee02b81e5f29a588b87d13db1b73d7b968f5bf8bdd102f6308276fc9
+        sha256: 22aa8e79c33e2f634de5484b0c427b106e81efcb2bbc49bbecf1f429c2e21fde
       - path: dsh/managed/runtime-require.d.mts
         sha256: 8be7c25b2f091a160eb1202d2c7aabb989e747c801069b07a8704a6ed2aca334
       - path: dsh/managed/runtime-require.mjs
         sha256: 32a1475016b9fa2abbba93ac326e02afcb94b95cda1a2f3852f92034a98d5665
       - path: dsh/managed/security-report-source.mjs
         sha256: 9ece44f9612b5684ecdaa4f0156605ceebf7e709a45082db1db9d94398f58172
-    source_sha256: 08d3cd36c86e6002b7e896f6724868eab7945f908c87391cb2f173aed066ea86
+    source_sha256: ed1e1ac27c7b0929ec8a8c027e558594b3201f9c709bfd55ecca63ea11bd5fbc
     platform_sources:
       - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
         sha256: c3d4718333809081e677a75e0b25809f34bae272e5a5d4c55833f99f5fd8d3d4
@@ -116,5 +116,5 @@ asset_builds:
       - node:zlib
       - node:fs
       - node:module
-    build_digest: 740d627b4bc1cc07fd260f153bb5d66b7be0de8956c4e1378d6338a5895c5bcf
-    esm_sha256: 8229d1800ef8be6d9b4befea9ea7cc06b791668104d122ba4520c48f37fc4337
+    build_digest: 6816906e3f4b49f92d4fe38b6ce8823768765bbaf06dcebc947f80a6d8a375fc
+    esm_sha256: ada271f87cb133a764ed8610dbb7822d782bfdf86afb93904534e78ff2b97f38

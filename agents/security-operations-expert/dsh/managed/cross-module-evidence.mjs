@@ -191,7 +191,7 @@ function byCurrentTarget(candidates, request, getAsset, implicit, nameWords) {
   return names.length ? names : implicit ? candidates : []
 }
 
-const implicitOfflineWords = /你刚才报的|刚才发现的|上一轮|刚才|本次|本轮|巡检里面的|巡检中的|巡检里的|巡检的|巡检发现(?:的)?|巡检|哪台设备|哪一台设备|那台设备|这台设备|目标设备|一台设备|设备|为什么|为何|帮我|排查原因|排查|排故|诊断|查原因|查一下|查查|(?:离线|不在线)(?:的)?|(?:只用|仅用)\s*SOC\s*已有证据(?=[\s\p{P}]*$)|请/iu
+const implicitOfflineWords = /你刚才报的|刚才发现(?:的)?|上一轮|刚才|本次|本轮|巡检里面的|巡检中的|巡检里的|巡检的|巡检发现(?:的)?|巡检|哪台设备|哪一台设备|那台设备|这台设备|目标设备|一台设备|设备|为什么|为何|帮我|排查原因|排查|排故|诊断|查(?:一下)?(?:原因|故障)|查一下|查查|(?:离线|不在线)(?:的)?|(?:只用|仅用)\s*SOC\s*已有证据(?=[\s\p{P}]*$)|请/iu
 const implicitInventoryWords = /这个\s*IP|该\s*IP|该设备|这台设备|那台设备|这个设备|帮我|看看|看一下|看下|核实|核对|能不能纳管|能否纳管|是否已纳管|是否纳管|台账缺口|台账情况|有无纳管|可否纳管|确认|查一下|查下|查查|请/iu
 
 function requestSubject(request, words) {
@@ -220,13 +220,13 @@ function matchesProjectedInspectionInput(requested, input) {
     && actual === stableScope({ assetIds: requested.assetIds })
 }
 
-function completedInspectionEvidence(own, names, run, origin) {
+function completedInspectionEvidence(own, names, run, origin, saved) {
   if (!origin) return
   const start = origin.value?.result ?? origin.value
   const originalScope = start?.scope ?? (object(origin.args.scope) ? { requested: origin.args.scope } : undefined)
   const latest = records(own, name => names.get(name) === 'get_composition_run')
     .findLast(record => record.call.seq > origin.call.seq && record.args.run_id === run.run_id)
-  const value = latest?.value?.ok === true ? latest.value.result : undefined
+  const value = latest?.value?.ok === true ? latest.value.result : saved
   if (value?.status !== 'completed') return { scope: originalScope, statusNode: 'status', completed: false }
   if (value.run_id !== run.run_id || value.composition_id !== run.workflow || !object(value.scope)) return
   const before = start?.scope?.requested ?? start?.input?.scope ?? originalScope?.requested
@@ -244,6 +244,26 @@ function completedInspectionEvidence(own, names, run, origin) {
     return { scope: { ...value.scope, requested: before }, statusNode, completed: true }
   }
   return { scope: value.scope, statusNode, completed: true }
+}
+
+function inspectionReportEvidence(prior, origin, run) {
+  const report = records(prior, name => name === 'export_security_report').findLast(({ call, args, receipt }) => {
+    const meta = receipt?.data.meta
+    return call.seq > (origin?.call.seq ?? Infinity) && args.kind === 'inspection'
+      && (args.run_id === undefined || args.run_id === run.run_id)
+      && meta?.schema_version === 'security-report/v1' && meta.kind === 'inspection'
+      && meta.source?.kind === 'inspection' && meta.source.run_id === run.run_id
+      && meta.inspection_handoff?.run_id === run.run_id
+      && meta.inspection_handoff.composition_id === run.workflow
+  })
+  if (!report) return
+  const snapshot = report.receipt.data.meta.inspection_handoff
+  const ids = frozenAssetIds(snapshot.scope)
+  if (!ids || !time(snapshot.scope.frozen_at) || !Array.isArray(snapshot.items)
+    || snapshot.items.length !== snapshot.scope.count
+    || !snapshot.items.every(item => object(item) && assetId(item.assetId))
+    || snapshot.items.map(item => String(item.assetId)).sort().join(',') !== ids) return
+  return { snapshot, callId: report.callId }
 }
 
 function pendingInspectionRead(run_id, names, operation, args) {
@@ -302,14 +322,18 @@ export function inspectionOfflineHandoff(events, resolveTool, acceptsOrdinal = t
   } catch { return { state: 'unknown' } }
   const origin = records(prior, name => names.get(name)?.startsWith('inspection_'))
     .find(record => record.value?.result?.run_id === run.run_id || record.value?.run_id === run.run_id)
-  const { scope, statusNode, completed } = completedInspectionEvidence(own, names, run, origin) ?? {}
+  const report = inspectionReportEvidence(prior, origin, run)
+  const { scope, statusNode, completed } = completedInspectionEvidence(own, names, run, origin, report?.snapshot) ?? {}
   if (!object(scope)) return { state: 'unknown', run_id: run.run_id }
 
   const details = records(own, name => names.get(name) === detailsTool).filter(record => record.args.run_id === run.run_id)
   const pages = details.map(record => inspectionPage(record, run.run_id, statusNode)).filter(Boolean)
   const status = completePages(pages, statusNode)
-  const node = status.rows ? statusNode : 'root'
-  const rows = status.rows ?? completePages(pages, node).rows
+  const savedRows = completed && report && frozenAssetIds(scope) === frozenAssetIds(report.snapshot.scope)
+    && scope.frozen_at === report.snapshot.scope.frozen_at
+    ? report.snapshot.items.map(item => ({ item, callId: report.callId })) : undefined
+  const node = status.rows || savedRows ? statusNode : 'root'
+  const rows = status.rows ?? savedRows ?? completePages(pages, node).rows
   if (!rows) {
     if (!completed) return pendingInspectionRead(run.run_id, names, 'get_composition_run', {})
     if (status.nextOffset !== undefined) return pendingInspectionRead(run.run_id, names, detailsTool,
@@ -334,7 +358,8 @@ export function inspectionOfflineHandoff(events, resolveTool, acceptsOrdinal = t
     !conflict && item.status === 'abnormal' && item.facts.online === 'offline').map(({ item, callId }) => ({
       asset: { assetId: item.assetId, ip: item.ip, ...(typeof item.hostname === 'string' && { hostname: item.hostname }) },
       observed_at: item.observed_at, anomaly: 'offline', scope,
-      source: { tool: `mcp__${INSPECTION}__${detailsTool}`, call_id: callId, run_id: run.run_id, node_id: node },
+      source: { tool: callId === report?.callId ? 'export_security_report' : `mcp__${INSPECTION}__${detailsTool}`,
+        call_id: callId, run_id: run.run_id, node_id: node },
     })), request, item => item.asset, seenInPreviousTurn && !requestSubject(request, implicitOfflineWords), implicitOfflineWords)
   if (candidates.length === 1) return { state: 'confirmed', candidate: candidates[0] }
   return candidates.length ? { state: 'ambiguous', candidates } : { state: 'unknown', run_id: run.run_id }

@@ -676,7 +676,7 @@ export function apply(ctx: any) {
     output: {
       schema: { type: 'object' },
       render: (_args: any, value: any) => [{ type: 'text', text: JSON.stringify(['fault-chat/v1', 'inspection-chat/v1'].includes(value.presentation?.schema)
-        ? { ...value, html: undefined, presentation: { schema: value.presentation.schema, run_id: value.presentation.run_id,
+        ? { ...value, html: undefined, inspection_handoff: undefined, presentation: { schema: value.presentation.schema, run_id: value.presentation.run_id,
           readonly: true, bytes: value.presentation.bytes, sha256: value.presentation.sha256, native_card: true, renderer: 'dsh-ui-html' },
           message: value.kind === 'inspection' ? '同Run完整巡检报告已由dsh-ui-html展示。正文只保留一句交付说明及真实文件入口，不重复概览、问题或建议，不再调用show_ui或转抄HTML。' : '同Run逐项排查说明已由dsh-ui-html只读展示。正文只保留真实报告文件引用，面板成功展示后由前端收起。不添加引导语、摘要或额外报告操作，不再调用show_ui或转抄HTML。' }
         : value) }],
@@ -811,6 +811,7 @@ export function apply(ctx: any) {
       }
       let html: string, source: RecordValue, filename: string
       let expectedInspectionBytes: number | undefined
+      let inspectionHandoff: RecordValue | undefined
       let inspectionPresentation: RecordValue | undefined
       let inspectionPrint: { filename: string; data: Buffer } | undefined
       let faultPresentation: RecordValue | undefined
@@ -835,6 +836,7 @@ export function apply(ctx: any) {
         let selected: (typeof candidates)[number] | undefined
         let report: RecordValue | undefined
         let detailArtifact: RecordValue | undefined
+        let selectedRun: RecordValue | undefined
         // 显式run_id的候选始终只有它自己。只有本轮原生自动交付等待终态。
         for (const [index, candidate] of candidates.entries()) {
           let polls = 0
@@ -866,6 +868,7 @@ export function apply(ctx: any) {
             || typeof item.contentType !== 'string' || !/^text\/html(?:\s*;|\s*$)/iu.test(item.contentType)
             || !Number.isSafeInteger(item.bytes) || item.bytes <= 0) throw new Error('原巡检未返回唯一、非空的HTML报告产物')
           selected = candidate; report = item
+          selectedRun = run
           const detailArtifacts = run.artifacts.filter((entry: any) => entry?.id === 'details')
           if (detailArtifacts.length === 1) detailArtifact = detailArtifacts[0]
           break
@@ -892,6 +895,19 @@ export function apply(ctx: any) {
           const printable = data.kind === 'routine' || data.kind === 'deep'
           if (printable && (detail.contentType !== detailArtifact.contentType || Buffer.byteLength(detail.body) !== detailArtifact.bytes
             || detail.run_id !== undefined && detail.run_id !== selected.run_id)) throw new Error('巡检展示明细与原产物不一致')
+          const status = data.checks?.status
+          if (printable && selectedRun?.scope && status?.complete === true && Array.isArray(status.items)
+            && status.items.length > 0 && status.items.length <= 2_000) {
+            const { run_id, composition_id, scope, input, detail_nodes } = selectedRun
+            inspectionHandoff = {
+              run_id, composition_id, status: 'completed', scope,
+              ...(input && { input }), ...(detail_nodes && { detail_nodes }),
+              items: status.items.map((item: RecordValue) => ({
+                assetId: item?.assetId ?? null, ip: item?.ip ?? null, hostname: item?.hostname ?? null,
+                observed_at: item?.observed_at ?? null, status: item?.status ?? null, facts: { online: item?.facts?.online ?? null },
+              })),
+            }
+          }
           const presentationHtml = renderInspectionChat(data)
           inspectionPresentation = { schema: 'inspection-chat/v1', run_id: selected.run_id, readonly: true, html: presentationHtml }
           if (printable) {
@@ -1001,6 +1017,7 @@ export function apply(ctx: any) {
         file_path: path, filename: attachment.name, content_type: 'text/html; charset=utf-8', bytes: attachment.bytes,
         sha256: createHash('sha256').update(data).digest('hex'), attachment_id: attachment.attachmentId,
         source, generated_at: new Date().toISOString(),
+        ...(inspectionHandoff ? { inspection_handoff: inspectionHandoff } : {}),
         ...(inspectionPresentation ? { presentation: inspectionPresentation } : {}),
         ...(faultPresentation ? { presentation: faultPresentation } : {}),
         message: args.kind === 'inspection'
