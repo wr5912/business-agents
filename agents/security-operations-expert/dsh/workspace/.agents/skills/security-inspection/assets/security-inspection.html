@@ -749,7 +749,7 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
       renderReport(copy, {actions:false});
       const status = el('p', 'resource-status');
       status.setAttribute('role', 'status');
-      async function fileAction(action, control) {
+      async function fileAction(action, resource, control) {
         if (!window.dsh?.requestResource) {
           if (action === 'print') openPrint();
           return;
@@ -757,7 +757,7 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
         control.disabled = true;
         status.textContent = '正在核对报告文件…';
         try {
-          await window.dsh.requestResource(action, 'report');
+          await window.dsh.requestResource(action, resource);
           status.textContent='';
         } catch (error) {
           status.textContent=error?.message || '文件操作未完成，请使用本条回复的文件入口。';
@@ -765,8 +765,8 @@ main.answer .report-footer .preview-trigger:hover {background:#1e6238; color:#ff
           control.disabled = false;
         }
       }
-      if (window.dsh?.requestResource) view.controls.append(button('下载原始 HTML', function (event) { void fileAction('download', event.currentTarget); }));
-      append(view.controls, button('打印', function (event) { void fileAction('print', event.currentTarget); }),
+      if (window.dsh?.requestResource) view.controls.append(button('下载原始 HTML', function (event) { void fileAction('download', 'report', event.currentTarget); }));
+      append(view.controls, button('打印', function (event) { void fileAction('print', 'print', event.currentTarget); }),
         button('关闭预览', function () { view.dialog.close(); }));
       append(view.body, status, copy);
       view.show();
