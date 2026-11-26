@@ -3,6 +3,9 @@ const delegate = 'delegate_threat_analysis'
 const text = content => typeof content === 'string' ? content : (content ?? []).filter(part => part.type === 'text').map(part => part.text).join('')
 const quote = value => String(value ?? '').replace(/[&<>`*_[\]\\|]/g, char => `&#${char.charCodeAt(0)};`).replace(/\r?\n/g, '<br>')
 export const incidentIds = value => [...new Set(String(value ?? '').match(/\bINC-\d{8}-\d{6}\b/g) ?? [])]
+// 原生委派把原提示作为第一个文本块；随后附加的上下文不能扩大事件范围。
+const promptText = content => typeof content === 'string' ? content
+  : Array.isArray(content) && content[0]?.type === 'text' ? content[0].text : undefined
 const ownEvents = events => events.slice(events.findLastIndex(event => event.type === 'session/end-seed' && event.data.inherited === true) + 1)
 
 function pairs(events, name) {
@@ -28,11 +31,23 @@ export function threatTaskGroups(input) {
     if (receipt.data.message.isError || receipt.data.error || typeof args.prompt !== 'string') continue
     const content = receipt.data.message.content
     if (!Array.isArray(content) || content.length !== 1 || content[0].type !== 'text') continue
-    const childId = /^started subagent (\S+)$/.exec(content[0].text)?.[1]
-    const catalogs = events.filter(event => event.type === 'subagent/catalog' && event.data.childId === childId)
+    const started = /^started subagent (\S+)$/.exec(content[0].text)?.[1]
+    if (!started) continue
+    const activation = receipt.data.meta
+    // 新版工具回执是受信的 activation/name；历史目录记录仍按 childId 匹配。
+    const catalogs = events.filter(event => {
+      if (event.type !== 'subagent/catalog' || !(call.seq < event.seq && event.seq < receipt.seq)) return false
+      const { version, name, childId } = event.data
+      return version === 3 ? activation?.kind === 'activation' && activation.name === started && name === activation.name
+        : (version === 0 || version === 1) && childId === started
+    })
     const catalog = catalogs[0]
-    if (!childId || catalogs.length !== 1 || catalog.data.version !== 0 || catalog.data.mode !== 'continuable'
-      || !Number.isSafeInteger(catalog.data.childCreatedAt) || !(call.seq < catalog.seq && catalog.seq < receipt.seq)) continue
+    const childId = catalog?.data.childId
+    if (catalogs.length !== 1 || typeof childId !== 'string' || !childId || catalog.data.mode !== 'continuable'
+      || !Number.isSafeInteger(catalog.data.childCreatedAt) || catalog.data.childCreatedAt < 0) continue
+    // 父级目录中的名称和会话 ID 都应唯一；不能用时序邻近来猜子会话。
+    if (events.some(event => event !== catalog && event.type === 'subagent/catalog'
+      && (event.data.childId === childId || catalog.data.version === 3 && event.data.version === 3 && event.data.name === started))) continue
     const source = events.findLast(event => event.seq < call.seq && event.type === 'user/message'
       && event.data.role === 'user' && event.data.source?.kind === 'user')
     const request = text(source?.data.content), ids = incidentIds(args.prompt)
@@ -113,7 +128,7 @@ export function manualThreatDelivery(events, turn, header) {
   if (last?.type !== 'tool/result' || last.data.turn !== turn) return undefined
   const start = events.findLast(event => event.type === 'turn/start' && event.data.turn === turn)
   const request = events.findLast(event => event.type === 'user/message' && event.seq > (start?.seq ?? -1) && event.data.source?.kind === 'user')
-  const ids = incidentIds(text(request?.data.content))
+  const ids = incidentIds(promptText(request?.data.content))
   const attempts = pairs(events, tool).filter(pair => pair.call.data.turn === turn)
   if (!ids.length || !attempts.some(pair => pair.receipt === last)) return undefined
   const nextId = ids.find(id => !attempts.some(pair => pair.args.incident_id === id))
@@ -140,9 +155,11 @@ export async function settledThreatMarkdown(parentId, input, messages, readSessi
           || header.agentPreset !== 'security-operations-threat-analysis' || snapshot.inheritedEventCount !== 0) throw new Error('unbound child')
         const childEvents = snapshot.events
         const start = childEvents.find(event => event.type === 'turn/start')
-        const prompt = childEvents.find(event => event.type === 'user/message' && event.data.source?.kind === 'user')
-        if (!start || text(prompt?.data.content) !== child.args.prompt) throw new Error('unbound request')
-        const end = childEvents.findLast(event => event.type === 'turn/end' && event.data.turn === start?.data.turn)
+        if (!start) throw new Error('unbound request')
+        const end = childEvents.findLast(event => event.type === 'turn/end' && event.data.turn === start.data.turn)
+        const prompt = childEvents.find(event => event.seq > start.seq && (!end || event.seq < end.seq)
+          && event.type === 'user/message' && event.data.role === 'user' && event.data.source?.kind === 'user')
+        if (promptText(prompt?.data.content) !== child.args.prompt) throw new Error('unbound request')
         if (!end) {
           if (notices.some(notice => notice.source.senderSessionId === child.childId)) {
             rows.push(...child.ids.map(id => ({ id, status: '结果待核验' })))
