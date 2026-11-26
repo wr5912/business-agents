@@ -101,7 +101,7 @@ test('binds current named access to the actual selected source and explicit regi
   assert.equal(resolution.targetBindingProblem(request, args, targets), undefined)
 })
 
-test('resolver uses actual bound tools, one native question round, and retains a verified source on real parameter reply', async () => {
+test('resolver groups candidates, then asks for missing parameters and retains the confirmed source', async () => {
   const tools = []
   const events = []
   const user = (id, text) => events.push({ type: 'user/message', data: { id, source: { kind: 'user' }, content: [{ type: 'text', text }] } })
@@ -118,7 +118,8 @@ test('resolver uses actual bound tools, one native question round, and retains a
   const ctx = { tools: { register: tool => tools.push(tool), get: () => true }, get: name => name === 'mcpSessionManager' ? manager : {
     ask: async ({ questions: items }) => {
       questions.push(items)
-      return { answers: items.map(question => ({ id: question.id, selected: [question.options[0].label] })) }
+      return { answers: items.filter(question => question.options.length > 0)
+        .map(question => ({ id: question.id, selected: [question.options[0].label] })) }
     },
   } }
   const actualSource = asset(53, '影像终端-53', '192.0.2.53')
@@ -132,8 +133,11 @@ test('resolver uses actual bound tools, one native question round, and retains a
   const agent = { session: { id: 'exact-session', snapshotEvents: () => events } }
   user('original', '影像终端到收费台不通')
   const { targets } = await tools[0].execute({ source: '影像终端', service: '收费台' }, { agent, callId: 'read-only' })
-  assert.equal(questions.length, 1)
+  assert.equal(questions.length, 2)
   assert.equal(questions[0].length, 1)
+  assert.equal(questions[1].length, 1)
+  assert.match(questions[1][0].question, /访问地址、协议和端口/u)
+  assert.deepEqual(questions[1][0].options, [])
   assert.deepEqual(targets.source.selected, actualSource)
   assert.equal(targets.service.selected.endpoint, undefined)
   assert.equal(calls.length, 4)
@@ -201,4 +205,79 @@ test('uses a natively admitted read-only definition when the first step has no V
   resolution.registerInputTargetResolution(ctx, (name, args) => { calls.push([name, args]); return { value: issue([result]) } })
   assert.equal((await resolver.execute({ device: '收银终端' }, { agent, callId: 'native', toolSet: admitted })).targets.device.state, 'confirmed')
   assert.equal(calls.length, 1)
+})
+
+function accessFixture(initial, nativeResponse) {
+  let resolver
+  const events = []
+  const user = (id, text) => events.push({ type: 'user/message', data: { id, source: { kind: 'user' }, content: [{ type: 'text', text }] } })
+  user('original', initial)
+  const queries = []
+  const source = asset(51, '前台终端', '192.0.2.51')
+  const definition = { parameters: { properties: { hostname: {}, pageNum: {}, pageSize: {} } } }
+  const tool = 'mcp__soc-readonly__list_soc_asset'
+  const agent = { session: { id: 'continued-fault', snapshotEvents: () => events } }
+  const ctx = {
+    tools: { register: value => { resolver = value }, get: name => name === tool ? definition : undefined },
+    get: name => name === 'mcpSessionManager' ? {
+      resolveTool: (group, raw) => group === 'soc-readonly' && raw === 'list_soc_asset' ? tool : undefined,
+    } : nativeResponse && { async ask({ questions }) {
+      queries.push(questions)
+      return { answers: [{ id: questions[0].id, selected: [], custom: nativeResponse }] }
+    } },
+  }
+  resolution.registerInputTargetResolution(ctx, () => ({ value: issue([source]) }))
+  return { agent, source, queries, user, resolve: () => resolver.execute({ source: source.hostname }, { agent, callId: 'opening-tool' }) }
+}
+
+test('free-text native supplement requests only missing fields and preserves the original diagnostic', async () => {
+  const f = accessFixture('前台终端到192.0.2.52不通', 'TCP/8080')
+  await f.resolve()
+  assert.equal(f.queries.length, 1)
+  const [question] = f.queries[0]
+  assert.match(question.question, /协议和端口/u)
+  assert.doesNotMatch(question.question, /443|8080|时间|访问地址/u)
+  assert.equal(question.options?.length ?? 0, 0)
+  const access = resolution.namedAccessProgress(f.agent)
+  assert.deepEqual(access.args, { source: { ip: f.source.ip, assetId: f.source.assetId }, target: { ip: '192.0.2.52' }, protocol: 'TCP', port: 8080 })
+  assert.equal(access.originId, 'original')
+  assert.equal(resolution.targetBindingProblem('前台终端到192.0.2.52不通', access.args, resolution.selectedAssetTargets(f.agent), false), undefined)
+})
+
+test('separate chat supplements retain confirmed data and conflicting or cancelled requests cannot submit', async () => {
+  const f = accessFixture('前台终端到工单系统不通')
+  await f.resolve()
+  f.user('address', '目的地址是192.0.2.52')
+  assert.deepEqual(resolution.namedAccessProgress(f.agent).missing, ['协议', '端口'])
+  f.user('transport', 'UDP/5353')
+  assert.equal(resolution.namedAccessProgress(f.agent).args.port, 5353)
+  assert.equal(resolution.namedAccessProgress(f.agent).args.protocol, 'UDP')
+  f.user('contradiction', 'TCP/8080 或 UDP/53')
+  assert.equal(resolution.namedAccessProgress(f.agent).state, 'conflict')
+  f.user('cancel', '取消排故')
+  assert.equal(resolution.namedAccessProgress(f.agent).state, 'cancelled')
+  f.user('old', 'TCP/8080')
+  assert.equal(resolution.namedAccessProgress(f.agent).state, 'cancelled')
+})
+
+test('a named fault with an explicit transport still requires verified endpoints', () => {
+  const request = '前台终端到工单系统的 TCP/8443 不通'
+  const args = { source: { ip: '192.0.2.51' }, target: { ip: '192.0.2.52' }, protocol: 'tcp', port: 8443 }
+  assert.equal(resolution.namedAccessEndpoints(request)?.target, '工单系统')
+  assert.match(resolution.targetBindingProblem(request, args, undefined, false), /核对源端/u)
+})
+
+test('rejecting inventory candidates stays unresolved and a supplied address becomes a lookup', async () => {
+  const original = '前台纳管了吗'
+  const candidates = [asset(51, '前台终端', '192.0.2.51')]
+  const questions = resolution.targetQuestions('inventory', { device: { state: 'needs_selection', candidates } })
+  const result = resolution.acceptTargetChoices({ device: { state: 'needs_selection', candidates } }, questions,
+    { answers: [{ id: questions[0].id, selected: ['以上都不是'] }] })
+  assert.match(resolution.inventoryResolutionText(result.device), /还不能确认.*准确.*IP/u)
+  assert.doesNotMatch(resolution.inventoryResolutionText(result.device), /未纳管/u)
+  assert.match(resolution.inventoryResolutionText({ state: 'not_found' }), /没有匹配.*核对/u)
+  assert.match(resolution.inventoryResolutionText({ state: 'denied' }), /权限/u)
+  assert.match(resolution.inventoryResolutionText({ state: 'incomplete' }), /读全/u)
+  assert.equal(resolution.namedInventoryTarget(original), '前台')
+  assert.equal(resolution.namedInventoryTarget('192.0.2.51 纳管了吗'), '192.0.2.51')
 })

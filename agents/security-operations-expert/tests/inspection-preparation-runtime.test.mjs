@@ -486,3 +486,20 @@ test('口语巡检首步只有在当前模型工具集合准入时才程序发�
   assert.equal(block?.name, name)
   assert.deepEqual(JSON.parse(block.arguments), { scope: { all: true } })
 })
+
+test('compound regional limits cannot turn into fleet-wide or guessed-scope inspection', async t => {
+  const f = await fixture(t)
+  for (const request of [
+    '帮我巡检一下接入层，别查其他区域',
+    '给接入层做一次巡检',
+    '巡检一下，范围是接入层',
+    '帮我做一次常规巡检，排除研发区',
+  ]) {
+    const agent = f.agent(request, 0, request)
+    await f.prepare(agent)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'all', { scope: { all: true } })).isError, true, request)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'guessed', { scope: { deptIds: [2] } })).isError, true, request)
+  }
+  assert.equal(preparation.explicitInspectionScope('帮我巡检一下接入层，别查其他区域'), '接入层')
+  assert.deepEqual(f.calls, [])
+})

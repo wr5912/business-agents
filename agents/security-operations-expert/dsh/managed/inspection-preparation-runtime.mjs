@@ -27,14 +27,32 @@ const selectBatch = /^(?:请)?(?:确认使用|确认选用|选择|就用|用|选
 const chooseInspection = /^(?:(?:请|执行|做一次)\s*)?(?:常规|深度|设备状态|在线状态|基线|漏洞|业务互联可达性)巡检[。！!]*$/u;
 const ordinaryRoutine = /^(?:请\s*)?(?:帮我\s*)?(?:(?:做|进行|执行|开始|来)\s*(?:一?[次遍个]\s*)?)?(?:常规巡检|巡检(?:一下|一遍)?|例行检查|例行巡检)[。！!\s]*$/u;
 export const isOrdinaryRoutine = (request) => ordinaryRoutine.test(request.trim());
-const scopedCommand = /^(?:请\s*)?(?:帮我\s*)?(?:对\s*([^，。；？?,;\n]+?)\s*(?:做|开展|执行|进行)(?:一次)?(?:常规|深度)?巡检|(?:做一次)?(?:常规|深度)?巡检(?:一下|一遍)?\s*([^，。；！？?,;\n]+))[。！!\s]*$/u;
+const scopedCommand = /^(?:请\s*)?(?:帮我\s*)?(?:(?:对|给)\s*([^，。；？?,;\n]+?)\s*(?:做|开展|执行|进行)(?:一次)?(?:常规|深度)?巡检|(?:做一次)?(?:常规|深度)?巡检(?:一下|一遍)?\s*([^，。；！？?,;\n]+))[。！!\s]*$/u;
+const inspectionScopeClause = /^(?:本次|这次)?(?:巡检)?范围(?:是|为|限于|[:：])\s*(.+)$/u;
+const scopeExclusion = /(?:排除|除外|别查|不查|不要查|不包含|不包括|只查|只检查|仅查|仅限)/u;
+const sameScopeClause = /^(?:(?:别查|不要查|不查|不包含)(?:其他|其它)(?:区域|图层|网段|部门)|(?:只查|仅查)(?:这个|该)(?:区域|图层|网段|部门))[。！!\s]*$/u;
+const fleetScope = /^(?:全部|所有|全网)(?:已纳管|纳管)?(?:的)?(?:设备|资产)?$/u;
+const scopeClauses = (request) => request.split(/[，,；;。\n]/u).map(clause => clause.trim());
 export function explicitInspectionScope(request) {
     if (isOrdinaryRoutine(request))
         return;
-    const match = scopedCommand.exec(request.trim());
-    const scope = (match?.[1] ?? match?.[2])?.trim();
-    if (scope && !/^(?:全部|所有|全网)(?:已纳管|纳管)?(?:的)?(?:设备|资产)?$/u.test(scope))
-        return scope;
+    const scopes = scopeClauses(request).flatMap(clause => {
+        if (isOrdinaryRoutine(clause))
+            return [];
+        const command = scopedCommand.exec(clause);
+        const scope = (command?.[1] ?? command?.[2] ?? inspectionScopeClause.exec(clause)?.[1])?.trim();
+        return scope ? [scope] : [];
+    });
+    const distinct = [...new Set(scopes)];
+    if (distinct.length === 1 && !fleetScope.test(distinct[0]))
+        return distinct[0];
+}
+function unresolvedInspectionLimits(request, scope) {
+    const clauses = scopeClauses(request);
+    const extraLimits = clauses.some(clause => scopeExclusion.test(clause) && !(scope && sameScopeClause.test(clause)));
+    const namedClauses = clauses.filter(clause => inspectionScopeClause.test(clause)
+        || !isOrdinaryRoutine(clause) && scopedCommand.test(clause));
+    return extraLimits || namedClauses.length > 1 && !scope;
 }
 export function namedInspectionRegion(request) {
     const scope = explicitInspectionScope(request);
@@ -488,6 +506,9 @@ export function apply(ctx) {
                     const request = messageText(context.current.message);
                     if (batch.absent && context.current.message.source.kind === 'user') {
                         const scope = explicitInspectionScope(request);
+                        if (unresolvedInspectionLimits(request, scope)) {
+                            throw new Error('尚不能准确应用指定的巡检筛选或排除条件，请确认要查的范围。本轮未启动巡检。');
+                        }
                         if (scope && (raw === allStatus || !isObject(args?.scope) || !Object.keys(args.scope).length || Object.hasOwn(args.scope, 'all'))) {
                             throw new Error('用户指定了巡检范围，请核对实际设备或区域，不能默认巡检全部设备');
                         }

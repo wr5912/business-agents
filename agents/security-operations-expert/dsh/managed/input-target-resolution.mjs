@@ -202,48 +202,145 @@ function userMessages(agent) {
 const currentUser = agent => userMessages(agent).at(-1)
 const messageText = message => message?.content?.filter?.(part => part.type === 'text').map(part => part.text).join('\n') ?? ''
 
-function userServiceSupplement(request, originalTarget) {
-  const [protocol] = request.match(/\b(?:TCP|UDP)\b/iu) ?? []
-  const port = Number(/\b(?:TCP|UDP)\s*(?:[/:：／]\s*)?(\d{1,5})\b/iu.exec(request)?.[1])
-  const ips = [...new Set((request.match(/(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])/gu) ?? []).filter(ip => isIP(ip)))]
-  if (!protocol || !(port > 0 && port <= 65535) || /不是|取消|不要|另一个任务/u.test(request)) return
-  if (ips.length === 1
-    && /^(?:(?:实际)?(?:访问)?(?:目的地址|目的IP|入口|地址|访问地址)(?:是|为|[：:]|\s)|\d|https?:\/\/)/iu.test(request.trim())) {
-    return { ip: ips[0], protocol: protocol.toUpperCase(), port }
-  }
-  if (!ips.length && isIP(originalTarget ?? '')
-    && /^(?:协议和端口(?:是|为|[：:]|\s)\s*)?(?:TCP|UDP)\s*(?:[/:：／]\s*)?\d{1,5}[。.!！\s]*$/iu.test(request.trim())) {
-    return { ip: originalTarget, protocol: protocol.toUpperCase(), port }
-  }
-}
+const stopAccess = /^(?:请\s*)?(?:取消|停止)(?:本次|这次|当前)?(?:排故|排查|诊断)?[。！!\s]*$|^(?:先不查了?|不用查了?|先别排查|暂不排查)[。！!\s]*$/u
+const transportField = /^(?:(?:访问)?协议(?:是|为|[:：])?\s*)?(TCP|UDP)(?:\s*(?:[/／:：]\s*|\s+)(\d{1,5}))?$/iu
+const addressField = /^(?:(?:实际)?(?:访问地址|目的(?:端)?(?:地址|IP)|目标(?:地址|IP)|入口(?:地址)?|地址)(?:是|为|[：:])?\s*)(\S+)$/iu
+const portField = /^(?:(?:目的|目标|服务)?端口(?:号)?(?:是|为|[:：])?\s*)?(\d{1,5})$/u
+const accessMissing = { ip: '实际访问地址', protocol: '协议', port: '端口' }
+const accessFieldList = new Intl.ListFormat('zh-CN')
 
-export function selectedAssetTargets(agent) {
-  const record = activeTargets.get(agent)
-  if (!record) return
-  const messages = userMessages(agent)
-  const current = messages.at(-1)
-  if (record.userId === current?.id) return record.targets
-  if (record.userId === messages.at(-2)?.id && (record.targets.service || record.targets.source)) {
-    const original = namedAccessEndpoints(messageText(messages.at(-2)))
-    const selected = userServiceSupplement(messageText(current), original?.target)
-    if (selected) return { ...record.targets, target: undefined, service: { state: 'confirmed', selected: { endpoint: selected } } }
+function connectionAnswer(request) {
+  const value = request.trim().replace(/[。！!]+$/gu, '').trim()
+  if (!value || value.length > 200) return
+  const fields = {}
+  for (let part of value.replace(/([\d.]+)\s+(?=(?:TCP|UDP)\b)/iu, '$1，').split(/[，,；;\n]/u)) {
+    part = part.trim()
+    const address = part.match(addressField)?.[1] ?? part
+    const transport = part.match(transportField)
+    const port = portField.exec(part)
+    const supplied = isIP(address) ? { ip: address }
+      : transport ? { protocol: transport[1].toUpperCase(), ...(transport[2] && { port: Number(transport[2]) }) }
+        : port ? { port: Number(port[1]) } : undefined
+    if (!supplied) return /^(?:TCP|UDP|协议|(?:目的|目标|服务)?端口|(?:实际)?(?:目的|目标|访问|入口|地址)|\d)/iu.test(value)
+      ? { conflict: true } : undefined
+    if (supplied.port !== undefined && !(supplied.port > 0 && supplied.port <= 65535)
+      || Object.keys(supplied).some(key => fields[key] !== undefined && fields[key] !== supplied[key])) return { conflict: true }
+    Object.assign(fields, supplied)
   }
+  return fields
 }
 
 export function namedAccessEndpoints(request) {
   const text = request.trim()
   if (/^(?:请\s*)?(?:帮我\s*)?(?:不要|别|先别|取消|暂不|如何|怎么|什么是|能否|只看)/u.test(text)) return
   const match = /^(?:(?:请)?(?:帮我)?(?:排查|诊断)\s*)?(?:从\s*)?([^，。！；？!?;\n]{1,80}?)\s*(?:到|访问|连接到)\s*([^，。！；？!?;\n]{1,80}?)\s*(?:为什么|为何)?\s*(?:不通|连不上|访问失败|连接失败|时通时断)[。！!？?\s]*$/u.exec(text)
-  if (!match || /[:/／]|端口|协议|\b(?:TCP|UDP)\b/iu.test(match[2])) return
-  const source = match[1].trim(), target = match[2].trim()
-  if (!source || !target || isIP(source) && isIP(target)) return
-  return { source, target }
+  if (!match) return
+  const source = match[1].trim()
+  const details = /^(.*?)\s*(?:的\s*)?(\b(?:TCP|UDP)\s*(?:[/／:：]\s*|\s+)\d{1,5})$/iu.exec(match[2].trim())
+  const target = (details?.[1] ?? match[2]).trim().replace(/的$/u, '').trim()
+  if (!source || !target || isIP(source) && isIP(target)
+    || /[\/／]|端口|协议|\b(?:TCP|UDP)\b/iu.test(target) || target.includes(':') && !isIP(target)) return
+  return { source, target, ...(details && { parameters: connectionAnswer(details[2]) }) }
+}
+
+function currentAnswers(agent, message) {
+  const messages = userMessages(agent)
+  if (message?.id && messages.at(-1)?.id !== message.id) messages.push(message)
+  return messages
+}
+
+export function namedAccessProgress(agent, message) {
+  const record = activeTargets.get(agent)
+  if (!record) return
+  const messages = currentAnswers(agent, message)
+  const index = messages.findIndex(item => item.id === record.userId)
+  if (index < 0) return
+  const named = namedAccessEndpoints(messageText(messages[index]))
+  if (!named) return
+  const { targets } = record
+  const originId = record.userId
+  const source = isIP(named.source) ? { ip: named.source }
+    : targets.source?.state === 'confirmed' && targets.source.query === named.source ? targets.source.selected : undefined
+  const registered = targets.service?.state === 'confirmed' && targets.service.query === named.target ? targets.service.selected.endpoint : undefined
+  const target = targets.target?.state === 'confirmed' && targets.target.query === named.target ? targets.target.selected : undefined
+  const fixed = { ...(isIP(named.target) && { ip: named.target }), ...registered }
+  const fields = { ...fixed }
+  let conflict = false
+  const merge = answer => {
+    if (!answer) return
+    if (answer.conflict || Object.entries(answer).some(([key, value]) => fields[key] !== undefined && fields[key] !== value)) {
+      conflict = true
+      return
+    }
+    Object.assign(fields, answer)
+  }
+  merge(named.parameters)
+  merge(record.nativeAccessAnswer)
+  for (const reply of messages.slice(index + 1)) {
+    const text = messageText(reply)
+    if (stopAccess.test(text) || reply.id === record.cancelledBy) {
+      record.cancelledBy = reply.id
+      continue
+    }
+    const answer = connectionAnswer(text)
+    if (!answer) return
+    merge(answer)
+  }
+  if (record.cancelledBy || record.nativeAccessCancelled) return { originId, state: 'cancelled' }
+  if (record.accessSubmitted) return { originId, state: 'submitted' }
+  if (conflict) return { originId, state: 'conflict' }
+  if (!source) return { originId, state: 'needs_source' }
+  const missing = Object.entries(accessMissing).filter(([key]) => fields[key] === undefined).map(([, label]) => label)
+  if (missing.length) return { originId, state: 'needs_parameters', missing, missingText: accessFieldList.format(missing) }
+  return { originId, state: 'ready', args: {
+    source: { ip: source.ip, ...(source.assetId !== undefined && { assetId: source.assetId }) },
+    target: { ip: fields.ip, ...(target?.ip === fields.ip && { assetId: target.assetId }) },
+    protocol: fields.protocol, port: fields.port,
+  } }
+}
+
+export function markNamedAccessSubmitted(agent, originId) {
+  const record = activeTargets.get(agent)
+  if (record?.userId === originId) record.accessSubmitted = true
+}
+
+export function selectedAssetTargets(agent) {
+  const record = activeTargets.get(agent)
+  if (!record) return
+  const access = namedAccessProgress(agent)
+  if (access) return { ...record.targets, access }
+  if (record.userId === currentUser(agent)?.id) return record.targets
 }
 
 export function namedInventoryTarget(request) {
   const match = /^(?:请问\s*|请\s*)?([^，。；？!?;\n]{1,80}?)\s*(?:已经|已)?纳管(?:了)?吗[。？?\s]*$/u.exec(request.trim())
   const target = match?.[1]?.trim()
-  if (target && !isIP(target) && !/是否|怎么|如何|哪些|这(?:批|些|台)|那(?:批|些|台)|这个|那个|范围|附件|表格|清单/u.test(target)) return target
+  if (target && !/是否|怎么|如何|哪些|这(?:批|些|台)|那(?:批|些|台)|这个|那个|范围|附件|表格|清单/u.test(target)) return target
+}
+
+export function inventoryTargetForTurn(agent, message = currentUser(agent)) {
+  const request = messageText(message).trim()
+  const direct = namedInventoryTarget(request)
+  if (direct) return direct
+  const previous = currentAnswers(agent, message).at(-2)
+  const record = activeTargets.get(agent)
+  if (!record || record.userId !== previous?.id || !record.targets.device
+    || record.targets.device.state === 'confirmed' || !namedInventoryTarget(messageText(previous))) return
+  const identity = /^(?:(?:准确)?(?:设备名|主机名|名称|IP)(?:是|为|[:：]))\s*(.+)$/iu.exec(request)?.[1]?.trim()
+  if (identity === displayText(identity)) return identity
+  if (isIP(request)) return request
+}
+
+export function inventoryResolutionText(result) {
+  if (result?.state === 'confirmed') {
+    const { hostname, ip } = result.selected
+    return `SOC 台账已登记${hostname ? `「${hostname}」` : '该设备'}，IP 为 ${ip}。`
+  }
+  if (result?.state === 'not_found') return 'SOC 台账没有匹配到这项输入。请给出准确设备名或 IP，我再核对。'
+  if (result?.state === 'denied') return '当前权限无法读取这项 SOC 台账记录，暂时无法确认纳管状态。'
+  if (result?.state === 'incomplete') return 'SOC 台账结果未读全，暂时无法确认纳管状态。可以提供准确设备名或 IP 缩小范围。'
+  if (['failed', 'unavailable'].includes(result?.state)) return 'SOC 台账查询没有完成，暂时无法确认纳管状态。'
+  return '还不能确认你指的是哪台设备。请给出准确设备名或 IP。'
 }
 
 function sameEndpoint(expected, actual) {
@@ -256,6 +353,20 @@ export function targetBindingProblem(request, args, targets, offline) {
     const device = targets?.device
     if (device && (device.state !== 'confirmed' || !sameEndpoint(device.selected, args?.asset))) {
       return '请先确认本次排查的设备，再按该设备的已核实身份排查。'
+    }
+    return
+  }
+  const access = targets?.access
+  if (access) {
+    if (access.state === 'cancelled') return '本次排故已取消。'
+    if (access.state === 'submitted') return '原排故已提交一次，请沿原回执查询。'
+    if (access.state === 'conflict') return '访问参数有冲突，请重新明确要排查的连接。'
+    if (access.state === 'needs_source') return '请先用当前 SOC 台账核对源端设备。'
+    if (access.state !== 'ready') return '本次排故仍需补充实际访问参数。'
+    const frozen = access.args
+    if (!sameEndpoint(frozen.source, args?.source) || !sameEndpoint(frozen.target, args?.target)
+      || frozen.protocol !== String(args?.protocol).toUpperCase() || frozen.port !== args?.port) {
+      return '排故参数与原已确认的源端、目的或访问参数不一致。'
     }
     return
   }
@@ -377,7 +488,8 @@ export function registerInputTargetResolution(ctx, readTool) {
         targets[role] = { ...result, query }
       }))
       signal?.throwIfAborted()
-      activeTargets.set(agent, { userId: current.id, targets })
+      const active = record?.userId === current.id ? { ...record, targets } : { userId: current.id, targets }
+      activeTargets.set(agent, active)
       const pending = Object.fromEntries(lookup.map(([role]) => [role, targets[role]]))
       const questions = targetQuestions(`${agent.session.id}:${current.id}`, pending)
       let resolved = targets
@@ -393,8 +505,31 @@ export function registerInputTargetResolution(ctx, readTool) {
       signal?.throwIfAborted()
       if (currentUser(agent)?.id !== current.id) return { state: 'superseded' }
       for (const binding of Object.values(directory ?? {})) binding.assertCurrent()
-      activeTargets.set(agent, { userId: current.id, targets: resolved })
-      return { state: 'resolved', targets: resolved }
+      active.targets = resolved
+      const access = namedAccessProgress(agent)
+      if (access?.state === 'needs_parameters' && !active.offeredAccessQuestion) {
+        const id = `secops-access-parameters-${current.id}`
+        active.offeredAccessQuestion = true
+        try {
+          const provider = ctx.get('userQuestions')
+          if (provider?.ask) {
+            const response = await provider.ask({ agent, signal, questions: [{
+              id, header: '补充访问参数', question: `请补充本次排故的${access.missingText}。`,
+              options: [], multiSelect: false,
+            }] })
+            const answers = response?.answers?.filter(item => item?.id === id) ?? []
+            if (answers.length === 1 && typeof answers[0].custom === 'string' && answers[0].custom.trim()) {
+              const answer = answers[0].custom.trim()
+              if (stopAccess.test(answer)) active.nativeAccessCancelled = true
+              else active.nativeAccessAnswer = connectionAnswer(answer) ?? { conflict: true }
+            }
+          }
+        } catch { signal?.throwIfAborted() }
+      }
+      signal?.throwIfAborted()
+      if (currentUser(agent)?.id !== current.id) return { state: 'superseded' }
+      for (const binding of Object.values(directory ?? {})) binding.assertCurrent()
+      return { state: 'resolved', targets: resolved, access: namedAccessProgress(agent) }
     },
   })
 }
