@@ -2,7 +2,7 @@ import type * as ReactTypes from 'react'
 import avatarUrl from './assets/live-chatbot.gif'
 import logoUrl from './assets/logo-v1.webp'
 import { DELEGATE_ROLES, delegationReceipt } from './delegation'
-import { draftIncidentIds, investigationDraft, investigationStateLabels, incidentPresentation, notificationTone, notificationAction, notificationList, notificationIncidentIds, type IncidentStates } from './notification-actions'
+import { draftIncidentIds, investigationDraft, investigationStateLabels, incidentPresentation, notificationAction, notificationList, notificationIncidentIds, type IncidentStates } from './notification-actions'
 
 type UiIcons = { hero?: string; mainAgent?: string; childAgents?: Record<string, string>; employees?: Record<string, string> }
 function validIcon(value: unknown): string {
@@ -630,7 +630,7 @@ type ModuleLoader = {
       }
 
       return (
-        <section className="soc-status" aria-label={threatOnly ? '威胁事件通知' : '系统消息'}>
+        <section className={threatOnly ? 'soc-status soc-status--threat' : 'soc-status'} aria-label={threatOnly ? '威胁事件通知' : '系统消息'}>
           <header className={threatOnly ? 'soc-notifications__header' : undefined}>
             <strong>{threatOnly ? '威胁事件通知' : '系统消息'}</strong>
             {threatOnly ? <>
@@ -658,26 +658,42 @@ type ModuleLoader = {
               {display.items.map(item => {
                 const expanded = expandedKey === item.eventKey
                 const action = notificationAction(item, incidentStates)
-                return <article key={item.eventKey} data-event-key={item.eventKey} data-tone={notificationTone(action.states)} className={`soc-notification${item.isRead ? '' : ' soc-notification--unread'}`}>
-                  <div className="soc-notification__row">
-                    <button type="button" className="soc-notification__toggle" aria-expanded={expanded}
-                      onClick={() => void toggleNotification(item)}>
-                      {action.states.map(({ id, state, detail }) => {
-                        const { tone, conclusion } = incidentPresentation(state, detail)
-                        return <span key={id} className="soc-notification__event">
+                const name = action.states[0]?.detail?.incidentName || item.incidentName || item.title
+                const timestamp = item.updatedAt ?? item.receivedAt
+                const time = <time dateTime={new Date(timestamp).toISOString()}>{notificationTime(timestamp)}</time>
+                const title = <span className="soc-notification__title">
+                  {!item.isRead && <span className="soc-notification__unread-dot" aria-hidden="true" />}
+                  <strong title={name}>{name}</strong>
+                  {!item.isRead && <span className="soc-notification__unread-label">未读</span>}
+                </span>
+                return <article key={item.eventKey} data-event-key={item.eventKey} className={`soc-notification${item.isRead ? '' : ' soc-notification--unread'}`}>
+                  <button type="button" className="soc-notification__toggle" aria-expanded={expanded}
+                    onClick={() => void toggleNotification(item)}>
+                    {action.states.map(({ id, state, detail }, index) => {
+                      const { tone, conclusion } = incidentPresentation(state, detail)
+                      return <span key={id} className="soc-notification__event">
+                        <span className="soc-notification__meta">
                           <span className="soc-notification__outcome">
-                            {state === 'completed' && conclusion ? <span>{conclusion.prefix}：<strong className="soc-notification__conclusion" data-tone={conclusion.tone}>{conclusion.label}</strong></span> : null}
-                            <span className="soc-notification__state" data-tone={tone}>{investigationStateLabels[state]}</span>
+                            {state === 'completed' && conclusion
+                              ? <><strong className="soc-notification__conclusion" data-tone={conclusion.tone}>{conclusion.label}</strong>
+                                  <span className="soc-notification__state-note">{investigationStateLabels[state]}</span></>
+                              : <span className="soc-notification__state" data-tone={tone}>{investigationStateLabels[state]}</span>}
                             {state !== 'completed' && conclusion && <span className="soc-notification__previous">{conclusion.prefix}：<strong className="soc-notification__conclusion" data-tone={conclusion.tone}>{conclusion.label}</strong></span>}
                           </span>
-                          <span className="soc-notification__summary">{id}{detail?.error ? '（更新暂不可用）' : ''}</span>
+                          {index === 0 && time}
                         </span>
-                      })}
-                      <span className="soc-notification__title"><strong>{action.states[0]?.detail?.incidentName || item.incidentName || item.title}</strong>{!item.isRead && <em>未读</em>}</span>
-                      {!action.ids.length && <span className="soc-notification__summary">{item.summary}</span>}
-                      <time dateTime={new Date(item.updatedAt ?? item.receivedAt).toISOString()}>{notificationTime(item.updatedAt ?? item.receivedAt)}</time>
-                    </button>
-                  </div>
+                        <span className="soc-notification__meta">
+                          {index === 0 && title}
+                          <span className="soc-notification__summary">{id}</span>
+                        </span>
+                        {detail?.error && <span className="soc-notification__summary">更新暂不可用</span>}
+                      </span>
+                    })}
+                    {!action.ids.length && <>
+                      <span className="soc-notification__meta">{title}{time}</span>
+                      <span className="soc-notification__summary">{item.summary}</span>
+                    </>}
+                  </button>
                   {expanded && <div className="soc-notification__details">{details(item)}</div>}
                 </article>
               })}
@@ -799,6 +815,7 @@ type ModuleLoader = {
       .soc-status__message{margin:22px 0;color:var(--dsw-alias-label-secondary,#667085);font-size:13px;line-height:1.6;text-align:center}
       .soc-status__message--error{color:var(--dsw-alias-error-primary,#d92d20)}
       .soc-notifications{margin-top:12px;padding-top:0;border-top:0}
+      .soc-status--threat{--soc-unread:color-mix(in srgb,var(--dsw-alias-trajectory-accent) 76%,var(--dsw-alias-label-primary));--soc-action:color-mix(in srgb,var(--dsw-alias-state-business-primary) 82%,var(--dsw-alias-label-primary))}
       .soc-status header.soc-notifications__header{flex-wrap:wrap;row-gap:8px}
       .soc-notifications__filter{display:flex;justify-content:flex-end;flex:0 0 100%;min-width:0}
       .soc-notifications__switch{display:inline-flex;align-items:center;gap:7px;min-height:28px;padding:2px 0;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
@@ -809,41 +826,41 @@ type ModuleLoader = {
       .soc-notifications__switch:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:3px;border-radius:4px}
       @media(prefers-reduced-motion:reduce){.soc-notifications__switch-track>span{transition:none}}
       .soc-notifications__counts{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
-      .soc-notifications__counts button{padding:2px 5px;border:0;border-radius:5px;background:transparent;color:var(--dsw-alias-brand-primary,#1677ff);cursor:pointer;font:inherit;font-size:12px}
-      .soc-notifications__counts button:disabled{color:var(--dsw-alias-label-tertiary,#98a2b3);cursor:default}
-      .soc-notifications__counts button:not(:disabled):hover{background:var(--dsw-alias-bg-subtle,#f5f7fa)}
+      .soc-notifications__counts button{padding:2px 5px;border:0;border-radius:5px;background:transparent;color:var(--soc-unread);cursor:pointer;font:inherit;font-size:12px;font-weight:700}
+      .soc-notifications__counts button:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}
+      .soc-notifications__counts button:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .soc-notifications__counts button:focus-visible{outline:2px solid var(--soc-unread);outline-offset:1px}
       .soc-notification__action-notice{margin:12px 0;padding:8px 10px;border-radius:7px;background:var(--dsw-alias-bg-subtle,#f5f7fa);color:var(--dsw-alias-label-secondary,#667085);font-size:12px}
       .soc-notifications__empty,.soc-notification__error{padding:16px 8px;color:var(--dsw-alias-label-secondary,#667085);font-size:12px;text-align:center}
       .soc-notification__error{color:var(--dsw-alias-error-primary,#d92d20)}
       .soc-notifications__list{display:grid;gap:8px;max-height:520px;overflow:auto;padding-right:2px}
-      .soc-notification{--soc-tone:var(--hep-muted,var(--dsw-alias-label-secondary,#66758b));border:1px solid var(--dsw-alias-border-l2,#e4e7ec);border-left:3px solid color-mix(in srgb,var(--soc-tone) 32%,var(--dsw-alias-border-l2,#e4e7ec));border-radius:9px;background:color-mix(in srgb,var(--soc-tone) 4%,var(--dsw-alias-bg-base,#fff));overflow:hidden}
-      .soc-notification [data-tone],.soc-notification[data-tone]{--soc-tone:var(--hep-muted,var(--dsw-alias-label-secondary,#66758b))}
-      .soc-notification [data-tone="danger"],.soc-notification[data-tone="danger"]{--soc-tone:var(--hep-danger,light-dark(#c43a40,#ff9a91))}
-      .soc-notification [data-tone="warning"],.soc-notification[data-tone="warning"]{--soc-tone:var(--hep-warning,light-dark(#8c610c,#f2c572))}
-      .soc-notification [data-tone="safe"],.soc-notification[data-tone="safe"]{--soc-tone:var(--hep-success,light-dark(#168151,#4ddbb8))}
-      .soc-notification [data-tone="pending"],.soc-notification[data-tone="pending"]{--soc-tone:var(--hep-muted,var(--dsw-alias-label-secondary,#66758b))}
-      .soc-notification [data-tone="running"],.soc-notification[data-tone="running"]{--soc-tone:var(--hep-link,light-dark(#2459cf,#59ccff))}
-      .soc-notification [data-tone="failed"],.soc-notification[data-tone="failed"]{--soc-tone:var(--hep-danger,light-dark(#c43a40,#ff9a91))}
-      .soc-notification [data-tone="stale"],.soc-notification[data-tone="stale"]{--soc-tone:var(--hep-warning,light-dark(#8c610c,#f2c572))}
-      .soc-notification__row{display:flex;align-items:stretch;min-width:0}
-      .soc-notification__row .soc-notification__toggle{flex:1;min-width:0}
-      .soc-notification__context-hint{color:var(--dsw-alias-label-secondary);font-size:11px}
-      .soc-notification__toggle{display:grid;width:100%;gap:5px;padding:11px 12px;border:0;background:transparent;color:inherit;cursor:pointer;font:inherit;text-align:left}
-      .soc-notification__toggle:hover{background:color-mix(in srgb,var(--soc-tone) 4%,transparent)}
-      .soc-notification__toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#1677ff);outline-offset:-2px}
-      .soc-notification__title{display:flex;align-items:center;gap:7px;min-width:0}
-      .soc-notification__title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary,#667085)}
-      .soc-notification__title em{flex:none;padding:2px 6px;border-radius:99px;background:color-mix(in srgb,var(--dsw-alias-brand-primary,#1677ff) 9%,var(--dsw-alias-bg-base,#fff));color:var(--dsw-alias-brand-primary,#1677ff);font-size:10px;font-style:normal}
-      .soc-notification__event{display:grid;gap:5px;min-width:0}
-      .soc-notification__outcome{display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px;color:var(--dsw-alias-label-primary,#242933);font-size:12px;line-height:1.6}
+      .soc-notification{min-width:0;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1);overflow:hidden}
+      .soc-notification [data-tone]{--soc-chip-accent:var(--dsw-alias-label-secondary)}
+      .soc-notification [data-tone="danger"],.soc-notification [data-tone="failed"]{--soc-chip-accent:var(--dsw-alias-state-error-primary)}
+      .soc-notification [data-tone="warning"]{--soc-chip-accent:var(--dsw-alias-state-warn-primary)}
+      .soc-notification [data-tone="safe"]{--soc-chip-accent:var(--dsw-alias-state-success-primary)}
+      .soc-notification [data-tone="running"]{--soc-chip-accent:color-mix(in srgb,var(--dsw-alias-link),var(--dsw-alias-state-success-secondary))}
+      .soc-notification [data-tone="stale"]{--soc-chip-accent:var(--dsw-alias-state-done-primary)}
+      .soc-notification__toggle{display:grid;grid-template-columns:minmax(0,1fr);box-sizing:border-box;width:100%;gap:6px;padding:9px 11px;border:0;border-radius:inherit;background:transparent;color:inherit;cursor:pointer;font:inherit;text-align:left}
+      .soc-notification__toggle:hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .soc-notification__toggle:focus-visible{outline:2px solid var(--soc-unread);outline-offset:-2px}
+      .soc-notification__title{display:flex;align-items:center;flex:1 1 12ch;gap:6px;min-width:0}
+      .soc-notification__title strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
+      .soc-notification--unread .soc-notification__title strong{font-weight:700}
+      .soc-notification__unread-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--soc-unread)}
+      .soc-notification__unread-label{flex:none;color:var(--soc-unread);font-size:11px;font-weight:600}
+      .soc-notification__event{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
+      .soc-notification__event+.soc-notification__event{padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2)}
+      .soc-notification__meta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:3px 8px;min-width:0}
+      .soc-notification__meta>.soc-notification__summary,.soc-notification__meta>time{margin-inline-start:auto;text-align:end;max-width:100%}
+      .soc-notification__outcome{display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;min-width:0;color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.5}
       .soc-notification__outcome>span{min-width:0}
-      .soc-notification__state,.soc-notification__conclusion{display:inline-block;padding:1px 7px;border-radius:5px;background:color-mix(in srgb,var(--soc-tone) 5%,var(--dsw-alias-bg-base,#fff));color:var(--soc-tone);white-space:normal;overflow-wrap:anywhere}
-      .soc-notification__state{font-size:11px;font-weight:500}
-      .soc-notification__conclusion{font-size:13px;font-weight:600}
-      .soc-notification__previous{color:var(--dsw-alias-label-secondary,#667085);font-size:12px}
-      .soc-notification__conclusion-lead{color:var(--dsw-alias-label-primary,#242933);font-size:13px}
-      .soc-notification__summary{display:block;color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.5}
-      .soc-notification__toggle time{color:var(--dsw-alias-label-tertiary,#98a2b3);font-size:11px}
+      .soc-notification__state,.soc-notification__conclusion{display:inline-block;padding:2px 7px;border-radius:5px;background:color-mix(in srgb,var(--soc-chip-accent) 14%,var(--dsw-alias-bg-layer-1));color:color-mix(in srgb,var(--soc-chip-accent) 55%,var(--dsw-alias-label-primary));font-size:11px;font-weight:600;white-space:normal;overflow-wrap:anywhere}
+      .soc-notification__state[data-tone="pending"]{background:var(--soc-action);color:var(--dsw-alias-label-primary-foreground);font-weight:700}
+      .soc-notification__state[data-tone="failed"]{background:transparent;box-shadow:inset 0 0 0 1px currentColor}
+      .soc-notification__state-note,.soc-notification__previous{color:var(--dsw-alias-label-secondary);font-size:11px}
+      .soc-notification__conclusion-lead{color:var(--dsw-alias-label-primary);font-size:13px}
+      .soc-notification__summary,.soc-notification__toggle time{color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1.5;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
       .soc-notification__incident{padding:8px 0;overflow-wrap:anywhere}
       .soc-notification__judgement{white-space:pre-wrap}
       .soc-notification__details{padding:10px 12px;border-top:1px solid var(--dsw-alias-border-l2,#e4e7ec);color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.6;overflow-wrap:anywhere}

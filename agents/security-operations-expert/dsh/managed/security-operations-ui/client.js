@@ -89,11 +89,6 @@
       conclusion: hasConclusion ? { ...conclusion, prefix: state === "stale" ? "\u7ED3\u8BBA" : state === "completed" ? "\u7814\u5224\u7ED3\u8BBA" : "\u4E0A\u6B21\u7ED3\u8BBA" } : void 0
     };
   }
-  function notificationTone(rows) {
-    const priority = ["danger", "failed", "stale", "warning", "running", "pending", "neutral", "safe"];
-    const tones = rows.map((row) => incidentPresentation(row.state, row.detail).tone);
-    return priority.find((tone) => tones.includes(tone)) ?? "neutral";
-  }
   function notificationAction(item, current) {
     const ids = notificationIncidentIds(item);
     const states = ids.map((id) => {
@@ -607,7 +602,7 @@
             ].filter(Boolean).map((line) => /* @__PURE__ */ React.createElement("li", { key: String(line) }, line))), state === "running" && /* @__PURE__ */ React.createElement("p", null, "\u6B63\u5728\u7814\u5224\uFF0C\u5B8C\u6210\u540E\u4F1A\u81EA\u52A8\u66F4\u65B0\u3002"), state === "stale" && /* @__PURE__ */ React.createElement("p", null, "\u8BC1\u636E\u5DF2\u6709\u53D8\u5316\uFF0C\u4EE5\u4E0B\u4E3A\u4E0A\u6B21\u7814\u5224\u7ED3\u679C\uFF0C\u5F85\u590D\u6838\u3002"), state === "failed" && /* @__PURE__ */ React.createElement("p", null, "\u7814\u5224\u5931\u8D25\uFF1A", detail.failureReason || detail.summary || "\u6682\u65E0\u5931\u8D25\u8BE6\u60C5\u3002"), detail.summary && state !== "failed" && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__judgement" }, detail.summary), detail.reportUrl && /* @__PURE__ */ React.createElement("p", null, /* @__PURE__ */ React.createElement("a", { href: detail.reportUrl, target: "_blank", rel: "noopener noreferrer" }, "\u67E5\u770B\u7814\u5224\u62A5\u544A"))));
           }), !action.ids.length && /* @__PURE__ */ React.createElement("p", null, "\u8BE5\u901A\u77E5\u672A\u63D0\u4F9B\u5A01\u80C1\u4E8B\u4EF6 ID\u3002"), item.links.length > 0 && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__links" }, item.links.map((link) => /* @__PURE__ */ React.createElement("a", { key: link, href: link, target: "_blank", rel: "noopener noreferrer" }, "\u6253\u5F00\u8BE6\u60C5"))));
         }
-        return /* @__PURE__ */ React.createElement("section", { className: "soc-status", "aria-label": threatOnly ? "\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5" : "\u7CFB\u7EDF\u6D88\u606F" }, /* @__PURE__ */ React.createElement("header", { className: threatOnly ? "soc-notifications__header" : void 0 }, /* @__PURE__ */ React.createElement("strong", null, threatOnly ? "\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5" : "\u7CFB\u7EDF\u6D88\u606F"), threatOnly ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "soc-notifications__counts" }, /* @__PURE__ */ React.createElement("span", null, "\u5171 ", display.items.length, " \u6761"), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: focusUnread, disabled: unreadCount === 0, "aria-label": `\u5B9A\u4F4D\u7B2C\u4E00\u6761\u672A\u8BFB\u6D88\u606F\uFF0C\u5F53\u524D ${unreadCount} \u6761\u672A\u8BFB`, title: "\u5B9A\u4F4D\u7B2C\u4E00\u6761\u672A\u8BFB\u6D88\u606F" }, "\u672A\u8BFB ", unreadCount, " \u6761")), /* @__PURE__ */ React.createElement("div", { className: "soc-notifications__filter" }, /* @__PURE__ */ React.createElement(
+        return /* @__PURE__ */ React.createElement("section", { className: threatOnly ? "soc-status soc-status--threat" : "soc-status", "aria-label": threatOnly ? "\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5" : "\u7CFB\u7EDF\u6D88\u606F" }, /* @__PURE__ */ React.createElement("header", { className: threatOnly ? "soc-notifications__header" : void 0 }, /* @__PURE__ */ React.createElement("strong", null, threatOnly ? "\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5" : "\u7CFB\u7EDF\u6D88\u606F"), threatOnly ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "soc-notifications__counts" }, /* @__PURE__ */ React.createElement("span", null, "\u5171 ", display.items.length, " \u6761"), /* @__PURE__ */ React.createElement("button", { type: "button", onClick: focusUnread, disabled: unreadCount === 0, "aria-label": `\u5B9A\u4F4D\u7B2C\u4E00\u6761\u672A\u8BFB\u6D88\u606F\uFF0C\u5F53\u524D ${unreadCount} \u6761\u672A\u8BFB`, title: "\u5B9A\u4F4D\u7B2C\u4E00\u6761\u672A\u8BFB\u6D88\u606F" }, "\u672A\u8BFB ", unreadCount, " \u6761")), /* @__PURE__ */ React.createElement("div", { className: "soc-notifications__filter" }, /* @__PURE__ */ React.createElement(
           "button",
           {
             type: "button",
@@ -623,7 +618,11 @@
         ))) : /* @__PURE__ */ React.createElement("span", null, "\u5F53\u524D\u4F1A\u8BDD")), !threatOnly && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("div", { className: "soc-status__metrics" }, metrics.map(([value, label]) => /* @__PURE__ */ React.createElement("div", { key: label }, /* @__PURE__ */ React.createElement("strong", null, value), /* @__PURE__ */ React.createElement("span", null, label)))), /* @__PURE__ */ React.createElement("p", { className: failed ? "soc-status__message soc-status__message--error" : "soc-status__message" }, message)), threatOnly && actionNotice && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__action-notice", role: "status" }, actionNotice), threatOnly && /* @__PURE__ */ React.createElement("section", { className: "soc-notifications", "aria-label": "\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5" }, notificationError && /* @__PURE__ */ React.createElement("p", { className: "soc-notification__error", role: "status" }, notificationError), display.items.length === 0 && !notificationError && /* @__PURE__ */ React.createElement("p", { className: "soc-notifications__empty" }, display.hiddenCount > 0 ? "\u6682\u65E0\u5305\u542B\u5A01\u80C1\u4E8B\u4EF6 ID \u7684\u6D88\u606F\u3002\u53EF\u6253\u5F00\u4E0A\u65B9\u5F00\u5173\u67E5\u770B\u5176\u4ED6\u901A\u77E5\u3002" : "\u6682\u65E0\u5A01\u80C1\u4E8B\u4EF6\u901A\u77E5\u3002"), /* @__PURE__ */ React.createElement("div", { className: "soc-notifications__list", ref: notificationsRef }, display.items.map((item) => {
           const expanded = expandedKey === item.eventKey;
           const action = notificationAction(item, incidentStates);
-          return /* @__PURE__ */ React.createElement("article", { key: item.eventKey, "data-event-key": item.eventKey, "data-tone": notificationTone(action.states), className: `soc-notification${item.isRead ? "" : " soc-notification--unread"}` }, /* @__PURE__ */ React.createElement("div", { className: "soc-notification__row" }, /* @__PURE__ */ React.createElement(
+          const name = action.states[0]?.detail?.incidentName || item.incidentName || item.title;
+          const timestamp = item.updatedAt ?? item.receivedAt;
+          const time = /* @__PURE__ */ React.createElement("time", { dateTime: new Date(timestamp).toISOString() }, notificationTime(timestamp));
+          const title = /* @__PURE__ */ React.createElement("span", { className: "soc-notification__title" }, !item.isRead && /* @__PURE__ */ React.createElement("span", { className: "soc-notification__unread-dot", "aria-hidden": "true" }), /* @__PURE__ */ React.createElement("strong", { title: name }, name), !item.isRead && /* @__PURE__ */ React.createElement("span", { className: "soc-notification__unread-label" }, "\u672A\u8BFB"));
+          return /* @__PURE__ */ React.createElement("article", { key: item.eventKey, "data-event-key": item.eventKey, className: `soc-notification${item.isRead ? "" : " soc-notification--unread"}` }, /* @__PURE__ */ React.createElement(
             "button",
             {
               type: "button",
@@ -631,14 +630,12 @@
               "aria-expanded": expanded,
               onClick: () => void toggleNotification(item)
             },
-            action.states.map(({ id, state, detail }) => {
+            action.states.map(({ id, state, detail }, index) => {
               const { tone, conclusion } = incidentPresentation(state, detail);
-              return /* @__PURE__ */ React.createElement("span", { key: id, className: "soc-notification__event" }, /* @__PURE__ */ React.createElement("span", { className: "soc-notification__outcome" }, state === "completed" && conclusion ? /* @__PURE__ */ React.createElement("span", null, conclusion.prefix, "\uFF1A", /* @__PURE__ */ React.createElement("strong", { className: "soc-notification__conclusion", "data-tone": conclusion.tone }, conclusion.label)) : null, /* @__PURE__ */ React.createElement("span", { className: "soc-notification__state", "data-tone": tone }, investigationStateLabels[state]), state !== "completed" && conclusion && /* @__PURE__ */ React.createElement("span", { className: "soc-notification__previous" }, conclusion.prefix, "\uFF1A", /* @__PURE__ */ React.createElement("strong", { className: "soc-notification__conclusion", "data-tone": conclusion.tone }, conclusion.label))), /* @__PURE__ */ React.createElement("span", { className: "soc-notification__summary" }, id, detail?.error ? "\uFF08\u66F4\u65B0\u6682\u4E0D\u53EF\u7528\uFF09" : ""));
+              return /* @__PURE__ */ React.createElement("span", { key: id, className: "soc-notification__event" }, /* @__PURE__ */ React.createElement("span", { className: "soc-notification__meta" }, /* @__PURE__ */ React.createElement("span", { className: "soc-notification__outcome" }, state === "completed" && conclusion ? /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("strong", { className: "soc-notification__conclusion", "data-tone": conclusion.tone }, conclusion.label), /* @__PURE__ */ React.createElement("span", { className: "soc-notification__state-note" }, investigationStateLabels[state])) : /* @__PURE__ */ React.createElement("span", { className: "soc-notification__state", "data-tone": tone }, investigationStateLabels[state]), state !== "completed" && conclusion && /* @__PURE__ */ React.createElement("span", { className: "soc-notification__previous" }, conclusion.prefix, "\uFF1A", /* @__PURE__ */ React.createElement("strong", { className: "soc-notification__conclusion", "data-tone": conclusion.tone }, conclusion.label))), index === 0 && time), /* @__PURE__ */ React.createElement("span", { className: "soc-notification__meta" }, index === 0 && title, /* @__PURE__ */ React.createElement("span", { className: "soc-notification__summary" }, id)), detail?.error && /* @__PURE__ */ React.createElement("span", { className: "soc-notification__summary" }, "\u66F4\u65B0\u6682\u4E0D\u53EF\u7528"));
             }),
-            /* @__PURE__ */ React.createElement("span", { className: "soc-notification__title" }, /* @__PURE__ */ React.createElement("strong", null, action.states[0]?.detail?.incidentName || item.incidentName || item.title), !item.isRead && /* @__PURE__ */ React.createElement("em", null, "\u672A\u8BFB")),
-            !action.ids.length && /* @__PURE__ */ React.createElement("span", { className: "soc-notification__summary" }, item.summary),
-            /* @__PURE__ */ React.createElement("time", { dateTime: new Date(item.updatedAt ?? item.receivedAt).toISOString() }, notificationTime(item.updatedAt ?? item.receivedAt))
-          )), expanded && /* @__PURE__ */ React.createElement("div", { className: "soc-notification__details" }, details(item)));
+            !action.ids.length && /* @__PURE__ */ React.createElement(React.Fragment, null, /* @__PURE__ */ React.createElement("span", { className: "soc-notification__meta" }, title, time), /* @__PURE__ */ React.createElement("span", { className: "soc-notification__summary" }, item.summary))
+          ), expanded && /* @__PURE__ */ React.createElement("div", { className: "soc-notification__details" }, details(item)));
         }))));
       }
       function ThreatNotificationPanel(props) {
@@ -751,6 +748,7 @@
       .soc-status__message{margin:22px 0;color:var(--dsw-alias-label-secondary,#667085);font-size:13px;line-height:1.6;text-align:center}
       .soc-status__message--error{color:var(--dsw-alias-error-primary,#d92d20)}
       .soc-notifications{margin-top:12px;padding-top:0;border-top:0}
+      .soc-status--threat{--soc-unread:color-mix(in srgb,var(--dsw-alias-trajectory-accent) 76%,var(--dsw-alias-label-primary));--soc-action:color-mix(in srgb,var(--dsw-alias-state-business-primary) 82%,var(--dsw-alias-label-primary))}
       .soc-status header.soc-notifications__header{flex-wrap:wrap;row-gap:8px}
       .soc-notifications__filter{display:flex;justify-content:flex-end;flex:0 0 100%;min-width:0}
       .soc-notifications__switch{display:inline-flex;align-items:center;gap:7px;min-height:28px;padding:2px 0;border:0;background:transparent;color:var(--dsw-alias-label-secondary);font:inherit;font-size:12px;cursor:pointer}
@@ -761,41 +759,41 @@
       .soc-notifications__switch:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:3px;border-radius:4px}
       @media(prefers-reduced-motion:reduce){.soc-notifications__switch-track>span{transition:none}}
       .soc-notifications__counts{display:inline-flex;align-items:center;gap:8px;white-space:nowrap}
-      .soc-notifications__counts button{padding:2px 5px;border:0;border-radius:5px;background:transparent;color:var(--dsw-alias-brand-primary,#1677ff);cursor:pointer;font:inherit;font-size:12px}
-      .soc-notifications__counts button:disabled{color:var(--dsw-alias-label-tertiary,#98a2b3);cursor:default}
-      .soc-notifications__counts button:not(:disabled):hover{background:var(--dsw-alias-bg-subtle,#f5f7fa)}
+      .soc-notifications__counts button{padding:2px 5px;border:0;border-radius:5px;background:transparent;color:var(--soc-unread);cursor:pointer;font:inherit;font-size:12px;font-weight:700}
+      .soc-notifications__counts button:disabled{color:var(--dsw-alias-label-tertiary);cursor:default}
+      .soc-notifications__counts button:not(:disabled):hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .soc-notifications__counts button:focus-visible{outline:2px solid var(--soc-unread);outline-offset:1px}
       .soc-notification__action-notice{margin:12px 0;padding:8px 10px;border-radius:7px;background:var(--dsw-alias-bg-subtle,#f5f7fa);color:var(--dsw-alias-label-secondary,#667085);font-size:12px}
       .soc-notifications__empty,.soc-notification__error{padding:16px 8px;color:var(--dsw-alias-label-secondary,#667085);font-size:12px;text-align:center}
       .soc-notification__error{color:var(--dsw-alias-error-primary,#d92d20)}
       .soc-notifications__list{display:grid;gap:8px;max-height:520px;overflow:auto;padding-right:2px}
-      .soc-notification{--soc-tone:var(--hep-muted,var(--dsw-alias-label-secondary,#66758b));border:1px solid var(--dsw-alias-border-l2,#e4e7ec);border-left:3px solid color-mix(in srgb,var(--soc-tone) 32%,var(--dsw-alias-border-l2,#e4e7ec));border-radius:9px;background:color-mix(in srgb,var(--soc-tone) 4%,var(--dsw-alias-bg-base,#fff));overflow:hidden}
-      .soc-notification [data-tone],.soc-notification[data-tone]{--soc-tone:var(--hep-muted,var(--dsw-alias-label-secondary,#66758b))}
-      .soc-notification [data-tone="danger"],.soc-notification[data-tone="danger"]{--soc-tone:var(--hep-danger,light-dark(#c43a40,#ff9a91))}
-      .soc-notification [data-tone="warning"],.soc-notification[data-tone="warning"]{--soc-tone:var(--hep-warning,light-dark(#8c610c,#f2c572))}
-      .soc-notification [data-tone="safe"],.soc-notification[data-tone="safe"]{--soc-tone:var(--hep-success,light-dark(#168151,#4ddbb8))}
-      .soc-notification [data-tone="pending"],.soc-notification[data-tone="pending"]{--soc-tone:var(--hep-muted,var(--dsw-alias-label-secondary,#66758b))}
-      .soc-notification [data-tone="running"],.soc-notification[data-tone="running"]{--soc-tone:var(--hep-link,light-dark(#2459cf,#59ccff))}
-      .soc-notification [data-tone="failed"],.soc-notification[data-tone="failed"]{--soc-tone:var(--hep-danger,light-dark(#c43a40,#ff9a91))}
-      .soc-notification [data-tone="stale"],.soc-notification[data-tone="stale"]{--soc-tone:var(--hep-warning,light-dark(#8c610c,#f2c572))}
-      .soc-notification__row{display:flex;align-items:stretch;min-width:0}
-      .soc-notification__row .soc-notification__toggle{flex:1;min-width:0}
-      .soc-notification__context-hint{color:var(--dsw-alias-label-secondary);font-size:11px}
-      .soc-notification__toggle{display:grid;width:100%;gap:5px;padding:11px 12px;border:0;background:transparent;color:inherit;cursor:pointer;font:inherit;text-align:left}
-      .soc-notification__toggle:hover{background:color-mix(in srgb,var(--soc-tone) 4%,transparent)}
-      .soc-notification__toggle:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#1677ff);outline-offset:-2px}
-      .soc-notification__title{display:flex;align-items:center;gap:7px;min-width:0}
-      .soc-notification__title strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px;font-weight:500;color:var(--dsw-alias-label-secondary,#667085)}
-      .soc-notification__title em{flex:none;padding:2px 6px;border-radius:99px;background:color-mix(in srgb,var(--dsw-alias-brand-primary,#1677ff) 9%,var(--dsw-alias-bg-base,#fff));color:var(--dsw-alias-brand-primary,#1677ff);font-size:10px;font-style:normal}
-      .soc-notification__event{display:grid;gap:5px;min-width:0}
-      .soc-notification__outcome{display:flex;flex-wrap:wrap;align-items:center;gap:5px 8px;color:var(--dsw-alias-label-primary,#242933);font-size:12px;line-height:1.6}
+      .soc-notification{min-width:0;border:1px solid var(--dsw-alias-border-l2);border-radius:10px;background:var(--dsw-alias-bg-layer-1);overflow:hidden}
+      .soc-notification [data-tone]{--soc-chip-accent:var(--dsw-alias-label-secondary)}
+      .soc-notification [data-tone="danger"],.soc-notification [data-tone="failed"]{--soc-chip-accent:var(--dsw-alias-state-error-primary)}
+      .soc-notification [data-tone="warning"]{--soc-chip-accent:var(--dsw-alias-state-warn-primary)}
+      .soc-notification [data-tone="safe"]{--soc-chip-accent:var(--dsw-alias-state-success-primary)}
+      .soc-notification [data-tone="running"]{--soc-chip-accent:color-mix(in srgb,var(--dsw-alias-link),var(--dsw-alias-state-success-secondary))}
+      .soc-notification [data-tone="stale"]{--soc-chip-accent:var(--dsw-alias-state-done-primary)}
+      .soc-notification__toggle{display:grid;grid-template-columns:minmax(0,1fr);box-sizing:border-box;width:100%;gap:6px;padding:9px 11px;border:0;border-radius:inherit;background:transparent;color:inherit;cursor:pointer;font:inherit;text-align:left}
+      .soc-notification__toggle:hover{background:var(--dsw-alias-interactive-bg-hover)}
+      .soc-notification__toggle:focus-visible{outline:2px solid var(--soc-unread);outline-offset:-2px}
+      .soc-notification__title{display:flex;align-items:center;flex:1 1 12ch;gap:6px;min-width:0}
+      .soc-notification__title strong{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px;font-weight:500;color:var(--dsw-alias-label-primary)}
+      .soc-notification--unread .soc-notification__title strong{font-weight:700}
+      .soc-notification__unread-dot{flex:none;width:7px;height:7px;border-radius:50%;background:var(--soc-unread)}
+      .soc-notification__unread-label{flex:none;color:var(--soc-unread);font-size:11px;font-weight:600}
+      .soc-notification__event{display:grid;grid-template-columns:minmax(0,1fr);gap:5px}
+      .soc-notification__event+.soc-notification__event{padding-top:6px;border-top:1px solid var(--dsw-alias-border-l2)}
+      .soc-notification__meta{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:3px 8px;min-width:0}
+      .soc-notification__meta>.soc-notification__summary,.soc-notification__meta>time{margin-inline-start:auto;text-align:end;max-width:100%}
+      .soc-notification__outcome{display:flex;flex-wrap:wrap;align-items:center;gap:4px 7px;min-width:0;color:var(--dsw-alias-label-primary);font-size:12px;line-height:1.5}
       .soc-notification__outcome>span{min-width:0}
-      .soc-notification__state,.soc-notification__conclusion{display:inline-block;padding:1px 7px;border-radius:5px;background:color-mix(in srgb,var(--soc-tone) 5%,var(--dsw-alias-bg-base,#fff));color:var(--soc-tone);white-space:normal;overflow-wrap:anywhere}
-      .soc-notification__state{font-size:11px;font-weight:500}
-      .soc-notification__conclusion{font-size:13px;font-weight:600}
-      .soc-notification__previous{color:var(--dsw-alias-label-secondary,#667085);font-size:12px}
-      .soc-notification__conclusion-lead{color:var(--dsw-alias-label-primary,#242933);font-size:13px}
-      .soc-notification__summary{display:block;color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.5}
-      .soc-notification__toggle time{color:var(--dsw-alias-label-tertiary,#98a2b3);font-size:11px}
+      .soc-notification__state,.soc-notification__conclusion{display:inline-block;padding:2px 7px;border-radius:5px;background:color-mix(in srgb,var(--soc-chip-accent) 14%,var(--dsw-alias-bg-layer-1));color:color-mix(in srgb,var(--soc-chip-accent) 55%,var(--dsw-alias-label-primary));font-size:11px;font-weight:600;white-space:normal;overflow-wrap:anywhere}
+      .soc-notification__state[data-tone="pending"]{background:var(--soc-action);color:var(--dsw-alias-label-primary-foreground);font-weight:700}
+      .soc-notification__state[data-tone="failed"]{background:transparent;box-shadow:inset 0 0 0 1px currentColor}
+      .soc-notification__state-note,.soc-notification__previous{color:var(--dsw-alias-label-secondary);font-size:11px}
+      .soc-notification__conclusion-lead{color:var(--dsw-alias-label-primary);font-size:13px}
+      .soc-notification__summary,.soc-notification__toggle time{color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1.5;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
       .soc-notification__incident{padding:8px 0;overflow-wrap:anywhere}
       .soc-notification__judgement{white-space:pre-wrap}
       .soc-notification__details{padding:10px 12px;border-top:1px solid var(--dsw-alias-border-l2,#e4e7ec);color:var(--dsw-alias-label-secondary,#667085);font-size:12px;line-height:1.6;overflow-wrap:anywhere}

@@ -64,13 +64,6 @@ export function incidentPresentation(state: keyof typeof investigationStateLabel
   }
 }
 
-/** 多事件卡片优先提示仍需关注的状态，不能因其中一个事件完成而整卡显示为正常。 */
-export function notificationTone(rows: ReturnType<typeof notificationAction>['states']): IncidentTone {
-  const priority: IncidentTone[] = ['danger', 'failed', 'stale', 'warning', 'running', 'pending', 'neutral', 'safe']
-  const tones = rows.map(row => incidentPresentation(row.state, row.detail).tone)
-  return priority.find(tone => tones.includes(tone)) ?? 'neutral'
-}
-
 export function notificationAction(item: IncidentNotification, current: IncidentStates) {
   const ids = notificationIncidentIds(item)
   const states = ids.map(id => {
