@@ -51,6 +51,7 @@ export function selectInspectionRuns(
   runId?: string,
   canonicalName?: (name: string) => string | undefined,
   selection?: 'latest_completed',
+  allowMissing?: boolean,
 ): readonly InspectionReportBinding[]
 
 export interface TroubleshootingReportBinding {
@@ -173,4 +174,5 @@ export function selectSavedSecurityReport(
   kind: 'inspection' | 'fault',
   attachmentId?: string,
   canonicalName?: (name: string) => string | undefined,
+  inspectionRunId?: string,
 ): SavedSecurityReport | undefined

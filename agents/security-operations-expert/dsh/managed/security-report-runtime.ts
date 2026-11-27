@@ -4,6 +4,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { runtimeRequire } from './runtime-require.mjs'
 import { selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs'
 import { renderInspectionChat } from './inspection-report-card/presentation.mjs'
+import { renderInspectionDelivery } from './inspection-report-card/template.mjs'
 import { registerDeviceStatus } from './device-status-runtime.mjs'
 import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedInspectionRegion } from './inspection-preparation-runtime.mjs'
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs'
@@ -674,7 +675,7 @@ export function apply(ctx: any) {
   ctx.tools.register({
     name: exportTool,
     timeoutMs: inspectionWaitMs + 60_000,
-    description: '保存当前会话真实巡检或故障组合的原HTML，可原生预览、下载。fault默认核验本会话最新真实启动的troubleshooting-business-access/diagnose_business_access或troubleshooting-device-offline/diagnose_device_offline；显式run_id可选择本会话真实绑定的原故障Run，不冒称最新。只读原Run及唯一完整HTML，保留原filename/UTF-8字节，不让模型重绘。新流程失败、运行中、未知或读取校验失败均拒绝，不回退旧报告。仅无新流程活动时兼容analysis主助手只读取证正文或已完成故障子结果。再次下载复用真实attachment_id/原file；出现更晚新故障组合来源时不能用旧附件绕过；无新编排时仍可显式复用真实历史附件。不能传HTML、路径、URL或其他会话；生成不等于修复或已下载。',
+    description: '交付当前会话真实巡检或故障报告。常规/深度巡检首次交付从同Run可核验的明细生成并保存业务原件，下载复用已保存附件。历史巡检、单项巡检及故障组合沿用已有原件合同。fault默认核验本会话最新真实启动的troubleshooting-business-access/diagnose_business_access或troubleshooting-device-offline/diagnose_device_offline；显式run_id可选择本会话真实绑定的原故障Run，不冒称最新。fault只读原Run及唯一完整HTML，保留原filename/UTF-8字节。不让模型重绘。新流程失败、运行中、未知或读取校验失败均拒绝，不回退旧报告。仅无新流程活动时兼容analysis主助手只读取证正文或已完成故障子结果。再次下载复用真实attachment_id/原file；出现更晚新故障组合来源时不能用旧附件绕过；无新编排时仍可显式复用真实历史附件。不能传HTML、路径、URL或其他会话；生成不等于修复或已下载。',
     parameters: { type: 'object', additionalProperties: false, required: ['kind'], properties: {
       kind: { type: 'string', enum: ['inspection', 'fault'] },
       run_id: { type: 'string', description: '可选：本会话真实启动回执的原运行编号；只核指定运行，失败、运行中或未知不得切换。inspection多run指代不清先询问；只有用户明确要求最近已完成时才传selection。fault仅允许本会话真实启动的troubleshooting故障运行，省略默认最新尝试。显式原Run不代表最新。' },
@@ -806,17 +807,26 @@ export function apply(ctx: any) {
           || ['run_id', 'child_id', 'analysis', 'evidence_call_ids'].some(key => args[key] !== undefined))) throw new Error('报告类型或来源参数不符合合同')
       exec.signal?.throwIfAborted()
       const saved = selectSavedSecurityReport(agent.id, events, args.kind, args.attachment_id, canonical)
-      if (autoInspection?.resumed && saved?.value.source?.kind === 'inspection' && saved.value.source.run_id === autoInspection.runId)
-        return saved.value
+      const reuse = (value: RecordValue) => ({ ...value,
+        message: '已复用本会话原HTML文件，未重新取证、分析或生成。可预览或下载；文件读取时仍核对原始字节和SHA-256。' })
+      const savedInspection = (runId: string) => selectSavedSecurityReport(agent.id, agent.session.snapshotEvents(), 'inspection', undefined, canonical, runId)
+      if (args.kind === 'inspection' && args.run_id !== undefined) {
+        const original = savedInspection(args.run_id)
+        if (original) return reuse(original.value)
+      }
       if (args.attachment_id !== undefined && !saved) throw new Error('本会话没有该真实已导出报告，不猜测附件或文件路径')
       if (args.attachment_id !== undefined && args.kind === 'fault' && saved!.has_new_troubleshooting_source) {
         throw new Error('本会话已有更新故障来源或新尝试，不能指定旧attachment_id绕过；请核对最新运行。')
       }
-      if (args.attachment_id !== undefined || (args.kind === 'fault' || reuseOnly) && args.run_id === undefined
+      if (args.attachment_id !== undefined || args.run_id === undefined && args.selection === undefined
         && args.analysis === undefined && args.child_id === undefined && saved && !saved.has_new_source) {
-        return { ...saved!.value, message: '已复用本会话原HTML文件，未重新取证、分析或生成。可预览或下载；文件读取时仍核对原始字节和SHA-256。' }
+        return reuse(saved!.value)
       }
-      if (reuseOnly) throw new Error('当前请求仅允许下载本会话真实已导出的原附件；没有可复用原文件或存在更新来源，未重新生成、取证或读取Run。')
+      const request = inspectionRequest(events)
+      const currentInspection = request ? currentInspectionEvents(events, request) : []
+      const downloadOnly = args.kind === 'inspection' && !autoInspection && /下载/u.test(requestText(request))
+        && !currentInspection.some(event => event.type === 'tool/call' && inspectionStarts.has(canonical(event.data.name)))
+      if (reuseOnly || downloadOnly) throw new Error('当前请求仅允许下载本会话真实已导出的原附件；没有可复用原文件或存在更新来源，未重新生成、取证或读取Run。')
       const troubleshooting = args.kind === 'fault' ? selectTroubleshootingRun(agent.id, events, args.run_id, canonical) : undefined
       if (troubleshooting && ['analysis', 'child_id', 'evidence_call_ids'].some(key => args[key] !== undefined)) {
         throw new Error('当前已有新故障组合来源，请省略analysis/child_id/evidence_call_ids读取原HTML；不回退旧分析。')
@@ -849,6 +859,7 @@ export function apply(ctx: any) {
         let report: RecordValue | undefined
         let detailArtifact: RecordValue | undefined
         let selectedRun: RecordValue | undefined
+        let businessOriginal = false
         // 显式run_id的候选始终只有它自己。只有本轮原生自动交付等待终态。
         for (const [index, candidate] of candidates.entries()) {
           let polls = 0
@@ -874,29 +885,46 @@ export function apply(ctx: any) {
             }
             throw new Error('原巡检尚未成功结束，不能将运行中或失败状态导出为已完成报告。')
           }
-          const reports = Array.isArray(run.artifacts) ? run.artifacts.filter((item: any) => item?.id === 'report') : []
+          const existing = savedInspection(candidate.run_id)
+          if (existing) return reuse(existing.value)
+          // 仅本轮首次交付／受信继续启用业务原件。历史或单项巡检保留原组合字节。
+          const request = inspectionRequest(events)
+          const currentRuns = request ? currentInspectionEvents(events, request) : []
+          businessOriginal = ['inspection-routine', 'inspection-deep'].includes(candidate.workflow)
+            && (autoInspection !== undefined || selectInspectionRuns(currentRuns, candidate.run_id, inspectionCanonical, undefined, true).length === 1)
+          const entries = Array.isArray(run.artifacts) ? run.artifacts : []
+          const reports = entries.filter((item: any) => item?.id === 'report')
           const item = reports[0]
-          if (reports.length !== 1 || typeof item.filename !== 'string' || !/\.html$/iu.test(item.filename)
+          if (!businessOriginal && (reports.length !== 1 || typeof item.filename !== 'string' || !/\.html$/iu.test(item.filename)
             || typeof item.contentType !== 'string' || !/^text\/html(?:\s*;|\s*$)/iu.test(item.contentType)
-            || !Number.isSafeInteger(item.bytes) || item.bytes <= 0) throw new Error('原巡检未返回唯一、非空的HTML报告产物')
+            || !Number.isSafeInteger(item.bytes) || item.bytes <= 0)) throw new Error('原巡检未返回唯一、非空的HTML报告产物')
           selected = candidate; report = item
           selectedRun = run
-          const detailArtifacts = run.artifacts.filter((entry: any) => entry?.id === 'details')
+          const detailArtifacts = entries.filter((entry: any) => entry?.id === 'details')
           if (detailArtifacts.length === 1) detailArtifact = detailArtifacts[0]
+          if (businessOriginal && (!detailArtifact || typeof detailArtifact.filename !== 'string' || !/\.json$/iu.test(detailArtifact.filename)
+            || !/^application\/json(?:\s*;|$)/iu.test(detailArtifact.contentType ?? '') || !Number.isSafeInteger(detailArtifact.bytes)
+            || detailArtifact.bytes <= 0 || detailArtifact.bytes > 24 * 1024 * 1024)) throw new Error('原巡检缺少唯一、完整的同次明细，未生成业务报告')
           break
         }
-        if (!selected || !report) throw new Error('本会话尚无已完成的原巡检报告；未生成或切换外部来源')
-        expectedInspectionBytes = report.bytes
+        if (!selected) throw new Error('本会话尚无已完成的原巡检；未生成或切换外部来源')
         const actual = binding.bound.get('get_composition_artifact')
-        if (!actual || !ctx.tools.get(actual, agent)) throw new Error('当前没有同次巡检报告读取入口')
-        const result = await read(actual, { run_id: selected.run_id, artifactId: report.id }, `${exec.callId}:report`)
-        exec.signal?.throwIfAborted()
-        if (result.isError) throw new Error('原巡检报告读取失败，未重新启动巡检')
-        const artifact = reportValue(result.value)
-        if (typeof artifact.body !== 'string' || !/^text\/html(?:\s*;|$)/iu.test(artifact.contentType ?? '')
-          || !/\.html$/iu.test(artifact.filename ?? '')) throw new Error('原运行尚无可导出的完整HTML报告')
-        if (artifact.filename !== report.filename || artifact.contentType !== report.contentType) throw new Error('原报告与同次产物元数据不一致')
-        html = artifact.body
+        if (!actual || !ctx.tools.get(actual, agent)) throw new Error('当前没有同次巡检产物读取入口')
+        let originalFilename: string | undefined
+        let businessSource: RecordValue | undefined
+        html = ''
+        if (!businessOriginal) {
+          expectedInspectionBytes = report!.bytes
+          const result = await read(actual, { run_id: selected.run_id, artifactId: report!.id }, `${exec.callId}:report`)
+          exec.signal?.throwIfAborted()
+          if (result.isError) throw new Error('原巡检报告读取失败，未重新启动巡检')
+          const artifact = reportValue(result.value)
+          if (typeof artifact.body !== 'string' || !/^text\/html(?:\s*;|$)/iu.test(artifact.contentType ?? '')
+            || !/\.html$/iu.test(artifact.filename ?? '')) throw new Error('原运行尚无可导出的完整HTML报告')
+          if (artifact.filename !== report!.filename || artifact.contentType !== report!.contentType) throw new Error('原报告与同次产物元数据不一致')
+          html = artifact.body
+          originalFilename = artifact.filename
+        }
         if (detailArtifact) {
           const detailResult = await read(actual, { run_id: selected.run_id, artifactId: 'details' }, `${exec.callId}:details`)
           if (detailResult.isError) throw new Error('同次巡检展示明细读取失败，未交付混合来源')
@@ -920,7 +948,18 @@ export function apply(ctx: any) {
               })),
             }
           }
-          const presentationHtml = renderInspectionChat(data)
+          let presentationHtml: string
+          if (businessOriginal) {
+            const detailsSha = createHash('sha256').update(detail.body).digest('hex')
+            if ([detailArtifact.sha256, detail.sha256].some(digest => digest !== undefined && digest !== detailsSha)
+              || detail.id !== undefined && detail.id !== 'details' || detail.artifactId !== undefined && detail.artifactId !== 'details'
+              || detail.bytes !== undefined && detail.bytes !== detailArtifact.bytes) throw new Error('原巡检明细身份或摘要不一致')
+            const rendered = renderInspectionDelivery(data)
+            html = rendered.report
+            presentationHtml = rendered.preview
+            businessSource = { renderer: 'business-inspection/v1', details_sha256: detailsSha, template: rendered.template,
+              ...(typeof selectedRun?.version?.versionId === 'string' && { composition_version_id: selectedRun.version.versionId }) }
+          } else presentationHtml = renderInspectionChat(data)
           inspectionPresentation = { schema: 'inspection-chat/v1', run_id: selected.run_id, readonly: true, html: presentationHtml }
           if (printable) {
             // 宿主核对打印资源后设置标记，由现有巡检模板渲染打印视图。
@@ -931,10 +970,12 @@ export function apply(ctx: any) {
         if (autoInspection) requireDelivery()
         const fresh = selectInspectionRuns(agent.session.snapshotEvents(), args.run_id, inspectionCanonical, args.selection)
         if (JSON.stringify(fresh) !== JSON.stringify(candidates)) throw new Error('巡检来源已变化，未保存过时报告。')
-        source = { kind: 'inspection', run_id: selected.run_id, artifact_id: report.id,
-          selection: args.selection ?? (args.run_id !== undefined ? 'explicit_run' : 'unique_run'), skipped_runs: skippedInspectionRuns,
-          original_filename: artifact.filename, original_sha256: createHash('sha256').update(html).digest('hex') }
+        const existing = savedInspection(selected.run_id)
+        if (existing) return reuse(existing.value)
         filename = `inspection-report-${selected.run_id}.html`
+        source = { kind: 'inspection', run_id: selected.run_id, artifact_id: businessOriginal ? 'details' : report!.id,
+          selection: args.selection ?? (args.run_id !== undefined ? 'explicit_run' : 'unique_run'), skipped_runs: skippedInspectionRuns,
+          original_filename: originalFilename ?? filename, original_sha256: createHash('sha256').update(html).digest('hex'), ...businessSource }
       } else if (troubleshooting) {
         const binding = await faultBindings(ctx, agent)
         const readOriginal = async (raw: string, suffix: string, arguments_: RecordValue) => {
@@ -1010,8 +1051,9 @@ export function apply(ctx: any) {
       const attachment = await attachments.saveFile({ name: filename, data })
       const path = attachments.fileHostPath(attachment)
       if (!path || attachment.bytes !== data.byteLength) throw new Error('HTML已保存但当前文件后端不能提供可核对的下载文件')
-      if (troubleshooting && (attachment.name !== filename || attachment.attachmentId !== `sha256:${source.original_sha256}`)) {
-        throw new Error('HTML已保存但原生附件filename或SHA与原故障产物不一致，未声明成功交付。')
+      if ((args.kind === 'inspection' || troubleshooting)
+        && (attachment.name !== filename || attachment.attachmentId !== `sha256:${source.original_sha256}`)) {
+        throw new Error('HTML已保存但原生附件名称或摘要与原件不一致，未声明成功交付。')
       }
       exec.signal?.throwIfAborted()
       if (inspectionPresentation && inspectionPrint) {
@@ -1033,7 +1075,7 @@ export function apply(ctx: any) {
         ...(inspectionPresentation ? { presentation: inspectionPresentation } : {}),
         ...(faultPresentation ? { presentation: faultPresentation } : {}),
         message: args.kind === 'inspection'
-          ? `已保存本会话原巡检 ${source.run_id} 的完整HTML，未重跑或重绘。${args.selection === 'latest_completed'
+          ? `已保存本会话巡检 ${source.run_id} 的${source.renderer ? '业务原件' : '原始'}完整HTML，未重跑。${args.selection === 'latest_completed'
             ? `按用户明确要求选择最近已完成报告；跳过：${skippedInspectionRuns.map(item => `${item.run_id}（${item.status}）`).join('、') || '无'}；不是最新巡检结果声明。`
             : args.run_id !== undefined ? '按显式run_id选择，未切换其他运行，不冒称最新结果。' : '本会话唯一巡检来源。'}可原生预览、下载；不表示全部正常。`
           : troubleshooting && args.run_id !== undefined

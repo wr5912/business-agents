@@ -106,7 +106,7 @@ export function selectInspectionRun(input, runId, canonicalName = name => name) 
 }
 
 /** 默认仅允许唯一尝试；语义选择由 Skill 填入明确枚举，终态仍由完整 canonical 回执核验。 */
-export function selectInspectionRuns(input, runId, canonicalName = name => name, selection) {
+export function selectInspectionRuns(input, runId, canonicalName = name => name, selection, allowMissing = false) {
   if (runId !== undefined && !identifier(runId)) fail('巡检报告运行标识无效。')
   if (typeof canonicalName !== 'function') fail('巡检工具来源解析器无效。')
   if (selection !== undefined && selection !== 'latest_completed' || runId !== undefined && selection !== undefined) {
@@ -136,7 +136,7 @@ export function selectInspectionRuns(input, runId, canonicalName = name => name,
   }
   const candidates = runId !== undefined ? [origins.get(runId)].filter(Boolean)
     : [...origins.values()].sort((left, right) => right.seq - left.seq)
-  if (!candidates.length) fail('本会话没有可核验的巡检启动回执，不能借外部运行标识导出。')
+  if (!candidates.length && !allowMissing) fail('本会话没有可核验的巡检启动回执，不能借外部运行标识导出。')
   return Object.freeze(candidates.map(origin => Object.freeze({ run_id: origin.runId, workflow: origin.workflow })))
 }
 
@@ -703,7 +703,7 @@ function hasNewReportSource(parentId, events, kind, cutoff, canonicalName, newTr
 }
 
 /** 只复用本会话真实导出回执；不探测路径、不读文件、不重建附件。 */
-export function selectSavedSecurityReport(parentId, input, kind, attachmentId, canonicalName = name => name) {
+export function selectSavedSecurityReport(parentId, input, kind, attachmentId, canonicalName = name => name, inspectionRunId) {
   if (!identifier(parentId) || !['inspection', 'fault'].includes(kind)) fail('已保存报告的主会话或类型无效。')
   if (typeof canonicalName !== 'function') fail('已保存报告工具来源解析器无效。')
   if (attachmentId !== undefined && !identifier(attachmentId)) return undefined
@@ -744,11 +744,15 @@ export function selectSavedSecurityReport(parentId, input, kind, attachmentId, c
     if (meta !== undefined && object(body) && body.schema_version === 'security-report/v1'
       && savedFieldsConflict(meta, body)) continue
     if (attachmentId !== undefined && value.attachment_id !== attachmentId) continue
+    if (inspectionRunId !== undefined && (kind !== 'inspection' || value.source.kind !== 'inspection' || value.source.run_id !== inspectionRunId)) continue
     records.push({ value, receipt_seq: pair.receipt.seq })
   }
   if (!records.length) return undefined
   records.sort((left, right) => left.receipt_seq - right.receipt_seq)
-  const selected = records.at(-1)
+  const selected = inspectionRunId === undefined ? records.at(-1) : records[0]
+  if (inspectionRunId !== undefined && records.some(item => savedFieldsConflict(item.value, selected.value))) {
+    fail('同次巡检存在冲突的已保存原件，未重新生成。')
+  }
   const sameAttachment = records.filter(item => item.value.attachment_id === selected.value.attachment_id)
   if (sameAttachment.some(item => savedFieldsConflict(item.value, selected.value))) return undefined
   const original = sameAttachment[0]
