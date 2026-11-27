@@ -132,7 +132,7 @@ try {
     const evidenceBox = await panel.boundingBox()
     assert.ok(evidenceBox.y >= smaller.y && evidenceBox.y + evidenceBox.height <= smaller.y + smaller.height + 1, '展开的证据可在缩小的预览内阅读')
     await panel.getByRole('button', { name: '关闭', exact: true }).click()
-    await preview.getByRole('button', { name: '下载原始 HTML' }).click()
+    await preview.getByRole('button', { name: '下载', exact: true }).click()
     await preview.getByRole('button', { name: '打印', exact: true }).click()
     assert.deepEqual(await page.evaluate(() => window.fileActions.map(({ action, key }) => [action, key])),
       [['download', 'report'], ['print', 'report']])
