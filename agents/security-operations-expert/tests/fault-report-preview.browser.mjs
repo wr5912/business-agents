@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
+import { createFaultReportArtifacts } from '../dsh/managed/fault-report-artifacts.mjs'
 
 // Uses the same optional Playwright module as business-presentation.browser.mjs.
 assert.ok(process.env.SECOPS_PLAYWRIGHT_MODULE, 'Set SECOPS_PLAYWRIGHT_MODULE to playwright-core/index.mjs')
@@ -11,22 +13,26 @@ const evidence = { id: 'service-check', run_id: runId, check: 'portEvidence', ex
   raw_receipt_refs: [{ run_id: runId, receipt_id: 'service-receipt' }] }
 const recommendation = { evidenceRefs: [evidence.id], completionCriteria: '确认目标主机的监听状态、观测时刻与采集来源。' }
 const fixture = {
-  report: {
-    kind: 'business-access', run_id: runId,
-    scope: { source: { ip: '192.0.2.10' }, target: { ip: '198.51.100.20' }, protocol: 'tcp', port: 8080 },
-    causes: [{ id: 'source-abnormal' }, { id: 'target-offline' }, { id: 'policy-block', title: '策略阻断' },
-      { id: 'link-abnormal' }, { id: 'service-not-listening' }, { id: 'authentication' }],
-    items: [evidence],
-    unified_conclusion: {
-      primaryRecommendation: { ...recommendation, title: '核对服务监听进程' },
-      followupRecommendations: [
-        { ...recommendation, title: '核对服务进程状态' },
-        { ...recommendation, title: '核对目标端口的已有观测' },
-      ],
-    },
+  kind: 'business-access', run_id: runId,
+  scope: { source: { ip: '192.0.2.10' }, target: { ip: '198.51.100.20' }, protocol: 'tcp', port: 8080 },
+  causes: [{ id: 'source-abnormal' }, { id: 'target-offline' }, { id: 'policy-block', title: '策略阻断' },
+    { id: 'link-abnormal' }, { id: 'service-not-listening' }, { id: 'authentication' }],
+  items: [evidence],
+  unified_conclusion: {
+    primaryRecommendation: { ...recommendation, title: '核对服务监听进程' },
+    followupRecommendations: [
+      { ...recommendation, title: '核对服务进程状态' },
+      { ...recommendation, title: '核对目标端口的已有观测' },
+    ],
   },
-  receipts: [{ id: 'service-receipt', content: { records: Array(35).fill('本地浏览器验收回执') } }],
+  raw_receipts: [{ id: 'service-receipt', raw: { records: Array(35).fill('本地浏览器验收回执') } }],
 }
+const sha256 = data => createHash('sha256').update(data).digest('hex')
+const faultReportArtifacts = createFaultReportArtifacts(template, {
+  commit: 'eba2bb38701a606525e7e45cd8f51e64b33095fe',
+  sha256: sha256(template),
+  rendererSha256: sha256(template.match(/<script data-fault-renderer>([\s\S]*?)<\/script>/u)[1]),
+})
 const bridge = `<script>
   let layout = {};
   window.dsh = {
@@ -42,10 +48,7 @@ const bridge = `<script>
     dispatchEvent(new CustomEvent('dsh:layout', {detail: layout}));
   });
 </script>`
-const document = template
-  .replace('__FAULT_PRESENTATION_DATA__', () => JSON.stringify(fixture))
-  .replace('{{TITLE}}', '排故预览回归')
-  .replace('{{EVIDENCE_DATA}}', '[]')
+const document = faultReportArtifacts(fixture).find(artifact => artifact.id === 'chat').body
   .replace('</head>', bridge + '</head>')
 
 const browser = await chromium.launch({ executablePath: '/opt/google/chrome/chrome', headless: true, args: ['--no-sandbox'] })
