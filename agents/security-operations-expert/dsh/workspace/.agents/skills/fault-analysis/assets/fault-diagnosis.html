@@ -511,18 +511,15 @@ if(rows.length)applyFilter();
     return endpointSignals(item).find(signal => signal.source === "PROBE_OR_COLLECTION_CONFIRMATION"
       && validSignal(signal) && signal.supportsOnline === true && String(signal.outcome).toLowerCase() === "reachable");
   }
-  function observedTime(time) {
-    return /(?:Z|[+-]\d{2}:\d{2})$/iu.test(time) ? time : time + "（SOC 原值，时区未标明）";
-  }
   function endpointObservationLines(item) {
     const signals = endpointSignals(item);
     const probe = reachableProbe(item);
     const current = probe || signals.find(validSignal);
     const expired = signals.find(signal => signal.source === "AGENT_HEARTBEAT" && signal.validity === "EXPIRED");
     return [
-      "SOC 返回状态为 " + onlineEvidence(item) + (current && !probe ? "，有效观测时间 " + observedTime(current.observedAt) : "") + "。",
-      probe && "SOC 探测记录为可达，观测时间 " + observedTime(probe.observedAt) + "。排查时该探测记录有效。",
-      expired && ("代理心跳已过期" + (expired.observedAt ? "，最后记录时间 " + observedTime(expired.observedAt) : "") + "。"),
+      "SOC 返回状态为 " + onlineEvidence(item) + (current && !probe ? "，有效观测时间 " + current.observedAt : "") + "。",
+      probe && "SOC 探测记录为可达，观测时间 " + probe.observedAt + "。排查时该探测记录有效。",
+      expired && ("SOC 标记代理心跳已过期" + (expired.observedAt ? "，最后心跳时间 " + expired.observedAt : "") + "。"),
     ].filter(Boolean);
   }
   function endpointObservation(item) {
@@ -783,6 +780,12 @@ if(rows.length)applyFilter();
       const facts = factsFor(cause), id = String(cause.id);
       if (uncoveredItems.includes(id)) return id === "authentication" ? "本次没有检查应用登录，无法判断连接建立后的认证是否正常。" : "本次没有执行这项检查，现有结果无法判断这一原因。";
       if (refutedOf(cause)) {
+        const endpoint = endpointOf(cause);
+        if (!offline && ["source-abnormal", "target-offline"].includes(id) && endpoint && reachableProbe(endpoint)) {
+          const side = id === "source-abnormal" ? "源端" : "目标";
+          return `SOC 有效探测记录显示${side}设备地址可达，已排除本轮${side}设备离线假设。`
+            + (id === "target-offline" && present(port) ? `${protocol}/${port} 是否可用仍需核实。` : "");
+        }
         if (["source-abnormal", "target-offline"].includes(id) && facts.some((entry) => entry.item.observation_mode === "SOC_LATEST" && latestOnline(entry.item.online) === "\u5728\u7EBF")) return `SOC\u8FD4\u56DE\u5728\u7EBF\uFF0C\u6392\u9664\u672C\u8F6E\u7684${id === "source-abnormal" ? "\u6E90\u7AEF" : "\u76EE\u6807"}\u79BB\u7EBF\u5047\u8BBE\u3002`;
         return "\u5B58\u5728\u540C Run\u3001\u540C\u5BF9\u8C61\u7684\u9002\u7528\u53CD\u8BC1\uFF0C\u6392\u9664\u672C\u9879\u5047\u8BBE\u3002";
       }
@@ -904,7 +907,10 @@ if(rows.length)applyFilter();
       ...resolvedAtoms(rootIds).map(({ entry }) => entry)
     ])];
     let judgementTitle = rootTitle;
+    const reachableEndpoints = excluded.filter(cause => ["source-abnormal", "target-offline"].includes(cause.id)
+      && reachableProbe(endpointOf(cause) ?? {})).map(cause => cause.id === "source-abnormal" ? "源端" : "目标");
     const observations = offline ? [] : [
+      reachableEndpoints.length ? `已排除本轮${reachableEndpoints.join("、")}设备离线假设` : "",
       flows.passed_count > 0 || flows.failed_count > 0 ? connectionStatus : "",
       completePath ? "" : "实际经过路径尚未确认",
       listeningUnrecorded(evidence) ? "SOC 没有目标端口的监听记录" : ""
