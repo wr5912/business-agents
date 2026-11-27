@@ -114,8 +114,9 @@ test('端点离线依据保留有效观测时刻与过期心跳，根因待定�
     causes: [{ id: 'target-offline', status: 'supported' }],
   })
   assert.match(html, /offline（离线）/u)
-  assert.match(html, /2026-11-23T14:32:53.020255（SOC 原值，时区未标明）/u)
-  assert.match(html, /心跳已过期/u)
+  assert.match(html, /有效观测时间 2026-11-23T14:32:53.020255/u)
+  assert.doesNotMatch(html, /时区未标明/u)
+  assert.match(html, /SOC 标记代理心跳已过期.*2026-11-10T08:57:59.298349/u)
   assert.match(html, /id="next-section"[^]*?核对目标端接入口的运行状态和采集时间/u)
 })
 
@@ -297,4 +298,33 @@ test('探测可达与旧心跳分别显示，候选设备不串成已确认路�
   path.complete = true
   path.nodes.splice(1, 0, { name: '已核对设备' })
   assert.match(render(fixture), /<dt>业务路径<\/dt><dd>源端 → 已核对设备 → 目标/u)
+})
+
+test('有同次探测反证时报告排除本轮目标离线，目标监听仍是独立缺口', () => {
+  const runId = 'run-current-probe'
+  const target = { ip: '198.51.100.10', assetId: 2 }
+  const html = render({
+    kind: 'business-access', run_id: runId, scope: { target, protocol: 'tcp', port: 8080 },
+    causes: [
+      { id: 'target-offline', status: 'refuted', refutation: { evidence_ids: ['target-current-probe'] } },
+      { id: 'service-not-listening', status: 'unknown' },
+    ],
+    items: [
+      { id: 'target', run_id: runId, check: 'target-soc-state', execution_status: 'completed',
+        ...target, online: 'online', observation_mode: 'SOC_LATEST',
+        atoms: [{ id: 'target-current-probe', object_id: 'asset:2', predicate: 'target-online', value: true,
+          applicability: 'applicable', result: 'observed', provenance_verified: true, observation_mode: 'SOC_LATEST' }],
+        stateEvidence: { timeBasis: 'DATABASE_LOCAL', signals: [
+          { source: 'PROBE_OR_COLLECTION_CONFIRMATION', outcome: 'reachable', validity: 'CURRENT',
+            observedAt: '2026-11-27T18:05:20.118321', supportsOnline: true },
+          { source: 'AGENT_HEARTBEAT', validity: 'EXPIRED', observedAt: '2026-11-10T08:57:59.298349' },
+        ] } },
+      { id: 'listener', run_id: runId, check: 'portEvidence', execution_status: 'completed', evidence: { status: 'NO_RECORD' } },
+    ],
+  })
+  assert.match(html, /class="reading-note">已排除本轮目标设备离线假设。.*SOC 没有目标端口的监听记录/u)
+  assert.match(html, /data-state="refuted">已排除/u)
+  assert.match(html, /SOC 探测记录为可达，观测时间 2026-11-27T18:05:20.118321。/u)
+  assert.match(html, /SOC 标记代理心跳已过期，最后心跳时间 2026-11-10T08:57:59.298349。/u)
+  assert.match(html, /没有端口监听记录/u)
 })
