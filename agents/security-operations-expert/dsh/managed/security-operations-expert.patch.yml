@@ -148,11 +148,6 @@
     - id: inspection-report-card
       name: /opt/dsh-managed/inspection-report-card/index.mjs
 
-    - id: security-network-space
-      name: /opt/dsh-managed/security-network-space/index.js
-      config:
-        groupId: network-space-monitoring
-
     - id: voice-mode
       name: /opt/dsh-managed/dsh-voice-hub/lib/index.js
       config:
