@@ -134,7 +134,7 @@ test('巡检报告预览下载原始文件，打印请求同次巡检的打印�
     await results.getByRole('button', { name: '关闭', exact: true }).click()
     await page.getByRole('button', { name: '预览报告' }).click()
     const dialog = page.getByRole('dialog', { name: '报告预览' })
-    await dialog.getByRole('button', { name: '下载原始 HTML' }).click()
+    await dialog.getByRole('button', { name: '下载', exact: true }).click()
     await dialog.getByRole('button', { name: '打印', exact: true }).click()
     assert.deepEqual(await page.evaluate(() => window.calls), [['download', 'report'], ['print', 'print']])
   })

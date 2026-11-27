@@ -969,7 +969,7 @@ html body main.answer[data-report-layout] .print-table th,.inspection-results-di
           control.disabled = false;
         }
       }
-      if (window.dsh?.requestResource) view.controls.append(button('下载原始 HTML', function (event) { void fileAction('download', 'report', event.currentTarget); }));
+      if (window.dsh?.requestResource) view.controls.append(button('下载', function (event) { void fileAction('download', 'report', event.currentTarget); }));
       append(view.controls, button('打印', function (event) { void fileAction('print', 'print', event.currentTarget); }),
         button('关闭预览', function () { view.dialog.close(); }));
       append(view.body, status, copy);
