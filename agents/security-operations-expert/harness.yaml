@@ -76,11 +76,11 @@ asset_builds:
       - path: dsh/managed/asset-onboarding-presentation.mjs
         sha256: 478efd3b7808b7e6ec822679fa142ec4913176bee5ad383761e5498082b0c8a8
       - path: dsh/managed/asset-onboarding-runtime.ts
-        sha256: 6876d58078316cdcdd648aed57531aed4ca3866d33c1889af9b0edb605b9823d
+        sha256: 4eecfbb8adceeb51da0a61aca545617fa526b798d3d816ef3c356941b3b776fd
       - path: dsh/managed/asset-workbook.d.mts
         sha256: c32d658aeb5d00f3dc0a2885b21da3f93973ae45ec9e1e53863008b5561c6ae8
       - path: dsh/managed/asset-workbook.mjs
-        sha256: 09c55bca7fbd573fcb11a94f0be951e174becbb80d314dc9a9065c2fcac8c53c
+        sha256: 05cc388d998832b80e6886dc435a4c7ba74fea9cc10d89ebc35e3ab632fc623b
       - path: dsh/managed/attachment-reader/xlsx-extract.mjs
         sha256: cc42b0995351cb64566f68a10b8dd517c08e0dd26a9f1e1f9740527f439db3c3
       - path: dsh/managed/attachment-reader/xlsx-xml.mjs
@@ -92,14 +92,14 @@ asset_builds:
       - path: dsh/managed/cross-module-evidence.d.mts
         sha256: 358ea0b085623a210a3c29d6e5d5546ebc3ccbacb90f0df54ea6cc895f75c575
       - path: dsh/managed/cross-module-evidence.mjs
-        sha256: 258cfcc9ee02b81e5f29a588b87d13db1b73d7b968f5bf8bdd102f6308276fc9
+        sha256: 773d246dc0a83b011e8f570f564fb44047aa6c53cee9ceea488690583de27b6c
       - path: dsh/managed/runtime-require.d.mts
         sha256: 8be7c25b2f091a160eb1202d2c7aabb989e747c801069b07a8704a6ed2aca334
       - path: dsh/managed/runtime-require.mjs
         sha256: 32a1475016b9fa2abbba93ac326e02afcb94b95cda1a2f3852f92034a98d5665
       - path: dsh/managed/security-report-source.mjs
         sha256: 9ece44f9612b5684ecdaa4f0156605ceebf7e709a45082db1db9d94398f58172
-    source_sha256: 111fe7ba36d7fa663eb0e54b69d42fed6886bcdaab27b6d48cb4fbbf7ba5d972
+    source_sha256: 94cf51c3e6802e98c3e0b7aeda5f4f8c8c4868e4f6f7d82ac39cd60c3074058a
     platform_sources:
       - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
         sha256: c3d4718333809081e677a75e0b25809f34bae272e5a5d4c55833f99f5fd8d3d4
@@ -116,5 +116,5 @@ asset_builds:
       - node:zlib
       - node:fs
       - node:module
-    build_digest: 96bdbbfa477cdf6b69a6c171269e0bcabacd1dcff5de0314742ca4c5fdb249d0
-    esm_sha256: f945f174f7ea880de92778e5bca312230648def858a5415693351f026638758a
+    build_digest: f6059fd4c6b77e84edbafa166238f4ac1f68a0328a12a6444794ff388dd42065
+    esm_sha256: ada271f87cb133a764ed8610dbb7822d782bfdf86afb93904534e78ff2b97f38

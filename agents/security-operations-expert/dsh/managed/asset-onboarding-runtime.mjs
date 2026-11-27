@@ -642,7 +642,7 @@ var ASSET_HEADERS = {
     "\u4E1A\u52A1ip",
     "\u4E1A\u52A1ip\u5730\u5740"
   ],
-  hostname: ["hostname", "name", "\u540D\u79F0", "\u4E3B\u673A\u540D", "\u8BBE\u5907\u540D\u79F0", "\u8D44\u4EA7\u540D\u79F0", "\u8BBE\u5907\u540D", "\u8D44\u4EA7\u540D"],
+  hostname: ["hostname", "name", "\u540D\u79F0", "\u4E3B\u673A\u540D", "\u8BBE\u5907\u540D\u79F0", "\u8D44\u4EA7\u540D\u79F0", "\u7EC8\u7AEF\u540D\u79F0", "\u8BBE\u5907\u540D", "\u8D44\u4EA7\u540D", "\u7EC8\u7AEF\u540D"],
   assetType: ["assettype", "type", "\u7C7B\u578B", "\u8BBE\u5907\u7C7B\u578B", "\u8D44\u4EA7\u7C7B\u578B", "\u8BBE\u5907\u7C7B\u522B", "\u8D44\u4EA7\u7C7B\u522B", "\u7C7B\u522B"],
   os: ["os", "\u64CD\u4F5C\u7CFB\u7EDF", "\u7CFB\u7EDF"],
   deployForm: ["deployform", "\u90E8\u7F72\u5F62\u6001", "\u90E8\u7F72\u65B9\u5F0F"],
@@ -2583,7 +2583,7 @@ function buildAssetPreview(identity, args, source, candidates, managed, workbook
       defer(asset, "\u540CIP\u547D\u4E2D\u53F0\u8D26\uFF0C\u4F46\u8EAB\u4EFD\u4F9D\u636E\u4E0D\u8DB3");
       continue;
     }
-    skipped.push({ ip: asset.ip, name: row.hostname, assetId: String(assetId2), reason: "SOC\u53F0\u8D26\u552F\u4E00\u5339\u914D\uFF0C\u540D\u79F0\u548C\u7C7B\u578B\u4E00\u81F4" });
+    skipped.push({ ip: asset.ip, name: row.hostname, assetId: String(assetId2), reason: "SOC\u53F0\u8D26\u552F\u4E00\u5339\u914D\uFF0C\u540D\u79F0\u548C\u7C7B\u578B\u4E00\u81F4", lookup_verified: true });
   }
   const types = {};
   for (const asset of pending) {
@@ -2759,7 +2759,13 @@ async function readScopeInventory(source, skipped, read, signal) {
     await visitInventoryPages(read, (row, assetId2) => {
       const ip = row.ip;
       if (!canonicalIpv4(ip) || found.has(ip) || !ipInDiscoveryScope(ip, source.ranges) || ipInDiscoveryScope(ip, source.excluded_ranges)) return;
-      matched.set(ip, matched.has(ip) ? null : { ip, assetId: assetId2, name: typeof row.hostname === "string" ? row.hostname : "", reason: "\u539F\u8303\u56F4\u5185\u5F53\u524D SOC \u53F0\u8D26\u552F\u4E00\u767B\u8BB0" });
+      matched.set(ip, matched.has(ip) ? null : {
+        ip,
+        assetId: assetId2,
+        name: typeof row.hostname === "string" ? row.hostname : "",
+        reason: "\u539F\u8303\u56F4\u5185\u5F53\u524D SOC \u53F0\u8D26\u552F\u4E00\u767B\u8BB0",
+        lookup_verified: true
+      });
     });
     signal?.throwIfAborted();
     return { rows: [...matched.values()].filter((row) => row !== null), skipped, checked_at: (/* @__PURE__ */ new Date()).toISOString() };

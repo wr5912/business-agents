@@ -106,6 +106,46 @@ test('offline follow-up reads the completed run declared status node with its or
   }
 })
 
+test('a delivered inspection report supplies its verified status to a named offline follow-up', async () => {
+  const { inspectionOfflineHandoff } = await import(moduleUrl)
+  const f = journal()
+  const runId = 'run-inspection'
+  const frozen = { assetIds: [11, 12], count: 2, frozen_at: at, requested: {} }
+  f.user('帮我巡检')
+  f.tool(actual('inspection-compositions', 'inspection_routine'), 'inspection-start', {},
+    { ok: true, result: { run_id: runId, composition_id: 'inspection-routine', status: 'queued', scope: frozen } })
+  f.tool('export_security_report', 'report-call', { kind: 'inspection', run_id: runId },
+    { schema_version: 'security-report/v1', kind: 'inspection', session_id: f.agent.id, source: { kind: 'inspection', run_id: runId } })
+  f.events.at(-1).data.meta = {
+    schema_version: 'security-report/v1', kind: 'inspection', session_id: f.agent.id,
+    source: { kind: 'inspection', run_id: runId },
+    inspection_handoff: { run_id: runId, composition_id: 'inspection-routine', status: 'completed', scope: frozen,
+      detail_nodes: { status: ['root/status'] }, items: [{ ...offline, hostname: '防火墙虚拟机' }, secondOffline] },
+  }
+  f.user('刚才发现防火墙虚拟机离线，帮我查一下原因')
+  const handoff = inspectionOfflineHandoff(f.events, actual)
+  assert.equal(handoff.state, 'confirmed')
+  assert.equal(handoff.candidate.asset.assetId, 11)
+  assert.equal(handoff.candidate.source.call_id, 'report-call')
+  const meta = f.events.find(event => event.data.meta).data.meta
+  meta.inspection_handoff.items[1] = { ...secondOffline, ip: offline.ip, hostname: '防火墙虚拟机' }
+  const callbacks = new Map()
+  apply({ tools: { guard() {} }, mcpSessionManager: { resolveTool: actual }, on: (event, cb) => callbacks.set(event, cb) })
+  const execute = callbacks.get('tools/execute')
+  const call = { name: actual('troubleshooting-compositions', 'diagnose_device_offline'),
+    agent: f.agent, callId: 'offline-follow-up', arguments: { asset: { assetId: 11, ip: offline.ip } } }
+  const blocked = await execute(call, () => assert.fail('同名同 IP 时不能替用户选择'))
+  assert.equal(blocked.isError, true)
+  assert.match(blocked.meta.inspection_offline_choice, /防火墙虚拟机.*资产编号 11/u)
+  assert.match(blocked.meta.inspection_offline_choice, /防火墙虚拟机.*资产编号 12/u)
+  f.user('排查资产编号 11 为什么离线')
+  assert.equal(inspectionOfflineHandoff(f.events, actual).candidate?.asset.assetId, 11)
+  f.user('排查资产编号 44 为什么离线')
+  assert.equal(inspectionOfflineHandoff(f.events, actual).state, 'unknown')
+  meta.inspection_handoff.run_id = 'other-run'
+  assert.notEqual(inspectionOfflineHandoff(f.events, actual).state, 'confirmed')
+})
+
 test('offline evidence points to the exact inspection getters instead of allowing a same-name fault getter', async () => {
   const { inspectionOfflineHandoff } = await import(moduleUrl)
   const f = journal(), registered = new Map(), callbacks = new Map()

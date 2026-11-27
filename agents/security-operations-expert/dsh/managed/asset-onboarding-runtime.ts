@@ -884,7 +884,7 @@ async function loadVerifiedSource(identity: any, source: Value) {
   }
   return record
 }
-type ManagedDiscoveryRow = { ip: string, name: string, assetId: string, reason: string }
+type ManagedDiscoveryRow = { ip: string, name: string, assetId: string, reason: string, lookup_verified?: true }
 type ScopeInventory = { rows: ManagedDiscoveryRow[], skipped: number, checked_at: string | null }
 
 function managedDiscoveryRows(facts: any) {
@@ -1059,7 +1059,7 @@ function buildAssetPreview(identity: any, args: any, source: any, candidates: an
     if (!validAssetId(assetId) || !fields.every(key => present(asset[key]) && present(row[key]) && agrees(key))) {
       defer(asset, '同IP命中台账，但身份依据不足'); continue
     }
-    skipped.push({ ip: asset.ip, name: row.hostname, assetId: String(assetId), reason: 'SOC台账唯一匹配，名称和类型一致' })
+    skipped.push({ ip: asset.ip, name: row.hostname, assetId: String(assetId), reason: 'SOC台账唯一匹配，名称和类型一致', lookup_verified: true })
   }
   const types: Record<string, number> = {}
   for (const asset of pending) { const key = asset.assetType ?? '未知'; types[key] = (types[key] ?? 0) + 1 }
@@ -1208,7 +1208,8 @@ async function readScopeInventory(source: any, skipped: number, read: (args: Val
     await visitInventoryPages(read, (row, assetId) => {
       const ip = row.ip
       if (!canonicalIpv4(ip) || found.has(ip) || !ipInDiscoveryScope(ip, source.ranges) || ipInDiscoveryScope(ip, source.excluded_ranges)) return
-      matched.set(ip, matched.has(ip) ? null : { ip, assetId, name: typeof row.hostname === 'string' ? row.hostname : '', reason: '原范围内当前 SOC 台账唯一登记' })
+      matched.set(ip, matched.has(ip) ? null : { ip, assetId, name: typeof row.hostname === 'string' ? row.hostname : '',
+        reason: '原范围内当前 SOC 台账唯一登记', lookup_verified: true })
     })
     signal?.throwIfAborted()
     return { rows: [...matched.values()].filter((row): row is ManagedDiscoveryRow => row !== null), skipped, checked_at: new Date().toISOString() }

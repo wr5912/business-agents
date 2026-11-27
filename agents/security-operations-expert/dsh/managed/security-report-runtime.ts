@@ -8,7 +8,7 @@ import { registerDeviceStatus } from './device-status-runtime.mjs'
 import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedInspectionRegion } from './inspection-preparation-runtime.mjs'
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs'
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs'
-import { inventoryResolutionText, inventoryTargetForTurn, namedAccessEndpoints, namedAccessProgress,
+import { accessRequestDirection, inventoryResolutionText, inventoryTargetForTurn, namedAccessEndpoints, namedAccessProgress,
   registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 
 type RecordValue = Record<string, any>
@@ -339,7 +339,15 @@ function faultSource(agent: any, turn: number, step: number, canonical: (name: s
     const run = selectTroubleshootingRun(agent.id, events, undefined, canonical)
     if (run?.request_seq === user.seq) return { runId: run.run_id, workflow: run.workflow, sourceId: user.data.id }
   } catch {
-    return { runId: '', workflow: '', sourceId: user.data.id, closingText: '本轮排故启动未取得可核对回执，已保留原调用。' }
+    const call = calls.findLast(event => event.data.step === step - 1
+      && canonical(event.data.name) === 'mcp__troubleshooting-compositions__diagnose_device_offline')
+    const rejection = call && scoped.find(event => event.type === 'tool/result' && event.seq > call.seq
+      && event.data.step === call.data.step && event.data.message?.source?.kind === 'tool'
+      && event.data.message.source.callId === call.data.callId && event.data.message.toolCallId === call.data.callId
+      && event.data.message.isError === true)
+    const choice = rejection?.data.meta?.inspection_offline_choice
+    return { runId: '', workflow: '', sourceId: user.data.id, closingText: typeof choice === 'string' ? choice
+      : '本轮排故启动未取得可核对回执，已保留原调用。' }
   }
   return undefined
 }
@@ -414,11 +422,15 @@ function operatorResultSource(ctx: any, agent: any, turn: number, step: number, 
     if (ctx.tools.get(TARGET_RESOLUTION, agent)) {
       const access = namedAccessEndpoints(prompt), inventory = inventoryTargetForTurn(agent, user.data)
       const region = namedInspectionRegion(prompt)
+      const direct = !access ? accessRequestDirection(prompt) : undefined
       const args = access ? {
         ...(!isIP(access.source) && { source: access.source }),
         ...(!isIP(access.target) && { service: access.target }),
+      } : direct?.parameters && !(isIP(direct.source) && isIP(direct.target)) ? {
+        ...(!isIP(direct.source) && { source: direct.source }),
+        ...(!isIP(direct.target) && { target: direct.target }),
       } : inventory ? { device: inventory } : region ? { region } : undefined
-      if (args) return { sourceId: user.data.id, kind: access ? 'fault' : 'inspection', runId: '', workflow: '',
+      if (args) return { sourceId: user.data.id, kind: access || direct ? 'fault' : 'inspection', runId: '', workflow: '',
         start: { name: TARGET_RESOLUTION, args }, resolveInput: access ? 'access' : inventory ? 'inventory' : undefined } as const
     }
     const inspectionStart = operatorInspectionStart(prompt)
@@ -676,7 +688,7 @@ export function apply(ctx: any) {
     output: {
       schema: { type: 'object' },
       render: (_args: any, value: any) => [{ type: 'text', text: JSON.stringify(['fault-chat/v1', 'inspection-chat/v1'].includes(value.presentation?.schema)
-        ? { ...value, html: undefined, presentation: { schema: value.presentation.schema, run_id: value.presentation.run_id,
+        ? { ...value, html: undefined, inspection_handoff: undefined, presentation: { schema: value.presentation.schema, run_id: value.presentation.run_id,
           readonly: true, bytes: value.presentation.bytes, sha256: value.presentation.sha256, native_card: true, renderer: 'dsh-ui-html' },
           message: value.kind === 'inspection' ? '同Run完整巡检报告已由dsh-ui-html展示。正文只保留一句交付说明及真实文件入口，不重复概览、问题或建议，不再调用show_ui或转抄HTML。' : '同Run逐项排查说明已由dsh-ui-html只读展示。正文只保留真实报告文件引用，面板成功展示后由前端收起。不添加引导语、摘要或额外报告操作，不再调用show_ui或转抄HTML。' }
         : value) }],
@@ -811,6 +823,7 @@ export function apply(ctx: any) {
       }
       let html: string, source: RecordValue, filename: string
       let expectedInspectionBytes: number | undefined
+      let inspectionHandoff: RecordValue | undefined
       let inspectionPresentation: RecordValue | undefined
       let inspectionPrint: { filename: string; data: Buffer } | undefined
       let faultPresentation: RecordValue | undefined
@@ -835,6 +848,7 @@ export function apply(ctx: any) {
         let selected: (typeof candidates)[number] | undefined
         let report: RecordValue | undefined
         let detailArtifact: RecordValue | undefined
+        let selectedRun: RecordValue | undefined
         // 显式run_id的候选始终只有它自己。只有本轮原生自动交付等待终态。
         for (const [index, candidate] of candidates.entries()) {
           let polls = 0
@@ -866,6 +880,7 @@ export function apply(ctx: any) {
             || typeof item.contentType !== 'string' || !/^text\/html(?:\s*;|\s*$)/iu.test(item.contentType)
             || !Number.isSafeInteger(item.bytes) || item.bytes <= 0) throw new Error('原巡检未返回唯一、非空的HTML报告产物')
           selected = candidate; report = item
+          selectedRun = run
           const detailArtifacts = run.artifacts.filter((entry: any) => entry?.id === 'details')
           if (detailArtifacts.length === 1) detailArtifact = detailArtifacts[0]
           break
@@ -892,6 +907,19 @@ export function apply(ctx: any) {
           const printable = data.kind === 'routine' || data.kind === 'deep'
           if (printable && (detail.contentType !== detailArtifact.contentType || Buffer.byteLength(detail.body) !== detailArtifact.bytes
             || detail.run_id !== undefined && detail.run_id !== selected.run_id)) throw new Error('巡检展示明细与原产物不一致')
+          const status = data.checks?.status
+          if (printable && selectedRun?.scope && status?.complete === true && Array.isArray(status.items)
+            && status.items.length > 0 && status.items.length <= 2_000) {
+            const { run_id, composition_id, scope, input, detail_nodes } = selectedRun
+            inspectionHandoff = {
+              run_id, composition_id, status: 'completed', scope,
+              ...(input && { input }), ...(detail_nodes && { detail_nodes }),
+              items: status.items.map((item: RecordValue) => ({
+                assetId: item?.assetId ?? null, ip: item?.ip ?? null, hostname: item?.hostname ?? null,
+                observed_at: item?.observed_at ?? null, status: item?.status ?? null, facts: { online: item?.facts?.online ?? null },
+              })),
+            }
+          }
           const presentationHtml = renderInspectionChat(data)
           inspectionPresentation = { schema: 'inspection-chat/v1', run_id: selected.run_id, readonly: true, html: presentationHtml }
           if (printable) {
@@ -1001,6 +1029,7 @@ export function apply(ctx: any) {
         file_path: path, filename: attachment.name, content_type: 'text/html; charset=utf-8', bytes: attachment.bytes,
         sha256: createHash('sha256').update(data).digest('hex'), attachment_id: attachment.attachmentId,
         source, generated_at: new Date().toISOString(),
+        ...(inspectionHandoff ? { inspection_handoff: inspectionHandoff } : {}),
         ...(inspectionPresentation ? { presentation: inspectionPresentation } : {}),
         ...(faultPresentation ? { presentation: faultPresentation } : {}),
         message: args.kind === 'inspection'

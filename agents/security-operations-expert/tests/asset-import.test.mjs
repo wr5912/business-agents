@@ -227,6 +227,13 @@ test('the four supported input formats produce an equivalent initial clear-text 
   assert.deepEqual(workbook.parseAssetMarkdown('| IP | 名称 | 设备类型 |\n| --- | --- | --- |\n| 192.0.2.1 | 机房汇聚 | 交换机 |').import_candidates, expected)
 })
 
+test('imports alternate terminal name and reordered address columns in XLSX', async () => {
+  const bytes = assetXlsx([['台账', [['终端名称', '设备IP'], ['运维工作站', '192.0.2.11']]]])
+  const { ctx, exec, attachmentId } = source('台账.xlsx', bytes)
+  const result = await workbook.readAssetWorkbook(ctx, exec, attachmentId)
+  assert.deepEqual(result.import_candidates, [{ ip: '192.0.2.11', hostname: '运维工作站' }])
+})
+
 test('merges verified sources deterministically and records both locations of identical assets', async () => {
   const xlsx = await readFile(new URL('./fixtures/assets/import-xlsx.xlsx', import.meta.url))
   const { ctx, exec, attachmentIds } = sources([

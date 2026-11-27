@@ -320,6 +320,23 @@ test('常规与深度巡检从同次运行绑定打印文件，保留审计原�
   })
 })
 
+test('巡检交付仅在工具元数据保存同次设备状态以便续接排故', async t => {
+  const scope = { requested: { assetIds: [11] }, assetIds: [11], count: 1, frozen_at: '2026-11-26T02:00:00Z' }
+  const asset = { assetId: 11, ip: '192.0.2.11', hostname: '防火墙虚拟机',
+    observed_at: '2026-11-26T02:01:00Z', status: 'abnormal', facts: { online: 'offline', unused: '不进入交接' } }
+  const f = await fixture(t, 'inspection', { runFields: { scope }, summaryDetail: {
+    kind: 'routine', run_id: runId, scope, checks: { status: { complete: true, items: [asset] } },
+  } })
+  const result = (await f.execute()).results[0].result
+  assert.equal(result.isError, false, JSON.stringify(result.error))
+  const handoff = result.meta.inspection_handoff
+  assert.equal(handoff.run_id, runId)
+  assert.deepEqual(handoff.scope, scope)
+  assert.deepEqual(handoff.items, [{ ...asset, facts: { online: 'offline' } }])
+  assert.doesNotMatch(JSON.stringify(result.content), /inspection_handoff/u)
+  assert.deepEqual(f.saved[0].data, Buffer.from(html))
+})
+
 test('巡检打印拒绝异常附件摘要和其他运行的明细', async t => {
   const bad = await fixture(t, 'inspection', { details: true, wrongPrintDigest: true })
   const rejected = (await bad.execute()).results[0].result
@@ -718,6 +735,16 @@ test('深度巡检入口不可用后，泛问优先事项沿原请求说明未�
   const user = appendOperatorFollowUp(f.events, '哪些问题需要先处理？')
   const reply = await f.step(1, [user], 2)
   assert.match(reply.find(chunk => chunk.type === 'text-delta')?.text ?? '', /巡检没有取得可核对的运行/u)
+  assert.deepEqual(f.readCalls, [])
+})
+
+test('排故歧义保留原业务门禁的候选提示', async t => {
+  const f = await fixture(t, 'fault', { faultKind: 'device-offline', request: '刚才发现防火墙虚拟机离线，帮我查一下原因' })
+  const choice = '找到两条离线记录，请选择一条。\n- 防火墙虚拟机 · 资产编号 11\n- 防火墙虚拟机 · 资产编号 12'
+  f.events[3].data.message.isError = true
+  f.events[3].data.meta = { inspection_offline_choice: choice }
+  const reply = await f.step(2)
+  assert.equal(reply.find(chunk => chunk.type === 'text-delta')?.text, choice)
   assert.deepEqual(f.readCalls, [])
 })
 

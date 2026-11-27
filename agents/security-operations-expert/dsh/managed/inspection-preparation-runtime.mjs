@@ -245,11 +245,13 @@ function batchAssets(records, cutoff, target, sessionId) {
     const selected = observed.filter(row => target.kind === 'whole' || row.effect === 'newly_observed');
     if (target.kind === 'whole') {
         const preview = batch.findLast(({ value }) => value.kind === 'preview')?.value;
+        const scopeInventory = preview?.summary?.scope_inventory;
         if (!preview || preview.blocked !== false || !Array.isArray(preview.conflicts) || preview.conflicts.length
             || !Array.isArray(preview.assets) || !Array.isArray(preview.skipped)
             || assetPreviewDigest(sessionId, preview) !== digest
             || preview.summary?.candidates !== preview.assets.length + preview.skipped.length
             || preview.summary?.pending !== preview.assets.length || preview.summary?.already_managed !== preview.skipped.length
+            || scopeInventory && scopeInventory.skipped !== scopeInventory.matched
             || !exactMembers(preview.assets.map((row) => row.ip), observed.map(row => row.ip))
             || preview.skipped.some((row) => row.lookup_verified !== true)) {
             throw new Error('整批资产缺少完整核验：需要同批预览、已纳管项的身份核对及各待纳管项的成功读回');
