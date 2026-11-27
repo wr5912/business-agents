@@ -296,6 +296,12 @@ SOC 模拟资产详情返回 `source=XX3AG` 和 `sourceSoftwareId`。保留规�
 
 ## 故障排查
 
+### 报告发布验收
+
+故障排查正文、样式和交付规则以业务仓为准。每次修改组合生成的排故报告，业务侧交付完整业务提交与模板 SHA-256。平台助手在数据仓按同一个业务提交取得报告渲染器及模板，用 `describeFaultReportTemplate` 生成来源，并更新、发布 `troubleshooting-business-access` 与 `troubleshooting-device-offline` 两个组合。验收前回读目标实例实际装载的两个版本及其业务来源。
+
+两个组合各开新会话完成一次只读排故。每次核对 Run 的组合版本，以及 `details.report_template`、`chat` 和 `report` 声明的业务提交和模板摘要。浏览器确认聊天与预览的正文一致，「下载原始 HTML」的完整字节与同 Run 的 `report` 制品一致，打印入口使用该 Run。两项新 Run 和各入口均通过后判定发布通过。历史 Run 按当时的版本和保存的原件复验。
+
 #### U-FLT-018 终端名和业务名
 
 **用户输入**

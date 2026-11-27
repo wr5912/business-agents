@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { createFaultReportArtifacts } from '../dsh/managed/fault-report-artifacts.mjs'
+import { createFaultReportArtifacts, describeFaultReportTemplate, FAULT_REPORT_TEMPLATE_PATH } from '../dsh/managed/fault-report-artifacts.mjs'
 
 const path = 'agents/security-operations-expert/dsh/workspace/.agents/skills/fault-analysis/assets/fault-diagnosis.html'
 const template = await readFile(new URL('../dsh/workspace/.agents/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
@@ -32,6 +32,24 @@ function presentation(html) {
   assert.ok(data, '固定模板应携带原 Run 的呈现数据')
   return JSON.parse(data[1])
 }
+
+test('发布接线可从同一业务快照取得两个排故组合的规范模板来源', () => {
+  const described = describeFaultReportTemplate(template, templateSource.commit)
+  assert.equal(FAULT_REPORT_TEMPLATE_PATH, path)
+  assert.deepEqual(described, { source: 'business:security-operations-expert', ...templateSource })
+  assert.throws(() => describeFaultReportTemplate(template, 'main'), /业务提交/u)
+  assert.throws(() => describeFaultReportTemplate('<html></html>', templateSource.commit), /模板/u)
+
+  const render = createFaultReportArtifacts(template, described)
+  for (const kind of ['business-access', 'device-offline']) {
+    const [report, details, chat] = render(fixture(kind))
+    assert.deepEqual(JSON.parse(details.body).report_template, described)
+    for (const html of [report.body, chat.body]) {
+      assert.ok(html.includes(`name="report-template-source" content="${described.source}@${described.commit}"`))
+      assert.ok(html.includes(`name="report-template-sha256" content="${described.sha256}"`))
+    }
+  }
+})
 
 test('业务渲染器为两种排故生成同一模板的审计 HTML、明细和聊天 HTML', () => {
   const render = createFaultReportArtifacts(template, templateSource)
