@@ -3293,7 +3293,7 @@ function previewPresentationReply(agent, turn, step, signal) {
 
 ${value.markdown}`;
     if (value.presentation?.native_card !== true || meta?.status !== "presented" || meta.ui_id !== callId || meta.presentation?.schema !== "asset-preview/v1" || typeof meta.html !== "string" || !htmlMatchesPreview(htmlPreviewData(meta.html), value)) return void 0;
-    return value.inventory_evidence && value.user_message ? value.user_message : previewClosure(value);
+    return value.inventory_evidence && value.user_message ? value.user_message : "";
   } catch {
     return void 0;
   }
@@ -3826,7 +3826,7 @@ function programAssetReply(agent, turn, step, signal, messages, discoveryTool, r
     ].join("\n") };
   }
   if (record2.native_phase === "start" && originalNativeDiscovery(identity)) {
-    return { signal, text: record2.user_message, args: { action: "query" } };
+    return { signal, args: { action: "query" } };
   }
   if (record2.native_phase === "query" && progressSelection(identity.request)) {
     const continued = record2.state === "completed" && record2.ready_for_preview ? "\u539F\u53D1\u73B0\u4EFB\u52A1\u5DF2\u5B8C\u6210\uFF0C\u8BC1\u636E\u5DF2\u6838\u5B9E\u3002\u53EF\u67E5\u770B\u672C\u6B21\u5F85\u7EB3\u7BA1\u6E05\u5355\u3002" : record2.user_message;

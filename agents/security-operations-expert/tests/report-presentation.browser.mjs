@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { after, before, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import vm from 'node:vm'
 import { renderAssetPreview } from '../dsh/managed/asset-onboarding-presentation.mjs'
 import { renderInspectionDocument } from '../dsh/managed/inspection-report-card/template.mjs'
 import { injectJsonData } from '../dsh/managed/business-html.mjs'
@@ -305,4 +306,63 @@ test('已纳管标题、数量和待纳管章号持续显示，只切换设备�
     assert.equal(await brief.isVisible(), true)
     assert.equal(await page.locator('.pending-heading .section-number').innerText(), '3')
   })
+})
+
+test('展开 12 条已纳管记录后，待纳管输入项和按钮仍能从对话滚动到达', async () => {
+  const preview = {
+    preview_digest: 'b'.repeat(64), session_id: 'asset-expanded-layout', route: 'manual',
+    table: { columns: ['序号', 'IP', '名称', '设备类型', '操作系统', '部署形态', '状态'],
+      rows: [['1', '192.0.2.21', '设备甲', '主机', '', '', '待纳管'], ['2', '192.0.2.22', '设备乙', '主机', '', '', '待纳管']] },
+    summary: { candidates: 14, already_managed: 12, pending: 2 },
+    skipped: Array.from({ length: 12 }, (_, i) => ({ ip: '192.0.2.' + (i + 1), name: '已登记设备', assetId: i + 1 })),
+  }
+  const html = renderAssetPreview(preview, [
+    ['扫描范围', '192.0.2.1-192.0.2.22'], ['扫描状态', '已完成'], ['地址概况', '范围内 22 个地址'],
+    ['发现结果', '本次发现 2 台设备'], ['纳管概要', '已纳管 12 台，待纳管 2 台。尚未新增资产。'],
+  ])
+  const React = {
+    createElement: (type, props, ...children) => ({ type, props, children }),
+    useRef: current => ({ current }), useEffect: () => {}, useMemo: callback => callback(),
+    useCallback: callback => callback, useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
+  }
+  let plugin
+  const client = await readFile(new URL('../dsh/managed/dsh-ui-html/lib/client.js', import.meta.url), 'utf8')
+  vm.runInNewContext(client, { window: { __ModuleLoader__: { load: ({ factory }) => { plugin = factory(() => React) } } } })
+  const card = plugin.SettledCard({ callId: 'fixture', meta: { status: 'presented', html, presentation: { schema: 'asset-preview/v1' } } })
+  const document = card.children.find(node => node?.props?.className === 'dsh-ui-html-frame').children[0].props.srcDoc
+  const page = await browser.newPage({ viewport: { width: 800, height: 560 } })
+  try {
+    await page.setContent('<iframe sandbox="allow-scripts" style="display:block;width:100%;border:0"></iframe>')
+    await page.evaluate(srcdoc => {
+      const frame = window.document.querySelector('iframe')
+      addEventListener('message', ({ source, data }) => {
+        if (source !== frame.contentWindow) return
+        if (data?.__dshUiReady === 1) source.postMessage({ __dshUiHost: 1, v: 1, ready: true, layout: { maxHeight: 400 } }, '*')
+        if (data?.__dshUiSize === 1) frame.style.height = Math.max(140, data.height) + 'px'
+      })
+      frame.srcdoc = srcdoc
+    }, document)
+    const frame = page.frameLocator('iframe')
+    const managed = frame.locator('#managed .managed-scroll')
+    const confirm = frame.locator('#confirm')
+    await frame.locator('#managed > summary').click()
+    const figures = await managed.evaluate(element => ({
+      managed: element.clientHeight, pending: document.querySelector('.table-wrap').clientHeight,
+    }))
+    assert.ok(figures.managed >= 300, JSON.stringify(figures))
+    assert.ok(figures.pending >= 120, JSON.stringify(figures))
+    for (const width of [800, 390]) {
+      await page.setViewportSize({ width, height: 560 })
+      const name = frame.getByRole('textbox', { name: '第2行 资产名称' })
+      await name.fill('设备乙已编辑')
+      assert.equal(await name.inputValue(), '设备乙已编辑')
+      await confirm.scrollIntoViewIfNeeded()
+      const bounds = await confirm.boundingBox()
+      assert.ok(bounds.y >= 0 && bounds.y + bounds.height <= 561)
+      assert.equal(await confirm.isEnabled(), true)
+      assert.ok(await page.evaluate(() => window.scrollY > 0))
+    }
+  } finally {
+    await page.close()
+  }
 })

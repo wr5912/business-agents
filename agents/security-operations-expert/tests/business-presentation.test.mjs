@@ -39,9 +39,9 @@ test('only the three business schemas receive the common chat skin, after the or
   assert.equal(find(generic, node => node?.props?.className === 'dsh-ui-html-frame').props.style.height, '900px')
 })
 
-test('asset editing keeps the bounded data area instead of expanding the whole interactive form', async () => {
+test('asset previews follow their full height so the pending list can scroll with the chat', async () => {
   const tree = render(await client(), 'asset-preview/v1')
-  assert.equal(find(tree, node => node?.props?.className === 'dsh-ui-html-frame').props.style.height, '900px')
+  assert.equal(find(tree, node => node?.props?.className === 'dsh-ui-html-frame').props.style.height, '2600px')
 })
 
 test('report chapters use shallow decimal numbering without rewriting the saved artifact or other numbers', async () => {

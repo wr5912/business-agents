@@ -359,6 +359,10 @@ html[data-dsh-business] ::-webkit-scrollbar{width:8px;height:8px}
 html[data-dsh-business] ::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
 html[data-dsh-business] ::-webkit-scrollbar-thumb:hover{background:var(--muted)}
 html[data-dsh-business="asset"] body{font-size:13px}
+html[data-dsh-business="asset"] .simple-list{max-height:none}
+html[data-dsh-business="asset"] .managed-scroll{max-height:320px}
+html[data-dsh-business="asset"] .table-wrap{max-height:440px;flex-shrink:0}
+html[data-dsh-business="asset"] :is(.managed-scroll,.table-wrap){overscroll-behavior:auto}
 html[data-dsh-business="inspection"],html[data-dsh-business="fault"],html[data-dsh-business="inspection"] body,html[data-dsh-business="fault"] body{height:auto;min-height:0;max-height:none;overflow:visible;scrollbar-gutter:auto}
 html[data-dsh-business="inspection"] body,html[data-dsh-business="fault"] body{display:flow-root}
 `
@@ -1011,11 +1015,11 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
     function cardsBefore(turn, seq) {
       const state = turn?.data?.get?.(TURN_CARDS_KEY)
       const cards = state?.cards ?? []
-      // The status result is complete before the final one-line reply. Mount
-      // its large iframe once in the settled tail, avoiding a move on closure.
+      // Asset previews and fault reports can finish the turn with their card.
       return (Array.isArray(cards) ? cards : []).filter((card) =>
-        (card.seq < seq || state.ended === true && card.meta?.kind === 'fault'
-          && card.meta.presentation?.schema === 'fault-chat/v1' && card.meta.status === 'static')
+        (card.seq < seq || state.ended === true && (
+          card.meta?.presentation?.schema === 'asset-preview/v1' && card.meta.status === 'presented'
+          || card.meta?.kind === 'fault' && card.meta.presentation?.schema === 'fault-chat/v1' && card.meta.status === 'static'))
         && (!card.meta?.deviceStatus && !card.meta?.deferUntilTurnEnd || state.ended === true))
     }
 
@@ -1082,14 +1086,14 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       const html = typeof meta?.html === 'string' ? meta.html : ''
       const embedded = embeddedPresentation(html)
       const business = embedded ? businessKind(meta) : ''
-      const flowingReport = readonly && (business === 'inspection' || business === 'fault')
+      const flowWithChat = business === 'asset' || readonly && (business === 'inspection' || business === 'fault')
       const { maxHeight, layout } = useFrameLayout(frameRef, embedded, frameVersion)
       const csp =
         typeof bridge?.info?.csp === 'string'
           ? bridge.info.csp
           : "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
       const doc = React.useMemo(() => buildDocument(html, csp, business), [html, csp, business])
-      const frameHeight = flowingReport ? `${height}px` : embedded ? `${Math.min(height, maxHeight)}px` : expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
+      const frameHeight = flowWithChat ? `${height}px` : embedded ? `${Math.min(height, maxHeight)}px` : expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
 
       const pushTheme = React.useCallback(() => {
         const frame = frameRef.current
@@ -1223,7 +1227,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
             }
             const next = Number(data.height)
             if (Number.isFinite(next) && next > 0) {
-              setHeight(flowingReport ? Math.max(MIN_HEIGHT, Math.ceil(next)) : Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.ceil(next))))
+              setHeight(flowWithChat ? Math.max(MIN_HEIGHT, Math.ceil(next)) : Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.ceil(next))))
             }
             return
           }
@@ -1238,7 +1242,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
         }
         window.addEventListener('message', onMessage)
         return () => { disposed = true; controller.abort(); window.removeEventListener('message', onMessage) }
-      }, [pushTheme, sendToHost, live, submitted, bridge, sending, props.resourceSessionId, props.readResource, props.openFile, meta?.resources, frameVersion])
+      }, [pushTheme, sendToHost, live, submitted, bridge, sending, props.resourceSessionId, props.readResource, props.openFile, meta?.resources, frameVersion, flowWithChat])
 
       const status = readonly ? 'static' : live ? 'running' : 'settled'
       const summary = readonly ? t('row.static') : live ? t('row.running') : submitted !== null ? t('row.submitted') : t('row.settled')

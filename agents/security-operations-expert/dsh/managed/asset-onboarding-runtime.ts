@@ -1744,8 +1744,7 @@ function previewPresentationReply(agent: any, turn: number, step: number, signal
     if (value.presentation?.native_card !== true || meta?.status !== 'presented' || meta.ui_id !== callId
       || meta.presentation?.schema !== 'asset-preview/v1' || typeof meta.html !== 'string'
       || !htmlMatchesPreview(htmlPreviewData(meta.html), value)) return undefined
-    return value.inventory_evidence && value.user_message ? value.user_message
-      : previewClosure(value)
+    return value.inventory_evidence && value.user_message ? value.user_message : ''
   } catch {
     // 缺少完整预览证据时交回现有回复路径。
     return undefined
@@ -2318,7 +2317,7 @@ function programAssetReply(agent: any, turn: number, step: number, signal: Abort
       ...conflicts.map((issue: any) => `${cell(issue.ip)} 涉及 ${issue.locations?.map(location).join('、') ?? '来源行待核实'}。`)].join('\n') }
   }
   if (record.native_phase === 'start' && originalNativeDiscovery(identity)) {
-    return { signal, text: record.user_message, args: { action: 'query' } }
+    return { signal, args: { action: 'query' } }
   }
   if (record.native_phase === 'query' && progressSelection(identity.request)) {
     const continued = record.state === 'completed' && record.ready_for_preview ? '原发现任务已完成，证据已核实。可查看本次待纳管清单。' : record.user_message

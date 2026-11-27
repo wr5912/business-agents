@@ -25,6 +25,23 @@ const meta = kind => ({ schema_version: 'security-report/v1', kind, session_id: 
   v: 1, status: 'static', html: '<!doctype html><html><body>fixed report</body></html>',
   presentation: { schema: kind + '-chat/v1', readonly: true, renderer: 'dsh-ui-html', run_id: 'run-fixture' } })
 
+test('资产预览在没有文字回复的轮次尾部显示一次', async () => {
+  const { select, definition } = await client('dsh-ui-html/lib/client.js')
+  const start = { seq: 1, type: 'turn/start', data: { turn: 1 } }
+  const result = { seq: 4, type: 'tool/result', data: {
+    turn: 1, meta: { status: 'presented', html: '<main>资产清单</main>', presentation: { schema: 'asset-preview/v1' } },
+    message: { source: { kind: 'tool', callId: 'asset-preview' } },
+  } }
+  let state = definition.start({}, { event: start })
+  const append = event => { state = definition.update({ state }, { event }) }
+  const selectAt = seq => select({ seq, turn: { data: new Map([[definition.kind, state]]) } })
+  append(result)
+  assert.equal(selectAt(3), null)
+  append({ seq: 5, type: 'turn/end', data: { turn: 1 } })
+  assert.deepEqual(Array.from(selectAt(3) ?? [], card => card.callId), ['asset-preview'])
+  assert.deepEqual(Array.from(selectAt(6), card => card.callId), ['asset-preview'])
+})
+
 for (const path of ['dsh-ui-html/lib/client.js', 'security-report-download/client.js']) test(path + '：工具交付即结束时，故障面板在原生轮次尾部显示一次', async () => {
   const { select, definition } = await client(path)
   const replay = kind => {

@@ -472,7 +472,9 @@ test('程序通过注册的高层MCP直接启动一次，其他调用不能借�
   assert.deepEqual(f.reads, [{name: 'discover_assets', args}])
   f.recordResult(receipt, {id: call.id, tool: call.name})
   await f.enterStep({turn: 2, step: 2})
-  const continuation = (await f.stream()).find(chunk => chunk.block?.type === 'tool-call')?.block
+  const followup = await f.stream()
+  assert.ok(followup.every(chunk => chunk.type !== 'text-delta'))
+  const continuation = followup.find(chunk => chunk.block?.type === 'tool-call')?.block
   assert.deepEqual(JSON.parse(continuation.arguments), {action: 'query'})
   const repeated = f.appendUser('对192.0.2.10-192.0.2.12执行资产纳管', 3)
   await f.enterStep({turn: 3, step: 1, messages: [repeated]})
@@ -673,19 +675,14 @@ test('cancelled or mismatched native UI receipts are not converted into a fresh 
   }
 })
 
-test('原生预览仅交付一次可独立阅读的收尾，不重复清单', async t => {
+test('原生预览以卡片结束本轮，跳过重复的文字总结', async t => {
   const f = await fixture(t), batch = await f.execute(), result = batch.results[0].result
   assert.equal(result.isError, false)
   f.recordPreview(result.value)
 
   await f.enterStep()
   const chunks = await f.stream()
-  const text = chunks.find(chunk => chunk.type === 'text-delta')?.text
-  assert.match(text ?? '', /已纳管 0 台.*待纳管 1 台/u)
-  assert.match(text, /尚未新增/u)
-  assert.doesNotMatch(text, /资产扫描概况/u, 'the overview stays in the native card')
-  assert.doesNotMatch(text, /^\s*\|/mu, 'the frozen table stays in the native card')
-  assert.ok(chunks.every(chunk => chunk.block?.type !== 'tool-call'))
+  assert.deepEqual(chunks, [{type: 'finish', reason: {kind: 'stop'}}])
   assert.equal(f.modelCalls, 0)
   assert.equal(f.calls.length, 1, '正式回复沿用已展示的原生卡片')
   await f.stream()
