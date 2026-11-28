@@ -604,7 +604,9 @@ if(rows.length)applyFilter();
     return template.replace(/\{\{([A-Z_]+)\}\}/g, (_match, key) => {
       if (!Object.hasOwn(values, key)) throw new Error(`Missing fault template field: ${key}`);
       const value = values[key];
-      return isObject(value) && trustedFragments.has(value) ? value.html : escapeHtml(String(value ?? ""));
+      if (isObject(value) && trustedFragments.has(value)) return value.html;
+      const valueText = String(value ?? "");
+      return part === "receipt" && key === "CONTENT" ? escapeHtml(valueText) : escapeReportText(valueText);
     });
   }
   function latestOnline(value) {
@@ -685,7 +687,10 @@ if(rows.length)applyFilter();
   }
   function displayTime(value) {
     if (typeof value !== 'string') return '';
-    return value.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/u, '$1 $2');
+    return value.replace(/\b(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?!\d)/gu, '$1 $2');
+  }
+  function escapeReportText(value) {
+    return escapeHtml(displayTime(value));
   }
   function contextA(report, evidence, receipts = [], receiptChars = Infinity) {
     const c = asObject(report.unified_conclusion), scope = asObject(c.impactScope), root = asObject(c.rootCause);
@@ -926,7 +931,7 @@ if(rows.length)applyFilter();
       const rows = refs.flatMap(entry => {
         const path = pathGaps(entry);
         const gaps = ["portEvidence", "routeEvidence"].includes(entry.item.check) ? [] : evidenceGaps(entry.item);
-        let facts = (path.length ? path : [observationSummary(entry, false), ...gaps]).map(line => escapeHtml(line));
+        let facts = (path.length ? path : [observationSummary(entry, false), ...gaps]).map(escapeReportText);
         const candidates = records(entry.item.candidate_policy_checks).filter(check =>
           typeof check.object === "string" && check.object.trim() && typeof check.message === "string" && check.message.trim());
         if (candidates.length) {
@@ -935,7 +940,7 @@ if(rows.length)applyFilter();
           const matched = candidates.filter(check => objects.has(check.object));
           const selected = !evidenceObjects.length && candidates.length === 1 ? candidates : matched;
           if (selected.length) facts = selected.map(check =>
-            '<strong class="evidence-object">' + escapeHtml(check.object) + '</strong> · ' + escapeHtml(socStateInEvidence(check.message)));
+            '<strong class="evidence-object">' + escapeReportText(check.object) + '</strong> · ' + escapeReportText(socStateInEvidence(check.message)));
         }
         const source = offline && Object.hasOwn(checkNames, entry.item.check) ? escapeHtml(checkName(entry.item)) + " · " : "";
         return [...new Set(facts)].map((row, index) => index === 0 ? source + row + " " + cite(entry) : row);
@@ -955,7 +960,7 @@ if(rows.length)applyFilter();
       const rows = cause.id === "policy-block" ? facts.flatMap((entry) => [...records(entry.item.policy_checks), ...records(entry.item.candidate_policy_checks)]) : cause.id === "link-abnormal" ? facts.flatMap((entry) => records(entry.item.link_checks)) : [];
       const objectRows = rows.length ? `<ul class="policy-facts">${rows.map((check) => faultFill("object", { OBJECT: text(check.object),
         MESSAGE: check.message === "策略数据待核查" ? "现有策略记录不足，无法判断是否影响本次连接。" : socStateInEvidence(check.message), INTERFACE: check.interface ? ` \xB7 \u63A5\u53E3 ${text(check.interface)}` : "" })).join("")}</ul>` : "";
-      const flows = cause.id === "policy-block" ? facts.filter((entry) => entry.item.check === "policyEvidence").map((entry) => `<p class="flow-fact">\u6D41\u91CF\u8BB0\u5F55\uFF1A${escapeHtml(observationSummary(entry))} ${cite(entry)}</p>`).join("") : "";
+      const flows = cause.id === "policy-block" ? facts.filter((entry) => entry.item.check === "policyEvidence").map((entry) => `<p class="flow-fact">\u6D41\u91CF\u8BB0\u5F55\uFF1A${escapeReportText(observationSummary(entry))} ${cite(entry)}</p>`).join("") : "";
       const tone = refutedOf(cause) ? "refuted" : uncoveredItems.includes(String(cause.id)) ? "uncovered" : cause.status === "confirmed" ? "confirmed" : "pending";
       return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: tone, STATE: stateCn(cause), FACTS: fragment(detail), OBJECTS: fragment(objectRows + flows + fieldFor(cause.id).map(fieldLine).join('')), REASON: reasonOf(cause) });
     }).join("") || empty("\u672A\u4FDD\u5B58\u672C\u8F6E\u5019\u9009\u53CA\u9010\u9879\u68C0\u67E5\u3002");

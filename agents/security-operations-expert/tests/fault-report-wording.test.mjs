@@ -234,7 +234,8 @@ test('短依据直接显示，多条依据按同次证据和设备逐条列出',
         { object: '另一防火墙（192.0.2.1）', message: '另一台设备的记录' },
       ] },
       { id: 'path', run_id: runId, check: 'configuration-path', execution_status: 'completed',
-        business_path: { complete: false }, gaps: [{ reason: '首跳还没查到' }, { reason: '回程还没查到' }] },
+        business_path: { complete: false }, gaps: [{ reason: '首跳还没查到' }, { reason: '回程还没查到' },
+          { reason: '已有 NAT 生效快照，采集时间 2026-11-03T09:45:04.184181，待核对。' }] },
       { id: 'prior', run_id: 'older', check: 'routeEvidence', execution_status: 'completed' },
       { id: 'route', run_id: runId, check: 'routeEvidence', execution_status: 'completed',
         evidence: { status: 'CANDIDATES', candidates: [{}] },
@@ -263,10 +264,12 @@ test('短依据直接显示，多条依据按同次证据和设备逐条列出',
   assert.match(next, /依据<\/span><div>还没查到这个端口的监听记录，先核对目标主机上的服务 [^]*?\[F1\]/u)
   assert.match(next, /<li><strong[^>]*>防火墙 A（192\.0\.2\.1）<\/strong>.*<\/li><li><strong[^>]*>防火墙 B（192\.0\.2\.2）<\/strong>/u)
   assert.doesNotMatch(next, /另一防火墙|另一台设备的记录/u)
-  assert.match(next, /<li>首跳还没查到 [^]*?\[F3\][^]*?<\/li><li>回程还没查到<\/li><li>查到候选路由，实际走哪一条还要核实/u)
+  assert.match(next, /<li>首跳还没查到 [^]*?\[F3\][^]*?<\/li><li>回程还没查到<\/li><li>已有 NAT 生效快照，采集时间 2026-11-03 09:45:04，待核对。<\/li><li>查到候选路由，实际走哪一条还要核实/u)
   assert.equal((next.match(/首跳还没查到/gu) ?? []).length, 1)
   assert.doesNotMatch(next, /status=CANDIDATES/u)
   assert.match(html, /目标服务（198\.51\.100\.20:8080\/TCP）/u)
+  assert.match(html, /采集时间 2026-11-03 09:45:04，待核对/u)
+  assert.doesNotMatch(html, /2026-11-03T09:45:04/u)
   assert.doesNotMatch(html, /目标服务未监听（198\.51\.100\.20:8080\/TCP）/u)
   assert.match(html, /<div class="observation">[^]*?<ul class="evidence-rows"><li>[^]*?<\/li><li>/u)
 })
