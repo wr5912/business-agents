@@ -159,12 +159,11 @@ export async function observeInstanceEndpoint({ mode, target, port }, signal) {
   const startedAt = new Date().toISOString()
   const { address, sourcePort, outcome, code, mechanism } = mode === 'tcp' ? await tcp({ target, port }, signal) : await icmp(target, signal)
   signal?.throwIfAborted()
-  const hostIp = process.env.SECOPS_PROBE_HOST_IP?.trim()
   return { schema: 'fault-instance-observation/v1', provider: 'instance-runtime', mode, target, startedAt,
     observedAt: new Date().toISOString(), outcome,
     ...(mode === 'tcp' && { port }),
     ...(code && { code }), ...(mechanism && { mechanism }),
-    observer: { hostname: hostname(), ...(isIPv4(hostIp) && !/^(?:0|127)\./u.test(hostIp) && { hostIp }), ...(address && { address }),
+    observer: { hostname: hostname(), ...(address && { address }),
       ...(Number.isInteger(sourcePort) && { sourcePort }) } }
 }
 

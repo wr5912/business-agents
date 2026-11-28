@@ -709,16 +709,16 @@ export function apply(ctx) {
         }
         const current = deliveries.get(agent.id);
         if (current?.turn === turn && current.step + 1 === step && current.resolveInput) {
-            const receipt = current.resolveInput === 'inspection-lookup' ? agent.session.snapshotEvents().findLast(event =>
-                event.type === 'tool/result' && event.data.turn === turn && event.data.message?.toolCallId === current.callId
+            const lookup = current.lookup;
+            const receipt = lookup ? agent.session.snapshotEvents().findLast((event) => event.type === 'tool/result' && event.data.turn === turn && event.data.message?.toolCallId === current.callId
                 && event.data.message?.source?.callId === current.callId) : undefined;
-            const nextInput = current.resolveInput === 'inspection-lookup'
+            const nextInput = lookup
                 ? { sourceId: current.sourceId, kind: 'inspection', runId: '', workflow: '',
-                    closingText: inspectionLookupReply(receipt, selectedAssetTargets(agent)?.[current.lookup.role], current.lookup) }
+                    closingText: inspectionLookupReply(receipt, selectedAssetTargets(agent)?.[lookup.role], lookup) }
                 : current.resolveInput === 'inventory'
-                ? { sourceId: current.sourceId, kind: 'inspection', runId: '', workflow: '',
-                    closingText: inventoryResolutionText(selectedAssetTargets(agent)?.device) }
-                : namedAccessDelivery(ctx, agent, current.sourceId, namedAccessProgress(agent));
+                    ? { sourceId: current.sourceId, kind: 'inspection', runId: '', workflow: '',
+                        closingText: inventoryResolutionText(selectedAssetTargets(agent)?.device) }
+                    : namedAccessDelivery(ctx, agent, current.sourceId, namedAccessProgress(agent));
             if (nextInput) {
                 const delivery = { ...nextInput, turn, step, callId: `${nextInput.kind}-report-${randomUUID()}` };
                 deliveries.set(agent.id, delivery);

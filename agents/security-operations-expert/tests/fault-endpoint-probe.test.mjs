@@ -100,13 +100,7 @@ test('instance ICMP result omits fields that were not observed', async () => {
   assert.deepEqual(JSON.parse(JSON.stringify(result)), result, 'DSH requires a lossless JSON tool receipt')
 })
 
-test('a refused TCP connection retains its actual local socket address and shows the configured host address', async t => {
-  const previousHost = process.env.SECOPS_PROBE_HOST_IP
-  process.env.SECOPS_PROBE_HOST_IP = '192.0.2.80'
-  t.after(() => {
-    if (previousHost === undefined) delete process.env.SECOPS_PROBE_HOST_IP
-    else process.env.SECOPS_PROBE_HOST_IP = previousHost
-  })
+test('a refused TCP connection keeps the local socket address in the receipt', async () => {
   const server = createServer()
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const port = server.address().port
@@ -114,9 +108,8 @@ test('a refused TCP connection retains its actual local socket address and shows
   const result = await observeInstanceEndpoint({ mode: 'tcp', target: '127.0.0.1', port })
   assert.equal(result.outcome, 'refused')
   assert.equal(result.observer.address, '127.0.0.1')
-  assert.equal(result.observer.hostIp, '192.0.2.80')
   assert.ok(result.observer.sourcePort > 0)
-  const message = instanceProbeSummary(result, {})
+  const message = instanceProbeSummary({ ...result, observer: { ...result.observer, hostIp: '192.0.2.80' } }, {})
   assert.match(message, /在宿主机 192\.0\.2\.80 上测试 127\.0\.0\.1:/u)
   assert.doesNotMatch(message, /安全运营实例/u)
 })

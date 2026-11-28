@@ -11,10 +11,11 @@ import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evid
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs'
 import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener } from './fault-endpoint-probe.mjs'
 import { accessEvidenceScope, mergeAccessChecks, planAccessChecks, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs'
-import { accessRequestDirection, inventoryResolutionText, inventoryTargetForTurn, literalAccessParameters, namedAccessEndpoints, namedAccessProgress,
+import { accessRequestDirection, inspectionLookup, inventoryResolutionText, inventoryTargetForTurn, literalAccessParameters, namedAccessEndpoints, namedAccessProgress,
   registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 
 type RecordValue = Record<string, any>
+type InspectionLookup = NonNullable<ReturnType<typeof inspectionLookup>>
 export const name = 'security-report-runtime'
 export const inject = ['tools']
 const record = (value: any): value is RecordValue => value !== null && typeof value === 'object' && !Array.isArray(value)
@@ -220,7 +221,8 @@ type ReportDelivery = {
   kind: 'inspection' | 'fault'; turn: number; step: number; runId: string; workflow: string; callId: string; sourceId: string;
   resumed?: boolean; view?: 'summary' | 'verification'; intent?: string; emitted?: boolean; claimed?: boolean; closingText?: string; failure?: string
   start?: { name: string; args: RecordValue }
-  resolveInput?: 'inventory' | 'access'
+  resolveInput?: 'inspection-lookup' | 'inventory' | 'access'
+  lookup?: InspectionLookup
   requiresAdmission?: boolean
   collectAccess?: boolean
   fallback?: boolean
@@ -416,8 +418,9 @@ function namedAccessDelivery(ctx: any, agent: any, sourceId: string, progress: R
   const closingText = progress.state === 'cancelled' ? '本次排故已取消。'
     : progress.state === 'submitted' ? '本次排故已提交，请查看原运行。'
       : progress.state === 'conflict' ? '收到的访问参数有冲突。请重新说清两端、协议和端口，本次未启动排故。'
-        : progress.state === 'needs_source' ? sourceLookupText(progress.sourceState)
-          : `还需要${progress.missingText}。请在聊天中补充，本次还未启动排故。`
+        : progress.state === 'needs_source' ? candidatePrompt(progress.candidates, '源端设备') ?? sourceLookupText(progress.sourceState)
+          : progress.state === 'needs_target' ? candidatePrompt(progress.candidates, '目的设备') ?? '请提供准确的目的设备名或 IP。'
+            : `还需要${progress.missingText}。请在聊天中补充，本次还未启动排故。`
   return { ...base, closingText }
 }
 
@@ -426,6 +429,24 @@ function sourceLookupText(state?: string) {
     return '本次没能从 SOC 台账核实源端设备，排故还未启动。'
   }
   return '还不能确认从哪台设备访问。请提供准确的源设备名或 IP。'
+}
+
+function candidatePrompt(candidates: RecordValue[] | undefined, noun: string) {
+  if (!candidates?.length) return
+  return `查到相似的${noun}。请确认你指的是哪一个。\n\n` + candidates
+    .map((row, index) => `${index + 1}. ${row.hostname ?? row.name}${row.ip ? `（${row.ip}）` : ''}`).join('\n')
+}
+
+function inspectionLookupReply(receipt: RecordValue | undefined, selected: RecordValue | undefined, lookup: InspectionLookup) {
+  const noun = lookup.role === 'device' ? '设备' : '区域'
+  const meta = receipt?.data.meta ?? receipt?.data.message?.meta
+  if (receipt?.data.message?.isError !== true && meta?.deviceStatus) return '已展示所选范围内的设备状态，可展开查看依据。'
+  if (selected?.state === 'confirmed') return '已经确认查询范围，本次未能读取设备状态。'
+  const matches = candidatePrompt(selected?.candidates, noun)
+  if (matches) return matches
+  if (selected?.state === 'not_found') return `SOC 台账未找到「${lookup.query}」。请补充准确的${noun}名称${lookup.role === 'device' ? '或 IP' : ''}。`
+  if (['unavailable', 'denied', 'failed', 'incomplete'].includes(selected?.state)) return '本次未能从 SOC 台账核对查询范围。'
+  return `请补充准确的${noun}名称${lookup.role === 'device' ? '或 IP' : ''}。`
 }
 
 function operatorResultSource(ctx: any, agent: any, turn: number, step: number, canonical: (name: string) => string, inbound?: any) {
@@ -462,6 +483,9 @@ function operatorResultSource(ctx: any, agent: any, turn: number, step: number, 
     const accessContinuation = namedAccessDelivery(ctx, agent, user.data.id, namedAccessProgress(agent, user.data))
     if (accessContinuation) return accessContinuation
     if (ctx.tools.get(TARGET_RESOLUTION, agent)) {
+      const lookup = inspectionLookup(prompt)
+      if (lookup) return { sourceId: user.data.id, kind: 'inspection', runId: '', workflow: '',
+        start: { name: TARGET_RESOLUTION, args: { [lookup.role]: lookup.query } }, resolveInput: 'inspection-lookup', lookup } as const
       const access = namedAccessEndpoints(prompt), inventory = inventoryTargetForTurn(agent, user.data)
       const region = namedInspectionRegion(prompt)
       const direct = !access ? accessRequestDirection(prompt) : undefined
@@ -632,10 +656,17 @@ export function apply(ctx: any) {
     }
     const current = deliveries.get(agent.id)
     if (current?.turn === turn && current.step + 1 === step && current.resolveInput) {
-      const nextInput = current.resolveInput === 'inventory'
+      const lookup = current.lookup
+      const receipt = lookup ? agent.session.snapshotEvents().findLast((event: RecordValue) =>
+        event.type === 'tool/result' && event.data.turn === turn && event.data.message?.toolCallId === current.callId
+        && event.data.message?.source?.callId === current.callId) : undefined
+      const nextInput = lookup
         ? { sourceId: current.sourceId, kind: 'inspection' as const, runId: '', workflow: '',
-          closingText: inventoryResolutionText(selectedAssetTargets(agent)?.device) }
-        : namedAccessDelivery(ctx, agent, current.sourceId, namedAccessProgress(agent))
+          closingText: inspectionLookupReply(receipt, selectedAssetTargets(agent)?.[lookup.role], lookup) }
+        : current.resolveInput === 'inventory'
+          ? { sourceId: current.sourceId, kind: 'inspection' as const, runId: '', workflow: '',
+            closingText: inventoryResolutionText(selectedAssetTargets(agent)?.device) }
+          : namedAccessDelivery(ctx, agent, current.sourceId, namedAccessProgress(agent))
       if (nextInput) {
         const delivery = { ...nextInput, turn, step, callId: `${nextInput.kind}-report-${randomUUID()}` }
         deliveries.set(agent.id, delivery)
