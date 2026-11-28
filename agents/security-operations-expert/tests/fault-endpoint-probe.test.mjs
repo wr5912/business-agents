@@ -28,6 +28,7 @@ test('actual socket result retains the instance observation point and the record
   const result = await observeInstanceEndpoint({ mode: 'tcp', target: '127.0.0.1', port })
   assert.equal(result.outcome, 'connected')
   assert.equal(result.observer.address, '127.0.0.1')
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), result, 'DSH requires a lossless JSON tool receipt')
   const text = instanceProbeSummary({ ...result, target: '192.0.2.44' }, { run_id: 'run-demo', kind: 'business-access',
     input: { source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port },
     items: [{ run_id: 'run-demo', check: 'portEvidence', execution_status: 'completed', status_detail: 'NO_RECORD' }],
@@ -36,4 +37,10 @@ test('actual socket result retains the instance observation point and the record
   assert.match(text, /实例侧对照阶段.*TCP 建连成功/u)
   assert.match(text, /原客户端的建连状态仍未由本次对照验证/u)
   assert.doesNotMatch(text, /服务正常|目标端口正在监听/u)
+})
+
+test('instance ICMP result omits fields that were not observed', async () => {
+  const result = await observeInstanceEndpoint({ mode: 'icmp', target: '127.0.0.1' })
+  assert.equal('port' in result, false)
+  assert.deepEqual(JSON.parse(JSON.stringify(result)), result, 'DSH requires a lossless JSON tool receipt')
 })

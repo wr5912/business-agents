@@ -80,10 +80,14 @@ export async function observeInstanceEndpoint({ mode, target, port }, signal) {
   if (!isIPv4(target) || !['tcp', 'icmp'].includes(mode) || mode === 'tcp' && !portValid(port)) throw new Error('探测参数不完整')
   signal?.throwIfAborted()
   const startedAt = new Date().toISOString()
-  const { address, sourcePort, ...result } = mode === 'tcp' ? await tcp({ target, port }, signal) : await icmp(target, signal)
+  const { address, sourcePort, outcome, code } = mode === 'tcp' ? await tcp({ target, port }, signal) : await icmp(target, signal)
   signal?.throwIfAborted()
-  return { schema: 'fault-instance-observation/v1', provider: 'instance-runtime', mode, target, port, startedAt,
-    observedAt: new Date().toISOString(), observer: { hostname: hostname(), address, sourcePort }, ...result }
+  return { schema: 'fault-instance-observation/v1', provider: 'instance-runtime', mode, target, startedAt,
+    observedAt: new Date().toISOString(), outcome,
+    ...(mode === 'tcp' && { port }),
+    ...(code && { code }),
+    observer: { hostname: hostname(), ...(address && { address }),
+      ...(Number.isInteger(sourcePort) && { sourcePort }) } }
 }
 
 const label = {
