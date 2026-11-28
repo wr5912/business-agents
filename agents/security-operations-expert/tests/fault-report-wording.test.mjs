@@ -190,7 +190,7 @@ test('概况分别写超时和明确只读，失败的流量查询不能报零�
   assert.doesNotMatch(active, /能力不足，无法继续判定|未查到.*连接记录/u)
   const readOnly = render({ ...report, access_read_only: true, field_checks: [] })
   assert.match(readOnly, /class="judgement-lead">故障原因待核查</u)
-  assert.match(readOnly, /按本次只读要求，仅查询已有记录/u)
+  assert.match(readOnly, /按本次要求，仅查询已有记录/u)
   assert.match(readOnly, /目标服务（192\.0\.2\.44:8080\/TCP）<\/h3>\s*<span class="check-state"[^>]*>端口状态待核查</u)
   assert.match(readOnly, /SOC 未观测到该端口监听/u)
   assert.doesNotMatch(readOnly, /能力不足，无法继续判定|端口超时|未查到.*连接记录/u)

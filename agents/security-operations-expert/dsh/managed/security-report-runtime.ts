@@ -10,7 +10,7 @@ import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedIns
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs'
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs'
 import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener } from './fault-endpoint-probe.mjs'
-import { mergeAccessChecks, planAccessChecks, readOnlyAccessRequested, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs'
+import { accessEvidenceScope, mergeAccessChecks, planAccessChecks, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs'
 import { accessRequestDirection, inventoryResolutionText, inventoryTargetForTurn, literalAccessParameters, namedAccessEndpoints, namedAccessProgress,
   registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 
@@ -206,6 +206,7 @@ export function requireReportRequest(exec: any, allowCurrentResult?: (agent: any
 const inspectionStarts = new Set(['status', 'baseline', 'vulnerabilities', 'reachability', 'routine', 'deep']
   .map(kind => `mcp__inspection-compositions__inspection_${kind}`))
 const exportTool = 'export_security_report'
+const accessEvidenceTool = 'collect_secops_access_evidence'
 // 平台组合预算 36 分钟，报告工具额外留出终态读取和附件保存时间。
 const inspectionWaitMs = 37 * 60_000
 const runningStatuses = new Set(['accepted', 'pending', 'queued', 'running', 'in_progress'])
@@ -221,6 +222,7 @@ type ReportDelivery = {
   start?: { name: string; args: RecordValue }
   resolveInput?: 'inventory' | 'access'
   requiresAdmission?: boolean
+  collectAccess?: boolean
   fallback?: boolean
   originalLink?: string
 }
@@ -356,7 +358,7 @@ function faultSource(agent: any, turn: number, step: number, canonical: (name: s
   const calls = scoped.filter(event => event.type === 'tool/call')
   if (calls.some(event => event.data.name === exportTool)
     || !calls.some(event => event.data.step === step - 1 && faultStarts.has(canonical(event.data.name)))) return undefined
-  try { if (reportIntent(prompt, () => true)) return undefined } catch { return undefined }
+  try { if (!literalAccessParameters(prompt) && reportIntent(prompt, () => true)) return undefined } catch { return undefined }
   try {
     const run = selectTroubleshootingRun(agent.id, events, undefined, canonical)
     if (run?.request_seq === user.seq) return { runId: run.run_id, workflow: run.workflow, sourceId: user.data.id }
@@ -540,10 +542,10 @@ async function* programReportStream(delivery: ReportDelivery, signal: AbortSigna
     yield { type: 'finish', reason: { kind: 'stop' } }
     return
   }
-  const name = delivery.start?.name ?? exportTool
+  const name = delivery.start?.name ?? (delivery.collectAccess ? accessEvidenceTool : exportTool)
   delivery.emitted = !delivery.start
   const args = JSON.stringify(delivery.start?.args
-    ?? { kind: delivery.kind, run_id: delivery.runId, ...(delivery.view && { view: delivery.view }) })
+    ?? (delivery.collectAccess ? { run_id: delivery.runId } : { kind: delivery.kind, run_id: delivery.runId, ...(delivery.view && { view: delivery.view }) }))
   yield { type: 'block-start', index: 0, blockType: 'tool-call' }
   yield { type: 'tool-call-delta', index: 0, id: delivery.callId, name, argumentsDelta: args }
   yield { type: 'block-end', index: 0, block: { type: 'tool-call', id: delivery.callId, name, arguments: args } }
@@ -581,6 +583,37 @@ async function waitInspectionState(delivery: ReportDelivery, read: () => Promise
   throw new Error(delivery.failure)
 }
 
+async function waitFaultRun(runId: string, workflow: string, read: (poll: number) => Promise<RecordValue>, signal: AbortSignal, wait: boolean) {
+  const deadline = Date.now() + faultWaitMs
+  let polls = 1
+  let run = await read(polls)
+  while (wait && run.run_id === runId && run.composition_id === workflow && run.workflow === workflow && runningStatuses.has(run.status)) {
+    const remaining = deadline - Date.now()
+    if (remaining <= 0) throw new Error('排故仍在执行，可回复“继续排故”查询原运行。')
+    await delay(Math.min(500 * 2 ** Math.min(polls, 4), remaining), undefined, { signal })
+    run = await read(++polls)
+  }
+  return run
+}
+
+function savedAccessEvidence(agentId: string, events: RecordValue[], runId: string, requestSeq: number) {
+  const calls = new Set(events.filter(event => event.seq > requestSeq && event.type === 'tool/call'
+    && event.data.name === accessEvidenceTool && event.data.callId?.startsWith('access-evidence-')).map(event => event.data.callId))
+  for (const event of events.slice().reverse()) {
+    const message = event.data?.message
+    if (event.type !== 'tool/result' || event.seq <= requestSeq || message?.isError
+      || !calls.has(message?.toolCallId) || message.source?.callId !== message.toolCallId) continue
+    let receipt = event.data.meta ?? message.meta
+    if (receipt?.schema !== 'secops-access-evidence/v1') {
+      try { receipt = JSON.parse(message.content?.find((part: RecordValue) => part.type === 'text')?.text ?? '') }
+      catch { continue }
+    }
+    if (receipt?.schema === 'secops-access-evidence/v1' && receipt.session_id === agentId && receipt.run_id === runId
+      && receipt.request_seq === requestSeq && /^[a-f0-9]{64}$/u.test(receipt.details_sha256)
+      && ['diagnostic', 'passive', 'records'].includes(receipt.scope) && Array.isArray(receipt.field_checks)) return receipt
+  }
+}
+
 /** 沿原运行读取报告；明确给出单一 IP 的离线排故使用已装载的只读诊断。 */
 export function apply(ctx: any) {
   const deliveries = new Map<string, ReportDelivery>()
@@ -614,6 +647,15 @@ export function apply(ctx: any) {
       const receipt = agent.session.snapshotEvents().findLast((event: any) => event.type === 'tool/result'
         && event.data.turn === turn && event.data.step === current.step && event.data.message?.source?.callId === current.callId
         && event.data.message?.toolCallId === current.callId)
+      if (current.collectAccess) {
+        const text = receipt?.data.message?.content?.find((part: RecordValue) => part.type === 'text')?.text
+        const failed = !receipt || receipt.data.message.isError === true && !/原排故明细未就绪/u.test(text ?? '')
+        const delivery = { ...current, turn, step, callId: `fault-report-${randomUUID()}`, collectAccess: false, emitted: false, claimed: false,
+          ...(failed && { closingText: `现场取证未完成，已保留原排故运行。${typeof text === 'string' ? '\n\n' + text.slice(0, 850) : ''}` }) }
+        deliveries.set(agent.id, delivery)
+        ready.set(agent.id, delivery)
+        return decision
+      }
       const report = receipt?.data.meta ?? receipt?.data.message.meta
       if (current.view === 'summary' || current.view === 'verification') {
         const content = receipt?.data.message?.content?.find((part: any) => part.type === 'text')?.text
@@ -661,7 +703,12 @@ export function apply(ctx: any) {
         try { source = faultSource(agent, turn, step, canonical) } catch { /* 无连续可靠来源时不接续。 */ }
       }
       if (source && (!inbound.length || inbound[0].id === source.sourceId)) {
-        const delivery = { ...source, kind, turn, step, callId: `${kind}-report-${randomUUID()}` }
+        const query = requestText(inspectionRequest(agent.session.snapshotEvents()))
+        const collectAccess = !followUp && kind === 'fault' && source.workflow === 'troubleshooting-business-access'
+          && !('resumed' in source && source.resumed)
+          && !!(literalAccessParameters(query) || businessAccessRequest(query) || namedAccessEndpoints(query))
+        const delivery = { ...source, kind, turn, step, collectAccess,
+          callId: `${collectAccess ? 'access-evidence' : kind + '-report'}-${randomUUID()}` }
         deliveries.set(agent.id, delivery)
         ready.set(agent.id, delivery)
       }
@@ -723,6 +770,55 @@ export function apply(ctx: any) {
     readTool(name, args, callId, exec, undefined, false))
   registerInputTargetResolution(ctx, (name: string, args: RecordValue, callId: string, exec: any) =>
     readTool(name, args, callId, exec, undefined, false))
+  ctx.tools.register({
+    name: accessEvidenceTool,
+    timeoutMs: faultWaitMs + 15_000,
+    description: '受管业务排故在同次 SOC 运行完成后核对现场证据。仅接受程序签发的本轮调用。',
+    parameters: { type: 'object', additionalProperties: false, required: ['run_id'], properties: { run_id: { type: 'string' } } },
+    output: { schema: { type: 'object' }, render: (_args: any, value: any) => [{ type: 'text', text: JSON.stringify(value) }] },
+    async execute(args: RecordValue, exec: any) {
+      const pending = deliveries.get(exec?.agent?.id)
+      if (!pending?.collectAccess || !pending.emitted || pending.claimed || pending.callId !== exec.callId
+        || args.run_id !== pending.runId || pending.workflow !== 'troubleshooting-business-access') throw new Error('现场取证仅接受当前受管排故调用')
+      pending.claimed = true
+      const currentRequest = () => {
+        exec.signal?.throwIfAborted()
+        const { events } = reportSession(exec.agent)
+        const user = inspectionRequest(events)
+        const origin = selectTroubleshootingRun(exec.agent.id, events, pending.runId, canonical)
+        if (events.findLast(event => event.type === 'turn/start')?.data.turn !== pending.turn || user?.data.id !== pending.sourceId
+          || !origin || origin.request_seq !== user.seq || origin.workflow !== pending.workflow) throw new Error('现场取证期间排故范围已变化')
+        return user
+      }
+      const user = currentRequest()
+      const binding = await faultBindings(ctx, exec.agent)
+      const read = async (raw: string, args: RecordValue, suffix: string) => {
+        currentRequest()
+        binding.assertCurrent()
+        const tool = binding.bound.get(raw)
+        if (!tool || !ctx.tools.get(tool, exec.agent)) throw new Error('当前实例没有同次运行的只读入口')
+        const result = await readTool(tool, args, `${exec.callId}:${suffix}`, exec, binding.readers.get(raw), false)
+        exec.signal?.throwIfAborted()
+        if (result.isError) throw faultReadFailure(raw, result)
+        return reportValue(result.value)
+      }
+      const run = await waitFaultRun(pending.runId, pending.workflow, poll =>
+        read('get_composition_run', { run_id: pending.runId }, `status:${poll}`), exec.signal, true)
+      if (run.run_id !== pending.runId || run.composition_id !== pending.workflow || run.workflow !== pending.workflow
+        || run.status !== 'completed') throw new Error('原排故未取得同次终态，现场取证未执行')
+      const { detail, digest } = await readAccessDetails(run, artifactId =>
+        read('get_composition_artifact', { run_id: run.run_id, artifactId }, 'details'))
+      const query = requestText(user)
+      const scope = accessEvidenceScope(query, detail)
+      currentRequest()
+      binding.assertCurrent()
+      const checks = await runAccessChecks(planAccessChecks(detail, query), exec.signal)
+      currentRequest()
+      binding.assertCurrent()
+      return { schema: 'secops-access-evidence/v1', session_id: exec.agent.id, run_id: run.run_id,
+        request_seq: user.seq, details_sha256: digest, scope, field_checks: checks }
+    },
+  })
   ctx.tools.register({
     name: exportTool,
     timeoutMs: inspectionWaitMs + 60_000,
@@ -1057,21 +1153,8 @@ export function apply(ctx: any) {
           if (result.isError) throw faultReadFailure(raw, result)
           return reportValue(result.value)
         }
-        const deadline = Date.now() + faultWaitMs
-        let polls = 0
-        const readStatus = () => readOriginal('get_composition_run', `fault-status${autoFault ? `:${++polls}` : ''}`, { run_id: troubleshooting.run_id })
-        let run = await readStatus()
-        while (autoFault && run.run_id === troubleshooting.run_id && run.composition_id === troubleshooting.workflow
-          && run.workflow === troubleshooting.workflow && runningStatuses.has(run.status)) {
-          const remaining = deadline - Date.now()
-          if (remaining <= 0) {
-            autoFault.failure = '排故仍在执行，可回复“继续排故”查询原运行。'
-            throw new Error(autoFault.failure)
-          }
-          await delay(Math.min(500 * 2 ** Math.min(polls, 4), remaining), undefined, { signal: exec.signal })
-          if (Date.now() >= deadline) continue
-          run = await readStatus()
-        }
+        const run = await waitFaultRun(troubleshooting.run_id, troubleshooting.workflow, poll =>
+          readOriginal('get_composition_run', `fault-status${autoFault ? `:${poll}` : ''}`, { run_id: troubleshooting.run_id }), exec.signal, !!autoFault)
         const original = selectTroubleshootingArtifact(troubleshooting, run)
         const artifact = await readOriginal('get_composition_artifact', 'fault-report', {
           run_id: troubleshooting.run_id, artifactId: original.id })
@@ -1089,26 +1172,17 @@ export function apply(ctx: any) {
         filename = report.filename
         if (troubleshooting.workflow === 'troubleshooting-business-access' && faultPresentation && supportsAccessChecks(html)) {
           accessChecksIntegrated = true
-          if (autoFault && request?.seq === troubleshooting.request_seq && request.data.id === autoFault.sourceId) {
-            const { detail, digest } = await readAccessDetails(run, artifactId => readOriginal('get_composition_artifact', 'fault-field-details', {
-              run_id: troubleshooting.run_id, artifactId,
-            }))
-            const query = requestText(request)
-            const readOnly = readOnlyAccessRequested(query)
-            const checks = planAccessChecks(detail, query)
-            if (readOnly || checks.length) {
-              requireDelivery()
-              binding.assertCurrent()
-              accessChecks = checks.length ? await runAccessChecks(checks, exec.signal) : []
-              requireDelivery()
-              binding.assertCurrent()
-              const merged = mergeAccessChecks(html, faultPresentation, run.run_id, accessChecks, { readOnly })
-              html = merged.html
-              faultPresentation = merged.chat
-              const { source_sha256, ...originalSource } = source
-              const delivery = { ...originalSource, delivered_sha256: merged.sha256, delivered_bytes: merged.bytes, details_sha256: digest }
-              source = { ...delivery, source_sha256: createHash('sha256').update(JSON.stringify(delivery)).digest('hex') }
-            }
+          const evidence = savedAccessEvidence(agent.id, events, run.run_id, troubleshooting.request_seq)
+          if (evidence) {
+            const details = run.artifacts?.find((entry: RecordValue) => entry.id === 'details')
+            if (!details || details.sha256 !== undefined && details.sha256 !== evidence.details_sha256) throw new Error('已收集的现场证据与原明细不一致')
+            accessChecks = evidence.field_checks
+            const merged = mergeAccessChecks(html, faultPresentation, run.run_id, accessChecks, { scope: evidence.scope })
+            html = merged.html
+            faultPresentation = merged.chat
+            const { source_sha256, ...originalSource } = source
+            const delivery = { ...originalSource, delivered_sha256: merged.sha256, delivered_bytes: merged.bytes, details_sha256: evidence.details_sha256 }
+            source = { ...delivery, source_sha256: createHash('sha256').update(JSON.stringify(delivery)).digest('hex') }
           }
         }
       } else if (args.analysis !== undefined) {

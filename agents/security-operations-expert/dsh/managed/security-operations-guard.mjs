@@ -112,6 +112,7 @@ export const TOOL_ROUTES = Object.freeze({
     'export_security_report',
   ]),
   troubleshooting: Object.freeze([
+    'collect_secops_access_evidence',
     'mcp__troubleshooting-compositions__diagnose_business_access',
     'mcp__troubleshooting-compositions__diagnose_device_offline',
     'mcp__troubleshooting-compositions__get_composition_run',

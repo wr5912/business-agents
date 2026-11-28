@@ -789,6 +789,8 @@ if(rows.length)applyFilter();
     const completePath = path.complete === true && pathNodes.length > 1;
     const verificationFact = byCheck.get("endpointVerification");
     const verification = verificationFact && sameRun(verificationFact) ? asObject(verificationFact.item.endpoint_verification) : {};
+    const sourceStop = verification.source?.status === 'NO_ELIGIBLE_DEVICE'
+      ? '原客户端暂无已登记的测试入口。' : '';
     const identityFact = byCheck.get("unique-endpoints");
     const notInInventory = side => sameRun(identityFact) && identityFact.item.execution_status === "completed"
       && identityFact.item.endpoint_identities?.[side]?.status === "not_found";
@@ -1050,16 +1052,17 @@ if(rows.length)applyFilter();
         judgementTitle = serviceHeadline;
         const service = `TCP/${port ?? field('instance-tcp').port}`;
         judgementNote = (targetReplied ? `安全运营实例探测到目标地址有响应，并成功连接 ${service}。`
-          : `安全运营实例已成功连接 ${service}。`) + verifyBusiness;
+          : `安全运营实例已成功连接 ${service}。`) + sourceStop + verifyBusiness;
       } else if (tcpOutcome === 'timeout' || tcpOutcome === 'refused') {
         judgementTitle = '从安全运营实例连接目标端口' + (tcpOutcome === 'timeout' ? '超时' : '被拒绝');
         judgementNote = verifyListener;
       } else if (targetReplied) {
         judgementTitle = '从安全运营实例可到达目标地址';
         judgementNote = '请从原客户端复测业务访问。';
-      } else if (report.access_read_only === true || rootStatus === 'INSUFFICIENT_CAPABILITY') {
+      } else if (report.access_read_only === true || report.access_no_probe === true || rootStatus === 'INSUFFICIENT_CAPABILITY') {
         judgementTitle = '故障原因待核查';
-        judgementNote = [report.access_read_only === true ? '按本次只读要求，仅查询已有记录。' : '',
+        judgementNote = [report.access_read_only === true ? '按本次要求，仅查询已有记录。'
+          : report.access_no_probe === true ? '本次未主动探测。实时状态与已有记录的结果见逐项排查。' : '',
           connectionRecords, '原客户端的实际访问情况仍需核查。'].filter(Boolean).join('');
       } else {
         judgementTitle = fieldChecks.length ? "故障原因待核查" : "本次未证实访问失败";
@@ -1112,7 +1115,8 @@ if(rows.length)applyFilter();
         return '<a href="#' + id + '">' + label + '</a><span class="print-reference">' + label + "</span>";
       }).join("");
     const recovery = !offline && sourceIp && targetIp && present(port)
-      ? '<p class="section-note recovery-note"><strong>恢复复验</strong>　后续处置完成后，从原源端复测同一连接，记录建连、业务响应和时间。</p>' : "";
+      ? '<p class="section-note recovery-note"><strong>恢复复验</strong>　' + escapeReportText(
+        `处置完成后，从原客户端 ${sourceIp} 复测 ${targetIp}:${port}/${protocol} 对应的实际业务地址，记录建连、预期业务响应和时间。`) + '</p>' : "";
     const asset = asObject(frozen.asset);
     const offlineState = offline && present(asset.assetId) ? evidence.find(entry =>
       entry.item.check === "soc-state" && sameRun(entry) && entry.item.execution_status === "completed"

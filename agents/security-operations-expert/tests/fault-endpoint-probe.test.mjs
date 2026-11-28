@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
 import test from 'node:test'
-import { planAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
+import { planAccessChecks, runAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
 import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeDatagramIcmp, observeInstanceEndpoint, observeInstanceListener } from '../dsh/managed/fault-endpoint-probe.mjs'
 
 test('plans each endpoint gap and the distinct service checks without depending on the wording of the request', () => {
@@ -12,6 +12,10 @@ test('plans each endpoint gap and the distinct service checks without depending 
   assert.deepEqual(planAccessChecks(detail, '排查 172.16.138.212 的 TCP/36000'), [])
   assert.deepEqual(planAccessChecks(detail, '排查 172.16.138.210 的 TCP/36001'), [])
   assert.deepEqual(planAccessChecks(detail, '只读查历史，别主动探测'), [])
+  assert.deepEqual(planAccessChecks(detail, '只读排查这条连接').map(x => x.check), ['target-reachability', 'instance-tcp', 'target-listener'])
+  assert.deepEqual(planAccessChecks(detail, '排查这条连接，不主动探测').map(x => x.check), ['target-listener'])
+  assert.deepEqual(planAccessChecks(detail, '只查已有记录，不发起新的采集'), [])
+  assert.deepEqual(planAccessChecks(detail, '排查这条连接是否被策略禁止访问').map(x => x.check), ['target-reachability', 'instance-tcp', 'target-listener'])
   assert.deepEqual(planAccessChecks({ ...detail, scope: { time: { query_window: {} } } }, '排查这条连接'), [])
 })
 
@@ -59,6 +63,12 @@ test('the actual listener tool reports TCP bindings only for a local target', as
   const remote = await observeInstanceListener({ target: '192.0.2.233', port })
   assert.equal(remote.state, 'target_unavailable')
   assert.equal('bindings' in remote, false)
+  const [broken, captured] = await runAccessChecks([
+    { check: 'instance-tcp', tool: 'instance-tcp', reason: 'test', target: 'invalid-target', port },
+    { check: 'target-listener', tool: 'local-listener', reason: 'test', target: '127.0.0.1', port },
+  ])
+  assert.equal(broken.observation.outcome, 'execution_failed')
+  assert.equal(captured.observation.state, 'listening')
 })
 
 test('actual socket result retains the instance observation point and the recorded SOC gap', async t => {
