@@ -742,7 +742,12 @@ if(rows.length)applyFilter();
       && entry.item.check === "portEvidence" && String(entry.item.evidence?.status).toUpperCase() === "NO_RECORD");
     const policyFlowItem = byCheck.get("policyEvidence");
     const flows = policyFlowItem?.item.execution_status === "completed" && sameRun(policyFlowItem) ? asObject(policyFlowItem.item.flow_summary) : {};
-    const hasPassOnly = flows.passed_count > 0 && flows.failed_count === 0;
+    const hasPassOnly = Number.isSafeInteger(flows.count) && flows.count > 0
+      && flows.passed_count === flows.count && flows.failed_count === 0;
+    const pathEntry = evidence.find(entry => entry.item.business_path && sameRun(entry) && entry.item.execution_status === "completed");
+    const path = asObject(pathEntry?.item.business_path ?? report.business_path);
+    const pathNodes = records(path.nodes).filter(node => node.name || node.id || node.ip);
+    const completePath = path.complete === true && pathNodes.length > 1;
     const verificationFact = byCheck.get("endpointVerification");
     const verification = verificationFact && sameRun(verificationFact) ? asObject(verificationFact.item.endpoint_verification) : {};
     const stateCn = (cause) => {
@@ -812,8 +817,11 @@ if(rows.length)applyFilter();
       if (id === "policy-block") {
         const checks2 = facts.flatMap((entry) => records(entry.item.policy_checks));
         if (checks2.some((check) => check.status === "abnormal")) return "发现策略拒绝线索，实际阻断待核实。";
-        if (hasPassOnly) return facts.some(entry => entry.item.business_path?.complete === true) ? "SOC 返回的流量记录均为放行，仍需关联故障时的实际连接。"
-          : "SOC 返回的流量记录均为放行，实际路径覆盖仍需核实。";
+        if (cause.status === "unknown" && hasPassOnly) {
+          const observed = `SOC 返回的 ${flows.count} 条记录均为放行，已查记录中未发现策略阻断。`;
+          return observed + (completePath ? "仍需关联故障时的实际连接。"
+            : "原客户端这次访问的实际路径尚未核实，策略影响仍待核查。");
+        }
         if (checks2.length) return "\u9010\u53F0\u68C0\u67E5\u7ED3\u679C\u89C1\u4E0A\uFF1B\u5F85\u6838\u67E5\u7684\u8BBE\u5907\u7EE7\u7EED\u4FDD\u7559\u3002";
         return "\u4ECD\u9700\u786E\u8BA4\u8DEF\u5F84\u5B9E\u9645\u7ECF\u8FC7\u7684\u8BBE\u5907\uFF0C\u5E76\u8865\u9F50\u672A\u80FD\u89E3\u6790\u7684\u7B56\u7565\u8BB0\u5F55\u3002";
       }
@@ -879,12 +887,8 @@ if(rows.length)applyFilter();
       const tone = refutedOf(cause) ? "refuted" : uncoveredItems.includes(String(cause.id)) ? "uncovered" : cause.status === "confirmed" ? "confirmed" : "pending";
       return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: tone, STATE: stateCn(cause), FACTS: fragment(detail), OBJECTS: fragment(objectRows + flows), REASON: reasonOf(cause) });
     }).join("") || empty("\u672A\u4FDD\u5B58\u672C\u8F6E\u5019\u9009\u53CA\u9010\u9879\u68C0\u67E5\u3002");
-    const pathEntry = evidence.find(entry => entry.item.business_path && sameRun(entry) && entry.item.execution_status === "completed");
-    const path = asObject(pathEntry?.item.business_path ?? report.business_path);
     const routeEntry = evidence.find(entry => entry.item.check === "routeEvidence" && sameRun(entry) && entry.item.execution_status === "completed");
     const candidates = records(routeEntry?.item.evidence?.candidates);
-    const pathNodes = records(path.nodes).filter(node => node.name || node.id || node.ip);
-    const completePath = path.complete === true && pathNodes.length > 1;
     const pathText = pathNodes.map(node => node.name || node.id
       ? (node.name || node.id) + (node.ip ? "（"+node.ip+"）" : "") : node.ip).join(" → ");
     const verifiedLinks = records(pathEntry?.item.link_checks).filter(check => ["normal","abnormal"].includes(check.status)

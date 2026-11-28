@@ -43,7 +43,7 @@ test('排故结论用中文，SOC 证据原值保留大小写并附中文说明'
 
 test('放行记录未证实用户所述故障，策略行说明覆盖范围', () => {
   const runId = 'run-policy-window'
-  const html = render({
+  const report = {
     kind: 'business-access', run_id: runId,
     unified_conclusion: { rootCause: { statusCode: 'UNKNOWN' } },
     items: [{
@@ -51,11 +51,16 @@ test('放行记录未证实用户所述故障，策略行说明覆盖范围', ()
       flow_summary: { passed_count: 100, failed_count: 0 },
     }],
     causes: [{ id: 'policy-block', status: 'unknown' }],
-  })
-  assert.match(html, /class="judgement-lead">本次未证实访问失败</u)
-  assert.match(html, /已查记录未发现策略阻断/u)
-  assert.match(html, /实际路径覆盖仍需核实/u)
-  assert.doesNotMatch(html, /规则是否影响连接尚未确认/u)
+  }
+  for (const count of [100, 7]) {
+    report.items[0].flow_summary = { count, passed_count: count, failed_count: 0 }
+    const html = render(report)
+    assert.match(html, /class="judgement-lead">本次未证实访问失败</u)
+    assert.ok(html.includes(`SOC 返回的 ${count} 条记录均为放行，已查记录中未发现策略阻断。原客户端这次访问的实际路径尚未核实，策略影响仍待核查。`))
+    assert.doesNotMatch(html, /data-state="refuted"|规则是否影响连接尚未确认/u)
+  }
+  report.items[0].flow_summary = { count: 8, passed_count: 7, failed_count: 0 }
+  assert.doesNotMatch(render(report), /均为放行|已查记录未发现策略阻断/u)
 })
 
 test('无效 SOC 状态、无记录、未知和有效离线分别显示', () => {
