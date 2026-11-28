@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
 import { isIPv4, SocketAddress } from 'node:net'
 import { endianness, hostname, networkInterfaces } from 'node:os'
+import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
@@ -153,7 +154,23 @@ async function icmp(target, signal) {
   }
 }
 
-export async function observeInstanceEndpoint({ mode, target, port }, signal) {
+export async function readProbeNodeIp(binding, assetRoot = process.env.HARNESS_ASSET_ROOT) {
+  if (binding?.agentId !== 'security-operations-expert' || !binding.runtimeGeneration || !assetRoot) return
+  try {
+    const { gateway } = JSON.parse(await readFile(join(assetRoot, 'config', 'business-access.json'), 'utf8'))
+    // Local Docker Runtime is reached through the coordinator's loopback mapping. Auto entries use its host interface.
+    if (gateway?.publicOriginMode !== 'auto' || gateway.managementUrlMode !== 'auto') return
+    const business = new URL(gateway.publicOrigin)
+    const management = new URL(gateway.managementUrl)
+    const address = business.hostname
+    if (business.protocol !== 'http:' || management.protocol !== 'http:' || management.hostname !== address
+      || !isIPv4(address) || /^(?:0\.|127\.|169\.254\.)/u.test(address) || Number(address.split('.')[0]) >= 224
+      || Object.values(networkInterfaces()).flat().some(item => item?.address === address)) return
+    return address
+  } catch { /* A missing or invalid deployment record leaves the probe location unspecified. */ }
+}
+
+export async function observeInstanceEndpoint({ mode, target, port, nodeIp }, signal) {
   if (!isIPv4(target) || !['tcp', 'icmp'].includes(mode) || mode === 'tcp' && !portValid(port)) throw new Error('探测参数不完整')
   signal?.throwIfAborted()
   const startedAt = new Date().toISOString()
@@ -163,7 +180,7 @@ export async function observeInstanceEndpoint({ mode, target, port }, signal) {
     observedAt: new Date().toISOString(), outcome,
     ...(mode === 'tcp' && { port }),
     ...(code && { code }), ...(mechanism && { mechanism }),
-    observer: { hostname: hostname(), ...(address && { address }),
+    observer: { hostname: hostname(), ...(address && { address }), ...(isIPv4(nodeIp) && { nodeIp }),
       ...(Number.isInteger(sourcePort) && { sourcePort }) } }
 }
 
@@ -188,14 +205,14 @@ export function instanceProbeSummary(observation, detail, listener) {
   const initial = recorded[String(raw).toUpperCase()] ?? (inventoryMiss
     ? 'SOC 台账未匹配该目标地址，本次未取得目标设备状态或采集信息。'
     : '本次没有可引用的 SOC 查询结果。')
-  const location = observer?.hostIp ? `在宿主机 ${observer.hostIp} 上` : ''
+  const location = observer?.nodeIp ? `安全运营实例（${observer.nodeIp}）` : '本次'
   const time = observedAt?.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/u, '$1 $2')
   const endpoint = mode === 'tcp' ? `${target}:${port}/TCP` : target
   const conclusion = ({
     connected: '端口可连接，业务状态待核查。本次进行了 TCP 建连测试。应用访问日志尚未核查。从原客户端访问实际业务地址，核对响应是否符合预期。',
     refused: '端口连接被拒绝。需核对目标监听及拒绝发生的位置。',
     timeout: '端口连接超时。需核对目标监听，并从原客户端复测。',
-    reply: '从安全运营实例可到达目标地址。',
+    reply: `${location}探测到目标地址有响应。`,
     no_reply: '本次主动探测未收到回复，设备状态待核查。',
     execution_failed: '未取得有效探测结果，状态待核查。',
   })[outcome]

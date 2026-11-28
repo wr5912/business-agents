@@ -1,8 +1,32 @@
 import assert from 'node:assert/strict'
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { createServer } from 'node:net'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import test from 'node:test'
 import { planAccessChecks, runAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
-import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeDatagramIcmp, observeInstanceEndpoint, observeInstanceListener } from '../dsh/managed/fault-endpoint-probe.mjs'
+import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeDatagramIcmp, observeInstanceEndpoint, observeInstanceListener, readProbeNodeIp } from '../dsh/managed/fault-endpoint-probe.mjs'
+
+test('only matching automatic URLs from the managed deployment can supply the node address', async t => {
+  const assetRoot = await mkdtemp(join(tmpdir(), 'secops-node-'))
+  t.after(() => rm(assetRoot, { recursive: true, force: true }))
+  const config = join(assetRoot, 'config')
+  await mkdir(config)
+  const binding = { agentId: 'security-operations-expert', runtimeGeneration: 'test-generation' }
+  const gateway = { publicOriginMode: 'auto', managementUrlMode: 'auto',
+    publicOrigin: 'http://192.0.2.80:53106', managementUrl: 'http://192.0.2.80:18121/hep/' }
+  const save = overrides => writeFile(join(config, 'business-access.json'), JSON.stringify({ gateway: { ...gateway, ...overrides } }))
+  assert.equal(await readProbeNodeIp(binding, assetRoot), undefined)
+  await save({})
+  assert.equal(await readProbeNodeIp(binding, assetRoot), '192.0.2.80')
+  assert.equal(await readProbeNodeIp(undefined, assetRoot), undefined)
+  for (const overrides of [{ managementUrlMode: 'explicit' }, { publicOriginMode: 'explicit' },
+    { managementUrl: 'http://192.0.2.81:18121/hep/' },
+    { publicOrigin: 'http://127.0.0.1:53106', managementUrl: 'http://127.0.0.1:18121/hep/' }]) {
+    await save(overrides)
+    assert.equal(await readProbeNodeIp(binding, assetRoot), undefined)
+  }
+})
 
 test('plans each endpoint gap and the distinct service checks without depending on the wording of the request', () => {
   const input = { source: { ip: '172.16.138.197' }, target: { ip: '172.16.138.210' }, protocol: 'tcp', port: 36000 }
@@ -77,16 +101,17 @@ test('actual socket result retains the instance observation point and the record
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   t.after(() => server.close())
   const port = server.address().port
-  const result = await observeInstanceEndpoint({ mode: 'tcp', target: '127.0.0.1', port })
+  const result = await observeInstanceEndpoint({ mode: 'tcp', target: '127.0.0.1', port, nodeIp: '192.0.2.80' })
   assert.equal(result.outcome, 'connected')
   assert.equal(result.observer.address, '127.0.0.1')
   assert.deepEqual(JSON.parse(JSON.stringify(result)), result, 'DSH requires a lossless JSON tool receipt')
-  const text = instanceProbeSummary({ ...result, target: '192.0.2.44', observer: { ...result.observer, hostIp: '192.0.2.80' } }, { run_id: 'run-demo', kind: 'business-access',
+  assert.equal(result.observer.nodeIp, '192.0.2.80')
+  const text = instanceProbeSummary({ ...result, target: '192.0.2.44' }, { run_id: 'run-demo', kind: 'business-access',
     input: { source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port },
     items: [{ run_id: 'run-demo', check: 'portEvidence', execution_status: 'completed', status_detail: 'NO_RECORD' }],
   }, { state: 'target_unavailable', observed_on: result.observer.hostname, observed_at: result.observedAt })
   assert.match(text, /SOC 记录.*SOC 未查到该端口的记录/u)
-  assert.match(text, /主动探测.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 在宿主机 192\.0\.2\.80 上测试.*TCP 建连成功/u)
+  assert.match(text, /主动探测.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 安全运营实例（192\.0\.2\.80）测试.*TCP 建连成功/u)
   assert.doesNotMatch(text, /127\.0\.0\.1/u)
   assert.match(text, /端口可连接，业务状态待核查.*应用访问日志尚未核查.*从原客户端访问实际业务地址，核对响应是否符合预期/u)
   assert.match(text, /缺少目标主机的采集入口，未读取监听状态/u)
@@ -109,8 +134,8 @@ test('a refused TCP connection keeps the local socket address in the receipt', a
   assert.equal(result.outcome, 'refused')
   assert.equal(result.observer.address, '127.0.0.1')
   assert.ok(result.observer.sourcePort > 0)
-  const message = instanceProbeSummary({ ...result, observer: { ...result.observer, hostIp: '192.0.2.80' } }, {})
-  assert.match(message, /在宿主机 192\.0\.2\.80 上测试 127\.0\.0\.1:/u)
+  const message = instanceProbeSummary(result, {})
+  assert.match(message, /本次测试 127\.0\.0\.1:/u)
   assert.doesNotMatch(message, /安全运营实例/u)
 })
 

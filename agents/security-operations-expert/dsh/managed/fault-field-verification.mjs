@@ -62,12 +62,12 @@ export function planAccessChecks(detail, request) {
   return planned
 }
 
-export async function runAccessChecks(plan, signal) {
+export async function runAccessChecks(plan, signal, nodeIp) {
   return Promise.all(plan.map(async ({ check, tool, reason, target, port }) => {
     let observation
     try {
       observation = tool === 'local-listener' ? await observeInstanceListener({ target, port }, signal)
-        : await observeInstanceEndpoint({ mode: tool === 'instance-icmp' ? 'icmp' : 'tcp', target, port }, signal)
+        : await observeInstanceEndpoint({ mode: tool === 'instance-icmp' ? 'icmp' : 'tcp', target, port, nodeIp }, signal)
     } catch {
       signal?.throwIfAborted()
       observation = tool === 'local-listener' ? { state: 'query_failed', target_ip: target, target_port: port }

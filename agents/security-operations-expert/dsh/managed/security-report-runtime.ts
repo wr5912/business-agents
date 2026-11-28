@@ -9,7 +9,7 @@ import { registerDeviceStatus } from './device-status-runtime.mjs'
 import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedInspectionRegion } from './inspection-preparation-runtime.mjs'
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs'
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs'
-import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener } from './fault-endpoint-probe.mjs'
+import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener, readProbeNodeIp } from './fault-endpoint-probe.mjs'
 import { accessEvidenceScope, mergeAccessChecks, planAccessChecks, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs'
 import { accessRequestDirection, inspectionLookup, inventoryResolutionText, inventoryTargetForTurn, literalAccessParameters, namedAccessEndpoints, namedAccessProgress,
   registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs'
@@ -843,7 +843,10 @@ export function apply(ctx: any) {
       const scope = accessEvidenceScope(query, detail)
       currentRequest()
       binding.assertCurrent()
-      const checks = await runAccessChecks(planAccessChecks(detail, query), exec.signal)
+      const plan = planAccessChecks(detail, query)
+      const nodeIp = plan.some(check => check.tool !== 'local-listener')
+        ? await readProbeNodeIp(ctx.get('businessRuntime')?.binding) : undefined
+      const checks = await runAccessChecks(plan, exec.signal, nodeIp)
       currentRequest()
       binding.assertCurrent()
       return { schema: 'secops-access-evidence/v1', session_id: exec.agent.id, run_id: run.run_id,
@@ -963,8 +966,9 @@ export function apply(ctx: any) {
             let input
             try { input = instanceProbeInput(detail, mode) }
             catch (error) { return reply(error instanceof Error ? error.message : '原连接不适用实例侧探测。') }
+            const nodeIp = await readProbeNodeIp(ctx.get('businessRuntime')?.binding)
             const [observation, targetListener] = await Promise.all([
-              observeInstanceEndpoint(input, exec.signal),
+              observeInstanceEndpoint({ ...input, nodeIp }, exec.signal),
               mode === 'tcp' ? observeInstanceListener(input, exec.signal) : undefined,
             ])
             return { ...reply(instanceProbeSummary(observation, detail, targetListener)), observation, ...(targetListener && { targetListener }) }
