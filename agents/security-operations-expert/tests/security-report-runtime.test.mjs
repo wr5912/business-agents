@@ -457,6 +457,21 @@ test('直接导出原生故障面板成功后结束回复，不追加第二份�
   assert.equal(batch.concluded, true)
 })
 
+async function collectAccessStage(f, expectedSuccess = true) {
+  const call = (await f.step(2)).find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.equal(call?.name, 'collect_secops_access_evidence')
+  assert.deepEqual(JSON.parse(call.arguments), { run_id: runId })
+  const result = (await f.execute(JSON.parse(call.arguments), call.name, call.id)).results[0].result
+  assert.equal(result.isError, !expectedSuccess, JSON.stringify(result.error))
+  assert.equal(f.saved.length, 0, '取证阶段不导出附件')
+  f.events.push(
+    { seq: 4, type: 'tool/call', data: { turn: 1, step: 2, callId: call.id, name: call.name, arguments: call.arguments } },
+    { seq: 5, type: 'tool/result', data: { turn: 1, step: 2, message: { role: 'tool', toolCallId: call.id,
+      source: { kind: 'tool', callId: call.id }, isError: result.isError, content: result.content } } },
+  )
+  return result
+}
+
 test('受管排故保存含本机实测的统一报告，同轮不重复探测', async t => {
   const ip = Object.values(networkInterfaces()).flat().find(entry => entry?.family === 'IPv4' && !entry.internal)?.address
   assert.ok(ip, '需要一个真实本机 IPv4 执行监听验收')
@@ -465,47 +480,53 @@ test('受管排故保存含本机实测的统一报告，同轮不重复探测',
   t.after(() => server.close())
   const port = server.address().port
   const detail = { kind: 'business-access', run_id: runId,
-    input: { source: { ip: '192.0.2.3' }, target: { ip }, protocol: 'tcp', port }, items: ['source', 'target'].map(side => ({
+    input: { source: { ip }, target: { ip }, protocol: 'tcp', port }, items: ['source', 'target'].map(side => ({
       run_id: runId, check: `${side}-soc-state`, execution_status: 'completed', online: 'online',
     })) }
   const f = await fixture(t, 'fault', { fieldReport: true, nativeGroup: true, chat: true, summaryDetail: detail,
-    request: `请帮忙查一下从 192.0.2.3 到 ${ip} 的 TCP/${port} 为什么连不上` })
-  const call = (await f.step(2)).find(chunk => chunk.block?.type === 'tool-call').block
+    request: `排查 ${ip} 访问 ${ip} 的 TCP/${port} 为什么不通` })
+  const evidence = await collectAccessStage(f)
+  const call = (await f.step(3)).find(chunk => chunk.block?.type === 'tool-call').block
+  assert.equal(call.name, 'export_security_report')
   const batch = await f.execute(JSON.parse(call.arguments), call.name, call.id)
   const result = batch.results[0].result
   assert.equal(result.isError, false, JSON.stringify(result))
   assert.equal(batch.concluded, true)
   assert.deepEqual(result.value.access_checks.map(row => [row.check, row.observation.outcome ?? row.observation.state]),
-    [['instance-tcp', 'connected'], ['target-listener', 'listening']])
+    [['source-reachability', 'reply'], ['target-reachability', 'reply'], ['instance-tcp', 'connected'], ['target-listener', 'listening']])
+  assert.deepEqual(result.value.access_checks, evidence.value.field_checks)
+  assert.equal(f.readCalls.filter(read => read.args.artifactId === 'details').length, 1)
   assert.equal(result.value.sha256, result.value.source.delivered_sha256)
   assert.notEqual(result.value.sha256, result.value.source.original_sha256)
   const checks = body => JSON.parse(body.match(/<script id="fault-presentation-data" type="application\/json">([\s\S]*?)<\/script>/u)[1]).report.field_checks
   assert.deepEqual(checks(f.saved[0].data.toString()), checks(result.value.presentation.html))
 })
 
-test('当轮授权的实例侧补证在原生报告落盘后继续执行', async t => {
+test('旧产物缺少明细时沿旧版明确授权的实例侧补证能力继续', async t => {
   const request = '排查 192.0.2.3 访问 192.0.2.44 的 TCP/8080 为什么不通；如 SOC 无记录，允许从实例侧做单端口 TCP 探测。'
   const f = await fixture(t, 'fault', { nativeGroup: true, chat: true, request })
-  const call = (await f.step(2)).find(chunk => chunk.block?.type === 'tool-call').block
+  await collectAccessStage(f, false)
+  const call = (await f.step(3)).find(chunk => chunk.block?.type === 'tool-call').block
   const batch = await f.execute(JSON.parse(call.arguments), call.name, call.id)
   assert.equal(batch.results[0].result.isError, false)
   assert.notEqual(batch.concluded, true)
   const result = batch.results[0].result
-  f.events.push({ seq: 5, type: 'tool/result', data: { turn: 1, step: 2, meta: result.value, message: {
+  f.events.push({ seq: 6, type: 'tool/result', data: { turn: 1, step: 3, meta: result.value, message: {
     role: 'tool', toolCallId: call.id, source: { kind: 'tool', callId: call.id }, isError: false, content: result.content,
   } } })
-  const verification = (await f.step(3)).find(chunk => chunk.block?.type === 'tool-call')?.block
+  const verification = (await f.step(4)).find(chunk => chunk.block?.type === 'tool-call')?.block
   assert.equal(verification?.name, 'export_security_report')
   assert.deepEqual(JSON.parse(verification.arguments), { kind: 'fault', run_id: runId, view: 'verification' })
 })
 
-test('只读要求随同次原生报告交付，聊天与原件均无主动探测', async t => {
+test('明确只查已有记录的要求随同次原生报告交付，聊天与原件均无主动探测', async t => {
   const detail = { kind: 'business-access', run_id: runId, input: {
     source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port: 8080,
   } }
   const f = await fixture(t, 'fault', { fieldReport: true, nativeGroup: true, chat: true, summaryDetail: detail,
-    request: '只读排查 192.0.2.3 访问 192.0.2.44 的 TCP/8080 为什么不通' })
-  const call = (await f.step(2)).find(chunk => chunk.block?.type === 'tool-call').block
+    request: '排查 192.0.2.3 访问 192.0.2.44 的 TCP/8080 为什么不通，只查已有记录' })
+  await collectAccessStage(f)
+  const call = (await f.step(3)).find(chunk => chunk.block?.type === 'tool-call').block
   const result = (await f.execute(JSON.parse(call.arguments), call.name, call.id)).results[0].result
   assert.equal(result.isError, false, JSON.stringify(result.error))
   for (const html of [f.saved[0].data.toString(), result.value.presentation.html]) {
@@ -672,7 +693,8 @@ test('普通故障排查默认交付同次Run的原报告，不要求用户追�
 test('排故启动后由程序等同一Run并交付，模型不轮询或转抄产物', async t => {
   const f = await fixture(t, 'fault', { request: '排查源资产访问目标主机 TCP/8834 为什么不通',
     states: ['running', 'completed'] })
-  const dispatch = await f.step(2)
+  await collectAccessStage(f, false)
+  const dispatch = await f.step(3)
   const call = dispatch.find(chunk => chunk.block?.type === 'tool-call')?.block
   assert.equal(call?.name, 'export_security_report')
   const args = JSON.parse(call.arguments)
@@ -680,6 +702,7 @@ test('排故启动后由程序等同一Run并交付，模型不轮询或转抄�
   const batch = await f.execute(args, call.name, call.id)
   assert.equal(batch.results[0].result.isError, false, JSON.stringify(batch.results[0].result.content))
   assert.deepEqual(f.readCalls, [
+    {raw: 'get_composition_run', args: {run_id: runId}},
     {raw: 'get_composition_run', args: {run_id: runId}},
     {raw: 'get_composition_run', args: {run_id: runId}},
     {raw: 'get_composition_artifact', args: {run_id: runId, artifactId: 'report'}},
@@ -693,7 +716,7 @@ test('排故状态读取停止后，继续排故只接续同一Run', async t => 
     states: [new Error('read permission denied'), 'completed'] })
   const dispatch = await f.step(2)
   const call = dispatch.find(chunk => chunk.block?.type === 'tool-call')?.block
-  assert.equal(call.name, 'export_security_report')
+  assert.equal(call.name, 'collect_secops_access_evidence')
   const batch = await f.execute(JSON.parse(call.arguments), call.name, call.id)
   assert.equal(batch.results[0].result.isError, true)
   assert.equal(f.saved.length, 0)

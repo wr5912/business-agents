@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process'
 import { readFile } from 'node:fs/promises'
-import { createConnection, isIPv4, SocketAddress } from 'node:net'
+import { isIPv4, SocketAddress } from 'node:net'
 import { endianness, hostname, networkInterfaces } from 'node:os'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 const run = promisify(execFile)
 const portValid = port => Number.isSafeInteger(port) && port > 0 && port <= 65535
 const icmpScript = fileURLToPath(new URL('./instance-icmp.py', import.meta.url))
+const tcpScript = fileURLToPath(new URL('./instance-tcp.py', import.meta.url))
 const directTcpRequest = /^(?:请\s*)?排查\s*(\d+(?:\.\d+){3})\s*(?:为什么\s*(?:不能|无法)\s*访问|访问|→|->)\s*(\d+(?:\.\d+){3})\s*(?:的|[:：])?\s*TCP\s*[/／]\s*(\d{1,5})\s*(?:服务)?\s*(?:为什么\s*(?:不通|无法访问)|不通|失败)?[？?。！!]*$/iu
 
 export function instanceProbeMode(text) {
@@ -111,21 +112,17 @@ export async function observeInstanceListener({ target, port }, signal) {
   }
 }
 
-function tcp({ target, port }, signal) {
-  return new Promise(resolve => {
-    const socket = createConnection({ host: target, port, family: 4, signal, timeout: 3000 })
-    function finish(outcome, code) {
-      const address = socket.localAddress
-      const sourcePort = socket.localPort
-      socket.destroy()
-      resolve({ outcome, address, sourcePort, code })
-    }
-    socket.once('connect', () => finish('connected'))
-    socket.once('timeout', () => finish('timeout'))
-    socket.once('error', error => finish(
-      error.code === 'ECONNREFUSED' ? 'refused' : error.code === 'ETIMEDOUT' ? 'timeout' : 'execution_failed',
-      error.code))
-  })
+async function tcp({ target, port }, signal) {
+  try {
+    const { stdout } = await run('python3', [tcpScript, target, String(port)], { timeout: 8000, signal, maxBuffer: 4096 })
+    const { outcome, address, sourcePort, code } = JSON.parse(stdout)
+    if (!['connected', 'refused', 'timeout', 'execution_failed'].includes(outcome)) throw new Error('TCP 回执无效')
+    return { outcome, ...(isIPv4(address) && { address }), ...(portValid(sourcePort) && { sourcePort }),
+      ...(typeof code === 'string' && { code }) }
+  } catch (error) {
+    signal?.throwIfAborted()
+    return { outcome: 'execution_failed', code: typeof error.code === 'string' ? error.code : 'INVALID_RECEIPT' }
+  }
 }
 
 export async function observeDatagramIcmp(target, signal) {
@@ -191,7 +188,7 @@ export function instanceProbeSummary(observation, detail, listener) {
   const initial = recorded[String(raw).toUpperCase()] ?? (inventoryMiss
     ? 'SOC 台账未匹配该目标地址，本次未取得目标设备状态或采集信息。'
     : '本次没有可引用的 SOC 查询结果。')
-  const location = observer?.address ? `安全运营实例（${observer.address}）` : '安全运营实例'
+  const location = observer?.address ? `从 ${observer.address} ` : ''
   const time = observedAt?.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/u, '$1 $2')
   const endpoint = mode === 'tcp' ? `${target}:${port}/TCP` : target
   const conclusion = ({
@@ -209,7 +206,7 @@ export function instanceProbeSummary(observation, detail, listener) {
   }
   return [
     `**SOC 记录**　${initial}`,
-    `**主动探测**　从${location}${time ? `于 ${time}` : ''}测试 ${endpoint}，${label[outcome]}。`,
+    `**主动探测**　${time ? `${time} ` : ''}${location}测试 ${endpoint}，${label[outcome]}。`,
     ...(listener ? [`**目标监听**　${listenState[listener.state]}。`] : []),
     `**排查结论**　${conclusion}`,
   ].join('\n\n')

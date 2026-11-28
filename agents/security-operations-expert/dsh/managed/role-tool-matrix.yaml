@@ -44,6 +44,7 @@ parent_direct_tools:
     - read_attachment_table
   reports:
     - export_security_report
+    - collect_secops_access_evidence
     - inspect_device_status
     - resolve_secops_asset_targets
   asset-onboarding:
@@ -135,6 +136,7 @@ runtime_capabilities:
     - inspect_device_status
     - resolve_secops_asset_targets
     - export_security_report
+    - collect_secops_access_evidence
     - analyze_threat_incident
     - analyze_pending_threat_incidents
     - delegate_threat_analysis

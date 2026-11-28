@@ -247,8 +247,18 @@ export function namedAccessEndpoints(request) {
 }
 
 export function literalAccessParameters(request) {
-  const value = parseAccessEndpoints(request.trim())
+  const [primary, ...qualifiers] = request.trim().split(/[，,；;]/u)
+  if (qualifiers.some(clause => !/^\s*(?:并?(?:交付|生成|给出)本次(?:排故|排查)报告|(?:不|不要|别|禁止)(?:发起|发)?(?:主动)?探测|(?:只|仅)(?:看|查|查询|读取)\s*(?:(?:已有|现有)?记录|SOC\b)|SOC.{0,16}(?:无记录|证据不足)|请按这两个\s*IP\s*继续|允许(?:安全运营|从)?实例)/u.test(clause)
+    || /\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:取消|停止|不要)\s*(?:排查|排故|诊断)|(?:改为|换成)|(?:最近|过去|历史窗口)\s*\d/u.test(clause))) return
+  const normalized = primary
+    .replace(/^((?:(?:请|帮我|只读|排查|诊断|查一下|查下|查查|从)\s*)*)源(?:端)?(?:地址|IP)\s*/iu, '$1')
+    .replace(/((?:访问|连接)(?:到)?\s*)(?:目的|目标)(?:端)?(?:地址|IP)\s*/iu, '$1')
+    .replace(/(\d)\s*(?:为什么|为何)\s*(?:不能|无法)\s*((?:访问|连接)(?:到)?.+)$/u, '$1 $2 为什么不通')
+    .replace(/(\b(?:TCP|UDP)\s*[/／:：]\s*\d+)\s*服务(?=\s*(?:为什么|为何|[。？?]|$))/iu, '$1')
+  const value = parseAccessEndpoints(normalized)
   if (isIP(value?.source ?? '') && isIP(value?.target ?? '') && value.parameters?.protocol && value.parameters?.port) {
+    const mentioned = qualifiers.join(' ').matchAll(/\b(TCP|UDP)\s*[/／:：]\s*(\d{1,5})(?!\d)/giu)
+    if ([...mentioned].some(([, protocol, port]) => protocol.toUpperCase() !== value.parameters.protocol || Number(port) !== value.parameters.port)) return
     return { source: { ip: value.source }, target: { ip: value.target }, protocol: value.parameters.protocol.toLowerCase(), port: value.parameters.port }
   }
 }
@@ -388,6 +398,13 @@ export function targetBindingProblem(request, args, targets, offline) {
       || frozen.protocol !== String(args?.protocol).toUpperCase() || frozen.port !== args?.port) {
       return '排故参数与原已确认的源端、目的或访问参数不一致。'
     }
+    return
+  }
+  const literal = literalAccessParameters(request)
+  if (literal) {
+    if (!sameEndpoint(literal.source, args?.source)) return '源端地址与用户所报地址不一致。'
+    if (!sameEndpoint(literal.target, args?.target)) return '目的地址与用户所报地址不一致。'
+    if (literal.protocol !== String(args?.protocol).toLowerCase() || literal.port !== args?.port) return '协议或端口与本次指定的访问参数不一致。'
     return
   }
   const named = namedAccessEndpoints(request)

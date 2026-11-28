@@ -156,9 +156,9 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
   })
   assert.doesNotMatch(html, /SOC 未覆盖/u)
   assert.match(html, /<span class="check-state"[^>]*>地址可达<\/span>[\s\S]*?SOC 台账未找到目标地址 172\.16\.138\.210，没有对应的设备状态或采集信息[\s\S]*?从安全运营实例（192\.0\.2\.1）主动探测 172\.16\.138\.210，收到 ICMP 回复/u)
-  const overview = html.match(/<div class="overall-verdict">.*?<\/div>/su)?.[0]
+  const overview = html.match(/<div class="overall-verdict"[^>]*>.*?<\/div>/su)?.[0]
   assert.match(overview, /class="judgement-lead">端口可连接，业务状态待核查</u)
-  assert.match(overview, /安全运营实例探测到目标地址有响应，并成功连接 TCP\/36000/u)
+  assert.match(overview, /安全运营实例探测到目标地址有响应。从 192\.0\.2\.1 成功连接 172\.16\.138\.210:36000\/TCP/u)
   assert.match(overview, /从原客户端访问实际业务地址，核对响应是否符合预期/u)
   assert.match(html, /SOC 在所查时段内未查到原客户端访问该端口的连接记录/u)
   assert.match(html, /本次进行了 TCP 建连测试。应用访问日志尚未核查/u)
@@ -173,6 +173,40 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
   assert.ok(html.indexOf('链路状态（') < html.indexOf('策略阻断'))
 })
 
+test('同一实例旁路对照区分两端有响应与源端无回复', () => {
+  const run_id = 'run-endpoint-comparison'
+  const source = { ip: '192.0.2.10' }, target = { ip: '192.0.2.20' }, port = 8080
+  const observer = { address: '192.0.2.30' }
+  const report = {
+    kind: 'business-access', run_id, scope: { source, target, protocol: 'tcp', port },
+    unified_conclusion: { rootCause: { statusCode: 'UNKNOWN' } },
+    causes: ['source-abnormal', 'target-offline', 'service-not-listening'].map(id => ({ id, status: 'unknown' })),
+    items: [{ check: 'source-soc-state', run_id, execution_status: 'completed', observation_mode: 'SOC_LATEST', online: 'online' }],
+    field_checks: [
+      { check: 'source-reachability', tool: 'instance-icmp', observation: { outcome: 'reply', target: source.ip, observer } },
+      { check: 'target-reachability', tool: 'instance-icmp', observation: { outcome: 'reply', target: target.ip, observer } },
+      { check: 'instance-tcp', tool: 'instance-tcp', observation: { outcome: 'connected', target: target.ip, port, observer } },
+    ],
+  }
+  const html = render(report)
+  assert.match(html, /安全运营实例探测到源、目的地址均有响应。从 192\.0\.2\.30 成功连接 192\.0\.2\.20:8080\/TCP。/u)
+  assert.match(html, /若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。/u)
+  report.field_checks[2].observation.outcome = 'refused'
+  const refused = render(report)
+  assert.match(refused, /class="judgement-lead">从 192\.0\.2\.30 连接 192\.0\.2\.20:8080\/TCP 被拒绝/u)
+  assert.match(refused, /从 192\.0\.2\.30 连接 192\.0\.2\.20:8080\/TCP，连接被拒绝。/u)
+  assert.match(refused, /安全运营实例探测到源、目的地址均有响应。需核对目标主机是否监听该端口/u)
+  assert.doesNotMatch(refused, /从安全运营实例连接/u)
+  delete report.field_checks[2].observation.observer
+  assert.match(render(report), /本次连接 192\.0\.2\.20:8080\/TCP 被拒绝/u)
+  report.field_checks[2].observation.observer = observer
+  report.field_checks[2].observation.outcome = 'connected'
+  report.field_checks[0].observation.outcome = 'no_reply'
+  const sourceNoReply = render(report)
+  assert.match(sourceNoReply, /SOC 最近记录为在线。实例探测未收到回复，仍需核对从实例到该地址的可达性。/u)
+  assert.doesNotMatch(sourceNoReply, /源、目的地址均有响应/u)
+})
+
 test('概况分别写超时和明确只读，失败的流量查询不能报零匹配', () => {
   const run_id = 'run-access-overview-scope'
   const scope = { source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port: 8080 }
@@ -185,12 +219,12 @@ test('概况分别写超时和明确只读，失败的流量查询不能报零�
       observation: { outcome: 'timeout', target: scope.target.ip, port: scope.port } }],
   }
   const active = render(report)
-  assert.match(active, /class="judgement-lead">从安全运营实例连接目标端口超时</u)
+  assert.match(active, /class="judgement-lead">本次连接 192\.0\.2\.44:8080\/TCP 超时</u)
   assert.match(active, /需核对目标主机是否监听该端口，并从原客户端复测/u)
   assert.doesNotMatch(active, /能力不足，无法继续判定|未查到.*连接记录/u)
   const readOnly = render({ ...report, access_read_only: true, field_checks: [] })
   assert.match(readOnly, /class="judgement-lead">故障原因待核查</u)
-  assert.match(readOnly, /按本次只读要求，仅查询已有记录/u)
+  assert.match(readOnly, /按本次要求，仅查询已有记录/u)
   assert.match(readOnly, /目标服务（192\.0\.2\.44:8080\/TCP）<\/h3>\s*<span class="check-state"[^>]*>端口状态待核查</u)
   assert.match(readOnly, /SOC 未观测到该端口监听/u)
   assert.doesNotMatch(readOnly, /能力不足，无法继续判定|端口超时|未查到.*连接记录/u)

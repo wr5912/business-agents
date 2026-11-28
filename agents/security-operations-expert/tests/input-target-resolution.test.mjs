@@ -17,6 +17,23 @@ test('a read-only qualifier preserves both literal IPs in an access request', ()
   assert.equal(resolution.literalAccessParameters(request + '，回看最近 3 小时'), undefined)
 })
 
+test('literal connection variants start with the same frozen endpoints despite an unrelated inventory miss', () => {
+  const args = { source: { ip: '172.16.138.197' }, target: { ip: '172.16.138.210' }, protocol: 'tcp', port: 36000 }
+  for (const prompt of [
+    '排查 172.16.138.197 访问 172.16.138.210 的 TCP/36000 为什么不通',
+    '排查172.16.138.197为什么不能访问172.16.138.210的TCP/36000服务',
+    '请排查源地址 172.16.138.197 访问目的地址 172.16.138.210 的 TCP/36000 为什么不通，并交付本次排故报告。',
+    '排查 172.16.138.197 访问 172.16.138.210 的 TCP/36000 为什么不通，不要主动探测',
+    '排查 172.16.138.197 访问 172.16.138.210 的 TCP/36000 为什么不通，只查记录',
+  ]) {
+    assert.deepEqual(resolution.literalAccessParameters(prompt), args)
+    const targets = { target: { state: 'not_found', query: args.target.ip } }
+    assert.equal(resolution.targetBindingProblem(prompt, args, targets, false), undefined)
+    assert.match(resolution.targetBindingProblem(prompt, { ...args, port: 8080 }, targets, false), /端口/u)
+  }
+  assert.equal(resolution.literalAccessParameters('排查 172.16.138.197 访问 172.16.138.210 的 TCP/36000 为什么不通，取消排故'), undefined)
+})
+
 test('uses complete exact SOC identity and dynamically checks a single fuzzy match', async () => {
   const target = asset(17, '运维席位-17', '192.0.2.17')
   const queries = []

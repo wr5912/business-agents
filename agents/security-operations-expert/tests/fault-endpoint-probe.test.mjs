@@ -1,17 +1,22 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
 import test from 'node:test'
-import { planAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
+import { planAccessChecks, runAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
 import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeDatagramIcmp, observeInstanceEndpoint, observeInstanceListener } from '../dsh/managed/fault-endpoint-probe.mjs'
 
 test('plans each endpoint gap and the distinct service checks without depending on the wording of the request', () => {
   const input = { source: { ip: '172.16.138.197' }, target: { ip: '172.16.138.210' }, protocol: 'tcp', port: 36000 }
   const detail = { kind: 'business-access', run_id: 'run-a', input, items: [{ run_id: 'run-a', check: 'source-soc-state', online: 'online', execution_status: 'completed' }] }
-  assert.deepEqual(planAccessChecks(detail, '请帮忙查一下这条业务连接为啥连不上').map(x => x.check), ['target-reachability', 'instance-tcp', 'target-listener'])
+  assert.deepEqual(planAccessChecks(detail, '请帮忙查一下这条业务连接为啥连不上').map(x => x.check), ['source-reachability', 'target-reachability', 'instance-tcp', 'target-listener'])
   assert.deepEqual(planAccessChecks({ ...detail, items: [] }, '排查这条连接').map(x => x.check), ['source-reachability', 'target-reachability', 'instance-tcp', 'target-listener'])
   assert.deepEqual(planAccessChecks(detail, '排查 172.16.138.212 的 TCP/36000'), [])
   assert.deepEqual(planAccessChecks(detail, '排查 172.16.138.210 的 TCP/36001'), [])
   assert.deepEqual(planAccessChecks(detail, '只读查历史，别主动探测'), [])
+  assert.deepEqual(planAccessChecks(detail, '只读排查这条连接').map(x => x.check), ['source-reachability', 'target-reachability', 'instance-tcp', 'target-listener'])
+  assert.deepEqual(planAccessChecks(detail, '排查这条连接，不主动探测').map(x => x.check), ['target-listener'])
+  assert.deepEqual(planAccessChecks(detail, '只查已有记录，不发起新的采集'), [])
+  assert.deepEqual(planAccessChecks(detail, '排查这条连接，只查记录'), [])
+  assert.deepEqual(planAccessChecks(detail, '排查这条连接是否被策略禁止访问').map(x => x.check), ['source-reachability', 'target-reachability', 'instance-tcp', 'target-listener'])
   assert.deepEqual(planAccessChecks({ ...detail, scope: { time: { query_window: {} } } }, '排查这条连接'), [])
 })
 
@@ -59,6 +64,12 @@ test('the actual listener tool reports TCP bindings only for a local target', as
   const remote = await observeInstanceListener({ target: '192.0.2.233', port })
   assert.equal(remote.state, 'target_unavailable')
   assert.equal('bindings' in remote, false)
+  const [broken, captured] = await runAccessChecks([
+    { check: 'instance-tcp', tool: 'instance-tcp', reason: 'test', target: 'invalid-target', port },
+    { check: 'target-listener', tool: 'local-listener', reason: 'test', target: '127.0.0.1', port },
+  ])
+  assert.equal(broken.observation.outcome, 'execution_failed')
+  assert.equal(captured.observation.state, 'listening')
 })
 
 test('actual socket result retains the instance observation point and the recorded SOC gap', async t => {
@@ -75,7 +86,7 @@ test('actual socket result retains the instance observation point and the record
     items: [{ run_id: 'run-demo', check: 'portEvidence', execution_status: 'completed', status_detail: 'NO_RECORD' }],
   }, { state: 'target_unavailable', observed_on: result.observer.hostname, observed_at: result.observedAt })
   assert.match(text, /SOC 记录.*SOC 未查到该端口的记录/u)
-  assert.match(text, /主动探测.*安全运营实例（127\.0\.0\.1）.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}.*TCP 建连成功/u)
+  assert.match(text, /主动探测.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 从 127\.0\.0\.1 测试.*TCP 建连成功/u)
   assert.match(text, /端口可连接，业务状态待核查.*应用访问日志尚未核查.*从原客户端访问实际业务地址，核对响应是否符合预期/u)
   assert.match(text, /缺少目标主机的采集入口，未读取监听状态/u)
   assert.ok(!text.includes(result.observer.hostname))
@@ -86,6 +97,20 @@ test('instance ICMP result omits fields that were not observed', async () => {
   const result = await observeInstanceEndpoint({ mode: 'icmp', target: '127.0.0.1' })
   assert.equal('port' in result, false)
   assert.deepEqual(JSON.parse(JSON.stringify(result)), result, 'DSH requires a lossless JSON tool receipt')
+})
+
+test('a refused TCP connection retains its actual local socket address', async () => {
+  const server = createServer()
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  await new Promise(resolve => server.close(resolve))
+  const result = await observeInstanceEndpoint({ mode: 'tcp', target: '127.0.0.1', port })
+  assert.equal(result.outcome, 'refused')
+  assert.equal(result.observer.address, '127.0.0.1')
+  assert.ok(result.observer.sourcePort > 0)
+  const message = instanceProbeSummary(result, {})
+  assert.match(message, /从 127\.0\.0\.1 测试 127\.0\.0\.1:/u)
+  assert.doesNotMatch(message, /安全运营实例/u)
 })
 
 test('Linux ICMP datagram fallback receives an actual reply without the ping executable', async () => {
