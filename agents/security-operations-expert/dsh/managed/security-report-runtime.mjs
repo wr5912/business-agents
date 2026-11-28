@@ -11,7 +11,7 @@ import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evid
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs';
 import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener } from './fault-endpoint-probe.mjs';
 import { mergeAccessChecks, planAccessChecks, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs';
-import { accessRequestDirection, inventoryResolutionText, inventoryTargetForTurn, namedAccessEndpoints, namedAccessProgress, registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs';
+import { accessRequestDirection, inventoryResolutionText, inventoryTargetForTurn, literalAccessParameters, namedAccessEndpoints, namedAccessProgress, registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs';
 export const name = 'security-report-runtime';
 export const inject = ['tools'];
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -484,6 +484,14 @@ function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
     const fault = operatorFaultQuestion(prompt);
     const report = operatorReportQuestion(prompt);
     if (!inspection && !fault && !report) {
+        const literal = literalAccessParameters(prompt);
+        if (literal) {
+            const operation = 'diagnose_business_access', group = 'troubleshooting-compositions';
+            const name = ctx.get('mcpSessionManager')?.resolveTool?.(group, operation) ?? `mcp__${group}__${operation}`;
+            if (ctx.tools.get(name, agent))
+                return { sourceId: user.data.id, kind: 'fault', runId: '', workflow: '',
+                    start: { name, args: literal }, requiresAdmission: true };
+        }
         const accessContinuation = namedAccessDelivery(ctx, agent, user.data.id, namedAccessProgress(agent, user.data));
         if (accessContinuation)
             return accessContinuation;
