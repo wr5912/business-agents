@@ -117,6 +117,25 @@ test('缺少同次证据的根因结论交付为待核对', () => {
   assert.match(html, /原运行缺少可核对的同次根因依据/u)
 })
 
+test('源端和目的端的同类在线记录使用同一个标题', () => {
+  const run_id = 'run-same-device-state'
+  const scope = { source: { ip: '192.0.2.10', assetId: 10 }, target: { ip: '192.0.2.20', assetId: 20 }, protocol: 'tcp', port: 8080 }
+  const html = render({
+    kind: 'business-access', run_id, scope,
+    causes: ['source-abnormal', 'target-offline'].map((id, index) => ({
+      id, status: 'refuted', refutation: { evidence_ids: [index === 0 ? 'source-online' : 'target-online'] },
+    })),
+    items: ['source', 'target'].map(side => ({ id: side, run_id, check: `${side}-soc-state`,
+      execution_status: 'completed', observation_mode: 'SOC_LATEST', online: 'online',
+      atoms: [{ id: `${side}-online`, object_id: `asset:${scope[side].assetId}`, predicate: `${side}-online`, value: true,
+        applicability: 'applicable', result: 'observed', provenance_verified: true, observation_mode: 'SOC_LATEST' }] })),
+  })
+  const checks = html.match(/<section class="answer-section" id="checks-section">[\s\S]*?<\/section>/u)?.[0]
+  assert.deepEqual([...checks.matchAll(/<span class="check-state"[^>]*>([^<]+)<\/span>/gu)].map(([, status]) => status),
+    ['设备在线', '设备在线'])
+  assert.equal([...checks.matchAll(/SOC 返回状态为 online（在线）/gu)].length, 2)
+})
+
 test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留待核', () => {
   const runId = 'run-unregistered-target'
   const html = render({ kind: 'business-access', run_id: runId,
@@ -136,7 +155,7 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
       observation: { state: 'target_unavailable', target_ip: '172.16.138.210', target_port: 36000, observed_at: '2026-11-26T00:05:00Z', observed_on: '40bd4bd93584' } }],
   })
   assert.doesNotMatch(html, /SOC 未覆盖/u)
-  assert.match(html, /目标地址可达<\/span>[\s\S]*?SOC 台账未找到目标地址 172\.16\.138\.210，没有对应的设备状态或采集信息[\s\S]*?从安全运营实例（192\.0\.2\.1）主动探测 172\.16\.138\.210，收到 ICMP 回复/u)
+  assert.match(html, /<span class="check-state"[^>]*>地址可达<\/span>[\s\S]*?SOC 台账未找到目标地址 172\.16\.138\.210，没有对应的设备状态或采集信息[\s\S]*?从安全运营实例（192\.0\.2\.1）主动探测 172\.16\.138\.210，收到 ICMP 回复/u)
   const overview = html.match(/<div class="overall-verdict">.*?<\/div>/su)?.[0]
   assert.match(overview, /class="judgement-lead">端口可连接，业务状态待核查</u)
   assert.match(overview, /安全运营实例探测到目标地址有响应，并成功连接 TCP\/36000/u)
@@ -160,7 +179,8 @@ test('概况分别写超时和明确只读，失败的流量查询不能报零�
   const report = { kind: 'business-access', run_id, scope,
     unified_conclusion: { rootCause: { statusCode: 'INSUFFICIENT_CAPABILITY', title: '能力不足，无法继续判定' } },
     causes: [{ id: 'service-not-listening' }, { id: 'policy-block' }],
-    items: [{ check: 'policyEvidence', run_id, execution_status: 'failed', flow_summary: { count: 0 } }],
+    items: [{ check: 'policyEvidence', run_id, execution_status: 'failed', flow_summary: { count: 0 } },
+      { check: 'portEvidence', run_id, execution_status: 'completed', evidence: { status: 'NOT_OBSERVED' } }],
     field_checks: [{ check: 'instance-tcp', tool: 'instance-tcp',
       observation: { outcome: 'timeout', target: scope.target.ip, port: scope.port } }],
   }
@@ -171,6 +191,8 @@ test('概况分别写超时和明确只读，失败的流量查询不能报零�
   const readOnly = render({ ...report, access_read_only: true, field_checks: [] })
   assert.match(readOnly, /class="judgement-lead">故障原因待核查</u)
   assert.match(readOnly, /按本次只读要求，仅查询已有记录/u)
+  assert.match(readOnly, /目标服务（192\.0\.2\.44:8080\/TCP）<\/h3>\s*<span class="check-state"[^>]*>端口状态待核查</u)
+  assert.match(readOnly, /SOC 未观测到该端口监听/u)
   assert.doesNotMatch(readOnly, /能力不足，无法继续判定|端口超时|未查到.*连接记录/u)
 })
 
@@ -370,7 +392,7 @@ test('探测可达与旧心跳分别显示，候选设备不串成已确认路�
     ],
   }
   const html = render(fixture)
-  assert.match(html, /data-state="pending">探测可达/u)
+  assert.match(html, /data-state="pending">地址可达/u)
   assert.match(html, /SOC 探测记录为可达.*代理心跳已过期/u)
   assert.match(html, /TCP\/8080 是否可用仍需核实/u)
   assert.match(html, /本次未检查应用登录/u)
@@ -406,8 +428,8 @@ test('有同次探测反证时报告排除本轮目标离线，目标监听仍�
   })
   assert.match(html, /class="reading-note">已排除本轮目标设备离线假设。/u)
   assert.match(html, /SOC 未查到该端口的记录/u)
-  assert.match(html, /data-state="refuted">已排除本轮目标设备离线/u)
+  assert.match(html, /data-state="refuted">设备在线/u)
   assert.match(html, /SOC 探测记录为可达，观测时间 2026-11-27 18:05:20。/u)
   assert.match(html, /SOC 标记代理心跳已过期，最后心跳时间 2026-11-10 08:57:59。/u)
-  assert.match(html, /没有端口监听记录/u)
+  assert.match(html, /端口状态待核查/u)
 })

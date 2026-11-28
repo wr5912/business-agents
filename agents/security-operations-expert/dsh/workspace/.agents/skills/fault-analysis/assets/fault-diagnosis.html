@@ -774,7 +774,7 @@ if(rows.length)applyFilter();
     const endpointOf = (cause) => factsFor(cause).find(entry => sameRun(entry)
       && entry.item.execution_status === "completed" && /(?:^|-)soc-state$/u.test(entry.item.check))?.item;
     const listeningUnrecorded = facts => facts.some(entry => sameRun(entry) && entry.item.execution_status === "completed"
-      && entry.item.check === "portEvidence" && String(entry.item.evidence?.status).toUpperCase() === "NO_RECORD");
+      && entry.item.check === "portEvidence" && ["NO_RECORD", "NOT_OBSERVED"].includes(String(entry.item.evidence?.status).toUpperCase()));
     const policyFlowItem = byCheck.get("policyEvidence");
     const flows = policyFlowItem?.item.execution_status === "completed" && sameRun(policyFlowItem) ? asObject(policyFlowItem.item.flow_summary) : {};
     const connectionRecords = flows.count === 0
@@ -804,19 +804,26 @@ if(rows.length)applyFilter();
     const stateCn = (cause) => {
       const id = String(cause.id);
       const side = endpointSide(id);
-      if (side && field(`${side}-reachability`).outcome === 'reply') return side === 'source' ? '源地址可达' : '目标地址可达';
-      if (side && field(`${side}-reachability`).outcome === 'no_reply') return '探测未收到回复，设备状态待核查';
+      const endpoint = endpointOf(cause);
+      if (side) {
+        const reachability = field(`${side}-reachability`).outcome;
+        if (reachability === 'reply') return '地址可达';
+        if (reachability === 'no_reply') return '设备状态待核查';
+        if (endpoint && !['confirmed', 'conflict'].includes(cause.status)) {
+          if (endpoint.observation_mode === 'SOC_LATEST' && latestOnline(onlineValue(endpoint)) === '在线') return '设备在线';
+          if (reachableProbe(endpoint)) return '地址可达';
+        }
+        if (refutedOf(cause)) return '已排除本项故障假设';
+        if (notInInventory(side)) return '设备状态待核查';
+      }
       if (id === "service-not-listening" && serviceHeadline) return serviceHeadline;
       if (id === "service-not-listening" && field('target-listener').state === 'listening') return "目标主机正在监听，业务状态待核查";
-      if (id === "target-offline" && refutedOf(cause)) return "已排除本轮目标设备离线";
       if (refutedOf(cause)) return "已排除";
-      if (side && notInInventory(side)) return "设备状态待核查";
       if (!offline && id === 'link-abnormal' && cause.status !== 'confirmed' && cause.status !== 'conflict') return '原连接路径待核查';
       if (uncoveredItems.includes(id)) return id === "authentication" ? "本次未检查应用登录" : "本次未检查";
       if (cause.status === "confirmed") return "已确认";
       if (cause.status === "conflict") return "证据冲突";
       if (cause.status === "insufficient_capability") return "当前无法执行此项检查";
-      const endpoint = endpointOf(cause);
       if (endpoint) {
         if (reachableProbe(endpoint)) return "探测可达";
         const value = onlineValue(endpoint);
@@ -826,7 +833,7 @@ if(rows.length)applyFilter();
         if (endpointSignals(endpoint).some(signal => signal.source === "AGENT_HEARTBEAT" && signal.validity === "EXPIRED")) return "代理心跳已过期";
       }
       const facts = factsFor(cause).filter(sameRun);
-      if (id === "service-not-listening" && listeningUnrecorded(facts)) return "没有端口监听记录";
+      if (id === "service-not-listening" && listeningUnrecorded(facts)) return "端口状态待核查";
       if (id === "policy-block") {
         if (cause.status === "supported" || facts.some(entry => records(entry.item.policy_checks).some(check => check.status === "abnormal"))) return "发现策略拒绝线索";
         if (hasPassOnly) return "已查记录未发现策略阻断";
@@ -894,9 +901,8 @@ if(rows.length)applyFilter();
           : "SOC 的探测记录支持排查时设备地址可达。" + (id === "target-offline" && present(port)
             ? protocol + "/" + port + " 是否可用仍需核实。" : "本次业务连接是否可用仍需核实。");
       }
-      if (endpoint && ["查到在线记录","查到离线记录"].includes(stateCn(cause))) return "这是 SOC 保存的设备状态记录，业务连接是否受到影响仍需核实。";
-      if (id === "service-not-listening" && listeningUnrecorded(facts)) return "SOC 未返回该端口的监听记录。"
-        + text(verification.target?.reason, "请在目标主机核对监听和服务进程。");
+      if (endpoint && ["设备在线","查到在线记录","查到离线记录"].includes(stateCn(cause))) return "这是 SOC 保存的设备状态记录，业务连接是否受到影响仍需核实。";
+      if (id === "service-not-listening" && listeningUnrecorded(facts)) return verifyListener;
       if (id === "policy-block") {
         const checks2 = facts.flatMap((entry) => records(entry.item.policy_checks));
         if (checks2.some((check) => check.status === "abnormal")) return "发现策略拒绝线索，实际阻断待核实。";
