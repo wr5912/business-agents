@@ -777,6 +777,10 @@ if(rows.length)applyFilter();
       && entry.item.check === "portEvidence" && String(entry.item.evidence?.status).toUpperCase() === "NO_RECORD");
     const policyFlowItem = byCheck.get("policyEvidence");
     const flows = policyFlowItem?.item.execution_status === "completed" && sameRun(policyFlowItem) ? asObject(policyFlowItem.item.flow_summary) : {};
+    const connectionRecords = flows.count === 0
+      ? "SOC 在所查时段内未查到原客户端访问该端口的连接记录。"
+      : Number.isSafeInteger(flows.count) && flows.count > 0
+        ? `SOC 在所查时段内查到 ${flows.count} 条匹配的连接记录。` : "";
     const hasPassOnly = Number.isSafeInteger(flows.count) && flows.count > 0
       && flows.passed_count === flows.count && flows.failed_count === 0;
     const pathEntry = evidence.find(entry => entry.item.business_path && sameRun(entry) && entry.item.execution_status === "completed");
@@ -790,8 +794,10 @@ if(rows.length)applyFilter();
       && identityFact.item.endpoint_identities?.[side]?.status === "not_found";
     const endpointSide = id => id === 'target-offline' ? 'target' : id === 'source-abnormal' ? 'source' : undefined;
     const tcpOutcome = field('instance-tcp').outcome;
-    const serviceHeadline = ({ connected: '端口可连接，业务响应待验证', timeout: '端口连接超时',
+    const serviceHeadline = ({ connected: '端口可连接，业务状态待核查', timeout: '端口连接超时',
       refused: '端口连接被拒绝', execution_failed: '端口测试失败' })[tcpOutcome];
+    const verifyBusiness = '从原客户端访问实际业务地址，核对响应是否符合预期。';
+    const verifyListener = '需核对目标主机是否监听该端口，并从原客户端复测。';
     const routeEntry = byCheck.get('routeEvidence');
     const routeChecked = sameRun(routeEntry) && routeEntry.item.execution_status === 'completed';
     const routes = records(routeEntry?.item.evidence?.candidates);
@@ -801,7 +807,7 @@ if(rows.length)applyFilter();
       if (side && field(`${side}-reachability`).outcome === 'reply') return side === 'source' ? '源地址可达' : '目标地址可达';
       if (side && field(`${side}-reachability`).outcome === 'no_reply') return '探测未收到回复，设备状态待核查';
       if (id === "service-not-listening" && serviceHeadline) return serviceHeadline;
-      if (id === "service-not-listening" && field('target-listener').state === 'listening') return "目标主机正在监听，业务响应待验证";
+      if (id === "service-not-listening" && field('target-listener').state === 'listening') return "目标主机正在监听，业务状态待核查";
       if (id === "target-offline" && refutedOf(cause)) return "已排除本轮目标设备离线";
       if (refutedOf(cause)) return "已排除";
       if (side && notInInventory(side)) return "设备状态待核查";
@@ -857,9 +863,13 @@ if(rows.length)applyFilter();
       }
       if (id === "service-not-listening" && fieldFor(id).length) {
         const listener = field('target-listener').state;
-        if (tcpOutcome === 'connected') return "从原客户端发起实际业务请求，核对服务是否返回预期响应。";
+        if (tcpOutcome === 'connected') {
+          const app = byCheck.get('business-auth');
+          const logs = sameRun(app) && app.item.execution_status === 'completed' ? '' : '应用访问日志尚未核查。';
+          return '本次进行了 TCP 建连测试。' + logs + verifyBusiness;
+        }
         if (listener === 'no_listener' || listener === 'bound_elsewhere') return "需核对服务进程和访问地址，再从原客户端复测。";
-        return "需核对目标主机的端口监听，并从原客户端复测。";
+        return verifyListener;
       }
       if (!offline && id === 'link-abnormal' && cause.status !== 'confirmed' && !refutedOf(cause)) {
         if (routeChecked) return (routes.length ? `SOC 查到 ${routes.length} 条候选路由。` : 'SOC 已查路由，未取得候选路径。') + '待核对故障时原客户端的去程和回程。';
@@ -968,8 +978,10 @@ if(rows.length)applyFilter();
       const objectRows = rows.length ? `<ul class="policy-facts">${rows.map((check) => faultFill("object", { OBJECT: text(check.object),
         MESSAGE: check.message === "策略数据待核查" ? "现有策略记录不足，无法判断是否影响本次连接。" : socStateInEvidence(check.message), INTERFACE: check.interface ? ` \xB7 \u63A5\u53E3 ${text(check.interface)}` : "" })).join("")}</ul>` : "";
       const flows = cause.id === "policy-block" ? facts.filter((entry) => entry.item.check === "policyEvidence").map((entry) => `<p class="flow-fact">\u6D41\u91CF\u8BB0\u5F55\uFF1A${escapeReportText(observationSummary(entry))} ${cite(entry)}</p>`).join("") : "";
+      const serviceRecords = cause.id === 'service-not-listening' && connectionRecords
+        ? `<p class="flow-fact">${escapeReportText(connectionRecords)} ${cite(policyFlowItem)}</p>` : '';
       const tone = refutedOf(cause) ? "refuted" : uncoveredItems.includes(String(cause.id)) ? "uncovered" : cause.status === "confirmed" ? "confirmed" : "pending";
-      return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: tone, STATE: stateCn(cause), FACTS: fragment(detail), OBJECTS: fragment(objectRows + flows + fieldFor(cause.id).map(fieldLine).join('')), REASON: reasonOf(cause) });
+      return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: tone, STATE: stateCn(cause), FACTS: fragment(detail), OBJECTS: fragment(objectRows + flows + serviceRecords + fieldFor(cause.id).map(fieldLine).join('')), REASON: reasonOf(cause) });
     }).join("") || empty("\u672A\u4FDD\u5B58\u672C\u8F6E\u5019\u9009\u53CA\u9010\u9879\u68C0\u67E5\u3002");
     const pathText = pathNodes.map(node => node.name || node.id
       ? (node.name || node.id) + (node.ip ? "（"+node.ip+"）" : "") : node.ip).join(" → ");
@@ -1026,8 +1038,26 @@ if(rows.length)applyFilter();
       }
     } else if (rootStatus === "SUPPORTED" && present(root.title)) {
       judgementTitle = "待核实原因 · " + rootTitle;
-    } else if (!offline && rootStatus === "UNKNOWN") {
-      judgementTitle = fieldChecks.length ? "故障原因待核查" : "本次未证实访问失败";
+    } else if (!offline && ['UNKNOWN', 'INSUFFICIENT_CAPABILITY'].includes(rootStatus)) {
+      const targetReplied = field('target-reachability').outcome === 'reply';
+      if (tcpOutcome === 'connected') {
+        judgementTitle = serviceHeadline;
+        const service = `TCP/${port ?? field('instance-tcp').port}`;
+        judgementNote = (targetReplied ? `安全运营实例探测到目标地址有响应，并成功连接 ${service}。`
+          : `安全运营实例已成功连接 ${service}。`) + verifyBusiness;
+      } else if (tcpOutcome === 'timeout' || tcpOutcome === 'refused') {
+        judgementTitle = '从安全运营实例连接目标端口' + (tcpOutcome === 'timeout' ? '超时' : '被拒绝');
+        judgementNote = verifyListener;
+      } else if (targetReplied) {
+        judgementTitle = '从安全运营实例可到达目标地址';
+        judgementNote = '请从原客户端复测业务访问。';
+      } else if (report.access_read_only === true || rootStatus === 'INSUFFICIENT_CAPABILITY') {
+        judgementTitle = '故障原因待核查';
+        judgementNote = [report.access_read_only === true ? '按本次只读要求，仅查询已有记录。' : '',
+          connectionRecords, '原客户端的实际访问情况仍需核查。'].filter(Boolean).join('');
+      } else {
+        judgementTitle = fieldChecks.length ? "故障原因待核查" : "本次未证实访问失败";
+      }
     }
     const rootEvidence = ["CONFIRMED", "SUPPORTED"].includes(rootStatus) && judgementTitle !== "根因结论待核对"
       ? rootFacts.slice(0, 2).map((entry) => '<p class="root-evidence">' + faultFill("fact", {

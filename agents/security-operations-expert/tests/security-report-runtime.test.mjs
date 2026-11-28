@@ -499,6 +499,22 @@ test('当轮授权的实例侧补证在原生报告落盘后继续执行', async
   assert.deepEqual(JSON.parse(verification.arguments), { kind: 'fault', run_id: runId, view: 'verification' })
 })
 
+test('只读要求随同次原生报告交付，聊天与原件均无主动探测', async t => {
+  const detail = { kind: 'business-access', run_id: runId, input: {
+    source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port: 8080,
+  } }
+  const f = await fixture(t, 'fault', { fieldReport: true, nativeGroup: true, chat: true, summaryDetail: detail,
+    request: '只读排查 192.0.2.3 访问 192.0.2.44 的 TCP/8080 为什么不通' })
+  const call = (await f.step(2)).find(chunk => chunk.block?.type === 'tool-call').block
+  const result = (await f.execute(JSON.parse(call.arguments), call.name, call.id)).results[0].result
+  assert.equal(result.isError, false, JSON.stringify(result.error))
+  for (const html of [f.saved[0].data.toString(), result.value.presentation.html]) {
+    const report = JSON.parse(html.match(/<script id="fault-presentation-data" type="application\/json">([\s\S]*?)<\/script>/u)[1]).report
+    assert.equal(report.access_read_only, true)
+    assert.deepEqual(report.field_checks, [])
+  }
+})
+
 test('故障报告沿受信原生组服务读取，避免嵌套会话HTTP代理，仍核对同Run原字节', async t => {
   const f = await fixture(t, 'fault', { nativeGroup: true, request: '排查172.16.138.226访问172.16.1.160 TCP/8834为什么不通' })
   const result = (await f.execute()).results[0].result

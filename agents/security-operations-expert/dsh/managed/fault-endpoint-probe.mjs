@@ -195,7 +195,7 @@ export function instanceProbeSummary(observation, detail, listener) {
   const time = observedAt?.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/u, '$1 $2')
   const endpoint = mode === 'tcp' ? `${target}:${port}/TCP` : target
   const conclusion = ({
-    connected: '端口可连接，业务响应待验证。从原客户端发起实际业务请求，核对服务是否返回预期响应。',
+    connected: '端口可连接，业务状态待核查。本次进行了 TCP 建连测试。应用访问日志尚未核查。从原客户端访问实际业务地址，核对响应是否符合预期。',
     refused: '端口连接被拒绝。需核对目标监听及拒绝发生的位置。',
     timeout: '端口连接超时。需核对目标监听，并从原客户端复测。',
     reply: '从安全运营实例可到达目标地址。',

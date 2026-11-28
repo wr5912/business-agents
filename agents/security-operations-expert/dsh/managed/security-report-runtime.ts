@@ -10,7 +10,7 @@ import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedIns
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs'
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs'
 import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener } from './fault-endpoint-probe.mjs'
-import { mergeAccessChecks, planAccessChecks, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs'
+import { mergeAccessChecks, planAccessChecks, readOnlyAccessRequested, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs'
 import { accessRequestDirection, inventoryResolutionText, inventoryTargetForTurn, literalAccessParameters, namedAccessEndpoints, namedAccessProgress,
   registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 
@@ -1093,14 +1093,16 @@ export function apply(ctx: any) {
             const { detail, digest } = await readAccessDetails(run, artifactId => readOriginal('get_composition_artifact', 'fault-field-details', {
               run_id: troubleshooting.run_id, artifactId,
             }))
-            const checks = planAccessChecks(detail, requestText(request))
-            if (checks.length) {
+            const query = requestText(request)
+            const readOnly = readOnlyAccessRequested(query)
+            const checks = planAccessChecks(detail, query)
+            if (readOnly || checks.length) {
               requireDelivery()
               binding.assertCurrent()
-              accessChecks = await runAccessChecks(checks, exec.signal)
+              accessChecks = checks.length ? await runAccessChecks(checks, exec.signal) : []
               requireDelivery()
               binding.assertCurrent()
-              const merged = mergeAccessChecks(html, faultPresentation, run.run_id, accessChecks)
+              const merged = mergeAccessChecks(html, faultPresentation, run.run_id, accessChecks, { readOnly })
               html = merged.html
               faultPresentation = merged.chat
               const { source_sha256, ...originalSource } = source

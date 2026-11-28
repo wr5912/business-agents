@@ -121,8 +121,11 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
   const runId = 'run-unregistered-target'
   const html = render({ kind: 'business-access', run_id: runId,
     scope: { source: { ip: '172.16.138.197' }, target: { ip: '172.16.138.210' }, protocol: 'tcp', port: 36000 },
+    unified_conclusion: { rootCause: { statusCode: 'INSUFFICIENT_CAPABILITY', title: '能力不足，无法继续判定' } },
     items: [{ check: 'unique-endpoints', execution_status: 'completed', run_id: runId,
-      endpoint_identities: { target: { status: 'not_found' } } }],
+      endpoint_identities: { target: { status: 'not_found' } } },
+    { id: 'flows', check: 'policyEvidence', execution_status: 'completed', run_id: runId,
+      flow_summary: { count: 0, passed_count: 0, failed_count: 0 } }],
     causes: ['source-abnormal', 'target-offline', 'policy-block', 'link-abnormal', 'service-not-listening', 'authentication']
       .map(id => ({ id, status: 'unknown' })),
     field_checks: [{ check: 'target-reachability', tool: 'instance-icmp', reason: 'SOC 未取得该端状态',
@@ -134,8 +137,13 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
   })
   assert.doesNotMatch(html, /SOC 未覆盖/u)
   assert.match(html, /目标地址可达<\/span>[\s\S]*?SOC 台账未找到目标地址 172\.16\.138\.210，没有对应的设备状态或采集信息[\s\S]*?从安全运营实例（192\.0\.2\.1）主动探测 172\.16\.138\.210，收到 ICMP 回复/u)
-  assert.match(html, /端口可连接，业务响应待验证/u)
-  assert.match(html, /从原客户端发起实际业务请求，核对服务是否返回预期响应/u)
+  const overview = html.match(/<div class="overall-verdict">.*?<\/div>/su)?.[0]
+  assert.match(overview, /class="judgement-lead">端口可连接，业务状态待核查</u)
+  assert.match(overview, /安全运营实例探测到目标地址有响应，并成功连接 TCP\/36000/u)
+  assert.match(overview, /从原客户端访问实际业务地址，核对响应是否符合预期/u)
+  assert.match(html, /SOC 在所查时段内未查到原客户端访问该端口的连接记录/u)
+  assert.match(html, /本次进行了 TCP 建连测试。应用访问日志尚未核查/u)
+  assert.doesNotMatch(html, /能力不足，无法继续判定|未查到.*应用访问日志记录/u)
   assert.doesNotMatch(html, /目标地址在线（|实例侧可建连/u)
   assert.match(html, /缺少目标主机的采集入口，未读取监听状态/u)
   assert.doesNotMatch(html, /40bd4bd93584|触发依据|远端目标没有本机采集绑定|本机监听采集 ·/u)
@@ -144,6 +152,26 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
   assert.doesNotMatch(html, /2026-11-26T00:05:00/u)
   assert.ok(html.indexOf('目标服务（') < html.indexOf('链路状态（'))
   assert.ok(html.indexOf('链路状态（') < html.indexOf('策略阻断'))
+})
+
+test('概况分别写超时和明确只读，失败的流量查询不能报零匹配', () => {
+  const run_id = 'run-access-overview-scope'
+  const scope = { source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port: 8080 }
+  const report = { kind: 'business-access', run_id, scope,
+    unified_conclusion: { rootCause: { statusCode: 'INSUFFICIENT_CAPABILITY', title: '能力不足，无法继续判定' } },
+    causes: [{ id: 'service-not-listening' }, { id: 'policy-block' }],
+    items: [{ check: 'policyEvidence', run_id, execution_status: 'failed', flow_summary: { count: 0 } }],
+    field_checks: [{ check: 'instance-tcp', tool: 'instance-tcp',
+      observation: { outcome: 'timeout', target: scope.target.ip, port: scope.port } }],
+  }
+  const active = render(report)
+  assert.match(active, /class="judgement-lead">从安全运营实例连接目标端口超时</u)
+  assert.match(active, /需核对目标主机是否监听该端口，并从原客户端复测/u)
+  assert.doesNotMatch(active, /能力不足，无法继续判定|未查到.*连接记录/u)
+  const readOnly = render({ ...report, access_read_only: true, field_checks: [] })
+  assert.match(readOnly, /class="judgement-lead">故障原因待核查</u)
+  assert.match(readOnly, /按本次只读要求，仅查询已有记录/u)
+  assert.doesNotMatch(readOnly, /能力不足，无法继续判定|端口超时|未查到.*连接记录/u)
 })
 
 test('端点离线依据保留有效观测时刻与过期心跳，根因待定时给出具体核查项', () => {

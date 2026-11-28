@@ -76,7 +76,7 @@ test('actual socket result retains the instance observation point and the record
   }, { state: 'target_unavailable', observed_on: result.observer.hostname, observed_at: result.observedAt })
   assert.match(text, /SOC 记录.*SOC 未查到该端口的记录/u)
   assert.match(text, /主动探测.*安全运营实例（127\.0\.0\.1）.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}.*TCP 建连成功/u)
-  assert.match(text, /端口可连接，业务响应待验证.*从原客户端发起实际业务请求，核对服务是否返回预期响应/u)
+  assert.match(text, /端口可连接，业务状态待核查.*应用访问日志尚未核查.*从原客户端访问实际业务地址，核对响应是否符合预期/u)
   assert.match(text, /缺少目标主机的采集入口，未读取监听状态/u)
   assert.ok(!text.includes(result.observer.hostname))
   assert.doesNotMatch(text, /NO_RECORD|\dT\d|服务正常|目标端口正在监听/u)

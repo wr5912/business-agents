@@ -18,9 +18,13 @@ function verifiedAddress(detail, side) {
     && !identity.secondary_address_conflicts?.length ? ip : null
 }
 
+export function readOnlyAccessRequested(request) {
+  return /只读|仅查|(?:不要|别|禁止|暂不|无需|先不).*探测|不探测/u.test(request)
+}
+
 export function planAccessChecks(detail, request) {
   if (detail?.kind !== 'business-access' || detail.identity_blocker || detail.scope?.time?.query_window
-    || detail.input?.from || detail.input?.to || /只读|仅查|不要.*探测|别.*探测|禁止|暂不.*探测|无需.*探测|不探测|先不.*探测/u.test(request)
+    || detail.input?.from || detail.input?.to || readOnlyAccessRequested(request) || request.includes('禁止')
     || detail.gaps?.some(gap => /\b(?:401|403)\b|权限拒绝/u.test(gap.reason ?? ''))
     || ['source', 'target'].some(side => detail.endpoint_identities?.[side]?.status === 'failed')) return []
   const explicit = request.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/gu)?.filter(ip => isIPv4(ip)) ?? []
@@ -64,15 +68,17 @@ export function supportsAccessChecks(html) {
   return !!body && Array.isArray(JSON.parse(body)?.report?.field_checks)
 }
 
-export function mergeAccessChecks(html, chat, runId, fieldChecks) {
+export function mergeAccessChecks(html, chat, runId, fieldChecks, { readOnly = false } = {}) {
   const inject = (original, limit) => {
     const match = original.match(island)
     if (!match) throw new Error('同次排故产物缺少证据入口')
     const model = JSON.parse(match[2])
-    if (model.report?.run_id !== runId || model.report.kind !== 'business-access' || model.report.field_checks?.length !== 0) {
+    if (model.report?.run_id !== runId || model.report.kind !== 'business-access' || model.report.field_checks?.length !== 0
+      || model.report.access_read_only || readOnly && fieldChecks.length) {
       throw new Error('现场实测与原排故运行不一致')
     }
     model.report.field_checks = fieldChecks
+    if (readOnly) model.report.access_read_only = true
     const document = original.replace(match[0], () => `${match[1]}__ACCESS_EVIDENCE__${match[3]}`)
     const render = () => injectJsonData(document, '__ACCESS_EVIDENCE__', model)
     let merged = render()
