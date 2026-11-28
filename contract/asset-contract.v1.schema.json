@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.hep-lab.invalid/business/asset-contract/1.1.0/schema.json",
+  "$id": "https://schemas.hep-lab.invalid/business/asset-contract/1.2.0/schema.json",
   "title": "HEP 业务资产合同",
   "oneOf": [
     { "$ref": "#/$defs/harness" },
@@ -63,6 +63,52 @@
         "profile": { "enum": ["web", "sdk"] }
       }
     },
+    "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$(?![\\s\\S])" },
+    "managedEntry": {
+      "$ref": "#/$defs/relativePath",
+      "type": "string",
+      "pattern": "^dsh/managed/(?!.*\\.d\\.ts$).+\\.ts$(?![\\s\\S])"
+    },
+    "sourceDigest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256"],
+      "properties": {
+        "path": { "$ref": "#/$defs/relativePath" },
+        "sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "assetBuildReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "entry_path", "output_path", "compiler", "dependencies_sha256", "source_files",
+        "source_sha256", "platform_sources", "platform_sources_sha256", "runtime_imports", "build_digest", "esm_sha256"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "entry_path": { "$ref": "#/$defs/managedEntry" },
+        "output_path": { "$ref": "#/$defs/relativePath", "type": "string", "pattern": "^dsh/managed/.+\\.mjs$(?![\\s\\S])" },
+        "compiler": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["typescript", "esbuild", "platform_lock_sha256", "standard_lock_sha256"],
+          "properties": {
+            "typescript": { "$ref": "#/$defs/text" },
+            "esbuild": { "$ref": "#/$defs/text" },
+            "platform_lock_sha256": { "$ref": "#/$defs/sha256" },
+            "standard_lock_sha256": { "$ref": "#/$defs/sha256" }
+          }
+        },
+        "dependencies_sha256": { "anyOf": [{ "type": "null" }, { "$ref": "#/$defs/sha256" }] },
+        "source_files": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/sourceDigest" } },
+        "source_sha256": { "$ref": "#/$defs/sha256" },
+        "platform_sources": { "type": "array", "minItems": 1, "items": { "$ref": "#/$defs/sourceDigest" } },
+        "platform_sources_sha256": { "$ref": "#/$defs/sha256" },
+        "source_inputs_version": { "const": 1 },
+        "runtime_imports": { "$ref": "#/$defs/textList" },
+        "build_digest": { "$ref": "#/$defs/sha256" },
+        "esm_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
     "harness": {
       "type": "object",
       "additionalProperties": false,
@@ -75,6 +121,11 @@
           "type": "array",
           "uniqueItems": true,
           "items": { "$ref": "#/$defs/credentialKey" }
+        },
+        "asset_builds": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/managedEntry" },
+          "additionalProperties": { "$ref": "#/$defs/assetBuildReceipt" }
         },
         "capabilities": {
           "type": "object",

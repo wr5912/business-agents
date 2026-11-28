@@ -18,7 +18,7 @@
 
 当前来源使用 `business:<agent-id>`，固定版本使用 `business:<agent-id>@<URL编码后的Git tag或commit>`。通过平台资产、评测和部署入口使用同一 Harness；未提交修改允许运行，dirty 仅提醒。独立部署保持智能体生命周期独立，使用平台组合服务仍需网络连接平台；包内提供运行依赖，模型及 MCP 现场连接由目标环境配置，会话、报告、日志和缓存留在实例运行目录。
 
-业务环境变量随 Harness 声明：公开参数的名称、默认值和填写说明统一放在 `dsh/workspace/deployment.env.example`，凭据只在 `harness.yaml` 的 `credential_environment_keys` 中声明名称。平台和独立包从同一份来源合同读取，新增、删除公开参数无需改平台变量清单。平台通过数据仓 `config/deployment.yaml` 的 `runtimeEnvironment` 覆盖，独立包通过 `config/deployment.env` 覆盖；显式空值保留。修改声明后重载平台实例，独立包重新导出；现场配置修改后执行 `./standalone_agent_launcher restart`。这些变更均复用标准 Runtime 镜像。
+业务环境变量随 Harness 声明：公开参数的名称、默认值和填写说明统一放在 `dsh/workspace/deployment.env.example`，凭据只在 `harness.yaml` 的 `credential_environment_keys` 中声明名称。平台和独立包从同一份来源合同读取，新增、删除公开参数无需改平台变量清单。平台通过数据仓 `config/deployment.yaml` 的 `runtimeEnvironment` 覆盖，独立包通过 `config/deployment.env` 覆盖；显式空值保留。修改声明后重载平台实例，独立包重新导出；现场配置修改后执行 `./dsh-dev up --replace`。这些变更均复用标准 Runtime 镜像。
 
 独立检出后运行 `git config --local core.hooksPath .hep/hooks` 启用提交检查。改动业务资产时，hook 校验暂存内容中的装载合同。检查入口同时核对暂存的 hook 路径。可通过 `.hep/hooks/hep-check --version` 查询当前检查器版本。
 

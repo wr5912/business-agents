@@ -1,0 +1,33 @@
+schema_version: '1.0'
+agent:
+  id: example
+loadable_assets:
+  workspace: dsh/workspace
+  preset_root: dsh/presets
+  managed_root: dsh/managed
+  preset_id: example
+  profile_patch: dsh/managed/example.patch.yml
+asset_builds:
+  dsh/managed/example.ts:
+    schema_version: 1
+    entry_path: dsh/managed/example.ts
+    output_path: dsh/managed/example.mjs
+    compiler:
+      typescript: 5.9.3
+      esbuild: 0.25.12
+      platform_lock_sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      standard_lock_sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    dependencies_sha256: null
+    source_files:
+      - path: dsh/managed/example.ts
+        sha256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
+    source_sha256: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
+    platform_sources:
+      - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
+        sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
+    platform_sources_sha256: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
+    source_inputs_version: 1
+    runtime_imports:
+      - node:path
+    build_digest: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    esm_sha256: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

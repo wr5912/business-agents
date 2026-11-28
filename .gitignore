@@ -30,6 +30,8 @@ screenshots/
 # 语音唤醒制品按 SHA-256 从数据工作区制品库物化。
 /agents/security-operations-expert/dsh/managed/dsh-voice-hub/assets/kws/sherpa-onnx-wasm-kws-main.data
 /agents/security-operations-expert/dsh/managed/dsh-voice-hub/assets/kws/sherpa-onnx-wasm-kws-main.wasm
+/agents/security-operations-expert-mock/dsh/managed/dsh-voice-hub/assets/kws/sherpa-onnx-wasm-kws-main.data
+/agents/security-operations-expert-mock/dsh/managed/dsh-voice-hub/assets/kws/sherpa-onnx-wasm-kws-main.wasm
 
 # 测试运行时生成的临时 Harness
 /agents/zz-test-*/

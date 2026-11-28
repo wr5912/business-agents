@@ -16,6 +16,7 @@ spec.loader.exec_module(checker)
 @pytest.mark.parametrize(("file", "definition", "invalid"), [
     ("harness.yaml", "harness", None),
     ("harness-optional-field.yaml", "harness", None),
+    ("harness-asset-build.yaml", "harness", None),
     ("harness-invalid-unknown-field.yaml", "harness", "undeclared_label"),
     ("harness-invalid-type.yaml", "harness", "credential_environment_keys"),
     ("manifest.yaml", "manifest", None),
@@ -42,6 +43,14 @@ def test_asset_validation_error_omits_value():
     with pytest.raises(ValueError, match="manifest.yaml#/agents/0/status") as failure:
         checker.require_asset_contract(manifest, "manifest", "manifest.yaml")
     assert "temporary-value" not in str(failure.value)
+
+
+def test_harness_asset_build_rejects_invalid_digest():
+    fixture = checker.CONTRACT_PATH.parent / "fixtures" / "harness-asset-build.yaml"
+    value = yaml.safe_load(fixture.read_text(encoding="utf-8"))
+    value["asset_builds"]["dsh/managed/example.ts"]["esm_sha256"] = "invalid"
+    with pytest.raises(ValueError, match="esm_sha256"):
+        checker.require_asset_contract(value, "harness", fixture.name)
 
 
 def test_home_example_owner_must_be_active(tmp_path):

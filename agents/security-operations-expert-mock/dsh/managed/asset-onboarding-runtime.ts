@@ -1,0 +1,2057 @@
+import { createHash, randomUUID } from 'node:crypto'
+import { isIP } from 'node:net'
+import { mkdir, readFile, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { setTimeout as delay } from 'node:timers/promises'
+import { readAssetWorkbook, requireAssetRootAgent } from './asset-workbook.mjs'
+import { renderAssetPreview } from './asset-onboarding-presentation.mjs'
+import { runtimeRequire } from './runtime-require.mjs'
+
+type Value = Record<string, any>
+export const name = 'asset-onboarding-runtime'
+export const inject = ['tools', 'mcpSessionManager']
+export const TOOL_NAME = 'asset_onboarding'
+/** 仅记录真实UI批次确认（服务端receipt+ui_event confirm），用于替代重复Markdown展示证据。 */
+const uiConfirmations = new Map<string, any>()
+export const GROUP_ID = 'asset-management'
+const STATE_ROOT = '/var/lib/dsh/asset-onboarding'
+const MAX_ASSETS = 200
+const MAX_HOSTS = 4096
+const MAX_OUTPUT = 128 * 1024
+const SOC_ACTIONS = {
+  probe: 'create_soc_asset_probe',
+  identify: 'create_soc_discovery_identify',
+  prepare: 'create_soc_discovery_tasks',
+  start: 'start_soc_discovery_tasks',
+  adopt: 'create_soc_discovery_tasks_adopt',
+  create: 'create_soc_asset',
+} as const
+const operations: string[] = Object.values(SOC_ACTIONS)
+const ASSET_LIST = 'list_soc_asset'
+const ASSET_DETAIL = 'get_soc_asset_by_asset_id'
+const hash = (value: any) => createHash('sha256').update(JSON.stringify(value)).digest('hex')
+const text = (value: any) => typeof value?.content === 'string' ? value.content : (value?.content ?? []).filter((part: any) => part.type === 'text').map((part: any) => part.text).join('')
+const object = (value: any) => value !== null && typeof value === 'object' && !Array.isArray(value)
+const positive = (value: any) => Number.isSafeInteger(value) && value > 0
+export const validSocId = (value: any) => positive(value) || typeof value === 'string' && /^[1-9]\d{0,18}$/u.test(value)
+const sameSocId = (left: any, right: any) => validSocId(left) && validSocId(right) && String(left) === String(right)
+const taskIdPattern = '^[1-9][0-9]*$'
+const decimalTaskId = new RegExp(taskIdPattern, 'u')
+export const normalizeTaskId = (value: unknown): string | null =>
+  typeof value === 'string' && decimalTaskId.test(value) ? value : positive(value) ? String(value) : null
+const sameTaskId = (left: any, right: any) => {
+  const id = normalizeTaskId(left)
+  return id !== null && id === normalizeTaskId(right)
+}
+const preparedTaskId = (value: any) => normalizeTaskId(value?.taskId ?? value?.id ?? value?.task?.taskId ?? value?.task?.id)
+const taskArgumentSchema = (property: any) => property?.oneOf?.find((item: any) => item.type === 'string') ?? property
+
+function taskArgument(value: any, property: any) {
+  const taskId = normalizeTaskId(value)
+  if (!taskId) throw bindingError('ASSET_TASK_ID_INVALID')
+  const schema = taskArgumentSchema(property)
+  if (!schema) return taskId
+  if (schema.type === 'string' && !(taskId.length < schema.minLength || taskId.length > schema.maxLength)
+    && (schema.pattern === undefined || new RegExp(schema.pattern, 'u').test(taskId))) return taskId
+  if (['integer', 'number'].includes(schema.type) && taskId.length <= String(Number.MAX_SAFE_INTEGER).length) {
+    const number = Number(taskId)
+    if (positive(number) && String(number) === taskId) return number
+  }
+  throw Object.assign(bindingError('ASSET_TASK_ID_CONTRACT_MISMATCH'), { notSent: true })
+}
+
+/** 校验SOC真实start回执的preview→execution关联；不接受模型指定换号。 */
+export function executionLink(record: any) {
+  const started = record?.facts?.started, task = started?.task
+  if (!task) return null
+  let coverage = task.coverageJson
+  if (typeof coverage === 'string') { try { coverage = JSON.parse(coverage) } catch { return null } }
+  const previewId = normalizeTaskId(record.previewTaskId) ?? preparedTaskId(record.facts?.prepared)
+  const executionId = normalizeTaskId(started.taskId)
+  const ranges = coverage?.includedRanges ?? coverage?.ranges
+  try {
+    if (!executionId || !previewId || !sameTaskId(task.taskId ?? task.id, executionId) || !sameTaskId(coverage?.previewTaskId, previewId)
+      || coverage.autoAdopt !== false || normalizeRange(ranges).ranges !== normalizeRange(record.ranges).ranges
+      || (coverage.excludedRanges ? normalizeRange(coverage.excludedRanges).ranges : '') !== (record.excluded_ranges ?? '')) return null
+  } catch { return null }
+  return { taskId: executionId, previewTaskId: previewId, coverage }
+}
+
+/** 仅映射已核SOC前端终态；统计缺项保持null，不采用UI展示默认0。 */
+export function discoveryCompletion(facts: any, taskId: any) {
+  const task = facts?.task ?? facts
+  const identity = sameTaskId(task?.taskId ?? task?.id, taskId)
+  const status = task?.status
+  const counts = Object.fromEntries(['total', 'doneCount', 'adoptedCount', 'pendingCount', 'unreachableCount'].map(key => [key, Number.isSafeInteger(task?.[key]) && task[key] >= 0 ? task[key] : null]))
+  const findings = facts?.findings
+  const ids = Array.isArray(findings) ? findings.map((row: any) => row?.findingId ?? row?.id) : []
+  const complete = identity && status === 'done' && Object.values(counts).every(value => value !== null)
+    && counts.doneCount === counts.total && Array.isArray(findings)
+    && ids.every(validSocId) && new Set(ids.map(String)).size === ids.length
+    && findings.every((row: any) => isIP(row?.ip) === 4 && (row.taskId === undefined || sameTaskId(row.taskId, taskId)))
+  const eligible = Array.isArray(findings) ? findings.filter((row: any) => !row.adoptedAssetId && !row.identityConflict && row.conflict !== 1 && row.alive === 1 && typeof row.identifyStatus === 'string' && !['pending', 'identifying'].includes(row.identifyStatus)) : []
+  return { eligible_findings: eligible, excluded_findings: Array.isArray(findings) ? findings.filter((row: any) => !eligible.includes(row)) : [],
+    candidate_selection_gap: Array.isArray(findings) && findings.some((row: any) => row.adoptedAssetId) ? '已纳管记录的C(e)重登记条件尚未核实，不自动选取' : null,
+    state: identity && status === 'done' ? 'completed' : identity && status === 'failed' ? 'failed' : identity && status === 'running' ? 'pending' : 'unknown',
+    task_status: status ?? null, task_identity_verified: identity,
+    completion_contract_verified: identity && ['done', 'failed', 'running'].includes(status), counts,
+    candidate_complete: Boolean(complete), evidence_complete: Boolean(complete), registration_ready: Boolean(complete && eligible.length),
+    result_shape_valid: Boolean(complete), collection_completeness: 'unknown', displayed_findings: ids.length,
+    completeness_gap: '仅对本回执已核实选定子集授权预览，不宣称候选集合全量' }
+}
+export function candidateEvidenceSummary(evidence: any) {
+  let parsed = evidence
+  if (typeof evidence === 'string') { try { parsed = JSON.parse(evidence) } catch { /* 原文亦只提取实际匹配片段。 */ } }
+  const excerpts: string[] = []
+  const visit = (value: any, path = '', depth = 0) => {
+    if (depth > 8 || excerpts.join('；').length >= 220) return
+    if (value && typeof value === 'object') {
+      if (/PING|OPEN[_ -]?PORTS|BANNER|NETBIOS/iu.test(`${path} ${value.type ?? ''} ${value.source ?? ''} ${value.method ?? ''}`)) { excerpts.push(`${path}:${JSON.stringify(value).slice(0, 160)}`); return }
+      for (const [key, child] of Object.entries(value)) visit(child, path ? `${path}.${key}` : key, depth + 1)
+    } else if (value !== undefined && value !== null) {
+      const actual = `${path}:${String(value)}`
+      const match = /PING|OPEN[_ -]?PORTS|BANNER|NETBIOS/iu.exec(actual)
+      if (match) excerpts.push(actual.slice(Math.max(0, match.index - 16), match.index + 160))
+    }
+  }
+  visit(parsed)
+  const combined = excerpts.join('；')
+  return { summary: combined ? combined.slice(0, 120) : '未提取到PING/OPEN_PORTS/BANNER/NETBIOS片段；详见原始证据', truncated: combined.length > 120 || excerpts.some(part => part.length >= 160), raw_preserved: true }
+}
+export function compactDiscovery(facts: any) {
+  const findings = Array.isArray(facts?.findings) ? facts.findings : []
+  const alive = findings.filter((row: any) => row.alive === 1)
+  const task = facts?.task ?? facts
+  let coverage = task?.coverageJson
+  if (typeof coverage === 'string') { try { coverage = JSON.parse(coverage) } catch { coverage = null } }
+  return { candidate_summary: alive.map((row: any) => ({ findingId: row.findingId ?? row.id, ip: row.ip,
+      suggestName: row.suggestName ?? null, suggestAssetType: row.suggestAssetType ?? '未知', nameSourceLabel: row.nameSourceLabel ?? row.nameSource ?? null,
+      identityConflict: row.identityConflict ?? null, conflict: row.conflict ?? null, adoptedAssetId: row.adoptedAssetId ?? null,
+      evidence_summary: candidateEvidenceSummary(row.evidenceJson) })),
+    candidate_summary_note: '全部本回执alive候选；证据为有界摘要，不替代原字段。完整事实仅保存在会话受管cache，预览仍回读同execution原始证据核对findingId/IP。',
+    facts: { task: Object.fromEntries(['id', 'taskId', 'status', 'stage', 'executionStage', 'total', 'doneCount', 'discoveredCount', 'adoptedCount', 'pendingCount', 'respondedCount', 'unreachableCount'].filter(key => task?.[key] !== undefined).map(key => [key, ['id', 'taskId'].includes(key) ? normalizeTaskId(task[key]) : task[key]])) },
+    discovery_summary: { raw_findings: findings.length, alive: alive.length, not_alive: findings.filter((row: any) => row.alive === 0).length,
+      type_suggested: alive.filter((row: any) => typeof row.suggestAssetType === 'string' && row.suggestAssetType).length,
+      type_unknown: alive.filter((row: any) => !row.suggestAssetType).length, scanTargetCount: coverage?.scanTargetCount ?? null, managedSkipped: coverage?.managedSkipped ?? null },
+    candidate_projection: 'all_returned_alive', collection_completeness: 'unknown' }
+}
+const cell = (value: any) => value === undefined || value === null ? '未提供' : String(value).replace(/\|/g, '\\|').replace(/[\r\n]/g, ' ')
+
+export function mainIdentity(exec: any) {
+  const agent = requireAssetRootAgent(exec), header = agent.session.header
+  const events = agent.session.snapshotEvents()
+  if (!Array.isArray(events)) throw new Error('无法核对当前会话记录')
+  const boundary = [...events].reverse().find((event: any) => event.type === 'turn/start' || event.type === 'turn/end')
+  if (boundary?.type !== 'turn/start') throw new Error('没有正在办理的真实用户轮次')
+  const users = events.slice(events.indexOf(boundary) + 1).filter((event: any) => event.type === 'user/message' && event.data?.source?.kind === 'user')
+  const current = users.at(-1)
+  if (!current?.data?.id) throw new Error('本轮缺少真实用户消息，历史确认、工具结果、附件正文、内部续办和定时消息均不构成授权')
+  if ([...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])].some((message: any) => message?.source?.kind === 'user')) throw new Error('有新的用户消息正在等待，先处理改参或取消，不继续提交原请求')
+  if (exec.signal?.aborted) throw new Error('本次操作已取消')
+  return { agent, events, current, sessionId: header.id, messageId: current.data.id, request: text(current.data).trim() }
+}
+
+const IPV4_TEXT = String.raw`\d{1,3}(?:\.\d{1,3}){3}`
+const RANGE_TOKEN = String.raw`(?<![\w.:/\-])${IPV4_TEXT}(?:-${IPV4_TEXT}|/\d{1,2})?(?![\w.:/\-])`
+const canonicalIpv4 = (value: string) => isIP(value) === 4 && value.split('.').every(part => String(Number(part)) === part)
+
+/** 只改完整合法端点间的连接符；不拼接散落IP、不换算CIDR或补齐端点。 */
+function normalizeRangeText(raw: string) {
+  return raw.replace(new RegExp(String.raw`(?<![\w.:/\-])(${IPV4_TEXT})\s*(?:到|至|-)\s*(${IPV4_TEXT})(?![\w.:/\-])`, 'gu'),
+    (original, start: string, end: string) => canonicalIpv4(start) && canonicalIpv4(end) ? `${start}-${end}` : original)
+}
+
+export function validateDiscoveryIntent(request: string) {
+  // 只消除明确的失败后停机约束，不消除当前取消、否定或咨询。
+  const intent = request
+    .replace(/(?:如果|若|如|当)(?:发现|任务|请求|执行|返回|结果|调用|状态|为|出现|发生|未受理|失败|未知|不明|异常|超时|或|和|、|\s)*(?:未受理|失败|未知|不明|异常|超时)(?:时|则)?[，,\s]*(?:请)?\s*(?:立即)?停止(?:[，,、\s]*(?:且)?(?:不要|不|禁止)重试)?/gu, '')
+    .replace(/(?:暂不|不|不要|无需)(?:导入|纳管)/gu, '')
+  const denied = /取消|停止|撤销|如何|怎么|能否|是否|会影响|有什么影响|[?？]|(?:不|别|暂不|无需|禁止|勿)\s*(?:要\s*)?(?:再\s*)?(?:探测|发现|扫描|识别|执行|做任何动作)|(?:只|仅|先)(?:做|生成)?(?:整理|说明|解释|咨询|预览|清单|方案)|(?:只|仅)(?:查询|查看|读取)已有资产|Excel|excel|xlsx|表格|附件|导入/u.test(intent)
+  let rangeOnly = false
+  try { normalizeRange(intent); rangeOnly = true } catch { /* 不能从混合正文推导纯范围意图。 */ }
+  const normalized = normalizeRangeText(intent.trim())
+  const onboarding = matchExplicitAssetDiscovery(normalized) !== null
+    || new RegExp(String.raw`^(?:请\s*)?(?:帮我\s*)?纳管\s*${RANGE_TOKEN}\s*(?:的?(?:资产|设备))?[。！!]*$`, 'u').test(normalized)
+  if (denied || !(rangeOnly || onboarding || /探测|发现|识别|扫描/u.test(intent) || /把[^。！？?\n]+范围的设备纳管/u.test(intent))) throw new Error('没有本轮明确探测授权，咨询和Excel导入不启动扫描')
+}
+
+export function normalizeRange(raw: string) {
+  if (typeof raw !== 'string' || !raw.trim() || raw.length > 4096) throw new Error('请提供明确的IPv4、CIDR或起止IPv4范围')
+  const number = (ip: string) => ip.split('.').reduce((result, part) => result * 256 + Number(part), 0)
+  const ip = canonicalIpv4
+  const ranges = [...new Set(normalizeRangeText(raw).trim().split(/[\s,，;；]+/).filter(Boolean))]
+  let count = 0
+  for (const range of ranges) {
+    if (ip(range)) { count++; continue }
+    const cidr = /^([^/]+)\/(\d{1,2})$/.exec(range)
+    if (cidr && ip(cidr[1])) {
+      const bits = Number(cidr[2]), size = 2 ** (32 - bits)
+      if (bits > 32 || number(cidr[1]) % size !== 0) throw new Error('CIDR必须是网络地址对齐的IPv4范围')
+      count += size; continue
+    }
+    const bounds = range.split('-')
+    if (bounds.length !== 2 || !bounds.every(ip) || number(bounds[1]) < number(bounds[0])) throw new Error('IP范围格式无效，不推导或扩大用户网段')
+    count += number(bounds[1]) - number(bounds[0]) + 1
+  }
+  if (!count || count > MAX_HOSTS) throw new Error(`单次范围最多${MAX_HOSTS}个地址，请明确拆分范围`)
+  return { ranges: ranges.join(','), count }
+}
+
+/** 仅比较当前用户显式范围片段；意图、真实轮次及取消仍由调用方核对。 */
+export function validateDiscoveryRanges(request: string, ranges: string, excludedRanges?: string) {
+  const range = normalizeRange(ranges)
+  const excluded = excludedRanges ? normalizeRange(excludedRanges).ranges : ''
+  const source = normalizeRangeText(request)
+  const tokens = [...source.matchAll(new RegExp(RANGE_TOKEN, 'gu'))].map(match => {
+    const start = match.index!, end = start + match[0].length
+    if (/(?:到|至|-|\/)\s*$/u.test(source.slice(0, start)) || /^\s*(?:到|至|-|\/)/u.test(source.slice(end))) {
+      throw new Error('用户范围缺少完整端点，不能借参数补齐或推导范围')
+    }
+    return { start, end, value: normalizeRange(match[0]).ranges }
+  })
+  // 只识别紧邻显式列表的排除标记，不解释不明确的自然语言排除条件。
+  const list = String.raw`${RANGE_TOKEN}(?:[\s,，、;；和及与]+${RANGE_TOKEN})*`
+  const postfixList = list
+  const exclusions = [
+    ...source.matchAll(new RegExp(String.raw`(?:排除|不含|跳过|除了)\s*(?:(?:IP|地址|范围|网段)\s*[:：]?\s*)?${list}`, 'gu')),
+    ...source.matchAll(new RegExp(String.raw`${postfixList}\s*除外`, 'gu')),
+  ].map(match => ({ start: match.index!, end: match.index! + match[0].length }))
+  for (const marker of source.matchAll(/排除|除外|跳过|不含|除了/gu)) {
+    if (!exclusions.some(span => span.start <= marker.index! && span.end >= marker.index! + marker[0].length)) {
+      throw new Error('用户含不能准确映射的排除约束，请先澄清，不启动扫描')
+    }
+  }
+  for (const span of exclusions) {
+    const next = tokens.find(token => token.start >= span.end)
+    if (next && !exclusions.some(other => other.start <= next.start && other.end >= next.end)
+      && !/^[,，;；。]\s*(?:仅|只)?(?:对|发现|探测|扫描|识别|包含|包括)\s*$/u.test(source.slice(span.end, next.start))) {
+      throw new Error('排除列表后仍有不能明确归属的IP，请先澄清，不静默漏排除')
+    }
+    if (source.slice(span.start, span.end).endsWith('除外')) {
+      const previous = tokens.filter(token => token.end <= span.start).at(-1)
+      if (previous && !/[,，;；。!?！？]/u.test(source.slice(previous.end, span.start))) {
+        throw new Error('除外列表前仍有不能明确归属的IP，请先澄清，不将排除项当包含项')
+      }
+    }
+  }
+  const includedSource = new Set<string>(), excludedSource = new Set<string>()
+  for (const token of tokens) {
+    const excludedToken = exclusions.some(span => span.start <= token.start && span.end >= token.end)
+    ;(excludedToken ? excludedSource : includedSource).add(token.value)
+  }
+  if (range.ranges.split(',').some(part => !includedSource.has(part))) {
+    throw new Error('包含范围必须与当前用户的完整显式范围同值，不拼接、推导或扩大目标')
+  }
+  const excludedParts = excluded.split(',').filter(Boolean)
+  if (excludedParts.length !== excludedSource.size || excludedParts.some(part => !excludedSource.has(part))) {
+    throw new Error('排除范围必须完整对应当前用户的排除项，不能缺失、错配或冒充包含范围')
+  }
+  return { range, excluded }
+}
+
+export function normalizeAssets(rows: any[]) {
+  if (!Array.isArray(rows) || !rows.length || rows.length > MAX_ASSETS) throw new Error(`每批待纳管设备应为1至${MAX_ASSETS}条，不接受空清单或静默截断`)
+  const allowed = new Set(['ip', 'hostname', 'assetType', 'os', 'modelId', 'deployForm', 'hostAssetId', 'findingId'])
+  const seen = new Set()
+  return rows.map((row, index) => {
+    if (!object(row) || Object.keys(row).some(key => !allowed.has(key))) throw new Error(`第${index + 1}条含不支持字段；软件资产不能冒用设备新增入口`)
+    if (isIP(row.ip) !== 4 || row.ip.split('.').some((part: string) => String(Number(part)) !== part)) throw new Error(`第${index + 1}条缺少规范IPv4，Excel导入不将范围展开为设备`)
+    if (seen.has(row.ip)) throw new Error(`IP ${row.ip}重复，请先合并或澄清冲突字段`)
+    seen.add(row.ip)
+    const value: Value = { ip: row.ip }
+    // 可编辑字段保持真实空白：空串/null不写入，也不写“未提供”占位。
+    for (const field of ['hostname', 'assetType', 'os']) if (row[field] !== undefined && row[field] !== null && String(row[field]).trim() !== '') {
+      const text = String(row[field]).trim()
+      // 仅“未知/未识别”是明确的类型缺失占位，不能当作有效SOC assetType；不泛化其它值。
+      if (field === 'assetType' && (text === '未知' || text === '未识别')) continue
+      if (text.length > 255 || /[\u0000-\u001f]/u.test(text)) throw new Error(`第${index + 1}条${field}无效`)
+      value[field] = text
+    }
+    let deployForm
+    try { deployForm = normalizeDeployForm(row.deployForm) } catch { throw new Error(`第${index + 1}条部署形态无效`) }
+    if (deployForm !== undefined) value.deployForm = deployForm
+    for (const field of ['modelId', 'hostAssetId', 'findingId']) if (row[field] !== undefined) {
+      if (!(field === 'findingId' ? validSocId(row[field]) : positive(row[field]))) throw new Error(`第${index + 1}条${field}必须来自真实资料且为无损正整数标识`)
+      value[field] = row[field]
+    }
+    return value
+  })
+}
+
+class SocFailure extends Error {
+  businessFailure: boolean
+  constructor(readonly code: any, message: string) { super(message); this.businessFailure = /^4\d\d$/.test(String(code)) }
+}
+const validAssetId = (value: any) => positive(value) || typeof value === 'string' && /^[1-9]\d*$/.test(value)
+
+export const DEPLOY_FORM_OPTIONS = [
+  { value: 'physical', label: '物理设备' },
+  { value: 'vm', label: '虚拟机' },
+  { value: 'container', label: '容器' },
+] as const
+const DEPLOY_FORM_LABELS: Record<string, string> = { physical: '物理设备', vm: '虚拟机', container: '容器' }
+/** 仅做SOC枚举映射：接受中文标签或枚举值；其余非空文本按用户自定义原样保留，不猜类型。 */
+export function normalizeDeployForm(value: any) {
+  if (value === undefined || value === null) return undefined
+  if (typeof value !== 'string') throw new Error('部署形态必须是文本')
+  const text = value.trim()
+  if (!text) return undefined
+  if (text.length > 64 || /[\u0000-\u001f]/u.test(text)) throw new Error('部署形态无效')
+  const matched = DEPLOY_FORM_OPTIONS.find(option => option.value === text || option.label === text)
+  return matched ? matched.value : text
+}
+export const deployFormLabel = (value: any) => !value ? '' : DEPLOY_FORM_LABELS[value] ?? String(value)
+/** 用户可见文案优先中文；SOC原值保留英文时附中文说明，不改机器字段。 */
+const ASSET_TYPE_LABELS: Record<string, string> = { host: '主机', server: '服务器', switch: '交换机', router: '路由器', firewall: '防火墙', database: '数据库', middlebox: '中间件设备' }
+export const assetTypeLabel = (value: any) => {
+  if (!value) return '未知'
+  const text = String(value)
+  return ASSET_TYPE_LABELS[text] ? `${text}（${ASSET_TYPE_LABELS[text]}）` : text
+}
+export const sourceKindLabel = (value: any) => value === 'discovery' ? '网络发现（discovery）' : value === 'excel' ? '附件导入（excel）' : String(value ?? '未知')
+/** 状态由本地校验或SOC回执决定，不接受用户编辑。 */
+export const STATUS_STYLE: Record<string, { text: string; color: string }> = {
+  submittable: { text: '可提交', color: 'green' },
+  incomplete: { text: '待补全', color: 'yellow' },
+  validating: { text: '校验中', color: 'blue' },
+  failed: { text: '提交失败', color: 'red' },
+  review: { text: '待核对', color: 'gray' },
+  skipped: { text: '已跳过', color: 'gray' },
+  submitted: { text: '已提交', color: 'green' },
+}
+export const TABLE_COLUMNS = ['序号', 'IP', '名称', '设备类型', '操作系统', '部署形态', '状态']
+const tableCell = (value: any) => value === undefined || value === null ? '' : String(value).replace(/\|/g, '\\|').replace(/[\r\n]/g, ' ')
+
+/** 资源工具assetId仍为integer：仅当可精确还原为同一十进制数时才转number，超安全整数保持null不发送。 */
+export function readAssetIdParam(value: any) {
+  if (typeof value === 'number') return Number.isSafeInteger(value) && value > 0 ? value : null
+  if (typeof value !== 'string' || !/^[1-9]\d*$/u.test(value)) return null
+  const number = Number(value)
+  return Number.isSafeInteger(number) && String(number) === value ? number : null
+}
+
+/** 原始批量回执中同finding只有明确error且无有效assetId时返回该error；其余一律null，保持未知防重放。 */
+export function rejectedInRaw(raw: any, findingId: any) {
+  const rows = Array.isArray(raw?.results) ? raw.results : Array.isArray(raw?.items) ? raw.items : []
+  const matches = validSocId(findingId) ? rows.filter((row: any) => sameSocId(row?.findingId, findingId)) : []
+  if (matches.length !== 1) return null
+  const row = matches[0]
+  if (validAssetId(row?.assetId ?? row?.data?.assetId)) return null
+  const error = typeof (row?.error ?? row?.data?.error) === 'string' ? String(row?.error ?? row?.data?.error).trim() : ''
+  return error ? error.slice(0, 300) : null
+}
+/** 旧回执仅按原raw派生明确失败，不回写历史文件、不改变聊天与raw原文；真实旧journal无kind字段。 */
+export function derivedReceipt(value: any) {
+  if (!Array.isArray(value?.results) || value?.raw_adopt_result === undefined) return value
+  let changed = false
+  const results = value.results.map((row: any) => {
+    if (row?.status !== 'unknown') return row
+    const error = rejectedInRaw(value.raw_adopt_result, row.findingId)
+    if (!error) return row
+    changed = true
+    return { ...row, status: 'failed', reason: error, derived_from_raw: true }
+  })
+  return changed ? { ...value, results } : value
+}
+async function priorRejection(directory: string, previous: any) {
+  // 旧settleTarget只存{ip,state,preview_digest,result}，findingId在result内；须与journal同IP、同finding、同预览绑定。
+  const findingId = previous?.result?.findingId ?? previous?.findingId
+  const ip = previous?.ip ?? previous?.result?.ip
+  if (!previous?.preview_digest || !validSocId(findingId) || isIP(ip) !== 4) return null
+  let journal
+  try { journal = JSON.parse(await readFile(join(directory, `${previous.preview_digest}.json`), 'utf8')) } catch (error: any) { if (error.code === 'ENOENT') return null; throw error }
+  if (journal?.preview_digest !== previous.preview_digest) return null
+  const rows = Array.isArray(journal?.results) ? journal.results : []
+  const matches = rows.filter((row: any) => row?.ip === ip && sameSocId(row?.findingId, findingId) && row?.status === 'unknown')
+  if (matches.length !== 1) return null
+  return rejectedInRaw(journal.raw_adopt_result, findingId)
+}
+
+/** 同一Session按IP跨清单、跨手工/发现路线拦住未核写入；仅原raw明确拒绝且未产出资产ID的目标允许按新确认重试。 */
+async function reserveTarget(directory: string, asset: any, preview: any) {
+  const path = join(directory, `target-${hash(asset.ip)}.json`)
+  let previous
+  try { previous = JSON.parse(await readFile(path, 'utf8')) } catch (error: any) { if (error.code !== 'ENOENT') throw error }
+  if (previous && !['failed', 'not_submitted'].includes(previous.state)) {
+    if (previous.state !== 'unknown' || !(await priorRejection(directory, previous))) return { path, previous }
+  }
+  const value = { ip: asset.ip, state: 'pending', preview_digest: preview.preview_digest, route: preview.route, taskId: preview.taskId, findingId: asset.findingId ?? null }
+  await writeFile(path, JSON.stringify(value), { ...(previous ? {} : { flag: 'wx' }), mode: 0o600, flush: true })
+  return { path, previous: null }
+}
+async function settleTarget(path: string, result: any, preview: any) {
+  await writeFile(path, JSON.stringify({ ip: result.ip, state: result.status, preview_digest: preview.preview_digest, result }), { mode: 0o600, flush: true })
+}
+// 仅投影错误诊断字段，不输出请求头、凭据或完整传输对象。
+export function safeDiagnostic(value: any): string {
+  return String(value ?? '').replace(/(?:Bearer|Basic)\s+[A-Za-z0-9+\/_.=-]+/giu, '[已隐藏]')
+    .replace(/(https?:\/\/)[^/\s@]+@/giu, '$1[已隐藏]@')
+    .replace(/(["']?(?:x-api[-_](?:key|token)|authorization|apiKey|access_token|password|credential|secret)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;}]+)/giu, '$1[已隐藏]').slice(0, 1200)
+}
+export function toolFailure(result: any): Error {
+  const blocks = Array.isArray(result?.content) ? result.content.flatMap((part: any) => part.type === 'tool-result' ? part.content ?? [] : [part]) : []
+  const raw = blocks.filter((part: any) => part.type === 'text').map((part: any) => part.text).join('\n')
+  let parsed: any
+  try { parsed = JSON.parse(raw) } catch { parsed = undefined }
+  const detail = result?.error ?? result?.structuredContent?.error ?? parsed?.error ?? parsed ?? result?.structuredContent ?? {}
+  const field = (key: string) => detail?.[key] ?? detail?.details?.[key] ?? result?.[key]
+  const diagnostic = {
+    layer: 'tool', code: safeDiagnostic(field('code')) || null,
+    http_status: field('httpStatus') ?? field('status') ?? null,
+    message: safeDiagnostic(field('message') ?? field('msg') ?? raw) || '未取得原始错误正文',
+    not_sent: field('notSent') === true,
+    request_id: safeDiagnostic(field('requestId') ?? field('correlationId') ?? field('traceId')) || null,
+  }
+  return Object.assign(new Error(`SOC工具返回错误：${diagnostic.message}`), {
+    diagnostic, notSent: diagnostic.not_sent, businessFailure: false,
+  })
+}
+export function unpack(result: any): any {
+  if (result?.isError) throw toolFailure(result)
+  let value = result?.value ?? result?.structuredContent
+  if (value === undefined && object(result) && result.code !== undefined) value = result
+  if (value === undefined) {
+    const blocks = (result?.content ?? []).flatMap((part: any) => part.type === 'tool-result' ? part.content ?? [] : [part])
+    const raw = blocks.filter((part: any) => part.type === 'text').map((part: any) => part.text).join('')
+    try { value = JSON.parse(raw) } catch { throw new Error('SOC回执不是可核验JSON，不能视为成功') }
+  }
+  if (object(value) && value.structuredContent !== undefined) value = value.structuredContent
+  if (object(value) && Array.isArray(value.content) && value.code === undefined) return unpack(value)
+  if (!object(value) || value.code === undefined) throw new Error('SOC回执缺少业务状态')
+  if (!['200', '0'].includes(String(value.code))) throw new SocFailure(value.code, `SOC拒绝请求：${String(value.msg ?? value.message ?? value.code).slice(0, 300)}`)
+  if (Array.isArray(value.rows) && Number.isSafeInteger(value.total) && value.total >= 0) return value
+  return value.data ?? null
+}
+
+const isDirectDiscoveryCall = (call: any) => typeof call?.name === 'string' && call.name.startsWith('mcp__')
+  && /^asset-discovery-[\da-f-]{36}$/u.test(call.callId)
+
+export function history(events: any[]) {
+  const calls = new Map(), records: any[] = []
+  for (let index = 0; index < events.length; index++) {
+    const event = events[index]
+    if (event.type === 'tool/call' && (event.data?.name === TOOL_NAME || isDirectDiscoveryCall(event.data))) calls.set(event.data.callId, event.data)
+    const message = event.data?.message
+    if (event.type !== 'tool/result' || message?.source?.kind !== 'tool' || !calls.has(message.source.callId)) continue
+    const call = calls.get(message.source.callId)
+    const direct = isDirectDiscoveryCall(call)
+    const block = message.content?.find((part: any) => part.type === 'tool-result' && part.toolCallId === message.source.callId)
+    const failed = message.isError || block?.isError
+    if (failed && !direct) continue
+    const raw = (block?.content ?? message.content ?? []).find((part: any) => part.type === 'text')?.text
+    try {
+      const value = JSON.parse(raw)
+      if (value.schema_version !== 'asset-onboarding/v1') continue
+      if (direct && (!['discovery', 'discovery-result'].includes(value.kind) || value.native_start_call_id !== call.callId
+        || failed && (value.replayed !== true || !nativeRunId(value.native_run_id)))) continue
+      records.push({ value: derivedReceipt(value), index })
+    } catch { /* 非本工具的可重建JSON不作授权依据。 */ }
+  }
+  return records
+}
+
+const discoveryRecords = (events: any[], sessionId: string) => history(events).filter(({ value }) =>
+  value.session_id === sessionId && value.group_id === GROUP_ID && ['discovery', 'discovery-result'].includes(value.kind))
+
+function originalTask(value: any) {
+  if (value.kind === 'discovery-result') return normalizeTaskId(value.taskId)
+  const link = executionLink(value)
+  if (value.facts?.started?.task && !link) return null
+  return link?.taskId ?? normalizeTaskId(value.taskId) ?? preparedTaskId(value.facts?.prepared)
+}
+
+function selectOriginalTask(records: ReturnType<typeof history>, args: any) {
+  if ((args.task_id !== undefined) === (args.source !== undefined)) throw new Error('查询请提供原发现证据或本会话原任务号，二选一')
+  const evidenceId = args.source?.evidence_id
+  if (args.source && (args.source.kind !== 'discovery' || typeof evidenceId !== 'string' || !evidenceId)) throw new Error('查询需要本会话的发现证据')
+  const selected = args.source
+    ? records.filter(({ value }) => value.evidence_id === evidenceId).at(-1)
+    : records.filter(({ value }) => sameTaskId(originalTask(value), args.task_id)).at(-1)
+  const taskId = selected && originalTask(selected.value)
+  if (!taskId) throw new Error('只能查询本会话已受理的发现任务')
+  const originals = records.filter(({ value }) => value.kind === 'discovery' && sameTaskId(originalTask(value), taskId))
+  const origin = selected.value.kind === 'discovery' ? selected.value
+    : originals.filter(({ value }) => value.evidence_id === selected.value.source?.evidence_id).at(-1)?.value ?? originals.at(-1)?.value
+  return { taskId, origin, selected: selected.value }
+}
+
+const deadlineError = () => Object.assign(new Error('读取原任务超过时间预算'), { code: 'ASSET_QUERY_TIMEOUT' })
+
+async function withinSignal<T>(work: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted()
+  let onAbort: () => void = () => {}
+  const cancelled = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason)
+    signal.addEventListener('abort', onAbort, { once: true })
+  })
+  try { return await Promise.race([cancelled, work()]) }
+  finally { signal.removeEventListener('abort', onAbort) }
+}
+
+function matchesDiscoveryScope(scope: any, taskId: string, ranges: string, excluded: string) {
+  return sameTaskId(scope?.taskId, taskId) && scope.autoAdopt === false && typeof ranges === 'string'
+    && normalizeRange(scope.includedRanges).ranges === normalizeRange(ranges).ranges
+    && (scope.excludedRanges ? normalizeRange(scope.excludedRanges).ranges : '') === excluded
+}
+
+function retryableQuery(error: any) {
+  const status = String(error.diagnostic?.http_status ?? error.code ?? '')
+  const code = error.diagnostic?.code ?? error.code
+  return [408, 429, 500, 502, 503, 504].includes(Number(status))
+    || ['ASSET_QUERY_TIMEOUT', 'ETIMEDOUT', 'ECONNRESET', 'UND_ERR_CONNECT_TIMEOUT', 'UND_ERR_HEADERS_TIMEOUT', 'UND_ERR_BODY_TIMEOUT', 'UND_ERR_SOCKET'].includes(code)
+    || error.name === 'TimeoutError'
+}
+
+/** 仅读取本会话该批次的取消标记；其他批次与重新预览不受影响。 */
+export async function cancelledBatch(sessionId: string, digest: string) {
+  try { await readFile(join(STATE_ROOT, hash([GROUP_ID, sessionId]), `cancelled-${digest}.json`), 'utf8'); return true }
+  catch (error: any) { if (error.code === 'ENOENT') return false; throw error }
+}
+/** 统一取消：仅未提交批次可失效；已提交/提交中/结果未知一律拒绝，不冒充撤回。 */
+export async function cancelPreviewBatch(identity: any, preview: any) {
+  const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]))
+  let journal
+  try { journal = JSON.parse(await readFile(join(directory, `${preview.preview_digest}.json`), 'utf8')) } catch (error: any) { if (error.code !== 'ENOENT') throw error }
+  if (journal) throw new Error('本批次已提交或提交结果未知，不能取消；请核对SOC原记录后再处理')
+  await mkdir(directory, { recursive: true, mode: 0o700 })
+  await writeFile(join(directory, `cancelled-${preview.preview_digest}.json`),
+    JSON.stringify({ session_id: identity.sessionId, preview_digest: preview.preview_digest, cancelled_at: new Date().toISOString() }), { mode: 0o600, flush: true })
+  return preview.preview_digest
+}
+/** 读取当前真实用户消息上的插件回执，并在服务端注册表中核验一次性授权。 */
+export function uiReceiptFor(identity: any, expected: string, uiId: string, eventName = 'asset-table:confirm') {
+  const registry = (globalThis as any)[Symbol.for('dsh.ui-html.receipts')]
+  if (!(registry instanceof Map)) return null
+  const event = identity.events.find((item: any) => item.type === 'user/message' && item.data?.id === identity.messageId)
+  const token = event?.data?.source?.dshUiReceipt
+  if (typeof token !== 'string') return null
+  const record = registry.get(token)
+  if (!record || record.consumed === true || record.sessionId !== identity.sessionId || record.digest !== expected
+    || record.eventName !== eventName || record.uiId !== uiId) return null
+  return { token, record }
+}
+
+const cancellation = /^(?:请\s*)?取消(?:导入|(?:(?:本次|本批)\s*)?(?:资产)?纳管(?:预览)?|预览)[。！!]*$/u
+
+function cancellationReceipt(identity: any, preview: { index: number; value: Value }) {
+  const eventIndex = identity.events.findIndex((item: any) => item.type === 'user/message' && item.data?.id === identity.messageId)
+  const current = identity.events[eventIndex]?.data
+  if (eventIndex <= preview.index || current?.source?.kind !== 'user') throw new Error('取消需要最新清单之后的真实用户操作')
+  if (!Object.hasOwn(current.source, 'dshUiReceipt') && cancellation.test(text(current).trim())) return undefined
+  const card = nativePreviewCard(identity.events, preview.index)
+  const receipt = card && uiReceiptFor(identity, preview.value.preview_digest, card.callId, 'asset-table:cancel')
+  if (!receipt) throw new Error('取消回执与当前清单不匹配，请核对最新清单后再操作')
+  return receipt.record
+}
+/** 取当前会话最近一次 show_ui 的调用与其回执 HTML（用于真实表单展示证据） */
+export function latestShowUi(identity: any) {
+  const events = identity.events
+  const calls = new Map<string, string>()
+  for (const event of events) {
+    if (event.type === 'tool/call' && ['show_ui', TOOL_NAME].includes(event.data?.name) && typeof event.data?.callId === 'string') calls.set(event.data.callId, event.data.name)
+  }
+  for (let index = events.length - 1; index >= 0; index--) {
+    const event = events[index]
+    const message = event.data?.message
+    const callId = message?.source?.callId
+    if (event.type !== 'tool/result' || !calls.has(callId)) continue
+    const meta = message?.meta ?? event.data?.meta
+    if (calls.get(callId) === TOOL_NAME && meta?.presentation?.schema !== 'asset-preview/v1') continue
+    if (typeof meta?.html === 'string' && meta.html) return { callId, html: meta.html }
+  }
+  return null
+}
+
+/** 原生卡片必须来自生成本批冻结清单的同一次工具调用。 */
+function nativePreviewCard(events: any[], previewIndex: number) {
+  const result = events[previewIndex]
+  const message = result?.data?.message
+  const meta = message?.meta ?? result?.data?.meta
+  const callId = message?.source?.callId
+  if (typeof callId !== 'string' || !callId || meta?.status !== 'presented' || meta.ui_id !== callId
+    || meta.presentation?.schema !== 'asset-preview/v1' || typeof meta.html !== 'string') return null
+  const call = events.slice(0, previewIndex).reverse().find(event => event.type === 'tool/call' && event.data?.callId === callId)
+  if (call?.data?.name !== TOOL_NAME) return null
+  return { callId, html: meta.html, call, result }
+}
+
+/** 仅安全读取模板内嵌 JSON（不执行 HTML），返回展示过的数据 */
+export function htmlPreviewData(html: string) {
+  const matched = /<script[^>]*id="asset-preview-data"[^>]*>([\s\S]*?)<\/script>/i.exec(html)
+  if (matched) {
+    const text = matched[1].trim()
+    if (text && text !== '__ASSET_PREVIEW_DATA__') {
+      try { return JSON.parse(text) } catch { /* 回退到 window 注入格式 */ }
+    }
+  }
+  // 真实业务注入：window.__ASSET_PREVIEW__ = { ... }；仅做安全 JSON 括号扫描，不执行任何脚本。
+  const marker = html.indexOf('__ASSET_PREVIEW__')
+  if (marker < 0) return null
+  const start = html.indexOf('{', marker)
+  if (start < 0) return null
+  let depth = 0, inString = false, escaped = false
+  for (let index = start; index < html.length; index++) {
+    const ch = html[index]
+    if (inString) {
+      if (escaped) escaped = false
+      else if (ch === '\\') escaped = true
+      else if (ch === '"') inString = false
+      continue
+    }
+    if (ch === '"') inString = true
+    else if (ch === '{') depth++
+    else if (ch === '}') {
+      depth--
+      if (depth === 0) {
+        try { return JSON.parse(html.slice(start, index + 1)) } catch { return null }
+      }
+    }
+  }
+  return null
+}
+
+const DEPLOY_EQUIV: Record<string, string> = { '物理设备': 'physical', '虚拟机': 'vm', '容器': 'container' }
+const TYPE_EQUIV: Record<string, string> = { '主机': 'host', '服务器': 'server', '交换机': 'switch', '路由器': 'router', '防火墙': 'firewall' }
+/** 仅部署形态/设备类型允许既有规范化等价；其它单元格必须逐字一致。 */
+export function displayCell(column: any, value: any) {
+  const text = String(value ?? '').trim()
+  if (column === '部署形态') return DEPLOY_EQUIV[text] ?? text
+  if (column === '设备类型') {
+    const code = /^([A-Za-z][\w-]*)（[^）]+）$/u.exec(text)
+    return code ? code[1] : (TYPE_EQUIV[text] ?? text)
+  }
+  return text
+}
+export function sameDisplayCell(column: any, left: any, right: any) {
+  return left === right || displayCell(column, left) === displayCell(column, right)
+}
+/** 归一化后的展示行（仅部署/类型等价），用于跨格式哈希比对。 */
+export function displayRows(columns: any[], rows: any[]) {
+  return (rows ?? []).map((row: any[]) => (row ?? []).map((cell: any, index: number) => displayCell(columns[index], cell)))
+}
+
+/** 展示证据：HTML 数据必须与当前冻结清单的列、全量行、摘要完全一致 */
+export function htmlMatchesPreview(data: any, preview: any) {
+  if (!data || !preview?.table) return false
+  if (data.preview_digest !== preview.preview_digest) return false
+  const columns = preview.table.columns
+  if (JSON.stringify(data.table?.columns) !== JSON.stringify(columns)) return false
+  const expected = preview.table.rows
+  const shown = data.table?.rows
+  if (!Array.isArray(shown) || shown.length !== expected.length) return false
+  return expected.every((row: any[], rowIndex: number) => {
+    const actual = shown[rowIndex]
+    if (!Array.isArray(actual) || actual.length !== row.length) return false
+    return row.every((cell: any, cellIndex: number) => sameDisplayCell(columns[cellIndex], cell, actual[cellIndex]))
+  })
+}
+function confirmedPreview(identity: any, expected: string) {
+  const records = history(identity.events)
+  const record = records.filter(item => item.value.kind === 'preview').at(-1)
+  if (!record || record.value.session_id !== identity.sessionId || record.value.group_id !== GROUP_ID || record.value.preview_digest !== expected || !/^[a-f0-9]{64}$/.test(expected)) throw new Error('没有匹配的本会话最新待导入清单，请先重新预览')
+  if (hash([GROUP_ID, identity.sessionId, record.value.preview_user_message_id, record.value.assets, record.value.source, record.value.route, record.value.taskId ?? null]) !== expected) throw new Error('清单摘要与当前会话或冻结字段不符，不能确认继承或改写的清单')
+  if (records.some(item => item.index > record.index && item.value.kind === 'cancelled')) throw new Error('本批次已取消，旧确认失效')
+  const after = identity.events.slice(record.index + 1).filter((event: any) => event.type === 'user/message' && event.data?.source?.kind === 'user')
+  const confirmation = /^确认(?:导入|纳管)$/u
+  const card = nativePreviewCard(identity.events, record.index)
+  const uiReceipt = card && uiReceiptFor(identity, expected, card.callId)
+  const uiRecord = uiReceipt ? uiConfirmations.get(`${identity.sessionId}:${expected}`) : undefined
+  const uiConfirmed = Boolean(uiReceipt && uiRecord
+    && uiRecord.ui_call_id === card?.callId
+    && uiRecord.rows_hash === hash(displayRows(record.value.table?.columns ?? [], record.value.table?.rows ?? []))
+    && uiRecord.columns_hash === hash(record.value.table?.columns ?? [])
+    && uiRecord.rows_count === (record.value.table?.rows?.length ?? -1))
+  const typedConfirmation = (event: any) => !Object.hasOwn(event.data.source, 'dshUiReceipt') && confirmation.test(text(event.data).trim())
+  const buttonConfirmed = Boolean(card && uiReceipt && htmlMatchesPreview(htmlPreviewData(card.html), record.value)
+    && (confirmation.test(identity.request) || uiConfirmed))
+  if (!after.length || after.at(-1)?.data.id !== identity.messageId
+    || !after.slice(0, -1).every(typedConfirmation)
+    || (!typedConfirmation(after.at(-1)) && !buttonConfirmed)) throw new Error('查看完整清单后请单独回复“确认导入/确认纳管”，或在界面中点击确认；其他新消息使旧确认失效')
+  const confirmedIndex = identity.events.indexOf(after.at(-1))
+  // 只忽略无语义空白行；非空行的字符、单元格、批次及顺序均保持精确匹配。
+  const nonEmptyLines = (value: string) => value.replace(/\r\n?/gu, '\n').split('\n').filter(line => line.trim().length > 0)
+  const expectedLines = typeof record.value.markdown === 'string' ? nonEmptyLines(record.value.markdown) : []
+  const visible = expectedLines.length > 0 && identity.events.slice(record.index + 1, confirmedIndex).some((event: any) => {
+    if (event.type !== 'assistant/message') return false
+    const lines = nonEmptyLines(text(event.data?.message ?? event.data))
+    const normalized = (line: string) => line.replace(/`/gu, '').trim()
+    if (lines.some((_: string, start: number) => expectedLines.every((line, offset) => lines[start + offset] === line))) return true
+    const displayed = lines.map(normalized)
+    const heading = displayed.some(line => line.includes(expected.slice(0, 12)))
+      && displayed.some(line => new RegExp(`(?:^|[^0-9])${record.value.assets.length}\\s*(?:条|个)(?![0-9])`, 'u').test(line))
+    const rows = lines.filter(line => line.trim().startsWith('|')).map(line => line.split('|').slice(1, -1).map(cell => normalized(cell)))
+    const header = rows.find(row => row.includes('序号') && row.includes('IP'))
+    // 新七列表格按冻结table逐行核对；旧批次沿用原七列（型号ID/宿主ID），保持历史清单可回读。
+    if (record.value.table?.columns) {
+      const columns: string[] = record.value.table.columns
+      if (!header || columns.some(key => !header.includes(key))) return false
+      return heading && record.value.table.rows.every((expected: string[]) => {
+        const matches = rows.filter(row => row[1] === expected[1])
+        return matches.length === 1 && expected.every((value, offset) => matches[0][offset] === value)
+      }) && rows.filter(row => row.some(value => isIP(value) === 4)).length === record.value.table.rows.length
+    }
+    if (!header || ['序号', 'IP', '主机名', '资产类型', '型号ID', '部署形态', '宿主ID'].some((key, index) => header[index] !== key)) return false
+    return heading && record.value.assets.every((asset: any, index: number) => {
+      const matches = rows.filter(row => row.includes(asset.ip))
+      const fields = [String(index + 1), asset.ip, cell(asset.hostname), cell(asset.assetType), cell(asset.modelId), cell(asset.deployForm), cell(asset.hostAssetId)]
+      return matches.length === 1 && fields.every((field, offset) => matches[0][offset] === field)
+    }) && rows.filter(row => row.some(value => isIP(value) === 4)).length === record.value.assets.length
+  })
+  // 正文或真实show_ui全量表单是同一份冻结清单的展示证据，两种用户确认共用。
+  const presentationEvents = identity.events.slice(record.index + 1, confirmedIndex)
+  if (card) presentationEvents.unshift(card.call, card.result)
+  const shownUi = latestShowUi({ ...identity, events: presentationEvents })
+  const htmlVisible = Boolean(shownUi && htmlMatchesPreview(htmlPreviewData(shownUi.html), record.value))
+  if (!visible && !htmlVisible && !buttonConfirmed) throw new Error('本清单尚未在确认前完整呈现（正文或界面表单），请先展示清单')
+  return { preview: record.value, card, uiReceipt }
+}
+
+export function priorPreview(identity: any, expected: string) {
+  return confirmedPreview(identity, expected).preview
+}
+
+/** 表格编辑不产生聊天；仅在明确确认时读取桥保存的整表快照。 */
+function confirmedDraft(identity: any, preview: any, shown: ReturnType<typeof nativePreviewCard>, receipt: any) {
+  const drafts = (globalThis as any)[Symbol.for('dsh.ui-html.drafts')]
+  const record = receipt?.record?.payload?.draft_rows ? receipt.record : drafts instanceof Map && shown ? drafts.get(shown.callId) : null
+  if (!record) {
+    if (shown?.html.includes('data-asset-draft="local"')) throw new Error('当前表格草稿尚未同步，请在当前页面确认；未发送SOC写请求')
+    return { preview, record: null }
+  }
+  const payload = record.payload
+  if (record.consumed || record.sessionId !== identity.sessionId || record.uiId !== shown?.callId
+    || payload?.preview_digest !== preview.preview_digest || payload.session && payload.session !== identity.sessionId) throw new Error('表格草稿已失效或不属于当前会话、当前清单')
+  const rows = payload.draft_rows
+  if (!Array.isArray(rows) || rows.length !== preview.assets.length) throw new Error('表格草稿必须包含本批次全部行')
+  const assets = normalizeAssets(rows.map((row: any, index: number) => {
+    if (!Array.isArray(row) || row.length !== 5 || row.some(value => typeof value !== 'string') || row[0] !== preview.assets[index].ip) throw new Error('表格草稿行顺序或IP与冻结清单不符')
+    return { ...preview.assets[index], hostname: row[1], assetType: row[2], os: row[3], deployForm: row[4], lookup: undefined }
+  }).map(({ lookup, ...asset }: any) => asset))
+  return { preview: { ...preview, assets, confirmed_draft_digest: hash(rows) }, record }
+}
+
+function sourceEvidence(identity: any, source: any) {
+  const records = history(identity.events).filter(item => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID)
+  const record = source?.kind === 'excel'
+    ? records.filter(item => item.value.kind === 'workbook' && item.value.attachment_id === source.attachment_id).at(-1)
+    : source?.kind === 'discovery'
+      ? records.filter(item => ['discovery', 'discovery-result'].includes(item.value.kind) && item.value.evidence_id === source.evidence_id).at(-1) : undefined
+  if (!record || record.value.evidence_complete === false || ['pending', 'accepted', 'failed', 'unknown'].includes(record.value.state)
+    || source?.kind === 'discovery' && record.value.taskId && (record.value.completion_contract_verified !== true || record.value.candidate_complete !== true)) throw new Error('清单必须引用本会话真实、完整且已核实终态与候选的SOC发现回执，不能使用失败、未知或不完整来源')
+  return record.value
+}
+function contains(value: any, predicate: (item: any) => boolean): boolean {
+  if (predicate(value)) return true
+  return Array.isArray(value) ? value.some(item => contains(item, predicate)) : object(value) ? Object.values(value).some(item => contains(item, predicate)) : false
+}
+function managedDiscoveryRows(facts: any) {
+  const rows = new Map<string, { ip: string, name: string, assetId: string, reason: string }>()
+  for (const finding of Array.isArray(facts?.findings) ? facts.findings : []) {
+    if (!canonicalIpv4(finding?.ip) || !validAssetId(finding?.adoptedAssetId)) continue
+    const { ip, adoptedAssetId } = finding
+    const assetId = String(adoptedAssetId)
+    rows.set(`${ip}/${assetId}`, { ip, name: '', assetId, reason: 'SOC发现记录已标记纳管' })
+  }
+  return [...rows.values()]
+}
+
+function previewCandidates(source: any, assets: any[]) {
+  if (Array.isArray(assets) && assets.length === 0 && nativeRunId(source.native_run_id)
+    && source.raw_evidence && managedDiscoveryRows(source.facts).length) return []
+  return normalizeAssets(assets)
+}
+
+export function previewAssets(identity: any, args: any, managed?: Map<string, any>) {
+  const source = sourceEvidence(identity, args.source), candidates = previewCandidates(source, args.assets)
+  for (const asset of candidates) {
+    if (!contains(source, item => item === asset.ip)) throw new Error(`IP ${asset.ip}没有所选来源依据，不允许补造设备`)
+    if (source.taskId && !validSocId(asset.findingId)) throw new Error('任务发现结果必须保留findingId并使用发现纳管，不能改走手工登记')
+    if (asset.findingId !== undefined && (!source.taskId || !contains(source.facts, item => object(item) && item.ip === asset.ip && sameSocId(item.findingId ?? item.id, asset.findingId)))) throw new Error('findingId与IP未绑定到同一真实发现结果')
+    const alreadyAdopted = Array.isArray(source.facts?.findings) && source.facts.findings.find((row: any) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId))?.adoptedAssetId
+    if (source.taskId && source.facts?.task && !alreadyAdopted
+      && !discoveryCompletion(source.facts, source.taskId).eligible_findings.some((row: any) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId))) throw new Error('所选候选已纳管、不可达、识别未完成或存在冲突，禁止登记')
+  }
+  const taskId = normalizeTaskId(source.taskId)
+  if (source.taskId != null && !taskId) throw new Error('发现回执任务号无法无损核实')
+  const route = taskId ? 'adopt' : 'manual'
+  const findings = Array.isArray(source.facts?.findings) ? source.facts.findings : []
+  const selected = new Set(candidates.map(asset => asset.ip))
+  const observedManaged = taskId ? managedDiscoveryRows(source.facts).filter(row => !selected.has(row.ip)) : []
+  const pending: any[] = [], skipped: any[] = [...observedManaged], conflicts: any[] = []
+  let baselineUnknown = 0
+  for (const asset of candidates) {
+    const finding = findings.find((row: any) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId))
+    if (finding?.adoptedAssetId) {
+      skipped.push({ ip: asset.ip, name: '', assetId: validAssetId(finding.adoptedAssetId) ? String(finding.adoptedAssetId) : null, reason: 'SOC发现记录已标记纳管' })
+      continue
+    }
+    // 未提供受管查询结果时保持纯函数原样（离线校验）；生产路径总会传入Map。
+    if (!(managed instanceof Map)) { pending.push(asset); continue }
+    const known = managed.get(asset.ip)
+    const rows = Array.isArray(known?.rows) ? known.rows : null
+    if (rows === null) { baselineUnknown++; pending.push({ ...asset, lookup: 'unknown' }); continue }
+    if (!rows.length) { pending.push({ ...asset, lookup: 'absent' }); continue }
+    // 身份一致：名称与设备类型不冲突（候选未提供的字段不参与冲突判定）。
+    const consistent = rows.filter((row: any) => (!asset.hostname || !row.hostname || row.hostname === asset.hostname) && (!asset.assetType || !row.assetType || row.assetType === asset.assetType))
+    const differing = rows.filter((row: any) => !consistent.includes(row))
+    if (consistent.length && !differing.length) {
+      const assetId = consistent[0].assetId ?? consistent[0].id
+      skipped.push({ ip: asset.ip, name: consistent[0].hostname ?? '', assetId: validAssetId(assetId) ? String(assetId) : null, reason: 'SOC已有身份一致资产' })
+      continue
+    }
+    if (differing.length) {
+      conflicts.push({ ip: asset.ip, candidate: { name: asset.hostname ?? '', assetType: asset.assetType ?? '' },
+        existing: rows.map((row: any) => ({ assetId: row.assetId ?? row.id ?? null, hostname: row.hostname ?? '', assetType: row.assetType ?? '', source: row.source ?? null })), reason: '同IP名称或设备类型冲突' })
+      continue
+    }
+    pending.push({ ...asset, lookup: 'absent' })
+  }
+  const types: Record<string, number> = {}
+  for (const asset of pending) { const key = asset.assetType ?? '未知'; types[key] = (types[key] ?? 0) + 1 }
+  const summary = {
+    source: args.source, ranges: frozenScanOverview(source).ranges, taskId,
+    candidates: candidates.length + observedManaged.length, already_managed: skipped.length, pending: pending.length,
+    type_distribution: types, missing_deploy_form: pending.filter((asset: any) => !asset.deployForm).length,
+    type_unknown: pending.filter((asset: any) => !asset.assetType).length,
+    conflicts: conflicts.length, unreachable: frozenScanOverview(source).unreachable, baseline_unknown: baselineUnknown,
+  }
+  const blocked = conflicts.length > 0
+  const preview_digest = hash([GROUP_ID, identity.sessionId, identity.messageId, pending, args.source, route, taskId])
+  const rows = pending.map((asset: any, index: number) => {
+    const key = !asset.hostname || !asset.deployForm || !asset.assetType ? 'incomplete' : 'submittable'
+    const finding = findings.find((row: any) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId))
+    return { index: index + 1, ip: asset.ip, name: asset.hostname ?? '', assetType: asset.assetType ?? '未知',
+      os: asset.os ?? finding?.osName ?? '未识别', deployForm: asset.deployForm ?? '', status_key: key,
+      status: STATUS_STYLE[key].text, color: STATUS_STYLE[key].color }
+  })
+  const table = { columns: TABLE_COLUMNS, rows: rows.map((row: any) => [String(row.index), row.ip, row.name, assetTypeLabel(row.assetType === '未知' ? '' : row.assetType), row.os, deployFormLabel(row.deployForm), row.status].map(tableCell)) }
+  const lines = [
+    `【纳管预览总结】来源：${sourceKindLabel(args.source?.kind)}${source.taskId ? `；任务编号（taskId）${source.taskId}` : ''}${source.ranges ? `；范围 ${source.ranges}` : ''}`,
+    `候选总数 ${summary.candidates}；已纳管 ${summary.already_managed}；待纳管 ${summary.pending}`,
+    `设备类型分布：${Object.keys(types).length ? Object.entries(types).map(([key, value]) => `${assetTypeLabel(key === '未知' ? '' : key)} ${value}`).join('；') : '无'}；缺部署形态 ${summary.missing_deploy_form}；类型未知 ${summary.type_unknown}`,
+    `冲突 ${summary.conflicts}；未响应 ${summary.unreachable ?? '未知'}（未响应不代表无设备）；SOC基线读失败 ${baselineUnknown}（未知不按0处理）`,
+    '',
+    `待纳管清单 ${pending.length} 条 · 批次 ${preview_digest.slice(0, 12)}`,
+    `|${TABLE_COLUMNS.join('|')}|`,
+    `|${TABLE_COLUMNS.map(() => '---').join('|')}|`,
+    ...table.rows.map((row: string[]) => `|${row.join('|')}|`),
+  ]
+  if (skipped.length) lines.push('', `已跳过 ${skipped.length} 条：${skipped.map((row: any) => `${row.ip}${row.assetId ? `/${row.assetId}` : ''}（${row.reason}）`).join('；')}`)
+  if (conflicts.length) lines.push('', `⚠ 冲突 ${conflicts.length} 条，阻断提交：${conflicts.map((row: any) => `${row.ip}（已有${row.existing.map((item: any) => `${item.hostname || '名称未知'}/${item.assetType || '类型未知'}`).join('、')}；候选${row.candidate.name || '名称未知'}/${row.candidate.assetType || '类型未知'}）`).join('；')}`)
+  if (blocked) lines.push('整批已阻断：请先处理同IP冲突，不得带冲突提交。')
+  if (!pending.length) lines.push('没有待纳管设备；已纳管或已跳过项不提交。')
+  return { kind: 'preview', preview_digest, preview_user_message_id: identity.messageId, assets: pending, source: args.source, route, taskId,
+    scan_overview: frozenScanOverview(source), summary, rows, table, skipped, conflicts, blocked, block_reason: blocked ? '同IP冲突' : null,
+    deploy_form_options: DEPLOY_FORM_OPTIONS, markdown: lines.join('\n'), saved: false }
+}
+
+const GROUP_TARGET = 'io.deepseek.dsh/mcp-group-target'
+const GROUP_OWNER = 'io.deepseek.dsh/mcp-group-tool'
+const DISCOVERY_COMPOSITION = 'asset-discovery'
+const DISCOVERY_START = 'discover_assets'
+const DISCOVERY_RUN = 'get_composition_run'
+const DISCOVERY_ARTIFACT = 'get_composition_artifact'
+const discoveryTools = [DISCOVERY_START, DISCOVERY_RUN, DISCOVERY_ARTIFACT]
+const runningDiscovery = new Set(['accepted', 'running'])
+const discoveryStatuses = new Set([...runningDiscovery, 'completed', 'failed', 'interrupted'])
+const nativeRunId = (value: unknown): value is string => typeof value === 'string'
+  && /^run-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(value)
+const TASK_QUERY = 'get_soc_discovery_tasks_by_task_id'
+const TASK_SCOPE = 'get_soc_discovery_tasks_scope'
+const ASSET_ROUTES = {
+  discover_single: [SOC_ACTIONS.probe, SOC_ACTIONS.identify],
+  discover_range: [SOC_ACTIONS.prepare, TASK_SCOPE, SOC_ACTIONS.start],
+  query: [TASK_QUERY],
+  preview: [ASSET_LIST],
+  commit_discovery: [SOC_ACTIONS.adopt],
+  commit_excel_or_single: [SOC_ACTIONS.create],
+  commit_verification: [ASSET_LIST, ASSET_DETAIL],
+}
+const missingCompositionBinding = 'ASSET_GROUP_BINDING_MISSING'
+const discoveryBindingErrors = new Set([
+  'ASSET_GROUP_API_UNAVAILABLE', 'ASSET_GROUP_DIRECTORY_UNAVAILABLE', 'ASSET_GROUP_CATALOG_INVALID',
+  missingCompositionBinding, 'ASSET_GROUP_BINDING_NOT_UNIQUE', 'ASSET_GROUP_BINDING_SOURCE_MISMATCH',
+])
+const discoveryServiceMessage = '资产发现服务暂未就绪，扫描未启动。请联系维护人员检查本实例的 SOC 连接和资产纳管分组。'
+const discoveryPreflightMessage = (code?: string) => code === missingCompositionBinding
+  ? '资产纳管分组缺少资产发现所需工具。本次未启动扫描，也未登记资产。请联系维护人员检查分组配置。'
+  : discoveryServiceMessage
+const bindingError = (code: string, details?: Value) => Object.assign(new Error(`资产组接线未就绪：${code}；未发送SOC业务请求，不表示设备离线或SOC无数据`), { code, details })
+
+function nativeDiscoveryValue(reply: any) {
+  if (reply?.isError) throw toolFailure(reply)
+  const data = reply?.structuredContent ?? reply?.value ?? (Array.isArray(reply?.content)
+    ? JSON.parse(reply.content.filter((part: any) => part.type === 'text').map((part: any) => part.text).join('')) : undefined)
+  if (data?.ok !== true || !object(data.result)) throw Error('资产发现组合未返回可核验回执')
+  return data.result
+}
+
+function nativeDiscoveryState(value: any, expected?: string) {
+  if (!nativeRunId(value?.run_id) || expected !== undefined && value.run_id !== expected
+    || value.composition_id !== DISCOVERY_COMPOSITION || !discoveryStatuses.has(value.status)) {
+    throw Error('资产发现状态与原组合运行不一致')
+  }
+  return value
+}
+
+function ipInDiscoveryScope(ip: string, ranges: string) {
+  if (!canonicalIpv4(ip) || !ranges) return false
+  const number = (value: string) => value.split('.').reduce((result, part) => result * 256 + Number(part), 0)
+  const address = number(ip)
+  return ranges.split(',').some(range => {
+    const [from, to] = range.split('-')
+    if (to !== undefined) return address >= number(from) && address <= number(to)
+    const [network, bits] = from.split('/')
+    const base = number(network), size = bits === undefined ? 1 : 2 ** (32 - Number(bits))
+    return address >= base && address < base + size
+  })
+}
+
+function nativeDiscoveryEvidence(value: any, run: any) {
+  if (!/^application\/json(?:\s*;|$)/iu.test(value.contentType ?? '') || typeof value.body !== 'string'
+    || value.run_id !== undefined && value.run_id !== run.native_run_id
+    || value.artifact_id !== undefined && value.artifact_id !== 'discovery') throw Error('资产发现产物来源不一致')
+  const artifact = JSON.parse(value.body), { facts } = artifact
+  if (artifact.schema_version !== 'asset-discovery/v1' || artifact.run_id !== run.native_run_id
+    || normalizeRange(artifact.ranges).ranges !== run.ranges
+    || (artifact.excluded_ranges ? normalizeRange(artifact.excluded_ranges).ranges : '') !== run.excluded_ranges
+    || artifact.autoAdopt !== false || !object(facts)) throw Error('资产发现产物的运行、范围或登记边界不一致')
+  if (artifact.completion?.complete !== true || artifact.completion.status !== 'completed') {
+    throw Error('资产发现产物未证明业务结果完整，尚无可确认清单')
+  }
+  if (artifact.taskId === undefined && artifact.previewTaskId === undefined && isIP(run.ranges) === 4 && !run.excluded_ranges) {
+    if (facts.ip !== run.ranges || !object(facts.connectivity) || !Object.keys(facts.connectivity).length
+      || !object(facts.identification) || !Object.keys(facts.identification).length) throw Error('单IP发现产物缺少同一设备的连通及识别证据')
+    return { kind: 'discovery', facts, state: 'completed', evidence_complete: true, taskId: null }
+  }
+  const { taskId, previewTaskId } = artifact
+  const decimalId = (id: unknown) => typeof id === 'string' && normalizeTaskId(id) !== null
+  if (!decimalId(taskId) || !decimalId(previewTaskId) || !decimalId(facts.task?.taskId ?? facts.task?.id)
+    || !executionLink({ ...run, previewTaskId, facts: { started: { taskId, task: facts.task } } })
+    || !Array.isArray(facts.findings) || facts.findings.some((row: any) => !decimalId(row?.findingId ?? row?.id)
+      || row.taskId !== undefined && row.taskId !== taskId || !ipInDiscoveryScope(row.ip, run.ranges)
+      || ipInDiscoveryScope(row.ip, run.excluded_ranges))) throw Error('资产发现终态缺少可核对的原任务或范围证据')
+  const { eligible_findings: _eligible, excluded_findings: _excluded, ...completion } = discoveryCompletion(facts, taskId)
+  if (!completion.evidence_complete) throw Error('资产发现终态结果不完整，尚无可确认清单')
+  return { kind: 'discovery-result', ...completion, taskId, previewTaskId, facts }
+}
+
+function nativePreviewAssets(source: any) {
+  if (source.taskId) return discoveryCompletion(source.facts, source.taskId).eligible_findings.map(row => ({
+    ip: row.ip, findingId: row.findingId ?? row.id, hostname: row.suggestName,
+    assetType: row.suggestAssetType, os: row.osName, deployForm: row.deployForm,
+  }))
+  const { ip, identification, connectivity } = source.facts
+  if (connectivity.reachable === false || connectivity.alive === 0 || identification.reachable === false) return []
+  return [{ ip, hostname: identification.suggestName ?? identification.hostname,
+    assetType: identification.suggestAssetType ?? identification.assetType, os: identification.osName, deployForm: identification.deployForm }]
+}
+
+/** 复用现有公开组v2合同，不注册底层工具、不猜本地命名、不读取认证或跨作用域取工具。 */
+export function createAssetGroupBackend(ctx: any) {
+  const pending = new WeakMap<object, Promise<any>>()
+  const identity = (exec: any) => {
+    mainIdentity(exec)
+    if (!exec.agent?.session?.id || typeof exec.callId !== 'string' || !exec.callId) throw bindingError('ASSET_NATIVE_CONTEXT_MISSING')
+  }
+  const supported = () => typeof ctx.mcpSessionManager?.listGroupTools === 'function' && typeof ctx.mcpSessionManager?.callGroupTool === 'function'
+  const catalog = async (exec: any) => {
+    identity(exec)
+    if (!supported()) throw bindingError('ASSET_GROUP_API_UNAVAILABLE')
+    if (!pending.has(exec)) pending.set(exec, (async () => {
+      let value
+      try { value = await ctx.mcpSessionManager.listGroupTools(GROUP_ID, 2, exec.signal) }
+      catch (error: any) { identity(exec); throw bindingError('ASSET_GROUP_DIRECTORY_UNAVAILABLE', { message: safeDiagnostic(error?.message) }) }
+      identity(exec)
+      const target = value?._meta?.[GROUP_TARGET]
+      const unavailable = value?._meta?.['io.deepseek.dsh/mcp-group-discovery']?.unavailable
+      const contractValid = target?.version === 2 && typeof target.digest === 'string' && /^[a-f0-9]{64}$/u.test(target.digest)
+      if (!Array.isArray(value?.tools) || value.nextCursor || unavailable?.length || !contractValid) {
+        throw bindingError('ASSET_GROUP_CATALOG_INVALID', {
+          unavailable: Array.isArray(unavailable) ? unavailable.slice(0, 10).map(safeDiagnostic) : [],
+          tool_list_present: Array.isArray(value?.tools), has_next_page: Boolean(value?.nextCursor), v2_target_valid: contractValid,
+        })
+      }
+      return { tools: value.tools, meta: { [GROUP_TARGET]: { digest: target.digest, version: 2 } } }
+    })())
+    const value = await pending.get(exec)
+    identity(exec)
+    return value
+  }
+  const matches = (directory: any, operation: string) => directory.tools.filter((tool: any) => tool.name === operation)
+  const verified = (tool: any, operation: string) => {
+    const owner = tool?._meta?.[GROUP_OWNER]
+    return owner?.serverId === 'ai-soc-master' && owner.sourceName === operation && owner.kind === ([TASK_QUERY, TASK_SCOPE].includes(operation) ? 'template' : 'tool')
+  }
+  const taskContract = (tool: any, operation = TASK_QUERY) => {
+    const uri = tool?._meta?.[GROUP_OWNER]?.sourceUri, schema = tool?.inputSchema
+    const property = schema?.properties?.taskId
+    const type = taskArgumentSchema(property)?.type
+    if (!verified(tool, operation) || typeof uri !== 'string' || !(operation === TASK_SCOPE ? /\/soc\/discovery\/tasks\/\{taskId\}\/scope$/u : /\/soc\/discovery\/tasks\/\{taskId\}$/u).test(uri)
+      || /[{}]/u.test(uri.replace('{taskId}', '')) || schema?.type !== 'object' || !Array.isArray(schema.required)
+      || schema.required.length !== 1 || schema.required[0] !== 'taskId' || !['integer', 'number', 'string'].includes(type)) throw bindingError('ASSET_TASK_TEMPLATE_INVALID')
+    return uri
+  }
+  const lookup = async (operation: string, exec: any) => {
+    if (![...operations, TASK_QUERY, TASK_SCOPE].includes(operation)) throw bindingError('ASSET_OPERATION_OUT_OF_SCOPE')
+    const directory = await catalog(exec), rows = matches(directory, operation)
+    if (rows.length !== 1 || !verified(rows[0], operation)) throw bindingError('ASSET_GROUP_BINDING_NOT_UNIQUE')
+    if ([TASK_QUERY, TASK_SCOPE].includes(operation)) taskContract(rows[0], operation)
+    return { tool: rows[0], meta: directory.meta }
+  }
+  const compositionBinding = (directory: any, operation: string) => {
+    if (!discoveryTools.includes(operation)) throw bindingError('ASSET_OPERATION_OUT_OF_SCOPE', { operation })
+    const rows = matches(directory, operation)
+    if (!rows.length) throw bindingError(missingCompositionBinding, { operation, missing_operations: [operation] })
+    if (rows.length !== 1) throw bindingError('ASSET_GROUP_BINDING_NOT_UNIQUE', { operation })
+    const owner = rows[0]._meta?.[GROUP_OWNER]
+    if (owner?.serverId !== 'platform-compositions' || owner.sourceName !== operation || owner.kind !== 'tool') {
+      throw bindingError('ASSET_GROUP_BINDING_SOURCE_MISMATCH', { operation })
+    }
+    return { tool: rows[0], meta: directory.meta }
+  }
+  const discoveryTarget = (directory: any) => {
+    const missing = discoveryTools.filter(operation => !matches(directory, operation).length)
+    if (missing.length) throw bindingError(missingCompositionBinding, { operation: missing[0], missing_operations: missing })
+    for (const operation of discoveryTools) compositionBinding(directory, operation)
+    return directory.meta[GROUP_TARGET].digest
+  }
+  const dispatch = async (operation: string, args: any, exec: any) => {
+    let binding
+    try {
+      identity(exec)
+      binding = await lookup(operation, exec)
+      identity(exec)
+      if (Object.hasOwn(args, 'taskId')) args = { ...args, taskId: taskArgument(args.taskId, binding.tool.inputSchema?.properties?.taskId) }
+    }
+    catch (error: any) { error.notSent = true; throw error }
+    // 现有服务内部保持目标摘要、原生Session/callId、叶子许可及取消信号，不重新发现或自动重发。
+    try { return await ctx.mcpSessionManager.callGroupTool(GROUP_ID, 2, binding.tool.name, args, binding.meta, exec) }
+    catch (error: any) { throw toolFailure({ error: { code: error.code, message: error.message, status: error.status, details: error.details, notSent: error.notSent, requestId: error.requestId } }) }
+  }
+  return {
+    lookup,
+    async discoveryBinding(exec: any) {
+      return discoveryTarget(await catalog(exec))
+    },
+    async composition(operation: string, args: Value, digest: string, exec: any) {
+      const binding = compositionBinding(await catalog(exec), operation)
+      if (binding.meta[GROUP_TARGET].digest !== digest) throw Error('资产发现分组目标已变化，保留原运行供核对')
+      identity(exec)
+      return nativeDiscoveryValue(await ctx.mcpSessionManager.callGroupTool(GROUP_ID, 2, binding.tool.name, args, binding.meta, exec))
+    },
+    call: async (operation: string, args: any, exec: any) => {
+      if (!operations.includes(operation)) throw bindingError('ASSET_OPERATION_OUT_OF_SCOPE')
+      return unpack(await dispatch(operation, args, exec))
+    },
+    resource: async (taskId: string | number, exec: any, operation = TASK_QUERY) => {
+      if (!normalizeTaskId(taskId)) throw bindingError('ASSET_TASK_ID_INVALID')
+      const binding = await lookup(operation, exec), uri = taskContract(binding.tool, operation)
+      const result = await dispatch(operation, { taskId }, exec)
+      if (result?.isError) throw toolFailure(result)
+      const value = result?.structuredContent
+      // OpenAPI分组使用去除部署地址的稳定路径身份，同时兼容旧版绝对地址代理。
+      // 两种身份都只从本次已核来源和精确任务模板派生，不从返回正文猜测或放宽绑定。
+      const identities = new Set([uri])
+      const stable = /^https?:\/\/[^/?#]+(\/.*)$/iu.exec(uri)?.[1]
+      if (stable) identities.add(stable)
+      const proxies = new Set([...identities].flatMap(identity => {
+        const proxy = `mcp-group:/${GROUP_ID}/ai-soc-master/t/${Buffer.from(identity).toString('base64url')}`
+        return [proxy, `${proxy}?taskId=${encodeURIComponent(String(taskId))}`]
+      }))
+      const entries = value?.contents?.filter((item: any) => proxies.has(item.uri) && typeof item.text === 'string')
+      if (!Array.isArray(entries) || entries.length !== 1) throw new Error('发现任务回执与已绑定资源URI不匹配，不能据展示占位或空数组判完成')
+      return unpack({ value: JSON.parse(entries[0].text) })
+    },
+    readAsset: async (operation: string, args: any, exec: any) => {
+      if (![ASSET_LIST, ASSET_DETAIL].includes(operation)) throw bindingError('ASSET_READ_OUT_OF_SCOPE')
+      const directory = await catalog(exec), rows = matches(directory, operation)
+      if (rows.length !== 1 || rows[0]?._meta?.[GROUP_OWNER]?.serverId !== 'ai-soc-master' || rows[0]?._meta?.[GROUP_OWNER]?.sourceName !== operation) throw bindingError('ASSET_READ_BINDING_NOT_UNIQUE')
+      identity(exec)
+      const result = await ctx.mcpSessionManager.callGroupTool(GROUP_ID, 2, rows[0].name, args, directory.meta, exec)
+      if (result?.isError) throw toolFailure(result)
+      const entries = result?.structuredContent?.contents
+      if (!Array.isArray(entries) || entries.length !== 1 || typeof entries[0].text !== 'string') throw new Error('资产只读回执正文缺失')
+      return unpack({ value: JSON.parse(entries[0].text) })
+    },
+    status: async (exec: any) => {
+      let directory: any, discovery_composition, error: string | null = null, details: Value | null = null
+      try {
+        directory = await catalog(exec)
+        discovery_composition = { ready: true, tool: DISCOVERY_START, target_digest: discoveryTarget(directory) }
+      } catch (failure: any) {
+        error = typeof failure.code === 'string' && /^ASSET_[A-Z_]+$/u.test(failure.code) ? failure.code : 'ASSET_GROUP_DIRECTORY_UNAVAILABLE'
+        details = failure.details ?? null
+        discovery_composition = { ready: false, tool: DISCOVERY_START, code: error, details }
+      }
+      const interfaces = operations.map(operation => {
+        const rows = directory ? matches(directory, operation) : []
+        return { operation, registered_count: directory ? rows.length : null, registered_names: rows.map((tool: any) => tool.name), source_verified: rows.length === 1 && verified(rows[0], operation) }
+      })
+      const templates = directory ? matches(directory, TASK_QUERY) : []
+      const scopeTemplates = directory ? matches(directory, TASK_SCOPE) : []
+      const readyTemplate = (rows: any[], operation: string) => {
+        if (rows.length !== 1) return false
+        try { taskContract(rows[0], operation); return true } catch { error ??= 'ASSET_TASK_TEMPLATE_INVALID'; return false }
+      }
+      const templateReady = readyTemplate(templates, TASK_QUERY)
+      const scopeReady = readyTemplate(scopeTemplates, TASK_SCOPE)
+      const interfacesLoaded = interfaces.every(item => item.source_verified)
+      const toolingReady = discovery_composition.ready && interfacesLoaded && templateReady && scopeReady
+      if (directory && !toolingReady) error ??= 'ASSET_GROUP_BINDING_NOT_UNIQUE'
+      return { configured: null, configuration_check_supported: false, expected_namespace: GROUP_ID, expected_member: 'ai-soc-master',
+        transport: 'group-v2-public-service', group_api_supported: supported(), local_tool_registration_required: false,
+        interfaces, interfaces_loaded: interfacesLoaded, task_query_resource: templateReady ? 'loaded' : directory ? 'missing_or_ambiguous' : 'unavailable',
+        task_scope_resource: scopeReady ? 'loaded' : directory ? 'missing_or_ambiguous' : 'unavailable',
+        task_query_template_count: directory ? templates.length : null,
+        task_scope_template_count: directory ? scopeTemplates.length : null,
+        readonly_bindings: [ASSET_LIST, ASSET_DETAIL].map(operation => ({ operation, count: directory ? matches(directory, operation).length : null })),
+        routes: ASSET_ROUTES, binding_error: error, binding_details: details, tooling_ready: toolingReady, discovery_composition }
+    },
+  }
+}
+
+/** 只投影同次受控发现证据；范围跳过与候选去重为不同口径。 */
+function frozenScanOverview(value: any, origin: any = {}) {
+  const task = value.facts?.task ?? value.facts?.started?.task ?? {}
+  let coverage = task.coverageJson
+  if (typeof coverage === 'string') { try { coverage = JSON.parse(coverage) } catch { coverage = null } }
+  const scope = value.execution_scope ?? value.recovered_scope ?? value.facts?.scope ?? {}
+  const prior = value.scan_overview ?? origin.scan_overview ?? {}
+  const number = (...values: any[]) => values.find(n => Number.isSafeInteger(n) && n >= 0) ?? null
+  const ranges = value.authorized_ranges ?? value.ranges ?? value.summary?.ranges ?? coverage?.includedRanges ?? scope.includedRanges ?? prior.ranges ?? origin.authorized_ranges ?? origin.ranges ?? null
+  const counts = value.counts ?? {}
+  const state = ['preview', 'receipt', 'cancelled', 'ui_event'].includes(value.kind) ? prior.state ?? origin.state ?? 'unknown' : value.state ?? prior.state ?? 'unknown'
+  const phase = task.phase === 'queued' || task.status === 'queued' ? 'queued'
+    : task.status === 'running' ? 'running' : task.status ? task.status : prior.phase ?? null
+  const done = number(counts.doneCount, task.doneCount, prior.done)
+  return { ranges, state, phase,
+    managed_skipped: number(value.discovery_summary?.managedSkipped, coverage?.managedSkipped, scope.managedSkipped, prior.managed_skipped),
+    scan_targets: number(counts.total, task.total, coverage?.scanTargetCount, scope.scanTargetCount, prior.scan_targets),
+    done,
+    scanned: number(counts.scannedCount, task.scannedCount, phase === 'queued' && done === 0 ? 0 : null, prior.scanned),
+    responded: number(task.respondedCount, prior.responded),
+    unreachable: number(counts.unreachableCount, task.unreachableCount, prior.unreachable),
+    candidates: number(value.candidate_summary?.length, prior.candidates, origin.candidate_summary?.length),
+    adopted: number(counts.adoptedCount, task.adoptedCount, prior.adopted),
+    source_kind: value.source?.kind ?? prior.source_kind ?? origin.source?.kind ?? null }
+}
+
+/** 面向用户的原生Markdown摘要，统计只读冻结回执，未知不补零。 */
+function noDiscoveryCandidates(value: any) {
+  return value.kind === 'discovery-result' && value.state === 'completed' && value.completion_contract_verified === true
+    && value.candidate_complete === true && Array.isArray(value.candidate_summary) && value.candidate_summary.length === 0
+    && (!nativeRunId(value.native_run_id) || value.native_no_candidates === true)
+}
+
+function scanOverviewRows(value: any): [string, string][] {
+  const scan = frozenScanOverview(value), summary = value.summary ?? {}
+  const finite = (n: any) => Number.isSafeInteger(n) && n >= 0
+  const ranges = scan.ranges
+  const scopeCount = ranges ? (() => { try { return normalizeRange(ranges).count } catch { return null } })() : null
+  const excel = scan.source_kind === 'excel'
+  const address = excel ? '附件导入未执行网络扫描。' : [
+    finite(scopeCount) ? `范围内 ${scopeCount} 个地址` : '范围地址总数未知',
+    finite(scan.managed_skipped) ? `已跳过 ${scan.managed_skipped} 个已纳管地址` : '跳过数量未知',
+    finite(scan.scan_targets) ? `计划扫描 ${scan.scan_targets} 个地址` : null,
+    finite(scan.scanned) ? `本次实际扫描 ${scan.scanned} 个地址` : '实际扫描数量未知',
+  ].filter(Boolean).join('，') + '。'
+  const state = value.scan_state ?? scan.state
+  const activeStatus = scan.phase === 'queued' ? '已排队' : scan.phase === 'running' ? '扫描中' : '已受理，等待进度'
+  const status = excel ? '未执行网络扫描' : ({ completed: '已完成', pending: activeStatus, accepted: activeStatus, failed: '扫描失败', unknown: '状态待核实', not_submitted: '未启动' } as Value)[state] ?? '状态待核实'
+  const candidate = scan.candidates ?? summary.candidates
+  const found = [finite(candidate) ? (excel ? `从附件读取 ${candidate} 条资产候选` : `本次发现 ${candidate} 台设备`) : excel ? '附件候选数量未知' : '发现设备数量未知', !excel && (finite(scan.unreachable) ? `${scan.unreachable} 个地址未响应` : '未响应数量未知')].filter(Boolean).join('，') + (state === 'completed' || excel ? '。' : '；结果尚未完整。')
+  const result = value.kind === 'receipt' ? receiptSummary(value) : value.kind === 'cancelled' || value.cancelled ? '已取消本次纳管，未提交本批次。'
+    : value.submission === 'prepared_not_started' ? '已收到准备回执，扫描启动请求未发送。'
+      : state === 'not_submitted' ? '未提交发现任务，未登记资产。' : noDiscoveryCandidates(value) ? '未登记资产。' : '尚未新增资产，核对清单并确认后才提交。'
+  const candidateScope = finite(summary.already_managed) ? `候选中已纳管 ${summary.already_managed} 台，待纳管 ${summary.pending} 台（见待纳管清单），冲突 ${summary.conflicts} 台；候选去重不含范围跳过。` : ''
+  return [
+    ['扫描范围', ranges ? cell(ranges) : excel ? '本会话上传的资产表' : '尚未取得范围信息'],
+    ['扫描状态', `${status}${finite(scan.done) ? `，已完成 ${scan.done} 个地址` : ''}`],
+    ['地址概况', address],
+    ['发现结果', found],
+    ['纳管概要', candidateScope + result],
+  ]
+}
+
+export function scanOverviewMarkdown(value: any) {
+  return ['## 1 资产扫描概况', '', ...scanOverviewRows(value).map(([label, detail]) => `- ${label}：${detail}`)].join('\n')
+}
+
+function receiptSummary(value: any) {
+  if (!Array.isArray(value.results)) return '原回执状态待核实，不重新提交。'
+  const rows = value.results
+  const success = rows.filter((row: any) => row.status === 'registered').length
+  const failed = rows.filter((row: any) => row.status === 'failed').length
+  const unknown = rows.filter((row: any) => ['unknown', 'pending', 'blocked_unknown'].includes(row.status)).length
+  const newly = rows.filter((row: any) => row.status === 'registered' && row.registration_effect === 'newly_observed').length
+  return `登记成功 ${success} 台，失败 ${failed} 台，待核实 ${unknown} 台。${success ? `其中 ${newly} 台有本次新增证据；${rows.filter((row: any) => row.status === 'registered' && row.readback?.verified === true).length} 台读回一致。` : '未取得成功登记回执。'}`
+}
+function displayMarkdown(value: any) {
+  if (value.kind === 'discovery-result' && value.checked_at) {
+    const scan = value.scan_overview
+    const status = ({ completed: '扫描已完成', pending: '扫描中', failed: '扫描失败', unknown: '状态待核实' } as Value)[value.state] ?? '状态待核实'
+    const count = (number: any) => Number.isSafeInteger(number) && number >= 0 ? number : '未知'
+    return [
+      `原任务 **${cell(value.taskId)}** · ${status}`,
+      `范围 ${cell(scan.ranges)} · 查询时间 ${value.checked_at}`,
+      `目标地址 ${count(scan.scan_targets)} · 已扫描 ${count(scan.done)} · 已纳管跳过 ${count(scan.managed_skipped)} · 已响应 ${count(scan.responded)} · 未响应 ${count(scan.unreachable)} · 可进入预览 ${count(value.ready_count)}`,
+      value.user_message,
+      value.state === 'pending' ? '可回复“继续查询”查看原任务进度。' : null,
+      value.state === 'completed' && value.ready_count === null ? '候选证据尚未核实完整。' : null,
+      value.ready_count === 0 ? '本次回执无可纳管候选。' : null,
+      value.ready_for_preview ? '可回复“查看待纳管清单”进入预览。' : null,
+      '本轮查询未登记资产。',
+    ].filter(Boolean).join('\n\n')
+  }
+  const empty = noDiscoveryCandidates(value)
+  const terminal = value.kind === 'receipt' || value.kind === 'cancelled' || value.cancelled || ['failed', 'not_submitted'].includes(value.state) || empty
+  const result = value.kind === 'receipt' ? receiptSummary(value) : value.kind === 'cancelled' || value.cancelled ? '已取消本次纳管，未提交本批次。'
+    : value.state === 'failed' ? '本次扫描失败，未进行资产登记；保留原任务供核对。' : value.user_message ?? (empty ? '本次回执无待纳管设备。' : '')
+  return `${scanOverviewMarkdown(value)}\n\n## 2 ${terminal ? '纳管结果' : '待纳管清单'}${result ? `\n\n${result}` : ''}`
+}
+
+const bareContinuation = (value: any) => /^(?:继续|继续查询)[。！!]?$/u.test((typeof value === 'string' ? value : text(value)).trim())
+const selectedTaskId = (value: any) =>
+  /^(?:查询(?:原)?任务(?:号|\s*ID)?\s*[：:]?\s*)?([1-9][0-9]*)[。！!]?$/iu.exec(text(value).trim())?.[1]
+const readOnlyContinuation = (value: any) => bareContinuation(value) || selectedTaskId(value) !== undefined
+
+function previousDiscovery(agent: any, message: any) {
+  const events: any[] = agent.session.snapshotEvents()
+  const current = events.findIndex(event => event.type === 'user/message' && event.data.id === message.id)
+  // 原生 pre-step 的 messages 可先于当前 user/message 持久化。
+  const preceding = current < 0 ? events : events.slice(0, current)
+  const fromEnd = [...preceding].reverse().findIndex(event => event.type === 'user/message' && event.data.source?.kind === 'user' && !readOnlyContinuation(event.data))
+  const previous = fromEnd < 0 ? -1 : preceding.length - fromEnd - 1
+  if (previous < 0) return undefined
+  const last = history(preceding).filter(({ value, index }) => index > previous && value.session_id === agent.id && value.group_id === GROUP_ID).at(-1)
+  if (!last || !['discovery', 'discovery-result'].includes(last.value.kind)
+    || preceding.slice(last.index + 1).some((event: any) => event.type === 'tool/call' && event.data.name !== TOOL_NAME)) return undefined
+  const candidates = new Map<string, any>()
+  for (const { value, index } of discoveryRecords(preceding, agent.id)) {
+    const taskId = originalTask(value)
+    if (index > previous && taskId && (value.evidence_id || value.source?.evidence_id)) candidates.set(taskId, value)
+  }
+  if (!candidates.size) return undefined
+  const requested = selectedTaskId(message)
+  if (requested && !candidates.has(requested)) return '当前发现记录中没有这个完整任务号，请核对原回执后再查询。'
+  const lastSelection = preceding.slice(previous + 1).reverse().find(event =>
+    event.type === 'user/message' && event.data.source?.kind === 'user' && selectedTaskId(event.data))
+  const taskId = requested ?? selectedTaskId(lastSelection?.data)
+  const value = taskId ? candidates.get(taskId) : candidates.size === 1 ? candidates.values().next().value : undefined
+  if (value) return { source: { kind: 'discovery', evidence_id: value.evidence_id ?? value.source.evidence_id }, action: 'query' }
+  if (candidates.size === 1) return '请核对本次发现的完整任务号后再查询。'
+  return ['本会话有多个发现任务，请指定要查询的完整任务号。', ...[...candidates].map(([taskId, value]) =>
+    `- \`${taskId}\` · ${cell(value.ranges ?? value.authorized_ranges ?? value.scan_overview?.ranges)}`)].join('\n')
+}
+
+function discoveryStep(agent: any, turn: number, step: number, signal: AbortSignal) {
+  if (step < 2) return undefined
+  const { events, current, sessionId } = mainIdentity({ agent, signal })
+  const previous = events.slice(events.indexOf(current) + 1).filter(event => event.data?.turn === turn && event.data.step === step - 1)
+  if (previous.filter(event => event.type === 'tool/call').length !== 1 || previous.filter(event => event.type === 'tool/result').length !== 1) return undefined
+  const [record] = discoveryRecords(previous, sessionId)
+  const value = record?.value
+  if (value?.kind === 'discovery' && !value.native_phase && value.state === 'accepted' && value.next_action === 'query' && originalTask(value) && value.evidence_id) {
+    return { action: 'query', source: { kind: 'discovery', evidence_id: value.evidence_id } }
+  }
+  if (value?.kind === 'discovery-result' && value.checked_at
+    && (value.ready_for_preview !== true || readOnlyContinuation(current.data))) return value.display_markdown
+  return undefined
+}
+
+/** 只接续本轮刚完成的原生预览，保留其他调用或新消息的正常处理。 */
+function presentedPreviewReply(agent: any, turn: number, step: number, signal: AbortSignal) {
+  if (step < 2) return undefined
+  try {
+    const { events, current, sessionId, messageId } = mainIdentity({ agent, signal })
+    const start = [...events].reverse().find(event => event.type === 'turn/start')
+    if (start?.data.turn !== turn) return undefined
+    const previous = events.slice(events.indexOf(current) + 1).filter(event => event.data?.turn === turn && event.data.step === step - 1)
+    const calls = previous.filter(event => event.type === 'tool/call')
+    const results = previous.filter(event => event.type === 'tool/result')
+    const [call] = calls, [result] = results
+    if (calls.length !== 1 || results.length !== 1 || call.data.name !== TOOL_NAME
+      || previous.indexOf(result) <= previous.indexOf(call)) return undefined
+    const message = result.data.message, meta = message?.meta ?? result.data.meta
+    const callId = call.data.callId
+    if (typeof callId !== 'string' || !callId || message?.role !== 'tool' || message.toolCallId !== callId || message.source?.callId !== callId
+      || meta?.status !== 'presented' || meta.ui_id !== callId || meta.presentation?.schema !== 'asset-preview/v1'
+      || typeof meta.html !== 'string') return undefined
+    const [record] = history([call, result])
+    const value = record?.value, data = htmlPreviewData(meta.html)
+    if (value?.kind !== 'preview' || value.session_id !== sessionId || value.group_id !== GROUP_ID
+      || value.preview_user_message_id !== messageId || value.presentation?.native_card !== true
+      || !htmlMatchesPreview(data, value)
+      || typeof value.display_markdown !== 'string' || !value.display_markdown) return undefined
+    return Array.isArray(data.overview) && data.overview.length ? '' : value.display_markdown
+  } catch {
+    // 缺少完整预览证据时交回现有回复路径。
+    return undefined
+  }
+}
+
+function matchExplicitAssetDiscovery(normalized: string) {
+  const list = String.raw`${RANGE_TOKEN}(?:\s*[,，、]\s*${RANGE_TOKEN})*`
+  // 仅覆盖明确的资产动作，普通IP提及、咨询和复合任务交回原路由。
+  return new RegExp(String.raw`^(?:请\s*)?(?:帮我\s*)?(?:对\s*)?(?<ranges>${list})\s*(?:进行|执行|做)?\s*(?:一次)?(?:资产(?:发现|扫描)(?:(?:和|并|后)纳管)?|资产纳管|(?:发现|扫描)(?:和|并)纳管)(?:[，,]\s*排除\s*(?<excluded>${list}))?[。！!]*$`, 'u').exec(normalized)
+    ?? new RegExp(String.raw`^(?:请\s*)?(?:帮我\s*)?(?:资产发现|资产扫描|(?:发现|扫描)(?:和|并)纳管|纳管)\s*(?<ranges>${list})(?:\s*的(?:设备|资产))?(?:[，,]\s*排除\s*(?<excluded>${list}))?[。！!]*$`, 'u').exec(normalized)
+}
+
+function explicitAssetDiscovery(request: string) {
+  const match = matchExplicitAssetDiscovery(normalizeRangeText(request))
+  if (!match?.groups) return undefined
+  try {
+    validateDiscoveryIntent(request)
+    const { range, excluded } = validateDiscoveryRanges(request, match.groups.ranges, match.groups.excluded)
+    return { action: 'discover', ranges: range.ranges, ...(excluded && { excluded_ranges: excluded }) }
+  } catch { return undefined }
+}
+
+const continueDiscovery = /^继续(?:查询(?:原)?(?:资产)?发现(?:任务|运行)?)?$/u
+
+function originalNativeDiscovery(identity: any) {
+  const item = history(identity.events).filter(record => record.value.session_id === identity.sessionId
+    && record.value.group_id === GROUP_ID && ['discovery', 'discovery-result'].includes(record.value.kind)).at(-1)
+  const run = item?.value
+  if (!item || !nativeRunId(run?.native_run_id) || !['accepted', 'pending', 'unknown'].includes(run.state)) return undefined
+  if (identity.events.slice(item.index + 1).some((event: any) => event.type === 'user/message'
+    && event.data?.source?.kind === 'user' && event.data.id !== identity.messageId)) return undefined
+  if (run.native_phase === 'start' && run.native_user_message_id === identity.messageId || (continueDiscovery.test(identity.request) || bareContinuation(identity.request))) return run
+  return undefined
+}
+
+type ProgramReply = { signal: AbortSignal, text?: string, args?: Value, discoveryTool?: string, userId?: string, agent?: any }
+
+function programAssetReply(agent: any, turn: number, step: number, signal: AbortSignal, messages: any[], discoveryTool?: string): ProgramReply | undefined {
+  try { requireAssetRootAgent({ agent, signal }) } catch { return undefined }
+  if (messages.some(message => ['schedule', 'subagent-settled'].includes(message.source?.kind))) return undefined
+  const userMessages = messages.filter(message => message.source?.kind === 'user')
+  if (userMessages.length) {
+    if (userMessages.length !== 1 || !userMessages[0].id) return undefined
+    const user = userMessages[0], request = text(user).trim(), sessionId = agent.session?.id
+    const identity = { events: agent.session.snapshotEvents(), sessionId, messageId: user.id, request }
+    const discovery = explicitAssetDiscovery(request)
+    if (discovery && !Object.hasOwn(user.source, 'dshUiReceipt')) return { signal, args: discovery }
+    if ((continueDiscovery.test(request) || bareContinuation(request)) && originalNativeDiscovery(identity)) return { signal, args: { action: 'query' } }
+    if (readOnlyContinuation(user)) {
+      const original = previousDiscovery(agent, user)
+      if (original !== undefined) return typeof original === 'string' ? { signal, text: original } : { signal, args: original }
+    }
+    const confirming = /^确认(?:导入|纳管)$/u.test(request)
+    if (!confirming && !cancellation.test(request)) return undefined
+    const record = history(identity.events).filter(item => item.value.session_id === sessionId && item.value.group_id === GROUP_ID && item.value.kind === 'preview').at(-1)
+    if (!record) return undefined
+    const digest = record.value.preview_digest
+    if (confirming) return { signal, args: { action: 'commit', preview_digest: digest } }
+    return { signal, args: { action: 'cancel', preview_digest: digest } }
+  }
+  const preview = presentedPreviewReply(agent, turn, step, signal)
+  if (preview !== undefined) return { signal, text: preview }
+  let identity
+  try { identity = mainIdentity({ agent, signal }) } catch { return undefined }
+  const legacy = discoveryStep(agent, turn, step, signal)
+  if (legacy !== undefined) return typeof legacy === 'string' ? { signal, text: legacy } : { signal, args: legacy }
+  const previous = identity.events.filter(event => event.data?.turn === turn && event.data.step === step - 1)
+  const calls = previous.filter(event => event.type === 'tool/call'), results = previous.filter(event => event.type === 'tool/result')
+  const [call] = calls, [result] = results
+  if (calls.length !== 1 || results.length !== 1) return undefined
+  const direct = isDirectDiscoveryCall(call.data) || typeof discoveryTool === 'string' && discoveryTool === call.data.name
+  if (call.data.name !== TOOL_NAME && !direct) return undefined
+  const record = history(previous).at(-1)?.value
+  const programmed = isDirectDiscoveryCall(call.data) || typeof call.data.callId === 'string' && call.data.callId.startsWith('asset-program-')
+  if (!record) {
+    let discoveryAction = direct
+    try { discoveryAction ||= JSON.parse(call.data.arguments).action === 'discover' } catch { /* 保留普通错误。 */ }
+    if ((programmed || discoveryAction) && result.data.message?.source?.callId === call.data.callId) {
+      const raw = text(result.data.message)
+      let stop = safeDiagnostic(raw)
+      try { if (discoveryAction) stop = safeDiagnostic(JSON.parse(raw).user_message ?? raw) } catch { /* 保留工具原错误。 */ }
+      return { signal, text: `纳管操作未取得可用回执。${stop}` }
+    }
+    return undefined
+  }
+  if (record.session_id !== identity.sessionId || record.group_id !== GROUP_ID) return undefined
+  if (record.native_phase === 'start' && originalNativeDiscovery(identity)) {
+    return { signal, text: record.user_message, args: { action: 'query' } }
+  }
+  if (record.native_phase === 'query' && record.ready_for_preview && record.native_user_message_id === identity.messageId) {
+    return { signal, args: { action: 'preview', source: { kind: 'discovery', evidence_id: record.evidence_id } } }
+  }
+  if (record.native_phase || programmed) return { signal, text: record.kind === 'preview'
+    ? '原任务证据已保存，当前清单界面未交付，未登记资产。'
+    : record.display_markdown ?? record.user_message ?? '纳管操作已结束，请核对原回执。' }
+  return undefined
+}
+
+export async function assertPreviewActive(sessionId: string, digest: string) {
+  if (await cancelledBatch(sessionId, digest)) throw new Error('本批次已取消，旧确认失效；请重新预览')
+  try { await readFile(join(STATE_ROOT, hash([GROUP_ID, sessionId]), `invalidated-${digest}.json`), 'utf8') }
+  catch (error: any) { if (error.code === 'ENOENT') return; throw error }
+  throw new Error('清单已编辑更新，旧摘要已失效；请核对最新预览后重新确认')
+}
+
+export function apply(ctx: any) {
+  const locks = new Map<string, Promise<any>>()
+  const previewReplies = new Map<string, ProgramReply>()
+  const issued = new Map<string, { id: string, name: string, agent: any, userId: string, args: string }>()
+  const directResults = new WeakMap<object, Value>()
+  const actualDiscoveryTool = () => {
+    try {
+      return ctx.mcpSessionManager?.resolveTool?.(GROUP_ID, DISCOVERY_START)
+        ?? (ctx.mcpSessionManager?.currentGroup?.(GROUP_ID, 2)?.targetDigest ? `mcp__${GROUP_ID}__${DISCOVERY_START}` : undefined)
+    } catch { return undefined }
+  }
+  const discoveryInput = (args: Value) => ({ ranges: args.ranges, ...(args.excluded_ranges && { excluded_ranges: args.excluded_ranges }) })
+  const allows = (exec: any) => {
+    const ticket = issued.get(exec.agent?.id)
+    if (!ticket || ticket.id !== exec.callId || ticket.agent !== exec.agent || exec.parent
+      || ticket.name !== exec.name || exec.name !== actualDiscoveryTool()) return false
+    try { return ticket.userId === mainIdentity(exec).messageId && ticket.args === JSON.stringify(discoveryInput(exec.arguments))
+      && Object.keys(exec.arguments).every(key => key === 'ranges' || key === 'excluded_ranges') } catch { return false }
+  }
+  ctx.provide?.('assetDiscoveryAdmission', { allows })
+  ctx.on?.('agent/pre-step', async ({ agent, turn, step, signal }: any, next: any) => {
+    const decision = await next()
+    previewReplies.delete(agent.id)
+    issued.delete(agent.id)
+    if (signal.aborted || decision?.kind !== 'enter') return decision
+    const reply = programAssetReply(agent, turn, step, signal, decision.messages, actualDiscoveryTool())
+    if (!reply) return decision
+    if (reply.args?.action === 'discover'
+      && (typeof ctx.mcpSessionManager?.resolveTool === 'function' || typeof ctx.mcpSessionManager?.currentGroup === 'function')) {
+      const tool = actualDiscoveryTool()
+      const user = decision.messages.find((message: any) => message.source?.kind === 'user')
+      if (typeof tool === 'string' && tool.startsWith('mcp__') && ctx.tools.get?.(tool, agent) && user?.id) {
+        reply.discoveryTool = tool
+        reply.userId = user.id
+        reply.agent = agent
+      } else {
+        previewReplies.set(agent.id, { signal, text: '当前实例未装载资产发现组合的直接入口，本次未启动扫描。' })
+        return decision
+      }
+    }
+    previewReplies.set(agent.id, reply)
+    return decision
+  })
+  ctx.on?.('llm/stream', (request: any, next: any) => {
+    const reply = previewReplies.get(request.sessionId)
+    if (!reply || reply.signal !== request.signal) return next()
+    previewReplies.delete(request.sessionId)
+    return (async function* () {
+      request.signal.throwIfAborted()
+      const offset = reply.text ? 1 : 0
+      if (reply.text) {
+        yield { type: 'block-start', index: 0, blockType: 'text' }
+        yield { type: 'text-delta', index: 0, text: reply.text }
+        yield { type: 'block-end', index: 0, block: { type: 'text', text: reply.text } }
+      }
+      if (reply.args) {
+        const direct = reply.discoveryTool
+        const id = `${direct ? 'asset-discovery' : 'asset-program'}-${randomUUID()}`
+        const tool = direct ?? TOOL_NAME, args = JSON.stringify(direct ? discoveryInput(reply.args) : reply.args)
+        if (direct && reply.userId) issued.set(request.sessionId, { id, name: direct, agent: reply.agent, userId: reply.userId, args })
+        yield { type: 'block-start', index: offset, blockType: 'tool-call' }
+        yield { type: 'tool-call-delta', index: offset, id, name: tool, argumentsDelta: args }
+        yield { type: 'block-end', index: offset, block: { type: 'tool-call', id, name: tool, arguments: args } }
+      }
+      yield { type: 'finish', reason: { kind: reply.args ? 'tool-calls' : 'stop' } }
+    })()
+  })
+  const clear = (id: string) => { previewReplies.delete(id); issued.delete(id) }
+  ctx.on?.('session/event', (session: any, event: any) => { if (event.type === 'turn/end') clear(session.id) })
+  ctx.on?.('agent/disposed', ({ agent }: any) => clear(agent.id))
+  let pipeline: any
+  // 原生高层工具拥有固定流程。底层SOC工具不对模型开放，内部仍沿既有MCP连接，不新增HTTP代理。
+  ctx.tools.guard((exec: any) => {
+    if (exec.name === actualDiscoveryTool() || exec.name.startsWith(`mcp__${GROUP_ID}__`)) {
+      return allows(exec) ? undefined : '仅允许受信程序启动资产发现；底层接口不能绕过清单与真实用户确认'
+    }
+    if (exec.name === 'read_mcp_resource' && exec.arguments?.server === GROUP_ID) return '资产纳管资源仅供受信业务程序读取'
+  })
+  const { lookup, call, resource, status, readAsset, discoveryBinding, composition } = createAssetGroupBackend(ctx)
+  const resultFor = (identity: any, value: any) => {
+    const { raw_adopt_result: _raw, ...projection } = value
+    const result: any = { ...projection, schema_version: 'asset-onboarding/v1', session_id: identity.sessionId, group_id: GROUP_ID }
+    if (['discovery', 'discovery-result'].includes(value.kind)) {
+      if (Object.hasOwn(value, 'taskId')) result.taskId = normalizeTaskId(value.taskId)
+      if (Object.hasOwn(value, 'previewTaskId')) result.previewTaskId = normalizeTaskId(value.previewTaskId)
+      const single = value.kind === 'discovery' && !normalizeTaskId(value.taskId)
+      result.ready_for_preview = value.state === 'completed' && value.evidence_complete === true
+        && (single || value.candidate_complete === true) && !value.native_no_candidates && !noDiscoveryCandidates(value)
+        && (!value.checked_at || value.ready_count > 0)
+      const queryOriginal = ['accepted', 'pending'].includes(value.state) && (nativeRunId(value.native_run_id) || normalizeTaskId(value.taskId))
+      result.next_action = result.ready_for_preview ? 'preview' : queryOriginal ? 'query' : 'none'
+    }
+    if (['discovery', 'discovery-result', 'preview', 'receipt', 'cancelled'].includes(value.kind) || value.cancelled) {
+      const records = history(identity.events).filter(item => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID)
+      const preview = value.preview_digest ? records.filter(item => item.value.kind === 'preview' && item.value.preview_digest === value.preview_digest).at(-1)?.value : null
+      const source = preview?.source ?? value.source
+      const discovery = records.filter(item => ['discovery', 'discovery-result'].includes(item.value.kind)
+        && (source?.evidence_id ? item.value.evidence_id === source.evidence_id : sameTaskId(item.value.taskId, value.taskId))).at(-1)?.value
+      const origin = preview?.scan_overview ? preview : discovery ? { ...discovery, scan_overview: frozenScanOverview(discovery) } : preview ?? {}
+      result.scan_overview = frozenScanOverview(result, origin)
+      if (result.summary === undefined && preview?.summary !== undefined) result.summary = preview.summary
+      result.display_markdown = displayMarkdown(result)
+      // 详情留在原生工具结果折叠区；不向Markdown正文注入不受支持的HTML标签。
+      result.display_details = { taskId: value.taskId ?? preview?.taskId ?? null, task_status: value.task_status ?? value.facts?.task?.status ?? null, results: value.results ?? null }
+    }
+    if (JSON.stringify(result).length <= MAX_OUTPUT) return result
+    if (value.kind === 'receipt') return { schema_version: 'asset-onboarding/v1', session_id: identity.sessionId, group_id: GROUP_ID, kind: 'receipt', preview_digest: value.preview_digest, state: value.state, saved: value.saved, output_limited: true, message: '原批次已保存完整回执，输出超过预算；不能据此判断未提交或重发，请核对原记录。' }
+    if (value.kind === 'discovery-result' && value.checked_at) {
+      const { schema_version, session_id, group_id, kind, taskId, source, checked_at, attempts, authorized_ranges,
+        excluded_ranges, evidence_id, scan_overview, state, ready_count, raw_evidence, diagnostic } = result
+      const bounded = { schema_version, session_id, group_id, kind, taskId, source, checked_at, attempts,
+        authorized_ranges, excluded_ranges, scan_overview, state, ready_count: ready_count ?? null,
+        ...(raw_evidence ? { raw_evidence, evidence_id } : {}), ...(diagnostic ? { diagnostic } : {}),
+        output_limited: true, evidence_complete: false, candidate_complete: false, ready_for_preview: false,
+        next_action: 'none', saved: false, autoAdopt: false,
+        user_message: '候选明细超过本轮输出预算，已保留原始回执。当前显示已核实的任务状态和数量。' }
+      return { ...bounded, display_markdown: displayMarkdown(bounded) }
+    }
+    if (['discovery', 'discovery-result'].includes(value.kind)) return { schema_version: 'asset-onboarding/v1', session_id: identity.sessionId, group_id: GROUP_ID, kind: value.kind, taskId: normalizeTaskId(value.taskId), evidence_id: value.evidence_id, evidence_complete: false, ready_for_preview: false, next_action: 'none', state: value.state ?? 'received', saved: false, autoAdopt: false, message: '已收到发现回执，但完整证据超过展示预算；未新增资产，不生成部分清单或重新扫描，请缩小后续处理范围。' }
+    throw new Error('完整清单超过输出预算，尚未生成可确认的预览；请拆分输入，不导入未展示部分')
+  }
+  const startDiscovery = async (args: any, exec: any, start: (input: Value, digest: string) => Promise<any>) => {
+    const identity = mainIdentity(exec)
+    const respond = (value: any) => resultFor(identity, value)
+    validateDiscoveryIntent(identity.request)
+    const { range, excluded } = validateDiscoveryRanges(identity.request, args.ranges, args.excluded_ranges)
+    const original = history(identity.events).filter(item => item.value.session_id === identity.sessionId
+      && item.value.group_id === GROUP_ID && ['discovery', 'discovery-result'].includes(item.value.kind)
+      && item.value.ranges === range.ranges && item.value.excluded_ranges === excluded
+      && item.value.submission !== 'not_sent').at(-1)?.value
+    if (original) return respond({ ...original, replayed: true, native_phase: 'original',
+      user_message: '同一范围已有原请求，已保留原任务，没有重新启动。' })
+    const state: any = { kind: 'discovery', ranges: range.ranges, excluded_ranges: excluded,
+      evidence_complete: false, autoAdopt: false, saved: false, state: 'unknown',
+      native_phase: 'start', native_user_message_id: identity.messageId }
+    try { state.native_group_digest = await discoveryBinding(exec) }
+    catch (error: any) {
+      if (!discoveryBindingErrors.has(error.code)) throw error
+      return respond({ ...state, state: 'not_submitted', submission: 'not_sent', phase: 'group_preflight',
+        user_message: discoveryPreflightMessage(error.code), diagnostic: { code: error.code, ...error.details } })
+    }
+    const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]))
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    const path = join(directory, `discovery-${hash([range.ranges, excluded])}.json`)
+    let existing
+    try { existing = JSON.parse(await readFile(path, 'utf8')) } catch (error: any) { if (error.code !== 'ENOENT') throw error }
+    if (existing) return respond({ ...existing, replayed: true, native_phase: 'original',
+      user_message: '本会话已有原发现请求。可核对原回执，未重新创建或启动。' })
+    await writeFile(path, JSON.stringify(state), { flag: 'wx', mode: 0o600, flush: true })
+    try {
+      const input = { ranges: range.ranges, ...(excluded && { excluded_ranges: excluded }) }
+      const run = nativeDiscoveryState(await start(input, state.native_group_digest))
+      Object.assign(state, { native_run_id: run.run_id, native_run_status: run.status,
+        state: ['interrupted', 'failed'].includes(run.status) ? 'failed' : 'accepted', submission: 'accepted',
+        user_message: `资产发现组合已受理，运行标识 ${run.run_id}。` })
+    } catch (error: any) {
+      state.state = error.notSent ? 'not_submitted' : 'unknown'
+      state.submission = error.notSent ? 'not_sent' : 'acceptance_unknown'
+      state.user_message = `资产发现启动回执不可核对，未重发。${safeDiagnostic(error.message)}`
+    }
+    await writeFile(path, JSON.stringify(state), { mode: 0o600, flush: true })
+    return respond(state)
+  }
+  ctx.on?.('tools/execute', async (exec: any, next: any) => {
+    if (!allows(exec)) return next()
+    issued.delete(exec.agent.id)
+    let outcome: any
+    const state = await startDiscovery(exec.arguments, exec, async (_input, digest) => {
+      const current = ctx.mcpSessionManager.currentGroup?.(GROUP_ID, 2)
+      if (exec.name !== actualDiscoveryTool() || current?.targetDigest && current.targetDigest !== digest) {
+        throw Object.assign(new Error('资产发现分组来源已变化，本次未启动'), { notSent: true })
+      }
+      outcome = await next()
+      if (outcome.isError) throw toolFailure(outcome)
+      return nativeDiscoveryValue(outcome.value ?? outcome)
+    })
+    directResults.set(exec, { ...state, native_start_call_id: exec.callId })
+    if (outcome) return outcome
+    return { isError: true, error: { message: state.user_message }, content: [{ type: 'text', text: state.user_message }] }
+  })
+  ctx.on?.('tools/post-execute', async (exec: any, _result: any, next: any) => {
+    // 保留原生工具的Schema与调用日志，只把程序核对过的启动回执交给会话。
+    const state = directResults.get(exec)
+    const decision = await next()
+    if (!state || decision.kind !== 'accept') return decision
+    directResults.delete(exec)
+    return { ...decision, content: [{ type: 'text', text: JSON.stringify(state) }] }
+  })
+  const perform = async (args: any, exec: any) => {
+    const identity = mainIdentity(exec)
+    const respond = (value: any) => resultFor(identity, value)
+    if (args.action === 'status') {
+      const backend = await status(exec)
+      const { discovery_composition } = backend
+      return respond({ kind: 'status', tool_name: TOOL_NAME, local_entry_loaded: true, evidence_scope: 'current_session_group_v2_directory_only', backend,
+        business_verification: 'not_performed', registration_performed: false,
+        message: discovery_composition.ready ? '资产发现组合目录检查通过。本次仅核对接线，未执行扫描或登记。' : discoveryPreflightMessage(discovery_composition.code ?? undefined) })
+    }
+    if (args.action === 'read_excel' && typeof args.attachment_id !== 'string') throw new Error('请先列出真实附件，再传入要解析的attachment_id')
+    if (['attachments', 'read_excel'].includes(args.action)) return respond({ ...await readAssetWorkbook(ctx, exec, args.action === 'read_excel' ? args.attachment_id : undefined), backend_connection_checked: false, group_id_is_connection_proof: false })
+    if (args.action === 'receipt') {
+      if (typeof args.preview_digest !== 'string' || !/^[a-f0-9]{64}$/u.test(args.preview_digest)) throw Error('缺少可核验的纳管批次摘要')
+      if (!history(identity.events).some(item => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && item.value.preview_digest === args.preview_digest)) throw new Error('只能读取本会话真实批次的原回执')
+      const path = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]), `${args.preview_digest}.json`)
+      return respond({ kind: 'receipt', ...derivedReceipt(JSON.parse(await readFile(path, 'utf8'))), replayed: true })
+    }
+    if (args.action === 'resume') {
+      validateDiscoveryIntent(identity.request)
+      if (!/继续|续办|恢复/u.test(identity.request)) throw new Error('恢复原任务需要本轮真实用户明确继续授权')
+      const { range, excluded } = validateDiscoveryRanges(identity.request, args.ranges, args.excluded_ranges)
+      const originals = history(identity.events).filter(item => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && item.value.kind === 'discovery'
+        && item.value.ranges === range.ranges && item.value.excluded_ranges === excluded)
+      const prior = originals.at(-1)?.value, prepared = prior?.facts?.prepared
+      const taskId = preparedTaskId(prepared)
+      if (!prior || !taskId || prepared.autoAdopt !== false || prepared.stage !== 'preview' || typeof prepared.previewHash !== 'string'
+        || normalizeRange(prepared.includedRanges).ranges !== range.ranges || (prepared.excludedRanges ? normalizeRange(prepared.excludedRanges).ranges : '') !== (excluded ?? '')
+        || prior.facts?.started || prior.phase === SOC_ACTIONS.start) throw new Error('缺少本会话真实且明确未启动的prepared证据，禁止绑定或重放')
+      const facts = await resource(taskId, exec), scope = await resource(taskId, exec, TASK_SCOPE)
+      if (!sameTaskId(facts?.task?.id ?? facts?.taskId ?? facts?.id, taskId) || !sameTaskId(scope?.taskId, taskId)) throw new Error('原任务身份不一致')
+      if (['running', 'done', 'failed'].includes((facts?.task ?? facts)?.status)) {
+        if (!matchesDiscoveryScope(scope, taskId, range.ranges, excluded)) throw new Error('原任务scope与当前授权范围不一致')
+        return respond({ kind: 'discovery-result', taskId, facts, evidence_id: hash([identity.sessionId, taskId, facts]),
+          ...discoveryCompletion(facts, taskId), resumed_query_only: true, recovered_prepared_query_only: true, evidence_complete: false,
+          candidate_complete: false, registration_ready: false, write_authorized: false, saved: false })
+      }
+      if (scope.stage !== 'preview' || scope.autoAdopt !== false || scope.canStart !== true || scope.requiresConfirmation !== true || scope.previewHash !== prepared.previewHash
+        || normalizeRange(scope.includedRanges).ranges !== range.ranges || (scope.excludedRanges ? normalizeRange(scope.excludedRanges).ranges : '') !== (excluded ?? '')) throw new Error('原任务scope与当前授权或原previewHash不一致，禁止启动')
+      const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]))
+      await mkdir(directory, { recursive: true, mode: 0o700 })
+      const path = join(directory, taskId.length <= 19 ? `resume-${taskId}.json` : `resume-sha256-${hash(taskId)}.json`)
+      let previous
+      try { previous = JSON.parse(await readFile(path, 'utf8')) } catch (error: any) { if (error.code !== 'ENOENT') throw error }
+      if (previous) return respond({ ...previous, replayed: true, message: '已记录同任务start意图，只能查询原任务，不再次启动' })
+      const state: any = { kind: 'discovery', taskId, previewTaskId: taskId, evidence_id: hash([identity.sessionId, taskId, 'resume']), ranges: range.ranges, excluded_ranges: excluded,
+        autoAdopt: false, saved: false, state: 'pending', phase: SOC_ACTIONS.start, recovered_from_evidence: prior.evidence_id, facts: { prepared, scope } }
+      await writeFile(path, JSON.stringify(state), { flag: 'wx', mode: 0o600, flush: true })
+      try {
+        state.facts.started = await call(SOC_ACTIONS.start, { taskId, body: { previewHash: scope.previewHash } }, exec)
+        const linked = executionLink(state)
+        if (state.facts.started?.task && !linked) throw new Error('start回执execution关联不符')
+        if (linked) state.taskId = linked.taskId
+        state.state = 'accepted'
+      }
+      catch (error: any) { state.state = 'unknown'; state.reason = safeDiagnostic(error.message); state.message = '原任务start结果未知，只查询原任务，不重发' }
+      await writeFile(path, JSON.stringify(state), { mode: 0o600, flush: true })
+      return respond(state)
+    }
+    if (args.action === 'discover') return startDiscovery(args, exec, (input, digest) => composition(DISCOVERY_START, input, digest, exec))
+    if (args.action === 'query' && args.task_id === undefined && args.source === undefined) {
+      const original = originalNativeDiscovery(identity)
+      if (!original) throw Error('当前轮没有可续查的本会话原资产发现运行')
+      const { native_run_id: runId, native_group_digest: digest } = original
+      const state = { ...original, native_phase: 'query', native_user_message_id: identity.messageId,
+        ready_for_preview: false, candidate_complete: false, evidence_complete: false }
+      try {
+        const deadline = Date.now() + 75_000
+        let run = nativeDiscoveryState(await composition(DISCOVERY_RUN, { run_id: runId }, digest, exec), runId)
+        let interval = 1_000
+        while (runningDiscovery.has(run.status) && Date.now() < deadline) {
+          await delay(Math.min(interval, deadline - Date.now()), undefined, { signal: exec.signal })
+          if (Date.now() >= deadline) break
+          run = nativeDiscoveryState(await composition(DISCOVERY_RUN, { run_id: runId }, digest, exec), runId)
+          interval = Math.min(interval * 2, 8_000)
+        }
+        if (runningDiscovery.has(run.status)) return respond({ ...state, state: 'pending', native_run_status: run.status,
+          user_message: `原发现运行 ${runId} 尚在执行，可回复“继续”查询原运行。` })
+        if (run.status !== 'completed') return respond({ ...state, state: 'failed', native_run_status: run.status,
+          user_message: `原发现运行 ${runId} 未成功结束，未生成待纳管清单。` })
+        const reports = Array.isArray(run.artifacts) ? run.artifacts.filter((entry: any) => entry?.id === 'discovery') : []
+        const [published] = reports
+        if (reports.length !== 1 || typeof published.filename !== 'string' || !positive(published.bytes)) throw Error('原运行未发布唯一的可核对发现产物')
+        const artifact = await composition(DISCOVERY_ARTIFACT, { run_id: runId, artifactId: 'discovery' }, digest, exec)
+        if (artifact.filename !== published.filename || artifact.contentType !== published.contentType
+          || typeof artifact.body !== 'string' || Buffer.byteLength(artifact.body) !== published.bytes) throw Error('发现产物与原运行发布元数据不一致')
+        const { facts, taskId, ...verified } = nativeDiscoveryEvidence(artifact, original)
+        const evidenceId = hash([identity.sessionId, taskId, facts])
+        const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]))
+        await mkdir(directory, { recursive: true, mode: 0o700 })
+        await writeFile(join(directory, `evidence-${evidenceId}.json`),
+          JSON.stringify({ session_id: identity.sessionId, taskId, evidence_id: evidenceId, facts }), { mode: 0o600, flush: true })
+        const compact = taskId ? compactDiscovery(facts) : { facts: { ip: facts.ip } }
+        const { user_message: _pendingMessage, ...terminalState } = state
+        const record = { ...terminalState, ...compact, ...verified, taskId, native_run_status: run.status, evidence_id: evidenceId,
+          raw_evidence: { digest: hash(facts), storage: 'session_managed_cache', evidence_id: evidenceId } }
+        if (!nativePreviewAssets({ facts, taskId }).length && !managedDiscoveryRows(facts).length) return respond({ ...record, candidate_summary: [],
+          native_no_candidates: true, user_message: '当前回执没有可纳管的候选，未登记资产。' })
+        return respond(record)
+      } catch (error: any) {
+        return respond({ ...state, state: 'unknown', user_message: `未取得原发现运行 ${runId} 的完整证据。${safeDiagnostic(error.message)}` })
+      }
+    }
+    if (args.action === 'query') {
+      const records = discoveryRecords(identity.events, identity.sessionId)
+      const { taskId, origin, selected } = selectOriginalTask(records, args)
+      const link = executionLink(origin)
+      const authority = origin ?? selected
+      const prepared = authority.facts?.prepared
+      const ranges = authority.ranges ?? authority.authorized_ranges ?? prepared?.includedRanges ?? authority.scan_overview?.ranges
+      const excluded = authority.excluded_ranges ?? prepared?.excludedRanges ?? ''
+      const recovered = selected.recovered_prepared_query_only === true || Boolean(prepared && !authority.facts?.started && authority.state !== 'accepted')
+      const source = { kind: 'discovery', evidence_id: authority.evidence_id }
+      const deadline = performance.now() + 20_000
+      let latest: any, failure: any, attempts = 0
+      const outerSignal: AbortSignal = exec.signal ?? new AbortController().signal
+      for (const wait of [0, 2_000, 5_000]) {
+        outerSignal.throwIfAborted()
+        if (deadline - performance.now() <= wait) { failure = deadlineError(); break }
+        if (wait) await delay(wait, undefined, { signal: outerSignal })
+        const budget = Math.min(4_000, Math.ceil(deadline - performance.now()))
+        if (budget <= 0) { failure = deadlineError(); break }
+        const timeout = AbortSignal.timeout(budget)
+        const signal = AbortSignal.any([outerSignal, timeout])
+        const sampleExec = { ...exec, signal }
+        attempts++
+        try {
+          latest = await withinSignal(async () => {
+            const facts = await resource(taskId, sampleExec)
+            signal.throwIfAborted()
+            const returnedId = facts?.taskId ?? facts?.task?.taskId ?? facts?.task?.id ?? facts?.id
+            if (!sameTaskId(returnedId, taskId)) throw new Error('SOC回执任务号与原任务不符')
+            const scopeId = link?.previewTaskId ?? taskId
+            const scope = await resource(scopeId, sampleExec, TASK_SCOPE)
+            signal.throwIfAborted()
+            if (!matchesDiscoveryScope(scope, scopeId, ranges, excluded)) throw new Error('原任务scope身份、范围、排除或autoAdopt不符')
+            if (link && !executionLink({ ...origin, facts: { ...origin.facts, started: { taskId, task: facts?.task ?? facts } } })) throw new Error('execution与原preview scope关联不符')
+            return { facts, scope, status: discoveryCompletion(facts, taskId) }
+          }, signal)
+          failure = undefined
+          if (latest.status.state !== 'pending') break
+        } catch (error: any) {
+          outerSignal.throwIfAborted()
+          failure = timeout.aborted ? deadlineError() : error
+          if (!retryableQuery(failure)) break
+        }
+      }
+      outerSignal.throwIfAborted()
+      const checked_at = new Date().toISOString()
+      const base = { kind: 'discovery-result', taskId, source, checked_at, attempts, authorized_ranges: ranges, excluded_ranges: excluded, autoAdopt: false, saved: false }
+      if (failure && (!retryableQuery(failure) || !latest)) {
+        const code = failure.diagnostic?.code ?? failure.code ?? 'ASSET_QUERY_UNVERIFIED'
+        const mismatch = ['ASSET_TASK_ID_CONTRACT_MISMATCH', 'OPENAPI_TASK_ID_CONTRACT_MISMATCH'].includes(code)
+        return respond({ ...base, state: 'unknown', evidence_complete: false, candidate_complete: false,
+          diagnostic: { code, message: safeDiagnostic(failure.message) },
+          user_message: mismatch ? '当前 SOC 查询接口无法无损接收原任务号。原回执已保留，请核对上游任务号契约。'
+            : '本次未能核实原任务的状态和范围，已保留原回执。' })
+      }
+      const { facts, scope, status } = latest
+      const evidenceId = hash([identity.sessionId, taskId, facts])
+      const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]))
+      await mkdir(directory, { recursive: true, mode: 0o700 })
+      outerSignal.throwIfAborted()
+      await writeFile(join(directory, `evidence-${evidenceId}.json`), JSON.stringify({ session_id: identity.sessionId, taskId, evidence_id: evidenceId, facts }), { mode: 0o600, flush: true })
+      const compact = compactDiscovery(facts)
+      const { eligible_findings, excluded_findings: _excluded, ...statusProjection } = status
+      return respond({ ...base, evidence_id: evidenceId, ...compact,
+        raw_evidence: { digest: hash(facts), storage: 'session_managed_cache', evidence_id: evidenceId },
+        ...statusProjection, ready_count: !recovered && status.candidate_complete ? eligible_findings.length : null,
+        ...(link ? { previewTaskId: link.previewTaskId } : {}), execution_scope: scope,
+        scan_overview: frozenScanOverview({ ...base, ...compact, ...statusProjection, facts, execution_scope: scope }, authority),
+        ...(recovered ? { recovered_prepared_query_only: true, evidence_complete: false, candidate_complete: false, registration_ready: false, write_authorized: false } : {}),
+        ...(failure ? { user_message: '末次读取未成功，显示本轮最近核实的进度。' } : {}),
+        execution_stage: facts?.executionStage ?? facts?.stage ?? facts?.task?.executionStage ?? facts?.task?.stage ?? null,
+        request_correlation: facts?.requestId ?? facts?.task?.requestId ?? null,
+      })
+    }
+    if (args.action === 'ui_event') {
+      // 表格事件只做服务端复核，不写SOC；隐藏字段一律以服务端冻结记录为准。
+      const event = args.event
+      if (!object(event) || !['edit', 'confirm', 'cancel'].includes(event.type)) throw new Error('表格事件类型无效')
+      if (event.session !== identity.sessionId) throw new Error('表格事件会话与当前会话不一致')
+      const records = history(identity.events).filter(item => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && item.value.kind === 'preview')
+      const record = records.at(-1)
+      if (!record || record.value.preview_digest !== args.preview_digest) throw new Error('表格事件引用的预览不是本会话最新预览')
+      const preview = record.value
+      if (hash([GROUP_ID, identity.sessionId, preview.preview_user_message_id, preview.assets, preview.source, preview.route, preview.taskId ?? null]) !== preview.preview_digest) throw new Error('预览摘要与冻结字段不符')
+      if (event.type === 'cancel') {
+        const receipt = cancellationReceipt(identity, record)
+        await cancelPreviewBatch(identity, preview)
+        if (receipt) receipt.consumed = true
+        return respond({ kind: 'ui_event', accepted: true, cancelled: true, preview_digest: preview.preview_digest, write_authorized: false,
+          message: '已取消本次纳管预览；未写SOC，旧批次不可再提交，需重新预览确认' })
+      }
+      await assertPreviewActive(identity.sessionId, preview.preview_digest)
+      if (event.type === 'confirm') {
+        // 批次确认不绑定单行；只核本会话最新摘要与桥回执（模型无法伪造 source 回执）。
+        const ui = nativePreviewCard(identity.events, record.index)
+        const receipt = ui && uiReceiptFor(identity, preview.preview_digest, ui.callId)
+        const shown = ui ? htmlPreviewData(ui.html) : null
+        const htmlVerified = Boolean(ui && htmlMatchesPreview(shown, preview))
+        if (!receipt) throw new Error('缺少当前批次的真实UI确认回执，编辑回执不能授权确认')
+        if (!htmlVerified) throw new Error('确认前必须完整展示当前冻结清单')
+        if (receipt && htmlVerified) uiConfirmations.set(`${identity.sessionId}:${preview.preview_digest}`, {
+          ui_call_id: ui!.callId,
+          html_hash: hash(shown),
+          columns_hash: hash(shown.table.columns),
+          rows_hash: hash(displayRows(shown.table.columns, shown.table.rows)),
+          rows_count: shown.table.rows.length,
+          confirmed_at: new Date().toISOString(),
+        })
+        return respond({ kind: 'ui_event', accepted: true, batch_confirm: true, preview_digest: preview.preview_digest,
+          requires_user_confirmation: false, ui_receipt_verified: Boolean(receipt), ui_html_verified: htmlVerified, write_authorized: false,
+          message: '已记录本批UI确认；请直接commit该preview_digest并读回，不再要求用户文字确认' })
+      }
+      const index = Number(event.row_index)
+      if (!Number.isSafeInteger(index) || index < 1 || index > preview.assets.length) throw new Error('表格事件行号越界')
+      const asset = preview.assets[index - 1]
+      if (event.ip !== asset.ip) throw new Error('表格事件IP与冻结行不一致')
+      const fields = event.fields ?? {}
+      if (!object(fields) || Object.keys(fields).some(key => !['hostname', 'assetType', 'os', 'deployForm'].includes(key))) throw new Error('表格事件包含不可编辑字段；状态与隐藏字段不能由前端修改')
+      const edits: any = {}
+      if (fields.hostname !== undefined) edits.hostname = String(fields.hostname).trim()
+      if (fields.assetType !== undefined) edits.assetType = String(fields.assetType).trim()
+      if (fields.os !== undefined) edits.os = String(fields.os).trim()
+      if (fields.deployForm !== undefined) { try { edits.deployForm = normalizeDeployForm(fields.deployForm) ?? '' } catch { throw new Error('部署形态无效') } }
+      const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]))
+      await mkdir(directory, { recursive: true, mode: 0o700 })
+      await writeFile(join(directory, `invalidated-${preview.preview_digest}.json`), JSON.stringify({ session_id: identity.sessionId, preview_digest: preview.preview_digest, invalidated_at: new Date().toISOString(), row_index: index }), { mode: 0o600, flush: true })
+      uiConfirmations.delete(`${identity.sessionId}:${preview.preview_digest}`)
+      return respond({ kind: 'ui_event', accepted: true, row_index: index, ip: asset.ip, edits, source: preview.source, taskId: preview.taskId,
+        preview_invalidated: true, message: '编辑会改变冻结清单，旧preview_digest已失效；须重新preview并由用户重新确认后再提交' })
+    }
+    if (args.action === 'preview') {
+      let verifiedSource = sourceEvidence(identity, args.source)
+      let previewIdentity = identity
+      if (args.source?.kind === 'discovery') {
+        const record = history(identity.events).filter(item => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && item.value.evidence_id === args.source.evidence_id).at(-1)
+        if (record?.value.raw_evidence) {
+          const id = record.value.evidence_id
+          if (!/^[a-f0-9]{64}$/u.test(id)) throw new Error('发现证据摘要无效')
+          const cached = JSON.parse(await readFile(join(STATE_ROOT, hash([GROUP_ID, identity.sessionId]), `evidence-${id}.json`), 'utf8'))
+          const sameTask = sameTaskId(cached.taskId, record.value.taskId) || cached.taskId === null && record.value.taskId === null
+          if (cached.session_id !== identity.sessionId || !sameTask || hash(cached.facts) !== record.value.raw_evidence.digest || hash([identity.sessionId, cached.taskId, cached.facts]) !== id) throw new Error('原始发现证据缓存绑定不符')
+          // 保留原工具事件/来源，仅将该条受控投影恢复为已校验原事实供预览核对。
+          const events = structuredClone(identity.events)
+          const event = events[record.index], message = event.data.message
+          const block = message.content.find((part: any) => part.type === 'tool-result' && part.toolCallId === message.source.callId)
+          const part = (block?.content ?? message.content).find((part: any) => part.type === 'text')
+          if (!part) throw new Error('发现证据回执缺少可恢复正文')
+          verifiedSource = { ...record.value, facts: cached.facts }
+          part.text = JSON.stringify(verifiedSource)
+          previewIdentity = { ...identity, events }
+        }
+      }
+      // 先查SOC清单再分类：已纳管/冲突不进入待纳管表；读失败保留未知，不当作0。
+      const supplied = args.assets ?? (nativeRunId(verifiedSource.native_run_id) && verifiedSource.raw_evidence
+        ? nativePreviewAssets(verifiedSource) : undefined)
+      const candidates = previewCandidates(verifiedSource, supplied)
+      const managed = new Map<string, any>()
+      const concurrency = 4
+      for (let start = 0; start < candidates.length; start += concurrency) {
+        exec.signal?.throwIfAborted()
+        const baselines = await Promise.all(candidates.slice(start, start + concurrency).map(async asset => {
+          try { return [asset.ip, await readAsset(ASSET_LIST, { ip: asset.ip, pageNum: 1, pageSize: 200 }, exec)] as const }
+          catch { return [asset.ip, null] as const }
+        }))
+        exec.signal?.throwIfAborted()
+        for (const [ip, baseline] of baselines) managed.set(ip, baseline)
+      }
+      return respond(previewAssets(previewIdentity, { ...args, assets: candidates }, managed))
+    }
+    if (args.action === 'cancel') {
+      const records = history(identity.events).filter(item => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && item.value.kind === 'preview')
+      const target = records.at(-1)
+      if (args.preview_digest && target?.value.preview_digest !== args.preview_digest) throw new Error('取消引用的预览不是本会话最新预览')
+      if (!target) return respond({ kind: 'cancelled', saved: false, message: '当前没有可取消的纳管预览；未写SOC' })
+      const receipt = cancellationReceipt(identity, target)
+      await cancelPreviewBatch(identity, target.value)
+      if (receipt) receipt.consumed = true
+      return respond({ kind: 'cancelled', saved: false, preview_digest: target.value.preview_digest, write_authorized: false,
+        message: '已取消本次纳管预览；旧批次不可再提交，需重新预览确认' })
+    }
+    if (args.action !== 'commit') throw new Error('未知资产纳管动作')
+    const confirmation = confirmedPreview(identity, args.preview_digest)
+    let { preview } = confirmation
+    await assertPreviewActive(identity.sessionId, preview.preview_digest)
+    const { uiReceipt } = confirmation
+    await lookup(preview.route === 'adopt' ? SOC_ACTIONS.adopt : SOC_ACTIONS.create, exec)
+    const directory = join(STATE_ROOT, hash([GROUP_ID, identity.sessionId])), path = join(directory, `${preview.preview_digest}.json`)
+    let previous
+    try { previous = JSON.parse(await readFile(path, 'utf8')) } catch (error: any) { if (error.code !== 'ENOENT') throw error }
+    if (previous) return respond({ kind: 'receipt', ...derivedReceipt(previous), replayed: true, hint: '本批次已发送，不重复新增；未知项需核对SOC原记录' })
+    const draft = confirmedDraft(identity, preview, confirmation.card, uiReceipt)
+    preview = draft.preview
+    // 旧回执优先返回；仅新批次在SOC写入前做整批预检。冲突阻断；缺字段只列序号/IP/字段，不发SOC写请求。
+    if (preview.blocked || preview.conflicts?.length) {
+      throw new Error(`同IP冲突，阻断提交：${preview.conflicts.map((row: any) => `${row.ip}（已有${row.existing.map((item: any) => `${item.hostname || '名称未知'}/${item.assetType || '类型未知'}`).join('、')}；候选${row.candidate.name || '名称未知'}/${row.candidate.assetType || '类型未知'}）`).join('；')}；请先核对后重新预览`)
+    }
+    if (!preview.assets?.length) throw new Error('没有待纳管设备；已纳管或已跳过项不提交，也不重建清单')
+    // 设备类型是登记基本字段，两条路线都须补齐；部署形态仅对发现纳管（SOC已证实必填）强制。
+    const gaps = preview.assets.map((asset: any, index: number) => ({
+      index: index + 1, ip: asset.ip,
+      missing: [!asset.hostname && '资产名称', !asset.assetType && '设备类型', preview.route === 'adopt' && !asset.deployForm && '部署形态'].filter(Boolean),
+    })).filter((row: any) => row.missing.length)
+    if (gaps.length) {
+      const error: any = new Error(`提交前缺字段，未发送SOC写请求：${gaps.map((row: any) => `第${row.index}条 ${row.ip} 缺${row.missing.join('、')}`).join('；')}；补齐后须重新预览并由用户重新确认`)
+      error.required_field_gaps = gaps
+      throw error
+    }
+    // 不再逐格重新preview；确认时仍复核SOC基线，避免绕过原去重/冲突门禁。
+    const confirmedBaseline: any[] = []
+    for (const asset of preview.assets) {
+      let data
+      try { data = await readAsset(ASSET_LIST, { ip: asset.ip, pageNum: 1, pageSize: 200 }, exec) }
+      catch { throw new Error(`SOC基线读取失败，未发送写请求：${asset.ip}；请重新核对`) }
+      if (!Array.isArray(data?.rows)) throw new Error(`SOC基线状态未知，未发送写请求：${asset.ip}`)
+      if (data.rows.length) throw new Error(`IP ${asset.ip} 已纳管或存在身份冲突，未发送本批写请求；请重新预览核对`)
+      if (data.total !== 0) throw new Error(`SOC基线状态未知，未发送写请求：${asset.ip}`)
+      confirmedBaseline.push({ ip: asset.ip, observed_at: new Date().toISOString(), facts: data })
+    }
+    const journal: any = { preview_digest: preview.preview_digest, taskId: preview.taskId, scan_overview: frozenScanOverview(preview), summary: preview.summary, state: 'pending', results: [], saved: false, baseline: confirmedBaseline,
+      ...(preview.confirmed_draft_digest ? { confirmed_draft_digest: preview.confirmed_draft_digest, submitted_assets: preview.assets } : {}) }
+    await mkdir(directory, { recursive: true, mode: 0o700 })
+    if (mainIdentity(exec).messageId !== identity.messageId) throw new Error('当前会话收到新的用户消息，原确认已失效，未发送SOC写请求')
+    await writeFile(path, JSON.stringify(journal), { flag: 'wx', mode: 0o600, flush: true })
+    if (uiReceipt) uiReceipt.record.consumed = true
+    if (draft.record) { draft.record.consumed = true; draft.record.close?.() }
+    uiConfirmations.delete(`${identity.sessionId}:${preview.preview_digest}`)
+    const save = async () => writeFile(path, JSON.stringify(journal), { mode: 0o600, flush: true })
+    const previousResult = (asset: any, previous: any) => previous.state === 'registered'
+      ? { ip: asset.ip, status: 'previously_registered', previous_receipt: previous.result, reason: '返回此前登记回执，未刷新当前SOC状态，本批次不重复登记或覆盖属性' }
+      : { ip: asset.ip, status: 'blocked_unknown', previous_preview_digest: previous.preview_digest, reason: '本会话此前有同IP待核写入，不能换清单、来源或接口重发；先核对SOC原记录' }
+    if (preview.route === 'adopt') {
+      const active: any[] = []
+      for (const asset of preview.assets) {
+        const reservation = await reserveTarget(directory, asset, preview)
+        journal.results.push(reservation.previous ? previousResult(asset, reservation.previous) : { ip: asset.ip, findingId: asset.findingId, status: 'pending' })
+        if (!reservation.previous) active.push({ asset, path: reservation.path, index: journal.results.length - 1 })
+      }
+      await save()
+      if (active.length) {
+        try {
+          // 沿SOC统一登记表单：只传本次已确认并冻结的字段；无型号按真实前端合同显式-1，findingId仍取发现绑定值。
+          const data = await call(SOC_ACTIONS.adopt, { taskId: preview.taskId, body: active.map(item => {
+            const { findingId, ...form } = item.asset
+            return { ...form, modelId: form.modelId ?? -1, findingId }
+          }) }, exec)
+          journal.raw_adopt_result = data
+          journal.adopt_summary = { adopted: typeof data?.adopted === 'number' ? data.adopted : null, failed: typeof data?.failed === 'number' ? data.failed : null }
+          const rows = Array.isArray(data?.results) ? data.results : Array.isArray(data?.items) ? data.items : []
+          for (const item of active) {
+            const matches = rows.filter((row: any) => sameSocId(row.findingId, item.asset.findingId))
+            const row = matches.length === 1 ? matches[0] : null
+            const assetId = row?.assetId ?? row?.data?.assetId
+            const rejection = typeof (row?.error ?? row?.data?.error) === 'string' ? String(row?.error ?? row?.data?.error).trim() : ''
+            journal.results[item.index] = validAssetId(assetId)
+              ? { ip: item.asset.ip, findingId: item.asset.findingId, status: 'registered', assetId, created: row.created ?? null }
+              : rejection
+                ? { ip: item.asset.ip, findingId: item.asset.findingId, status: 'failed', reason: rejection.slice(0, 300), phase: SOC_ACTIONS.adopt, submission: 'rejected' }
+                : { ip: item.asset.ip, findingId: item.asset.findingId, status: 'unknown', reason: '已收到批量回执，但该发现记录缺少唯一可核实资产ID；不重发' }
+            await settleTarget(item.path, journal.results[item.index], preview)
+          }
+        } catch (error: any) {
+          for (const item of active) {
+            journal.results[item.index] = { ip: item.asset.ip, findingId: item.asset.findingId, status: error.notSent ? 'not_submitted' : error.businessFailure ? 'failed' : 'unknown', reason: safeDiagnostic(error.message), diagnostic: error.diagnostic ?? null, phase: preview.route === 'adopt' ? SOC_ACTIONS.adopt : SOC_ACTIONS.create, submission: error.notSent ? 'not_sent' : 'acceptance_unknown' }
+            await settleTarget(item.path, journal.results[item.index], preview)
+          }
+        }
+        await save()
+      }
+    } else {
+      for (let index = 0; index < preview.assets.length; index++) {
+        try { mainIdentity(exec) } catch (error: any) { journal.interruption_reason = error.message; break }
+        const { findingId: _findingId, ...asset } = preview.assets[index]
+        const reservation = await reserveTarget(directory, asset, preview)
+        if (reservation.previous) { journal.results.push(previousResult(asset, reservation.previous)); await save(); continue }
+        journal.results.push({ ip: asset.ip, status: 'pending' }); await save()
+        try {
+          const data = await call(SOC_ACTIONS.create, { body: asset }, exec)
+          const assetId = validAssetId(data) ? data : data?.assetId
+          if (!validAssetId(assetId)) throw new Error('SOC未返回有效资产ID，写入结果未知')
+          journal.results[index] = { ip: asset.ip, status: 'registered', assetId, created: object(data) ? data.created ?? null : null }
+        } catch (error: any) { journal.results[index] = { ip: asset.ip, status: error.notSent ? 'not_submitted' : error.businessFailure ? 'failed' : 'unknown', reason: safeDiagnostic(error.message), diagnostic: error.diagnostic ?? null, phase: preview.route === 'adopt' ? SOC_ACTIONS.adopt : SOC_ACTIONS.create, submission: error.notSent ? 'not_sent' : 'acceptance_unknown' } }
+        await settleTarget(reservation.path, journal.results[index], preview)
+        await save()
+      }
+    }
+    for (const result of journal.results.filter((row: any) => row.status === 'registered')) {
+      const readParam = readAssetIdParam(result.assetId)
+      if (readParam === null) {
+        // 当前资源模板assetId仍为integer；超出JS安全整数时保留原字符串，不发送失真参数。
+        result.readback = { verified: false, state: 'unreadable', reason: '当前资源参数契约为integer且该assetId超出JS安全整数，无法无损读取；原ID保留，不重发写入', assetId_preserved: result.assetId }
+      } else try {
+        const detail = await readAsset(ASSET_DETAIL, { assetId: readParam }, exec)
+        const expected = preview.assets.find((row: any) => row.ip === result.ip)
+        result.readback = { observed_at: new Date().toISOString(), facts: detail,
+          verified: sameSocId(detail?.assetId ?? detail?.id, result.assetId) && detail?.ip === expected.ip && (!expected.hostname || detail?.hostname === expected.hostname) && (!expected.assetType || detail?.assetType === expected.assetType) }
+      } catch (error: any) { result.readback = { verified: false, state: 'unknown', reason: safeDiagnostic(error.message) } }
+      const baseline = journal.baseline.find((row: any) => row.ip === result.ip)?.facts
+      result.registration_effect = result.readback?.verified === true && baseline?.total === 0 && Array.isArray(baseline.rows) && baseline.rows.length === 0 ? 'newly_observed'
+        : result.readback?.verified === true && Array.isArray(baseline?.rows) && baseline.rows.some((row: any) => sameSocId(row.assetId ?? row.id, result.assetId)) ? 'reused' : 'unknown'
+      result.effect_basis = result.registration_effect === 'unknown' ? '前后证据不足，不推断新增或复用' : '提交前SOC基线与提交后同assetId/字段读回'
+    }
+    journal.results.forEach((row: any, index: number) => {
+      const style = row.status === 'registered' ? STATUS_STYLE.submitted : row.status === 'failed' ? STATUS_STYLE.failed : row.status === 'not_submitted' ? STATUS_STYLE.incomplete : STATUS_STYLE.review
+      row.index = index + 1
+      row.status_key = row.status === 'registered' ? 'submitted' : row.status === 'failed' ? 'failed' : row.status === 'not_submitted' ? 'incomplete' : 'review'
+      row.status_label = style.text
+      row.status_color = style.color
+    })
+    journal.registration_complete = journal.results.every((item: any) => item.status === 'registered') && journal.results.length === preview.assets.length
+    journal.readback_verified = journal.registration_complete && journal.results.every((item: any) => item.readback?.verified === true)
+    const rejected = journal.results.filter((item: any) => item.status === 'failed')
+    if (rejected.length) journal.rejections = { count: rejected.length, reasons: [...new Set(rejected.map((item: any) => item.reason).filter(Boolean))] }
+    const allRejected = journal.results.length === preview.assets.length && journal.results.every((item: any) => item.status === 'failed')
+    journal.state = journal.readback_verified ? 'completed' : journal.registration_complete ? 'registered_readback_unverified' : allRejected ? 'rejected' : 'partial_or_unknown'
+    journal.saved = journal.results.some((item: any) => item.status === 'registered') || (journal.adopt_summary?.adopted ?? 0) > 0
+    journal.unsubmitted = [...journal.results.filter((item: any) => item.status === 'not_submitted').map((item: any) => item.ip), ...preview.assets.slice(journal.results.length).map((item: any) => item.ip)]
+    await save()
+    return respond({ kind: 'receipt', ...journal, message: allRejected
+      ? `SOC明确拒绝本批${rejected.length}条且均未返回资产ID，不是未知；原因：${journal.rejections.reasons.join('；')}；补齐后需重新预览并由用户重新确认，不重发本批`
+      : '逐条以SOC回执及实际资产ID为准；相同IP可能复用已有资产，未返回created不称全部新建；历史回执未刷新，未知项不换批次或接口重发' })
+  }
+  ctx.tools.register({
+    name: TOOL_NAME,
+    description: '资产纳管受管入口。status只读返回SOC动作路由和当前分组绑定。按明确IP范围提交发现后，按回执next_action办理：query沿用原taskId，preview须有ready_for_preview。attachments/read_excel只读本地附件；最新清单确认后才登记，自动纳管关闭，未知写入不重放。',
+    parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {
+      action: { type: 'string', enum: ['status', 'attachments', 'read_excel', 'discover', 'resume', 'query', 'preview', 'ui_event', 'commit', 'receipt', 'cancel'] },
+      attachment_id: { type: 'string', pattern: '^sha256:[a-f0-9]{64}$' }, ranges: { type: 'string' }, excluded_ranges: { type: 'string', description: '用户明确排除的IP或范围，不能省略排除约束' }, task_id: { description: '本会话原任务号，使用十进制字符串；与source.evidence_id二选一', oneOf: [{ type: 'string', pattern: taskIdPattern }, { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }] },
+      source: { type: 'object', additionalProperties: false, required: ['kind'], properties: { kind: { type: 'string', enum: ['excel', 'discovery'] }, attachment_id: { type: 'string' }, evidence_id: { type: 'string' } } },
+      assets: { type: 'array', minItems: 1, maxItems: MAX_ASSETS, items: { type: 'object', additionalProperties: false, required: ['ip'], properties: { ip: { type: 'string' }, hostname: { type: 'string' }, assetType: { type: 'string' }, os: { type: 'string' }, modelId: { type: 'integer' }, deployForm: { type: 'string' }, hostAssetId: { type: 'integer' }, findingId: { oneOf: [{ type: 'string', pattern: '^[1-9][0-9]{0,18}$' }, { type: 'integer', minimum: 1, maximum: Number.MAX_SAFE_INTEGER }] } } } },
+      preview_digest: { type: 'string', pattern: '^[a-f0-9]{64}$' },
+      event: { type: 'object', additionalProperties: false, required: ['type', 'session'], properties: { type: { type: 'string', enum: ['edit', 'confirm', 'cancel'] }, session: { type: 'string' }, row_index: { type: 'integer', minimum: 1 }, ip: { type: 'string' }, fields: { type: 'object', additionalProperties: false, properties: { hostname: { type: 'string' }, assetType: { type: 'string' }, os: { type: 'string' }, deployForm: { type: 'string' } } } } },
+    } },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args: any, value: any) => [{ type: 'text', text: JSON.stringify(value.presentation?.schema === 'asset-preview/v1'
+        ? { ...value, presentation: { ...value.presentation, html: undefined, native_card: value.presentation.status === 'presented' }, message: value.presentation.status === 'presented'
+          ? '本批概览和清单已通过dsh-ui-html展示。不要转抄，也不要再次调用show_ui。'
+          : '当前表格交互通道不可用。请回退完整Markdown清单并说明缺口，不拼装HTML、不提交纳管。' }
+        : value) }],
+      presentationMeta: (_args: any, value: any) => value.presentation?.schema === 'asset-preview/v1' ? {
+        v: 1, status: value.presentation.status, ui_id: value.presentation.ui_id,
+        title: '资产纳管', description: '', waitForInteraction: false,
+        html: value.presentation.html, presentation: { schema: 'asset-preview/v1', renderer: 'dsh-ui-html' },
+      } : null,
+    },
+    timeoutMs: 120000, isConcurrencySafe: () => false,
+    async execute(args: any, exec: any) {
+      const key = hash(mainIdentity(exec).sessionId)
+      const previous = locks.get(key) ?? Promise.resolve()
+      const current = previous.catch(() => {}).then(() => perform(args, exec))
+      locks.set(key, current)
+      try {
+        const value = await current
+        if (args.action === 'preview' && value.kind === 'preview' && ctx.tools.get?.('show_ui', exec.agent)) {
+          const html = renderAssetPreview(value, scanOverviewRows(value))
+          if (!pipeline) {
+            const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline')
+            pipeline = new ToolExecutionPipeline(ctx)
+          }
+          const prepared = await pipeline.prepare({ name: 'show_ui', callId: exec.callId, rootCallId: exec.rootCallId,
+            parent: exec.token, arguments: { html, title: '资产纳管' }, agent: exec.agent, toolSet: exec.toolSet, signal: exec.signal })
+          const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
+          const shown = await pipeline.complete(prepared.exec, outcome)
+          for (const context of shown.additionalContexts ?? []) exec.deferContext(context)
+          if (shown.isError) throw new Error('资产清单展示失败，未执行纳管')
+          value.presentation = { schema: 'asset-preview/v1', renderer: 'dsh-ui-html', html,
+            status: shown.value.status, ui_id: shown.value.ui_id }
+        }
+        return value
+      } finally { if (locks.get(key) === current) locks.delete(key) }
+    },
+  })
+}

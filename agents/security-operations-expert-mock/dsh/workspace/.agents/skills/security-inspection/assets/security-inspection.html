@@ -1,0 +1,635 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="dsh-ui-presentation" content="embedded"><title>安全巡检报告</title><style>
+:root{--ink:#202a36;--muted:#7a8492;--line:#e8ebef;--blue:#315fe9;--soft-blue:#eff3ff;--red:#a3343e;--green:#2b6654;--review-height:110px}
+*{box-sizing:border-box}body{margin:0;color:var(--ink);background:#e9edf2;font:14px/1.65 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Microsoft YaHei",sans-serif}button,input,select,textarea{font:inherit}button{cursor:pointer}button:disabled{cursor:default}button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:3px}button{color:inherit}svg{width:18px;height:18px;vertical-align:middle;fill:none;stroke:currentColor;stroke-width:1.6;flex:none}
+.review{background:#17232f;color:#e9eff5;padding:12px 24px 10px;position:relative;z-index:20}.review-top{display:flex;align-items:center;justify-content:space-between;gap:20px}.review-title{font-weight:650;font-size:15px;letter-spacing:.04em}.review-title small{font-weight:400;font-size:11px;color:#acbdcc;margin-left:12px}.review-controls{display:flex;gap:14px;align-items:center;font-size:12px;color:#c0cbd6}.review-controls label{cursor:pointer;display:flex;align-items:center;gap:6px}.review-controls button{border:0;background:none;color:#c0cbd6;padding:3px}.variants{display:flex;gap:8px;margin-top:10px}.variant{background:transparent;color:#c4d0db;border:1px solid #40505e;border-radius:5px;padding:7px 14px;font-size:12px;min-height:34px}.variant[aria-pressed=true]{background:#edf2f8;color:#1b2937;border-color:#edf2f8;font-weight:650}.variant b{margin-right:6px}.rationale{font-size:11px;color:#9eb1c2;margin:7px 0 0}.app{height:calc(100dvh - var(--review-height));min-height:640px;display:flex;background:#fff;max-width:1600px;margin:auto;overflow:hidden}
+.sidebar{width:280px;background:#fafafa;border-right:1px solid #e3e6ea;padding:23px 13px 14px;flex:none;display:flex;flex-direction:column}.brand{display:flex;align-items:center;gap:10px;font-size:17px;font-weight:650;padding:0 8px 23px}.brand-mark{display:grid;grid-template-columns:repeat(2,11px);gap:2px;transform:skew(-22deg)}.brand-mark i{height:11px;background:#6474f3;border-radius:2px}.brand-mark i:nth-child(2){background:#a68bea}.brand-mark i:nth-child(3){background:#43b1cf}.brand-mark i:nth-child(4){background:#65d2cd}.new-chat{height:39px;border:1px solid #dadde1;background:#fff;border-radius:8px;width:100%;font-size:13px}.nav{padding:18px 10px;display:grid;gap:17px}.nav span{display:flex;gap:11px;align-items:center}.side-caption{font-size:12px;color:#89909a;padding:18px 12px 9px}.history{display:grid;gap:6px}.history div{padding:8px 12px;border-radius:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.history .current{background:#ebedef}.history small{float:right;color:#8c949e;font-size:11px}.side-foot{margin-top:auto;color:#9199a3;font-size:11px;padding:10px 12px}
+.workspace{flex:1;min-width:0;display:flex}.conversation{flex:1;min-width:0;display:flex;flex-direction:column}.chat-header{height:78px;padding:16px 28px 0;border-bottom:1px solid var(--line);flex:none}.chat-title{display:flex;align-items:center;gap:14px;font-size:15px}.agent-name{font-size:11px;color:#8b929d}.chat-tabs{display:flex;gap:24px;margin-top:9px;font-size:13px;color:#8b929d}.chat-tabs .selected{color:#446ce5;border-bottom:2px solid #446ce5;padding-bottom:7px}.mobile-brand{display:none}
+.chat-scroll{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:25px 42px 20px}.message{max-width:760px;margin:0 auto}.user-block{display:flex;flex-direction:column;align-items:flex-end;margin-bottom:28px}.user-bubble{background:#eef2fd;border-radius:17px;padding:10px 17px;font-size:14px}.timestamp{font-size:11px;color:#9098a3;margin-top:7px}.completion{font-size:12px;color:#9299a3;border-bottom:1px solid var(--line);padding-bottom:13px;margin-bottom:18px}.completion span{margin-left:6px}.answer{font-size:14px;line-height:1.85}.answer h2{font-size:18px;font-weight:650;line-height:1.45;margin:0 0 12px;letter-spacing:.01em}.answer p{margin:0 0 12px}.offline-count{color:var(--red);font-weight:650}.reading-note{color:#838d99;font-size:12px}.focus-line{padding:0 0 0 12px;border-left:2px solid #c7d0db;color:#4b5766;margin:16px 0}.focus-line strong{font-weight:600}.text-link{border:0;padding:0;background:none;color:var(--blue);text-align:left;font-size:13px;min-height:32px}.text-link:hover{text-decoration:underline}.link-row{display:flex;gap:20px;flex-wrap:wrap;margin:15px 0 4px}.disclosure{border-top:1px solid var(--line);margin-top:18px}.disclosure>summary{cursor:pointer;padding:12px 0;font-weight:600;font-size:13px;min-height:44px}.disclosure[open]>summary{margin-bottom:6px}.source-copy{font-size:12px;color:#6f7a88;padding:0 0 10px}.source-copy p{margin:0 0 8px}.message-actions{display:flex;gap:17px;color:#959da7;margin:22px 0 6px;font-size:12px;align-items:center}.message-actions svg{width:15px;height:15px}.usage{margin-left:7px;font-size:11px}
+.result-area{margin-top:18px}.result-label{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:11px}.result-label h3{font-size:14px;font-weight:650;margin:0}.result-label small{font-size:11px;color:var(--muted)}.table-toolbar{display:flex;gap:10px;align-items:center;margin:10px 0}.search-wrap{display:flex;align-items:center;border:1px solid #d9dfe6;border-radius:5px;flex:1;min-width:0;padding:0 10px;background:#fff}.search-wrap svg{width:15px;color:#8e98a4}.search-wrap input{min-width:0;width:100%;border:0;outline:none;padding:8px;font-size:12px;background:transparent}.table-toolbar select{border:1px solid #d9dfe6;border-radius:5px;padding:7px 9px;color:#566272;font-size:12px;background:#fff;max-width:130px}.status-tabs{display:flex;gap:18px;border-bottom:1px solid var(--line);margin-top:7px}.status-tab{background:none;border:0;border-bottom:2px solid transparent;padding:7px 0;font-size:12px;color:#798593;min-height:37px}.status-tab[aria-selected=true]{color:#283d60;border-bottom-color:#456edb;font-weight:600}.status-tab em{font-style:normal;font-size:11px;margin-left:5px;color:#8892a0}.table-count{font-size:11px;color:#86909c;margin:8px 0}.table-scroll{max-height:405px;overflow:auto;scrollbar-width:thin;border-bottom:1px solid var(--line)}table{border-collapse:collapse;table-layout:fixed;width:100%;font-size:12px;line-height:1.55}thead{position:sticky;top:0;z-index:2;background:#f7f9fb}th{text-align:left;color:#828b97;font-weight:500;padding:9px 10px;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}td{vertical-align:top;padding:11px 10px;border-bottom:1px solid #edf0f4;overflow-wrap:anywhere}th:nth-child(1){width:37%}th:nth-child(2){width:26%}th:nth-child(3){width:18%}th:nth-child(4){width:19%}td strong{font-weight:550;display:block}td small{display:block;color:#98a0aa;font-size:10px;margin-top:3px}.state-online{color:var(--green)}.state-offline{color:var(--red)}.state-unknown,.state-missing{color:#8a6d26}.evidence-button{border:0;background:none;padding:0;color:#48699d;font-size:12px;min-height:24px;text-align:left}.evidence-button[aria-expanded=true]{color:#27364a;font-weight:600}.device-row:hover{background:#fafbfd}.device-row.selected{background:#f2f5fb}.evidence-row td{background:#f7f9fc;padding:16px 14px}.evidence-head{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:12px}.evidence-head strong{font-size:13px}.evidence-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px 22px;margin:13px 0;font-size:12px}.evidence-grid dt{color:#8a94a1;font-size:11px}.evidence-grid dd{margin:3px 0 0;overflow-wrap:anywhere}.raw-details{border-top:1px solid #e0e6ee;font-size:11px}.raw-details summary{cursor:pointer;padding-top:9px;color:#76849a}.raw-details pre{white-space:pre-wrap;overflow-wrap:anywhere;font:11px/1.6 ui-monospace,monospace;color:#526277;max-height:200px;overflow:auto}.empty{padding:35px 15px;text-align:center;color:#8b96a5}.evidence-hint{font-size:11px;color:#95a0ac;margin:7px 0 0}
+body[data-mode=b] .user-block{margin-bottom:16px}body[data-mode=b] .completion{margin-bottom:12px}body[data-mode=b] .answer h2{margin-bottom:7px}body[data-mode=b] .answer p{margin-bottom:8px}body[data-mode=b] .focus-line{margin:7px 0 10px;padding-left:0;border:0;font-size:12px}body[data-mode=b] .result-area{margin-top:12px}body[data-mode=b] .result-label{margin-bottom:4px}body[data-mode=b] .table-toolbar{margin:8px 0}
+.composer-wrap{padding:10px 28px 16px;flex:none;background:#fff}.composer{max-width:790px;margin:auto;border:1px solid #e0e4e9;border-radius:15px;box-shadow:0 3px 12px #172b4810;padding:11px 14px}.composer textarea{display:block;width:100%;height:42px;resize:none;border:0;outline:0;background:transparent;color:#a4abb4;font-size:13px;line-height:1.5}.composer-bottom{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#8a929e;font-size:11px}.composer-permission{display:flex;gap:9px;align-items:center}.send{border:0;background:#f0f2f5;color:#a7aeb9;border-radius:50%;width:28px;height:28px}.composer-meta{display:flex;align-items:center;gap:12px}
+.drawer{display:none;width:440px;flex:none;border-left:1px solid #e0e5eb;background:#fff;flex-direction:column;min-width:0}.drawer.open{display:flex}.drawer-head{height:78px;flex:none;padding:17px 20px;border-bottom:1px solid var(--line);display:flex;align-items:center;justify-content:space-between}.drawer-title{font-size:14px;font-weight:650}.drawer-title small{display:block;font-size:10px;color:#8a96a4;font-weight:400;margin-top:2px}.close{width:30px;height:30px;background:none;border:0;color:#8190a1;font-size:23px;line-height:1}.drawer-content{padding:16px 18px;overflow-y:auto;flex:1}.drawer .table-scroll{max-height:calc(100dvh - var(--review-height) - 250px)}.drawer table{font-size:11px}.drawer td,.drawer th{padding:10px 5px}.drawer .evidence-grid{grid-template-columns:1fr}.drawer .result-label{margin-bottom:8px}.drawer-foot{padding:12px 18px;border-top:1px solid var(--line);color:#929ca7;font-size:10px}.drawer-backdrop{display:none}
+.app.narrow{width:390px;max-width:100%;margin:0 auto}.app.narrow .sidebar{display:none}.app.narrow .agent-name{display:none}.app.narrow .chat-header{padding-left:18px}.app.narrow .chat-scroll{padding:20px 18px}.app.narrow .composer-wrap{padding:8px 12px 13px}.app.narrow .drawer{position:absolute;inset:0 0 0 auto;width:100%;height:100%;z-index:8}.app.narrow .workspace{position:relative}.app.narrow .table-toolbar{flex-wrap:wrap}.app.narrow .table-toolbar select{max-width:100%}.app.narrow td,.app.narrow th{padding:9px 4px}.app.narrow table{font-size:11px}.app.narrow .evidence-grid{grid-template-columns:1fr}
+@media(max-width:1100px){.sidebar{width:230px}.drawer{width:390px}.drawer.open~.drawer-backdrop{display:none}.chat-scroll{padding-left:28px;padding-right:28px}}
+@media(max-width:850px){.sidebar{width:205px}.agent-name{display:none}.drawer{position:absolute;right:0;top:0;bottom:0;z-index:8;width:420px;max-width:100%}.workspace{position:relative}.drawer.open~.drawer-backdrop{display:block;position:absolute;inset:0;background:#14233433;z-index:7}.chat-scroll{padding-left:24px;padding-right:24px}}
+@media(max-width:600px){.review{padding:10px 13px}.review-top{align-items:flex-start;gap:6px}.review-title{font-size:12px;letter-spacing:0}.review-title small{display:block;font-size:10px;margin:1px 0 0}.review-controls{gap:8px;font-size:10px}.review-controls button{font-size:10px}.variants{gap:5px;margin-top:9px}.variant{padding:7px 8px;font-size:11px;flex:1}.variant b{margin-right:3px}.rationale{font-size:10px;line-height:1.5}.sidebar{display:none}.chat-header{padding:12px 18px 0;height:73px}.chat-title{font-size:14px}.chat-scroll{padding:20px 18px}.user-bubble{font-size:13px}.answer{font-size:13px}.answer h2{font-size:17px}.composer-wrap{padding:8px 12px 12px}.composer-meta{gap:8px;font-size:10px}.table-toolbar{gap:6px;flex-wrap:wrap}.table-toolbar select{max-width:100%;font-size:11px}.search-wrap{flex-basis:100%}th,td{padding:9px 4px}table{font-size:11px}th:nth-child(1){width:34%}th:nth-child(2){width:27%}th:nth-child(3){width:17%}th:nth-child(4){width:22%}.evidence-grid{grid-template-columns:1fr}.evidence-button{font-size:11px}.evidence-head{align-items:flex-start}.evidence-head strong{font-size:12px}.drawer{width:100%}.drawer-content{padding:14px}.status-tabs{gap:18px}.message-actions{gap:14px}.usage{font-size:10px}.app{min-height:630px}}
+@media(prefers-reduced-motion:no-preference){button{transition:background-color .12s,color .12s}}
+@media print{.review,.sidebar,.composer-wrap,.chat-header,.drawer-head .close,.table-toolbar,.status-tabs,.message-actions{display:none!important}.app,.workspace,.conversation,.drawer,.chat-scroll{height:auto!important;min-height:0!important;overflow:visible!important}.drawer{width:100%!important;position:static!important}.table-scroll{max-height:none!important;overflow:visible!important}.disclosure>*{display:block!important}.user-block{margin-bottom:15px}.chat-scroll{padding:0}.message{max-width:none}.device-row{break-inside:avoid}.drawer.open~.drawer-backdrop{display:none}}
+
+:root{--ink:#263344;--muted:#637083;--line:#e5e9ee;--attention:#a34439;--link:#365fa3}
+body{background:#fff;color:var(--ink);overflow:hidden}
+.review{padding:8px 22px;background:#1c2a37}
+.review-top{gap:16px;align-items:center}
+.review-title{font-size:13px;letter-spacing:0}
+.review-title small{display:block;margin:1px 0 0;font-size:10px;color:#b7c5d1}
+.scenario-switch{display:flex;gap:6px;align-items:center}
+.variant{font-size:12px;min-height:32px;padding:4px 12px;transition:none}
+.review-controls{gap:10px;font-size:11px}
+.rationale{margin:4px 0 0;font-size:10px;line-height:1.4}
+.app{min-height:0;max-width:1600px}
+.chat-header{height:67px;padding-top:12px}
+.chat-scroll{padding:22px 36px 24px;scrollbar-gutter:stable;scroll-padding:20px}
+.message{max-width:790px}
+.user-block,body[data-mode=b] .user-block{margin-bottom:22px}
+.completion{display:none}
+.answer{font-size:14px;line-height:1.7}
+.answer h2,body[data-mode=b] .answer h2{font-size:18px;line-height:1.5;margin:0 0 12px;font-weight:650}
+.answer p,body[data-mode=b] .answer p{margin:0 0 7px}
+.overall-verdict{display:flex;gap:10px;align-items:baseline;line-height:1.7;color:#344457;font-size:15px}
+.overall-verdict>strong{color:var(--attention);white-space:nowrap;font-size:17px;font-weight:650}
+.result-intro{font-size:12px;color:var(--muted);margin:5px 0 10px!important}
+.dimension-summaries{margin:12px 0 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}
+.summary-line{display:grid;grid-template-columns:140px minmax(0,1fr);gap:14px;padding:7px 0;border-bottom:1px solid #eef1f4;font-size:13px;line-height:1.6}
+.summary-line:last-child{border-bottom:0}
+.summary-name{color:#44546a;font-weight:550}
+.summary-value{margin:0;color:#47586d;overflow-wrap:anywhere}
+.priority-section{margin:23px 0 0}
+.answer h3{font-size:15px;line-height:1.6;font-weight:650;margin:0 0 4px}
+.priority-list{list-style:none;padding:0;margin:0}
+.priority-item{padding:13px 0 12px;border-bottom:1px solid var(--line)}
+.priority-heading{display:grid;grid-template-columns:25px minmax(0,1fr);gap:4px;align-items:baseline}
+.priority-number{color:#a55a4f;font:11px/1.7 ui-monospace,monospace}
+.priority-heading h4{font-size:14px;color:#28384b;line-height:1.65;font-weight:650;margin:0}
+.answer .issue-fact{margin:4px 0 6px 29px!important;color:var(--muted);font-size:13px;line-height:1.7}
+.answer .issue-advice{margin:0 0 0 29px!important;color:#33475f;font-size:13px;line-height:1.75}
+.issue-advice strong{font-weight:650}
+.issue-followup{margin:3px 0 0 29px;font-size:12px;color:var(--muted)}
+.issue-followup>summary{padding:5px 0;cursor:pointer;color:var(--link);min-height:30px}
+.issue-followup p{padding-top:4px}
+.text-link{color:var(--link);font-size:12px}
+.complete-section{margin-top:28px}
+.section-note{font-size:12px;color:var(--muted);line-height:1.6}
+.check-section{padding:16px 0 12px;border-bottom:1px solid var(--line)}
+.check-section>h4{font-size:14px;line-height:1.6;margin:0 0 5px;font-weight:650}
+.check-conclusion{font-size:13px;color:#42536b}
+.check-note{font-size:12px;line-height:1.7;color:var(--muted)}
+.full-results>summary,.vulnerability-records>summary{font-size:12px;color:var(--link);padding:5px 0;cursor:pointer;min-height:34px}
+.result-host,.record-host{padding-top:3px}
+.full-results[open]>summary{margin-bottom:8px}
+.vulnerability-records{margin-top:14px;border-top:1px solid var(--line);padding-top:5px}
+.table-toolbar{margin:6px 0 8px}
+.table-toolbar select{max-width:190px;min-height:36px;font-size:12px;color:#43546b}
+.search-wrap input{min-height:36px;font-size:12px;color:var(--ink)}
+.table-count{font-size:11px;color:var(--muted);line-height:1.5}
+.table-scroll{max-height:none;overflow:visible}
+.result-host table{font-size:12px}
+.result-host thead th:nth-child(n){width:auto}
+.result-host thead th:first-child{width:32%}
+.result-host thead th:nth-child(2){width:23%}
+.result-host thead th:nth-child(3){width:29%}
+.result-host thead th:last-child{width:16%}
+.result-host th,.result-host td{padding:10px 7px}
+.result-host td small{font-size:11px;line-height:1.6;color:#68788b}
+.result-host th{color:#637187;background:#f6f8fa}
+.time-value{font-size:11px;overflow-wrap:anywhere;color:#64748a}
+.state-normal,.state-passed,.state-online{color:#2c6b58}
+.state-abnormal,.state-offline,.severity-critical,.severity-high{color:#a04039}
+.state-conflict,.state-failed,.state-incomplete,.state-has_records,.severity-medium{color:#8a5c24}
+.state-no_template,.state-no_data,.state-not_applicable,.state-empty{color:#657284}
+.evidence-button{min-height:32px;font-size:12px;color:var(--link)}
+.evidence-row td{padding:17px 14px}
+.evidence-row h4{font-size:13px;margin:12px 0 7px}
+.evidence-grid dt{color:var(--muted)}
+.nested-scroll{margin:12px 0;max-height:none;overflow:visible}
+.nested-table{font-size:11px}
+.nested-table td,.nested-table th{white-space:pre-wrap;overflow-wrap:anywhere;max-width:240px}
+.source-remediation{white-space:pre-wrap;color:#4f6076;font-size:13px}
+.raw-details summary{min-height:36px;color:var(--link)}
+.raw-details pre{max-height:none;overflow:visible}
+.disclosure{margin-top:20px}
+.source-copy{font-size:12px;line-height:1.8;color:var(--muted)}
+.run-source{overflow-wrap:anywhere}
+.report-actions{display:flex;gap:20px;align-items:center;flex-wrap:wrap;margin:13px 0 0}
+.report-actions a,.report-actions button{color:var(--link);font-size:12px;text-decoration:none;border:0;background:transparent;padding:7px 0;min-height:34px;cursor:pointer}
+.report-actions a:hover,.report-actions button:hover{text-decoration:underline}
+.prototype-footnote{font-size:11px!important;line-height:1.7;color:#728096}
+.drawer,.drawer-backdrop{display:none!important}
+.app.narrow .summary-line{grid-template-columns:100px minmax(0,1fr);gap:9px}
+.app.narrow .chat-scroll{padding:16px 15px}
+@media(max-width:1150px){.review-top{flex-wrap:wrap;gap:7px 12px}.review-controls{margin-left:auto}}
+@media(max-width:600px){
+ .review{padding:7px 13px}.review-top{gap:6px;align-items:center}.review-title{font-size:11px}.review-title small{display:none}.review-controls{display:none}.scenario-switch{margin-left:auto;gap:4px}.variant{font-size:10px;padding:3px 8px;min-height:28px}.rationale{font-size:9px;margin-top:4px}
+ .chat-header{height:60px;padding:9px 16px 0}.chat-tabs{margin-top:5px}.chat-scroll{padding:15px 15px 22px}.chat-title{font-size:13px}.user-block,body[data-mode=b] .user-block{margin-bottom:19px}.user-bubble{font-size:12px;padding:8px 12px}.timestamp{font-size:10px;margin-top:4px}
+ .answer{font-size:13px}.answer h2,body[data-mode=b] .answer h2{font-size:17px;margin-bottom:8px}.overall-verdict{font-size:13px;gap:8px;align-items:flex-start;line-height:1.7}.overall-verdict>strong{font-size:15px}.result-intro{font-size:11px;margin-top:7px!important;margin-bottom:8px!important}
+ .dimension-summaries{margin-top:10px}.summary-line{grid-template-columns:105px minmax(0,1fr);gap:7px;padding:6px 0;font-size:11px;line-height:1.6}.summary-name{font-size:11px}.priority-section{margin-top:18px}.answer h3{font-size:14px}.priority-item{padding:11px 0}.priority-heading{grid-template-columns:20px minmax(0,1fr);gap:3px}.priority-heading h4{font-size:13px}.priority-number{font-size:10px}
+ .answer .issue-fact{margin-left:23px!important;font-size:12px;line-height:1.65}.answer .issue-advice{margin-left:23px!important;font-size:12px;line-height:1.75}.issue-followup{margin-left:23px;font-size:11px}.issue-followup>summary{padding:6px 0;min-height:32px}
+ .complete-section{margin-top:22px}.section-note{font-size:11px}.check-section{padding:13px 0 11px}.check-section>h4{font-size:13px}.check-conclusion,.check-note{font-size:12px}.full-results>summary,.vulnerability-records>summary{font-size:12px;min-height:40px;padding:8px 0}.table-toolbar{gap:6px;flex-wrap:wrap}.table-toolbar select{max-width:100%;width:100%}.result-host th,.result-host td{font-size:10px;padding:8px 3px}.result-host td small{font-size:10px}.evidence-button{font-size:10px;min-height:36px}.time-value{font-size:10px}.evidence-row td{padding:12px 8px}.evidence-grid{grid-template-columns:1fr}.report-actions{gap:6px 17px}.report-actions a,.report-actions button{font-size:11px;min-height:40px}.prototype-footnote{font-size:10px!important}
+}
+
+/* Numbered operations brief: one flowing report, restrained navy and semantic status colors. */
+:root{--report-navy:#203e60;--report-blue:#315f8a;--report-tint:#edf3f8;--report-rule:#dfe7ef;--report-body:#32465d;--report-risk:#ad4038;--report-warning:#8b591f;--report-good:#286b54}
+.answer{font-family:"Noto Sans CJK SC","Source Han Sans SC","PingFang SC","Microsoft YaHei",sans-serif;color:var(--report-body);font-variant-numeric:tabular-nums}
+.report-heading{padding:0 0 16px;margin:0 0 20px;border-bottom:2px solid var(--report-rule)}
+.answer .report-title{margin:0 0 9px;color:var(--report-navy);font-size:25px;line-height:1.45;font-weight:700;letter-spacing:.035em}
+.answer .report-identity{display:flex;gap:12px;align-items:baseline;flex-wrap:wrap;margin:0;font-size:11px;line-height:1.7;color:#67768a}
+.identity-label{white-space:nowrap}
+.report-id{font:11px/1.7 "SFMono-Regular",Consolas,"Liberation Mono",monospace;letter-spacing:.015em;overflow-wrap:anywhere;color:#5a6e84}
+.answer .section-heading,body[data-mode=b] .answer .section-heading{display:flex;align-items:center;gap:10px;margin:0 0 13px;font-size:15px;line-height:1.5;font-weight:650;color:var(--report-navy)}
+.section-number{display:inline-flex;align-items:center;justify-content:center;flex:none;min-width:29px;height:27px;padding:0 5px;border-radius:3px;color:var(--report-blue);background:var(--report-tint);font:600 12px/1 "SFMono-Regular",Consolas,monospace;letter-spacing:.025em}
+.heading-title{min-width:0}
+.overall-verdict{gap:10px;color:#34475d;font-size:14px;align-items:center;line-height:1.75}
+.overall-verdict>strong{color:#8b501b;background:#fff3e4;border:1px solid #f1dfc7;border-radius:4px;padding:2px 8px;font-size:12px;line-height:1.6;flex:none}
+.result-intro{font-size:12px;letter-spacing:.015em;color:#66778d;margin-top:9px!important}
+.dimension-summaries{border-color:var(--report-rule);margin-top:13px}
+.summary-line{grid-template-columns:140px minmax(0,1fr);padding:8px 0;font-size:12px;align-items:baseline}
+.summary-name{font-weight:550;color:#405671}
+.summary-value{color:#5a6d84;line-height:1.8}
+.summary-metric{display:inline-block;white-space:nowrap}
+.baseline-summary .summary-metric{white-space:normal;max-width:100%}
+.summary-value strong{font-size:14px;font-weight:650}
+.metric-separator{padding:0 3px;color:#a4b0bd}
+.metric-risk{color:var(--report-risk)}
+.metric-warning{color:var(--report-warning)}
+.metric-good{color:var(--report-good)}
+.metric-neutral{color:#4d6076}
+.priority-section{margin-top:26px}
+.priority-item{padding:14px 0 13px;border-color:var(--report-rule)}
+.answer .priority-heading{display:grid;grid-template-columns:32px minmax(0,1fr);gap:6px;align-items:baseline;margin:0;color:#2b4059;font-size:14px;line-height:1.7;font-weight:650}
+.item-number{font:500 11px/1.7 "SFMono-Regular",Consolas,monospace;color:#6c7f96;font-variant-numeric:tabular-nums}
+.priority-heading .item-number{color:#a04d40}
+[data-issue-dimension=reachability] .item-number,[data-issue-dimension=baseline] .item-number{color:var(--report-warning)}
+.answer .issue-fact{margin:5px 0 8px 38px!important;color:#65758b;font-size:12px;line-height:1.8}
+.answer .issue-advice{margin:0 0 0 38px!important;padding-left:10px;border-left:2px solid #b4c8dc;font-size:13px;line-height:1.8;color:#355370}
+.issue-advice strong{color:#254c75;font-weight:650}
+.issue-followup{margin:5px 0 0 38px;color:#5b7087;font-size:12px}
+.issue-followup>summary{color:#3a628a;min-height:32px;padding:5px 0}
+.issue-followup>summary::marker{color:#7892ac;font-size:10px}
+.complete-section,.report-basis{margin-top:30px}
+.answer .section-note{color:#6a7a8e;font-size:12px;margin-top:-3px;margin-bottom:7px}
+.check-section{padding:18px 0 14px;border-color:var(--report-rule)}
+.answer .check-heading{display:flex;gap:10px;align-items:baseline;margin:0 0 7px;color:#2e4865;font-size:14px;line-height:1.7;font-weight:650}
+.check-heading .item-number{color:#5a7896;min-width:24px;font-size:12px}
+.check-conclusion{color:#4c6079;font-size:13px}
+.full-results>summary,.vulnerability-records>summary{padding:8px 0;color:#345e86;font-size:12px;line-height:1.8;min-height:38px}
+.full-results>summary::marker,.vulnerability-records>summary::marker{color:#738fab;font-size:10px}
+.full-results[open]>summary{margin-bottom:7px}
+.disclosure{border-color:var(--report-rule);margin-top:5px}
+.disclosure>.source-heading{margin:0;font-size:12px;font-weight:500;color:#486681}
+.table-toolbar{padding:4px 0 8px;margin:0 0 6px}
+.search-wrap,.table-toolbar select{border-color:#d8e2ec;border-radius:5px}
+.search-wrap:focus-within{border-color:#7899bb;box-shadow:0 0 0 2px #edf3fa}
+.result-host th{color:#526a85;background:#f1f5f9;font-size:11px}
+.result-host table{font-size:12px;line-height:1.7}
+.device-row:hover{background:#f7f9fc}
+.device-row.selected{background:#eef4fa}
+.evidence-row td{background:#f4f7fb}
+.evidence-button{color:#365f8a}
+.report-actions{gap:9px 22px;align-items:center;margin-top:8px}
+.report-actions a,.report-actions button{font-size:12px;color:#315c85}
+.report-actions a:hover,.report-actions button:hover{color:#173b62}
+.prototype-footnote{margin-top:6px!important;color:#6b7c90}
+.report-basis .prototype-footnote{font-size:10px!important}
+.answer :is(button,a,summary,input,select):focus-visible{outline:2px solid #3e6e9b;outline-offset:3px}
+@media(max-width:600px){
+ .answer .report-title{font-size:21px;letter-spacing:.025em;margin-bottom:7px}
+ .report-heading{padding-bottom:12px;margin-bottom:17px}
+ .answer .report-identity{display:block;font-size:10px;line-height:1.7}
+ .identity-label{margin-right:8px}.report-id{font-size:9px;letter-spacing:0}
+ .answer .section-heading,body[data-mode=b] .answer .section-heading{font-size:14px;gap:8px;margin-bottom:11px}
+ .section-number{height:24px;min-width:26px;font-size:11px}
+ .overall-verdict{font-size:12px;gap:8px;align-items:flex-start;line-height:1.8}
+ .overall-verdict>strong{font-size:11px;padding:1px 6px;margin-top:1px}
+ .result-intro{font-size:10px;margin-top:7px!important}
+ .summary-line{grid-template-columns:102px minmax(0,1fr);gap:7px;padding:7px 0;font-size:11px}
+ .summary-name{font-size:11px}.summary-value{line-height:1.9}.summary-value strong{font-size:12px}.metric-separator{padding:0 1px}
+ .priority-section{margin-top:21px}.priority-item{padding:12px 0}
+ .answer .priority-heading{grid-template-columns:25px minmax(0,1fr);gap:5px;font-size:13px;line-height:1.75}
+ .item-number{font-size:10px}
+ .answer .issue-fact{margin:5px 0 7px 30px!important;font-size:11px;line-height:1.8}
+ .answer .issue-advice{margin-left:30px!important;font-size:12px;line-height:1.8;padding-left:9px}
+ .issue-followup{margin-left:30px;font-size:11px}
+ .complete-section,.report-basis{margin-top:25px}
+ .answer .check-heading{font-size:13px;gap:8px}.check-heading .item-number{font-size:11px}
+ .check-section{padding:15px 0 11px}.answer .section-note{font-size:11px;margin-bottom:5px}
+ .full-results>summary,.vulnerability-records>summary{font-size:11px;min-height:40px}
+}
+
+/* Embedded business document: the host owns chat navigation and composition. */
+html{min-height:0;background:#fff}body{margin:0;padding:0;overflow:auto;background:#fff}main.answer{max-width:790px;margin:0 auto;padding:4px 0 18px}button.text-link{border:0;border-radius:0;background:none;padding:0}.resource-status{font-size:12px;color:#8b591f}.no-priority{font-size:13px;color:#53677c;padding:14px 0}@media(max-width:600px){main.answer{padding:4px 0 14px}}
+
+/* Chat presentation follows the approved asset-onboarding surface. */
+:root{color-scheme:light dark;--paper:light-dark(#fff,#1c241f);--ink:light-dark(#202e25,#e7efe9);--muted:light-dark(#69766d,#a4b1a7);--line:light-dark(#e0e6e0,#354239);--soft:light-dark(#f5f8f4,#252e28);--green:light-dark(#247343,#9ad5aa);--report-navy:var(--ink);--report-body:var(--ink);--report-muted:var(--muted);--report-rule:var(--line);--report-blue:var(--green);--report-tint:var(--soft);--evidence-ink:var(--ink);--evidence-muted:var(--muted);--evidence-accent:var(--green);--evidence-line:var(--line);--evidence-tint:var(--soft);--blue:var(--green);--link:var(--green)}
+html,body{min-width:0;margin:0;padding:0;background:var(--paper);color:var(--ink)}
+main.answer,main.fault-answer{width:100%;max-width:none;min-width:0;margin:0;padding:0 0 14px;color:var(--ink);font:13px/1.65 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;overflow-wrap:anywhere}
+main .report-heading{padding-bottom:14px;margin-bottom:18px;border-bottom:1px solid var(--line)}
+main .report-heading h1,main.answer .report-title{margin:0 0 8px;color:var(--ink);font-size:20px;line-height:1.5;letter-spacing:0;font-weight:650}
+main.answer .section-heading,body[data-mode=b] main.answer .section-heading,main .reply-section-title{color:var(--ink);font-size:15px;line-height:1.5;gap:8px}
+main .section-number{background:var(--soft);color:var(--green);border-radius:4px}
+main:is(.answer,.fault-answer) :is(.report-heading p,.report-identity,.report-id,.result-intro,.summary-value,.section-note,.check-note,.issue-fact,.issue-followup,.evidence-intro,.evidence-total,.evidence-footer,.check-body,.check-reason,.policy-facts span,.detail-policies span,.time-value,.result-host td small,.record-host td small,.metric-neutral,.observation dt,.check-reason dt,.source-field dt,.reading-note,.next-objects,.next-owner,.next-details,.receipt-note,.receipt-caption){color:var(--muted)}
+main:is(.answer,.fault-answer) :is(.priority-heading,.priority-heading h4,.policy-facts strong,.detail-policies strong,.summary-name,.overall-verdict,.check-conclusion,.source-field dd,.observation>div,.check-reason>div,.judgement-facts dd,.overview-facts dd,.overview-facts dt,.source-facts dd,.check-heading h3,.next-heading h3){color:var(--ink)}
+main:is(.answer,.fault-answer) :is(.issue-advice,.issue-advice strong,.issue-followup>summary,.full-results>summary,.vulnerability-records>summary,.evidence-button,.evidence-back,.evidence-ref,.raw-source>summary,.next-details>summary,.text-link){color:var(--green)}
+main .issue-advice{border-left-color:var(--line)}
+main:is(.answer,.fault-answer) :is(.evidence-detail,.receipt-code,.nested-scroll,.result-host,.record-host,.evidence-row td,.source-field,.reading){background:var(--paper)}
+main:is(.answer,.fault-answer) :is(.evidence-row>summary:hover,.device-row:hover,.device-row.selected,.result-host th,.record-host th){background:var(--soft)}
+main:is(.answer,.fault-answer) :is(.receipt-code,.detail-policies,.raw-source,.overview-facts,.overview-facts>div,.check-item,.evidence-row,.priority-item,.dimension-summaries,.summary-line,.check-section){border-color:var(--line)}
+main .receipt-code{color:var(--ink)}
+main .report-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:12px 0 0}
+main .report-actions button{height:36px;min-height:36px;width:auto;padding:0 10px;border:1px solid var(--line);border-radius:6px;background:transparent;color:var(--ink);font:500 12px/1.65 "Noto Sans CJK SC","PingFang SC","Microsoft YaHei",sans-serif;cursor:pointer;touch-action:manipulation}
+main .report-actions button:hover{background:var(--soft);color:var(--ink)}
+main button:disabled{opacity:.45;cursor:not-allowed}
+main:is(.answer,.fault-answer) :is(button,a,summary,input,select):focus-visible{outline:3px solid #78a988;outline-offset:2px}
+main .resource-status{font-size:12px;color:light-dark(#885c1e,#e5bd7e);margin:6px 0 0}
+main .resource-status:empty{display:none}
+main [hidden]{display:none!important}
+.report-fault>.report-actions.no-print{display:none}
+@media(max-width:599px){main .report-actions button{min-height:44px;height:auto;padding:6px 10px}main .report-heading h1,main.answer .report-title{font-size:18px}main .evidence-heading{align-items:flex-start;flex-wrap:wrap;gap:6px}main .evidence-total{white-space:normal}main .evidence-label{display:block}}
+</style></head><body data-mode="b"><main class="answer" id="answer"></main><script id="inspection-data" type="application/json">__SECURITY_INSPECTION_DATA__</script><script>(function () {
+  'use strict';
+  const snapshot = JSON.parse(document.getElementById('inspection-data').textContent);
+  const bundle = { [snapshot.data.kind]: { data: snapshot.data } };
+  const definitions = [
+    { id: 'status', title: '设备在线状态' },
+    { id: 'baseline', title: '设备基线情况' },
+    { id: 'reachability', title: '业务互联可达性' },
+    { id: 'vulnerabilities', title: '设备漏洞情况' }
+  ];
+  const onlineLabels = { online: '在线', offline: '离线', unknown: 'SOC未采集到状态数据', failed: '读取失败', missing: '未返回状态' };
+  const baselineLabels = { passed: '基线通过', abnormal: '基线不达标', no_template: '设备未绑定基线模板', no_data: 'SOC未采集到基线数据', conflict: '基线证据冲突', failed: '读取失败', unknown: '结论待核实' };
+  const ruleLabels = { normal: '符合规则', abnormal: '不符合规则', incomplete: '证据不完整', not_applicable: '无适用检查对' };
+  const recordLabels = { normal: '符合规则', abnormal: '不符合规则', failed: '读取失败', unknown: '证据不足', not_applicable: '无适用检查对' };
+  const severityLabels = { critical: 'critical（严重）', high: 'high（高）', medium: 'medium（中）', low: 'low（低）', informational: 'informational（信息）' };
+  const cache = new Map();
+  const scenario = snapshot.data.kind;
+  let current;
+  const answer = document.getElementById('answer');
+  const nameOf = function (r) { return r.hostname || r.name || '未命名设备'; };
+  const el = function (tag, cls, text) {
+    const node = document.createElement(tag);
+    if (cls) node.className = cls;
+    if (text !== undefined && text !== null) node.textContent = String(text);
+    return node;
+  };
+  function append(parent) { for (let i = 1; i < arguments.length; i++) if (arguments[i]) parent.appendChild(arguments[i]); return parent; }
+  function button(text, action, cls) { const node = el('button', cls || 'text-link', text); node.type = 'button'; node.addEventListener('click', action); return node; }
+  function mainSmall(main, small, cls) { const node = el('div', cls || ''); append(node, el('strong', '', main)); if (small) append(node, el('small', '', small)); return node; }
+  function count(rows, key) { return rows.filter(function (r) { return r.category === key; }).length; }
+  function baselineMetrics() {
+    const rows = current.baseline;
+    const metrics = [
+      ['设备基线符合', count(rows, 'passed'), 'good'],
+      ['设备未绑定基线模板', count(rows, 'no_template')],
+      ['未采集基线数据', count(rows, 'no_data')],
+      ['基线报告结论、模板绑定、采集或适用项证据不一致', count(rows, 'conflict'), 'warning'],
+    ];
+    const failed = count(rows, 'failed');
+    if (failed) metrics.push(['基线数据读取失败', failed, 'warning']);
+    return metrics;
+  }
+  function numberedHeading(level, number, title, cls) {
+    const heading = el('h' + level, cls || 'section-heading');
+    heading.dataset.headingNumber = number;
+    append(heading, el('span', level === 2 ? 'section-number' : 'item-number', number), el('span', 'heading-title', title));
+    return heading;
+  }
+  function overviewValue(dim) {
+    const value = el('dd', 'summary-value');
+    if(!current.data.checks?.[dim]){value.textContent='本项结果未返回，无法判定';return value;}
+    function metric(label, number, tone, unit) {
+      if (value.childNodes.length) value.append(el('span', 'metric-separator', ' · '));
+      const part = el('span', 'summary-metric');
+      append(part, el('span', '', label + ' '), el('strong', 'metric-' + (tone || 'neutral'), number));
+      if (unit) part.append(el('span', '', ' ' + unit));
+      value.append(part);
+    }
+    if (dim === 'status') { metric('离线', count(current.status, 'offline'), 'risk'); metric('在线', count(current.status, 'online'), 'good'); }
+    else if (dim === 'baseline') {
+      value.classList.add('baseline-summary');
+      baselineMetrics().forEach(function ([label, number, tone]) { metric(label, number, tone, '台'); });
+    } else if (dim === 'reachability') { metric('待核实规则', count(current.rules, 'incomplete'), 'warning'); metric('无适用对象', count(current.rules, 'not_applicable')); }
+    else { metric('有历史记录设备', count(current.vulnerabilityAssets, 'has_records'), 'risk'); metric('完整读取为空', count(current.vulnerabilityAssets, 'empty')); }
+    return value;
+  }
+  function baselineCategory(r) {
+    if (r.status === 'failed') return 'failed';
+    if (r.reasonCode === 'NO_TEMPLATE') return 'no_template';
+    if (r.reasonCode === 'NO_DATA') return 'no_data';
+    if (r.reasonCode === 'BASELINE_EVIDENCE_CONFLICT') return 'conflict';
+    return r.status === 'normal' ? 'passed' : r.status === 'abnormal' ? 'abnormal' : 'unknown';
+  }
+  function observations(asset) {
+    return (asset.findings || []).flatMap(function (finding, fi) {
+      return (finding.observations || []).map(function (observation, oi) {
+        return { key: 'record:' + asset.assetId + ':' + fi + ':' + oi, asset: asset, observation: observation, record: observation.record || {}, category: String((observation.record || {}).severity || 'unknown').toLowerCase() };
+      });
+    });
+  }
+  function prepare(kind) {
+    if (cache.has(kind)) return cache.get(kind);
+    const source = bundle[kind], data = source.data, checks = Object.fromEntries(availableDimensions().map(function(d){return[d.id,data.checks?.[d.id] || {items:[],complete:false,missing:true}];}));
+    const status = (checks.status.items || []).map(function (raw) {
+      const online = raw.facts && raw.facts.online;
+      return { key: 'status:' + raw.assetId, raw: raw, category: raw.status === 'failed' ? 'failed' : onlineLabels[online] ? online : 'missing' };
+    });
+    const baseline = (checks.baseline.items || []).map(function (raw) { return { key: 'baseline:' + raw.assetId, raw: raw, category: baselineCategory(raw) }; });
+    const byRule = new Map();
+    (checks.reachability.items || []).forEach(function (raw) {
+      const id = String(raw.ruleId);
+      if (!byRule.has(id)) byRule.set(id, { key: 'rule:' + id, ruleId: raw.ruleId, name: raw.ruleName || '未命名规则', rule: raw.facts && raw.facts.rule || {}, items: [] });
+      byRule.get(id).items.push(raw);
+    });
+    const rules = Array.from(byRule.values()).map(function (r) {
+      r.category = r.items.every(function (i) { return i.status === 'not_applicable'; }) ? 'not_applicable'
+        : r.items.some(function (i) { return i.status === 'abnormal'; }) ? 'abnormal'
+        : r.items.some(function (i) { return i.complete === false || i.status === 'failed' || i.status === 'unknown'; }) ? 'incomplete' : 'normal';
+      return r;
+    });
+    const vulnerabilityAssets = checks.vulnerabilities ? (checks.vulnerabilities.items || []).map(function (raw) {
+      const records = observations(raw);
+      return { key: 'vulnerability:' + raw.assetId, raw: raw, records: records, category: raw.complete !== true || !['normal','abnormal'].includes(raw.status) || raw.error || raw.errors?.length ? 'incomplete' : records.length ? 'has_records' : 'empty' };
+    }) : [];
+    const records = vulnerabilityAssets.flatMap(function (r) { return r.records; });
+    function rank(list, order) { return list.sort(function (a, b) { return order.indexOf(a.category) - order.indexOf(b.category); }); }
+    rank(status, ['failed', 'unknown', 'missing', 'offline', 'online']);
+    rank(baseline, ['conflict', 'failed', 'abnormal', 'no_template', 'no_data', 'unknown', 'passed']);
+    rank(rules, ['abnormal', 'incomplete', 'not_applicable', 'normal']);
+    rank(vulnerabilityAssets, ['incomplete', 'has_records', 'empty']);
+    rank(records, ['critical', 'high', 'medium', 'low', 'informational', 'unknown']);
+    const value = { source: source, data: data, status: status, baseline: baseline, rules: rules, vulnerabilityAssets: vulnerabilityAssets, records: records };
+    cache.set(kind, value); return value;
+  }
+  function availableDimensions() { return definitions.filter(function (d) { return scenario === 'deep' || d.id !== 'vulnerabilities'; }); }
+  function dimensionRows(dim, view) {
+    return dim === 'status' ? current.status : dim === 'baseline' ? current.baseline : dim === 'reachability' ? current.rules : view === 'records' ? current.records : current.vulnerabilityAssets;
+  }
+  function dimensionSummary(dim) {
+    if(!current.data.checks?.[dim])return '本项结果未返回，无法判定';
+    if (dim === 'status') return '离线 ' + count(current.status, 'offline') + ' 台 · 在线 ' + count(current.status, 'online') + ' 台';
+    if (dim === 'baseline') return baselineMetrics().map(function ([label, number]) { return label + ' ' + number + ' 台'; }).join(' · ');
+    if (dim === 'reachability') return '待核实 ' + count(current.rules, 'incomplete') + ' 条规则 · 无适用对象 ' + count(current.rules, 'not_applicable') + ' 条';
+    return '有历史记录 ' + count(current.vulnerabilityAssets, 'has_records') + ' 台 · 完整读取为空 ' + count(current.vulnerabilityAssets, 'empty') + ' 台';
+  }
+  function deviceExamples(rows, limit) {
+    return rows.slice(0, limit || 2).map(function (r) { const a = r.raw || r.asset; return nameOf(a) + '（' + a.ip + '）'; }).join('、');
+  }
+  function severityCount(level) { return current.records.filter(function (r) { return r.category === level; }).length; }
+  function priorityIssues() {
+    const result = [], offline = current.status.filter(function (r) { return r.category === 'offline'; });
+    const critical = severityCount('critical'), high = severityCount('high');
+    if (scenario === 'deep' && current.records.length) {
+      const assets = new Map(); current.records.filter(function (r) { return !(critical+high) || r.category === 'critical' || r.category === 'high'; }).forEach(function (r) { assets.set(r.asset.assetId, r); });
+      result.push({dimension:'vulnerabilities',filter:critical+high?'priority':'all',records:true,title:critical+high?critical+' 条严重、'+high+' 条高危历史漏洞记录待复核':current.records.length+' 条历史漏洞记录待复核',
+        fact:'涉及 '+assets.size+' 台受检设备，包括 '+deviceExamples(Array.from(assets.values()),1)+'。',
+        advice:'先核对版本与历史处置记录，再依据来源建议确认修复方案。',
+        verify:'复核适用性及处置状态；已有历史记录不能直接当作当前漏洞。',action:critical+high?'查看严重／高危记录 '+(critical+high)+' 条':'查看历史漏洞记录 '+current.records.length+' 条'});
+    }
+    if (offline.length) result.push({dimension:'status',filter:'offline',title:offline.length+' 台设备在 SOC 中显示离线',
+      fact:deviceExamples(offline)+'等，共 '+offline.length+' 台。',
+      advice:'先核对维护记录和最近观测，区分计划下线与异常离线，再安排恢复。',
+      verify:'以更新后的设备状态复核；本次数据尚不能证明业务中断。',action:'查看离线设备 '+offline.length+' 台'});
+    const pending = current.rules.filter(function (r) { return r.category === 'incomplete'; });
+    if (pending.length) {
+      const rows = current.data.checks?.reachability?.items || [], failed = rows.filter(function (r) { return r.status === 'failed'; }).length, unknown = rows.filter(function (r) { return r.status === 'unknown'; }).length;
+      result.push({dimension:'reachability',filter:'incomplete',title:pending.length+' 条业务互联规则尚不能判断是否符合要求',
+        fact:'包括“'+pending[0].name+'”等；'+failed+' 条记录读取失败'+(unknown?'、'+unknown+' 条证据不足':'')+'。',
+        advice:'先核查路径查询与策略证据来源，补齐证据后再判断规则符合性。',
+        verify:'逐条取得明确依据；读取失败不能当作业务不通或已阻断。',action:'查看待核实规则 '+pending.length+' 条'});
+    }
+    const abnormalBaseline=count(current.baseline,'abnormal');
+    const conflict = current.baseline.filter(function (r) { return r.category === 'conflict'; }), failures = count(current.baseline,'failed');
+    if (abnormalBaseline || conflict.length || failures || count(current.baseline,'no_template') || count(current.baseline,'no_data')) result.push({dimension:'baseline',filter:'all',
+      title:(abnormalBaseline?abnormalBaseline+' 台设备基线不达标':'基线覆盖不足')+(conflict.length?'，'+conflict.length+' 台设备存在证据冲突':''),
+      fact:(abnormalBaseline?abnormalBaseline+' 台不达标；':'')+count(current.baseline,'no_template')+' 台未绑定模板、'+count(current.baseline,'no_data')+' 台未采集数据'+(failures?'、'+failures+' 台读取失败':'')+(conflict.length?'；'+nameOf(conflict[0].raw)+' 的报告结论冲突':'')+'。',
+      advice:abnormalBaseline?'对照本次报告的检查项、实际值与要求值制定整改方案，再复核有效报告。':conflict.length?'先核对 '+nameOf(conflict[0].raw)+' 的报告与通过标志，再核对模板绑定和采集覆盖。':'按设备类型核对模板绑定和采集覆盖，再评估基线符合性。',
+      verify:'冲突及读取失败单列；未绑定、未采集不等于基线不达标。',action:'查看基线结果 '+current.baseline.length+' 台'});
+    const unverified=current.status.filter(function(r){return ['failed','unknown','missing'].includes(r.category);});
+    if(unverified.length)result.push({dimension:'status',filter:'all',title:unverified.length+' 台设备状态未完整取得',fact:deviceExamples(unverified)+'等；逐条保留失败、未采集或未返回的原始结论。',advice:'核对已有SOC状态来源、权限与最近观测，不按未知状态推断在线或离线。',verify:'取得明确状态或保留具体读取失败原因。',action:'查看全部设备状态'});
+    availableDimensions().forEach(function(d){if(!current.data.checks?.[d.id])result.push({dimension:d.id,filter:'all',title:d.title+'结果未返回',fact:'本次未取得该检查维度的完整明细，不能按零异常处理。',advice:'核对本Run对应检查与产物读取状态，保留现有结论。',verify:'同一Run应返回完整原始检查结果。',action:'查看本项结果状态'});});
+    return result;
+  }
+  function revealDimension(issue) {
+    const section = document.querySelector('[data-result-dimension="'+issue.dimension+'"]');
+    section.querySelector('.full-results').open = true;
+    let host = section.querySelector('.result-host');
+    if (issue.records) { host.querySelector('.vulnerability-records').open = true; host = host.querySelector('.record-host'); }
+    const select = host.querySelector('select'); select.value = issue.filter; select.dispatchEvent(new Event('change'));
+    host.scrollIntoView({block:'start'});
+  }
+  function renderReport() {
+    answer.replaceChildren();
+    const reportHeading = el('header', 'report-heading');
+    append(reportHeading, el('h1', 'report-title', scenario === 'routine' ? '常规安全巡检报告' : '深度安全巡检报告'));
+    const identity = el('p', 'report-identity'); append(identity, el('span', 'identity-label', '报告编号'), el('code', 'report-id', current.data.run_id));
+    reportHeading.append(identity); answer.append(reportHeading);
+    const overview = el('section','operator-overview'); overview.setAttribute('aria-label','系统整体概览');
+    overview.append(numberedHeading(2, '1', '系统整体概览'));
+    const verdict = el('p','overall-verdict');
+    const messages=[];
+    if(count(current.status,'offline'))messages.push('设备离线');
+    if(current.records.length)messages.push('历史漏洞记录');
+    if(count(current.baseline,'abnormal'))messages.push('基线不达标');
+    if(count(current.rules,'abnormal'))messages.push('互联规则异常');
+    const gaps=current.data.complete!==true || availableDimensions().some(function(d){return !current.data.checks?.[d.id];});
+    const judgment=messages.length?'存在'+messages.join('及')+(gaps?'，部分检查待核实。':'。'):gaps?'部分检查结果尚不能判定。':'本次已取得的检查结果未发现明确异常。';
+    append(verdict,el('strong','',messages.length?'需关注':gaps?'待核实':'已核对'),el('span','',judgment));
+    append(overview,verdict,el('p','result-intro','覆盖 '+(current.data.scope?.count ?? '未返回')+' 台设备 · '+availableDimensions().length+' 项检查 · 本次读取已结束'));
+    const summaries = el('dl','dimension-summaries');
+    availableDimensions().forEach(function (d) {
+      const row=el('div','summary-line'); row.dataset.summaryDimension=d.id;
+      append(row,el('dt','summary-name',d.title),overviewValue(d.id)); summaries.append(row);
+    });
+    overview.append(summaries); answer.append(overview);
+    const priorities = el('section','priority-section'); priorities.setAttribute('aria-label','优先关注与处理建议');
+    priorities.append(numberedHeading(2, '2', '优先问题与修复建议'));
+    const list=el('ol','priority-list');
+    priorityIssues().forEach(function(issue,index){
+      const item=el('li','priority-item'); item.dataset.issueDimension=issue.dimension;
+      const heading=numberedHeading(3, '2.' + (index + 1), issue.title, 'priority-heading');
+      append(item,heading,el('p','issue-fact',issue.fact));
+      const action=el('p','issue-advice'); append(action,el('strong','','建议：'),el('span','',issue.advice)); item.append(action);
+      const detail=el('details','issue-followup'); append(detail,el('summary','','验证方式与相关对象'),el('p','',issue.verify),button(issue.action,function(){revealDimension(issue);}));
+      item.append(detail); list.append(item);
+    });
+    if(!list.children.length)list.append(el('li','no-priority','本次未发现需要优先处理的明确异常；各项结论及适用范围见下方完整结果。'));
+    append(priorities,list); answer.append(priorities);
+    const complete = el('section','complete-section'); append(complete,numberedHeading(2, '3', '全部巡检结果'),el('p','section-note','所有检查结果已包含在本次回复中；展开明细不会重新巡检。'));
+    availableDimensions().forEach(function(d,index){
+      const section=el('section','check-section'); section.dataset.resultDimension=d.id;
+      append(section,numberedHeading(3, '3.' + (index + 1), d.title, 'check-heading'),el('p','check-conclusion',dimensionSummary(d.id)));
+      if(d.id==='vulnerabilities')section.append(el('p','check-note',current.records.length+' 条历史记录：严重 '+severityCount('critical')+'、高危 '+severityCount('high')+'、中危 '+severityCount('medium')+'、低危 '+severityCount('low')+'、信息 '+severityCount('informational')+'。仅核查已有记录，未执行新扫描。'));
+      if(d.id==='reachability')section.append(el('p','check-note','保留 '+(current.data.checks?.reachability?.items || []).length+' 条来源记录；无适用对象单列，未执行主动连通探测。'));
+      const details=el('details','full-results'), host=el('div','result-host');
+      append(details,el('summary','','查看全部 '+(d.id==='reachability'?current.rules.length+' 条业务规则':dimensionRows(d.id).length+' 台设备')+'明细'),host);
+      renderResult(host,d.id); section.append(details); complete.append(section);
+    });
+    answer.append(complete);
+    const reportBasis = el('section', 'report-basis'); reportBasis.append(numberedHeading(2, '4', '报告与依据'));
+    const sources = el('div', 'disclosure');
+    sources.append(el('p', 'source-heading', '本次范围、统计口径与来源'));
+    const body = el('div', 'source-copy');
+    append(body, el('p', '', '范围：' + (current.data.scope?.requested?.all ? '全部纳管资产' : '本次冻结筛选范围') + '，共 ' + (current.data.scope?.count ?? '未返回') + ' 台；冻结时间：' + (current.data.scope?.frozen_at ?? '未返回') + '（Z表示UTC）。'),
+      el('p', '', '未绑定模板、未采集和完整无适用检查对不计通过，也不计真实执行缺口。真实读取失败、未执行、主体冲突或必需证据缺失单列。'),
+      el('p', '', '优先关注按已有严重级别、明确离线状态及结论缺口排列；未据此推断业务重要性或业务中断。历史漏洞记录数不等于独立漏洞种类数。'),
+      el('p', '', '数据来自本Run冻结范围内的原始明细；观测时间保留来源原值。所有维度已包含在本页，筛选和展开不产生新的查询或运行。'),
+      el('p', 'run-source', '来源 Run：' + current.data.run_id));
+    append(sources, body); reportBasis.append(sources);
+    const actions = el('div', 'report-actions');
+    function resource(action) {
+      if (!window.dsh?.requestResource) return;
+      const status=reportBasis.querySelector('.resource-status'); status.textContent='正在核对报告文件…';
+      window.dsh.requestResource(action,'report').then(function(){status.textContent='';},function(error){status.textContent=error.message || '文件操作未完成，请使用本条回复的文件入口。';});
+    }
+    if (snapshot.mode==='chat') append(actions,button('原始 HTML 预览',function(){resource('preview');}),button('下载原始 HTML',function(){resource('download');}));
+    append(actions,button('全量打印预览',openPrint));
+    append(reportBasis,actions,el('p','resource-status'),el('p','prototype-footnote','本次未执行扫描、修复、配置变更或处置；建议尚未执行。')); answer.append(reportBasis);
+  }
+
+  function filterOptions(dimension, vulnerabilityView) {
+    if (dimension === 'status') return [['all', '全部设备'], ['online', '在线'], ['offline', '离线'], ['unknown', '未采集状态'], ['failed', '读取失败']];
+    if (dimension === 'baseline') return [['all', '全部基线结果']].concat(Object.entries(baselineLabels));
+    if (dimension === 'reachability') return [['all', '全部业务规则']].concat(Object.entries(ruleLabels));
+    if (vulnerabilityView === 'records') return [['all', '全部原始级别'],['priority','严重／高危']].concat(Object.entries(severityLabels));
+    return [['all', '全部受检设备'], ['has_records', '有历史漏洞记录'], ['empty', '完整读取为空'], ['incomplete', '读取不完整']];
+  }
+  function searchable(r,dimension,vulnerabilityView) {
+    if (dimension === 'reachability') return [r.name, r.ruleId].concat(r.items.flatMap(function (i) { return [i.srcIp, i.dstIp]; })).join(' ');
+    if (dimension === 'vulnerabilities' && vulnerabilityView === 'records') return [r.record.cve_id, r.record.source, r.category, r.asset.hostname, r.asset.ip, r.asset.assetId, r.observation.sourceAssetId].join(' ');
+    return [r.raw.hostname, r.raw.ip, r.raw.assetId, r.raw.reasonCode].join(' ');
+  }
+  function filteredRows(dimension,vulnerabilityView,filter,query) {
+    const q = query.trim().toLowerCase();
+    return dimensionRows(dimension, vulnerabilityView).filter(function (r) { return (filter === 'all' || r.category === filter || filter==='priority' && (r.category==='critical'||r.category==='high')) && (!q || searchable(r,dimension,vulnerabilityView).toLowerCase().includes(q)); });
+  }
+  function headers(dim, view) {
+    return dim === 'status' ? ['设备 / IP', '在线结论', '来源观测时间', '证据']
+      : dim === 'baseline' ? ['设备 / IP', '基线结论', '已有报告 / 模板', '详情']
+      : dim === 'reachability' ? ['业务规则', '规则要求', '核查结论', '检查记录']
+      : view === 'records' ? ['漏洞 / 原始级别', '受检设备 / 来源资产', '来源 / 观测时间', '证据']
+      : ['设备 / IP', '已有漏洞记录', '读取结论', '详情'];
+  }
+  function cells(r, dim, view) {
+    if (dim === 'reachability') {
+      return [mainSmall(r.name, '规则 ' + r.ruleId), el('span', '', r.rule.ruleType === 'FORBIDDEN' ? '应阻断' : r.rule.ruleType === 'REQUIRED' ? '应允许' : '来源未提供'),
+        mainSmall(ruleLabels[r.category], r.category === 'not_applicable' ? '本次范围没有匹配对象' : r.items.length + ' 条检查记录', 'state-' + r.category)];
+    }
+    if (dim === 'vulnerabilities' && view === 'records') {
+      return [mainSmall(r.record.cve_id || '未提供漏洞标识', severityLabels[r.category] || r.category, 'severity-' + r.category),
+        mainSmall(nameOf(r.asset), '受检资产 ' + r.asset.assetId + ' · 来源资产 ' + (r.observation.sourceAssetId || '未返回')),
+        mainSmall(r.record.source || '未提供来源', r.record.observed_at || r.record.last_seen_at || '未提供时间')];
+    }
+    const raw = r.raw, device = mainSmall(nameOf(raw), (raw.ip || '未返回IP') + ' · 资产 ' + raw.assetId);
+    if (dim === 'status') return [device, el('span', 'state-' + r.category, onlineLabels[r.category]), el('span', 'time-value', raw.observed_at || '未返回')];
+    if (dim === 'baseline') {
+      const run = raw.facts && raw.facts.report && raw.facts.report.run || {};
+      return [device, el('span', 'state-' + r.category, baselineLabels[r.category]), mainSmall(run.id ? '已有报告 ' + run.id : '无可用报告', run.templateId ? '模板 ID ' + run.templateId : '未返回模板ID')];
+    }
+    return [device, el('span', '', r.category === 'incomplete' && !r.records.length ? '未完整取得' : r.records.length + ' 条'),
+      el('span', 'state-' + r.category, r.category === 'empty' ? '已有记录完整读取：没有漏洞' : r.category === 'has_records' ? '已有记录待复核' : '读取不完整')];
+  }
+  function renderResult(host,dimension,vulnerabilityView) {
+    vulnerabilityView = vulnerabilityView || 'assets';
+    let filter='all', query='', selected=null;
+    host.replaceChildren();
+    const tools = el('div', 'table-toolbar'), searchWrap = el('label', 'search-wrap'), search = el('input'), select = el('select');
+    search.type = 'search'; search.placeholder = dimension === 'reachability' ? '搜索规则名称、编号或关联IP' : dimension === 'vulnerabilities' && vulnerabilityView === 'records' ? '搜索CVE、设备、资产ID或来源' : '搜索设备名称、IP或资产ID';
+    search.setAttribute('aria-label', '搜索本维度完整结果'); search.value = query;
+    select.setAttribute('aria-label', '按结果筛选');
+    filterOptions(dimension,vulnerabilityView).forEach(function (v) { const option = el('option', '', v[1]); option.value = v[0]; option.selected = filter === v[0]; select.append(option); });
+    append(searchWrap, search); append(tools, searchWrap, select); host.append(tools);
+    const countLine = el('p', 'table-count'); host.append(countLine);
+    const scroll = el('div', 'table-scroll'), table = el('table'), head = el('thead'), header = el('tr'), tbody = el('tbody');
+    headers(dimension, vulnerabilityView).forEach(function (s) { header.append(el('th', '', s)); }); append(head, header); append(table, head, tbody); append(scroll, table); host.append(scroll);
+    function fill() {
+      const list = filteredRows(dimension,vulnerabilityView,filter,query);
+      if (!list.some(function (r) { return r.key === selected; })) selected = null;
+      const allCount = dimensionRows(dimension, vulnerabilityView).length;
+      countLine.textContent = '显示 ' + list.length + ' / ' + allCount + (dimension === 'reachability' ? ' 条规则；展开后可查看本规则全部检查记录' : dimension === 'vulnerabilities' && vulnerabilityView === 'records' ? ' 条历史记录' : ' 台设备');
+      tbody.replaceChildren();
+      if (!list.length) { const tr = el('tr'), td = el('td', 'empty', '没有符合条件的结果'); td.colSpan = 4; append(tr, td); tbody.append(tr); return; }
+      list.forEach(function (r) {
+        const tr = el('tr', 'device-row' + (selected === r.key ? ' selected' : '')); tr.dataset.rowKey = r.key;
+        if (r.raw) tr.dataset.assetId = r.raw.assetId;
+        if (r.ruleId !== undefined) tr.dataset.ruleId = r.ruleId;
+        cells(r, dimension, vulnerabilityView).forEach(function (value) { const td = el('td'); td.append(value); tr.append(td); });
+        const action = el('td'), b = button(selected === r.key ? '收起详情' : dimension === 'reachability' ? '展开 ' + r.items.length + ' 条' : '查看详情', function () {
+          const top = scroll.scrollTop; selected = selected === r.key ? null : r.key; fill(); scroll.scrollTop = top;
+        }, 'evidence-button');
+        b.dataset.detailsKey = r.key; b.setAttribute('aria-expanded', String(selected === r.key)); append(action, b); append(tr, action); tbody.append(tr);
+        if (selected === r.key) { const extra = el('tr', 'evidence-row'), td = el('td'); td.colSpan = 4; td.append(evidence(r,dimension,vulnerabilityView)); append(extra, td); tbody.append(extra); }
+      });
+    }
+    search.addEventListener('input', function () { query = search.value; fill(); });
+    select.addEventListener('change', function () { filter = select.value; selected = null; fill(); }); fill();
+    if(dimension==='vulnerabilities' && vulnerabilityView==='assets') {
+      const details=el('details','vulnerability-records'), records=el('div','record-host');
+      append(details,el('summary','','查看全部 '+current.records.length+' 条历史漏洞原始记录'),records);
+      renderResult(records,dimension,'records'); host.append(details);
+    }
+  }
+  function detailFields(parent, values) {
+    const dl = el('dl', 'evidence-grid');
+    values.forEach(function (v) { const item = el('div'); append(item, el('dt', '', v[0]), el('dd', '', v[1] === undefined || v[1] === null || v[1] === '' ? '未返回' : v[1])); dl.append(item); }); parent.append(dl);
+  }
+  function valueText(value) { return value === undefined || value === null ? '未返回' : typeof value === 'object' ? JSON.stringify(value, null, 2) : String(value); }
+  function nestedTable(headings, rows, key) {
+    const wrapper = el('div', 'nested-scroll'), table = el('table', 'nested-table'), head = el('thead'), header = el('tr'), body = el('tbody');
+    headings.forEach(function (s) { header.append(el('th', '', s)); }); head.append(header);
+    rows.forEach(function (values, index) { const tr = el('tr'); tr.dataset.nestedRow = key + ':' + index; values.forEach(function (value) { tr.append(el('td', '', valueText(value))); }); body.append(tr); });
+    append(table, head, body); wrapper.append(table); return wrapper;
+  }
+  function evidence(r,dimension,vulnerabilityView) {
+    const section = el('section'), raw = r.raw;
+    append(section, el('strong', '', dimension === 'reachability' ? r.name + ' · 检查记录' : dimension === 'vulnerabilities' && vulnerabilityView === 'records' ? '漏洞记录与来源建议' : nameOf(raw) + ' · ' + definitions.find(function (d) { return d.id === dimension; }).title));
+    let source = raw || { rule: r.rule, checks: r.items };
+    if (dimension === 'status') {
+      detailFields(section, [['SOC原状态', raw.facts && raw.facts.online], ['观测时间', raw.observed_at], ['公开宿主资产ID', raw.hostAssetId], ['来源', '本Run已保存的SOC设备状态']]);
+    } else if (dimension === 'baseline') {
+      const report = raw.facts && raw.facts.report || {}, run = report.run || {}, findings = Array.isArray(report.findings) ? report.findings : [];
+      detailFields(section, [['原子结论', raw.message], ['原因码', raw.reasonCode], ['观测时间', raw.observed_at], ['已有报告ID / 模板ID', (run.id || '未返回') + ' / ' + (run.templateId || '未返回')]]);
+      if (findings.length) {
+        section.append(el('h4', '', '已有基线检查项（' + findings.length + ' 项）'));
+        section.append(nestedTable(['检查项', '来源结果', '实际值', '要求值 / 依据'], findings.map(function (f) { return [f.itemName || f.itemId, f.status, f.actualValue, f.expectedValue || f.expected || '未单独返回；原始证据保留模板快照']; }), 'baseline-finding'));
+      } else section.append(el('p', 'reading-note', '该原子结论没有返回可展示的检查项，不能补造实际值或要求值。'));
+    } else if (dimension === 'reachability') {
+      detailFields(section, [['规则要求', r.rule.ruleType === 'FORBIDDEN' ? '应阻断' : '应允许'], ['规则ID', r.ruleId], ['检查记录', r.items.length], ['统计单位', '无适用记录不等于一个实际连接检查对']]);
+      section.append(nestedTable(['源 → 目的', '核查结论', '已保存说明'], r.items.map(function (i) { return [i.srcIp && i.dstIp ? i.srcIp + ' → ' + i.dstIp : '本次范围无匹配检查对', recordLabels[i.status] || i.status, i.message]; }), 'reachability-record'));
+      section.append(el('p', 'reading-note', '本次读取已有路径和策略证据，未执行主动连通探测。'));
+    } else if (vulnerabilityView === 'assets') {
+      detailFields(section, [['读取结论', r.category === 'empty' ? '已有漏洞记录完整读取：没有漏洞' : raw.message], ['已有记录数', r.records.length], ['观测时间', raw.observed_at], ['来源覆盖', raw.coverage]]);
+      if (r.records.length) section.append(nestedTable(['漏洞标识', '来源资产ID', '原始级别', '来源观测时间'], r.records.map(function (v) { return [v.record.cve_id || '未提供', v.observation.sourceAssetId, severityLabels[v.category] || v.category, v.record.observed_at || v.record.last_seen_at]; }), 'vulnerability-record'));
+    } else {
+      source = { inspectedAsset: { assetId: r.asset.assetId, hostname: r.asset.hostname, ip: r.asset.ip, hostAssetId: r.asset.hostAssetId }, observation: r.observation };
+      detailFields(section, [['受检资产ID', r.asset.assetId], ['实际来源资产ID', r.observation.sourceAssetId], ['原始级别 / CVSS', (r.record.severity || '未提供') + ' / ' + (r.record.cvss_score === undefined ? '未提供' : r.record.cvss_score)], ['来源 / 时间', (r.record.source || '未提供') + ' / ' + (r.record.observed_at || r.record.last_seen_at || '未提供')]]);
+      section.append(el('h4', '', '来源建议（尚未执行，适用性待复核）'));
+      section.append(el('p', 'source-remediation', r.record.remediation || '来源未提供整改建议，不能补造修复命令。'));
+    }
+    const original = el('details', 'raw-details'); append(original, el('summary', '', '展开本条原始证据'), el('pre', '', JSON.stringify(source, null, 2))); section.append(original); return section;
+  }
+  function printDocument() {
+    const root = el('main');
+    ['.report-heading', '.operator-overview', '.priority-section'].forEach(function(selector) {
+      const section = document.querySelector(selector).cloneNode(true);
+      section.querySelectorAll('details').forEach(function(detail) { detail.open = true; });
+      section.querySelectorAll('button').forEach(function(button) { button.remove(); });
+      root.append(section);
+    });
+    root.append(numberedHeading(2, '3', '全部巡检结果'));
+    availableDimensions().forEach(function (d, index) {
+      root.append(numberedHeading(3, '3.' + (index + 1), d.title, 'check-heading'));
+      const views = d.id === 'vulnerabilities' ? ['assets', 'records'] : ['assets'];
+      views.forEach(function (view) {
+        const list = dimensionRows(d.id, view), table = el('table', 'print-table'); table.dataset.printKind = d.id + (d.id === 'vulnerabilities' ? '-' + view : '');
+        const head = el('thead'), tr = el('tr'); headers(d.id, view).slice(0, 3).forEach(function (s) { tr.append(el('th', '', s)); }); head.append(tr); table.append(head);
+        const body = el('tbody');
+        list.forEach(function (r) {
+          const line = el('tr');
+          cells(r, d.id, view).forEach(function (v) { const td = el('td'); td.append(v); line.append(td); }); body.append(line);
+        }); table.append(body); root.append(table);
+        if (d.id === 'reachability') root.append(nestedTable(['规则', '源 → 目的', '结论 / 说明'], (current.data.checks?.reachability?.items || []).map(function (i) { return [i.ruleName, i.srcIp && i.dstIp ? i.srcIp + ' → ' + i.dstIp : '无适用检查对', (recordLabels[i.status] || i.status) + '：' + i.message]; }), 'print-reach-record'));
+      });
+    });
+    root.append(numberedHeading(2, '4', '报告与依据'));
+    append(root, el('h3', '', '完整结构化来源（保留一次）'));
+    const pre = el('pre', '', JSON.stringify(current.data, null, 2)); pre.id = 'print-source'; root.append(pre);
+    const css = 'body{font:13px/1.7 "Noto Sans CJK SC",system-ui,sans-serif;color:#283544;margin:30px}h1{font-size:24px;color:#203b57}h2{font-size:17px;margin:28px 0 14px;color:#254a71}h3{font-size:14px;margin:18px 0 9px}table{border-collapse:collapse;width:100%;margin:15px 0;font-size:11px}td,th{border-bottom:1px solid #ddd;text-align:left;padding:8px;vertical-align:top;overflow-wrap:anywhere}td small,td strong{display:block}small{color:#617083}pre{white-space:pre-wrap;overflow-wrap:anywhere;font:10px/1.6 monospace}.section-number,.item-number{font-variant-numeric:tabular-nums;margin-right:10px;color:#42698b}.report-identity{font-size:11px;overflow-wrap:anywhere}.identity-label{margin-right:12px}.overall-verdict{font-weight:550}.overall-verdict>strong{color:#a34439;margin-right:12px}.summary-line{display:flex;gap:20px;padding:5px 0;border-bottom:1px solid #e5e9ee}.summary-name{width:140px;flex:none}.summary-value{margin:0}.priority-list{list-style:none;padding:0}.priority-item{margin-bottom:20px}.priority-heading{display:flex;gap:4px}.issue-advice{color:#234568}.issue-followup summary{display:none}.nested-scroll{max-height:none;overflow:visible}.print-action{padding:10px 15px}.report-heading{border-bottom:1px solid #dce4ed;padding-bottom:12px}@media print{.print-action{display:none}tr{break-inside:avoid}h2,h3{break-after:avoid}}';
+    const html = '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><title>安全巡检 · 全量打印预览</title><style>' + css + '</style><body><button class="print-action" onclick="window.print()">打印 / 保存PDF</button>' + root.outerHTML + '</body></html>';
+    return html;
+  }
+  function openPrint() {
+    if(window.dsh?.requestResource){window.dsh.requestResource('print','report').catch(function(error){document.querySelector('.resource-status').textContent=error.message;});return;}
+    const url = URL.createObjectURL(new Blob([printDocument()], { type: 'text/html' })); window.open(url, '_blank'); setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+  }
+  current = prepare(scenario); renderReport();
+  document.getElementById('answer').dataset.runId=current.data.run_id;
+  if(document.documentElement.dataset.dshFileAction==='print')setTimeout(function(){const html=printDocument();document.open();document.write(html);document.close();},0);
+})();
+</script></body></html>

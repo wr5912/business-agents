@@ -1,0 +1,30 @@
+{
+  "schemaVersion": 1,
+  "groups": [
+    {
+      "checksums": "dsh/managed/dsh-voice-hub/assets/kws/SHA256SUMS",
+      "files": [
+        "sherpa-onnx-wasm-kws-main.data",
+        "sherpa-onnx-wasm-kws-main.wasm"
+      ]
+    },
+    {
+      "checksums": "dsh/managed/dsh-think-zh/SHA256SUMS",
+      "directory": "dsh/managed/dsh-think-zh/lib",
+      "files": [
+        "config.d.ts",
+        "config.js",
+        "index.d.ts",
+        "index.js",
+        "injector.d.ts",
+        "injector.js",
+        "preturn.d.ts",
+        "preturn.js",
+        "runtime.d.ts",
+        "runtime.js",
+        "types.d.ts",
+        "types.js"
+      ]
+    }
+  ]
+}
