@@ -92,7 +92,9 @@ export function faultRunSummary(run, detail, intent) {
     ? `同次已读取的流量记录中，放行 ${flow.passed_count} 条、阻断 ${flow.failed_count} 条。${path?.complete === true ? '' : '实际经过的路径仍待核实。'}` : ''
   const policy = causes.find(cause => cause.id === 'policy-block')
   const policyText = policy && ['unknown', 'supported', 'insufficient_capability', 'conflict'].includes(policy.status)
-    ? '策略阻挡仍待核查。' : ''
+    ? policy.status === 'unknown' && flow?.passed_count > 0 && flow.failed_count === 0
+      ? '已查记录未发现策略阻断。' : '缺少将策略记录关联到故障连接的证据。'
+    : ''
   const service = causes.find(cause => cause.id === 'service-not-listening')
   const serviceText = service && ['unknown', 'insufficient_capability'].includes(service.status)
     ? '目标端口的监听进程和服务状态仍待核实。' : ''

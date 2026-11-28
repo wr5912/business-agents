@@ -41,6 +41,23 @@ test('排故结论用中文，SOC 证据原值保留大小写并附中文说明'
   assert.match(html, /实际阻断待核实/u)
 })
 
+test('放行记录未证实用户所述故障，策略行说明覆盖范围', () => {
+  const runId = 'run-policy-window'
+  const html = render({
+    kind: 'business-access', run_id: runId,
+    unified_conclusion: { rootCause: { statusCode: 'UNKNOWN' } },
+    items: [{
+      id: 'flows', check: 'policyEvidence', run_id: runId, execution_status: 'completed',
+      flow_summary: { passed_count: 100, failed_count: 0 },
+    }],
+    causes: [{ id: 'policy-block', status: 'unknown' }],
+  })
+  assert.match(html, /class="judgement-lead">本次未证实访问失败</u)
+  assert.match(html, /已查记录未发现策略阻断/u)
+  assert.match(html, /实际路径覆盖仍需核实/u)
+  assert.doesNotMatch(html, /规则是否影响连接尚未确认/u)
+})
+
 test('无效 SOC 状态、无记录、未知和有效离线分别显示', () => {
   for (const [raw, message] of [
     ['undefine', 'undefine（返回异常，缺少有效结果）'],
@@ -322,7 +339,7 @@ test('有同次探测反证时报告排除本轮目标离线，目标监听仍�
       { id: 'listener', run_id: runId, check: 'portEvidence', execution_status: 'completed', evidence: { status: 'NO_RECORD' } },
     ],
   })
-  assert.match(html, /class="reading-note">已排除本轮目标设备离线假设。.*SOC 没有目标端口的监听记录/u)
+  assert.match(html, /class="reading-note">已排除本轮目标设备离线假设。.*SOC 查询阶段返回 NO_RECORD/u)
   assert.match(html, /data-state="refuted">已排除/u)
   assert.match(html, /SOC 探测记录为可达，观测时间 2026-11-27T18:05:20.118321。/u)
   assert.match(html, /SOC 标记代理心跳已过期，最后心跳时间 2026-11-10T08:57:59.298349。/u)

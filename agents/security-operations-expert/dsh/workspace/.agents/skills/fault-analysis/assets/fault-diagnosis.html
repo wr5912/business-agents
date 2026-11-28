@@ -740,6 +740,11 @@ if(rows.length)applyFilter();
       && entry.item.execution_status === "completed" && /(?:^|-)soc-state$/u.test(entry.item.check))?.item;
     const listeningUnrecorded = facts => facts.some(entry => sameRun(entry) && entry.item.execution_status === "completed"
       && entry.item.check === "portEvidence" && String(entry.item.evidence?.status).toUpperCase() === "NO_RECORD");
+    const policyFlowItem = byCheck.get("policyEvidence");
+    const flows = policyFlowItem?.item.execution_status === "completed" && sameRun(policyFlowItem) ? asObject(policyFlowItem.item.flow_summary) : {};
+    const hasPassOnly = flows.passed_count > 0 && flows.failed_count === 0;
+    const verificationFact = byCheck.get("endpointVerification");
+    const verification = verificationFact && sameRun(verificationFact) ? asObject(verificationFact.item.endpoint_verification) : {};
     const stateCn = (cause) => {
       const id = String(cause.id);
       if (refutedOf(cause)) return "已排除";
@@ -758,10 +763,15 @@ if(rows.length)applyFilter();
       }
       const facts = factsFor(cause).filter(sameRun);
       if (id === "service-not-listening" && listeningUnrecorded(facts)) return "没有端口监听记录";
-      if (id === "policy-block") return "规则是否影响连接尚未确认";
-      if (id === "link-abnormal" && !facts.some(entry => entry.item.business_path?.complete === true)) return "缺少实际经过设备和接口";
+      if (id === "policy-block") {
+        if (cause.status === "supported" || facts.some(entry => records(entry.item.policy_checks).some(check => check.status === "abnormal"))) return "发现策略拒绝线索";
+        if (hasPassOnly) return "已查记录未发现策略阻断";
+        if (flows.failed_count > 0) return "查到拒绝记录，尚未关联故障会话";
+      }
       if (facts.some(entry => entry.item.execution_status === "failed")) return "检查失败";
       if (facts.some(entry => entry.item.execution_status === "unavailable")) return "当前无法执行此项检查";
+      if (id === "policy-block") return "缺少实际策略命中证据";
+      if (id === "link-abnormal" && !facts.some(entry => entry.item.business_path?.complete === true)) return "缺少实际经过设备和接口";
       if (cause.status === "supported") return "发现异常，根因尚未确认";
       return "证据不足，无法判断";
     };
@@ -797,10 +807,13 @@ if(rows.length)applyFilter();
             ? protocol + "/" + port + " 是否可用仍需核实。" : "本次业务连接是否可用仍需核实。");
       }
       if (endpoint && ["查到在线记录","查到离线记录"].includes(stateCn(cause))) return "这是 SOC 保存的设备状态记录，业务连接是否受到影响仍需核实。";
-      if (id === "service-not-listening" && listeningUnrecorded(facts)) return "SOC 未返回该端口的监听记录，请在目标主机核对监听和服务进程。";
+      if (id === "service-not-listening" && listeningUnrecorded(facts)) return "SOC 未返回该端口的监听记录。"
+        + text(verification.target?.reason, "请在目标主机核对监听和服务进程。");
       if (id === "policy-block") {
         const checks2 = facts.flatMap((entry) => records(entry.item.policy_checks));
         if (checks2.some((check) => check.status === "abnormal")) return "发现策略拒绝线索，实际阻断待核实。";
+        if (hasPassOnly) return facts.some(entry => entry.item.business_path?.complete === true) ? "SOC 返回的流量记录均为放行，仍需关联故障时的实际连接。"
+          : "SOC 返回的流量记录均为放行，实际路径覆盖仍需核实。";
         if (checks2.length) return "\u9010\u53F0\u68C0\u67E5\u7ED3\u679C\u89C1\u4E0A\uFF1B\u5F85\u6838\u67E5\u7684\u8BBE\u5907\u7EE7\u7EED\u4FDD\u7559\u3002";
         return "\u4ECD\u9700\u786E\u8BA4\u8DEF\u5F84\u5B9E\u9645\u7ECF\u8FC7\u7684\u8BBE\u5907\uFF0C\u5E76\u8865\u9F50\u672A\u80FD\u89E3\u6790\u7684\u7B56\u7565\u8BB0\u5F55\u3002";
       }
@@ -890,11 +903,9 @@ if(rows.length)applyFilter();
     const pathOverview = offline ? "" : faultFill("path", { NODES: pathSummary, REFERENCE: fragment(
       [pathEntry, completePath ? null : routeEntry].filter(Boolean).map(cite).join(" ")
     ) });
-    const flowItem = byCheck.get("policyEvidence");
-    const flows = flowItem?.item.execution_status === "completed" && sameRun(flowItem) ? asObject(flowItem.item.flow_summary) : {};
-    const connectionStatus = flows.passed_count > 0 && flows.failed_count > 0 ? "有放行和阻断记录，当前连接尚未确认"
-      : flows.failed_count > 0 ? "有阻断记录，当前连接尚未确认"
-      : flows.passed_count > 0 ? "有放行记录，当前连接尚未确认" : "尚未核实该连接是否失败";
+    const connectionStatus = flows.passed_count > 0 && flows.failed_count > 0 ? "SOC 返回放行和阻断记录，尚未关联到原客户端的故障连接"
+      : flows.failed_count > 0 ? "SOC 返回阻断记录，尚未关联到原客户端的故障连接"
+      : flows.passed_count > 0 ? "SOC 返回放行记录，原客户端建连尚未核实" : "";
     const nextSteps = [asObject(c.primaryRecommendation), ...records(c.followupRecommendations)]
       .filter((item) => typeof item.title === "string" && item.title.trim());
     const rootStatus = root.statusCode;
@@ -911,9 +922,10 @@ if(rows.length)applyFilter();
       && reachableProbe(endpointOf(cause) ?? {})).map(cause => cause.id === "source-abnormal" ? "源端" : "目标");
     const observations = offline ? [] : [
       reachableEndpoints.length ? `已排除本轮${reachableEndpoints.join("、")}设备离线假设` : "",
-      flows.passed_count > 0 || flows.failed_count > 0 ? connectionStatus : "",
+      connectionStatus,
+      verification.source?.reason ? "补证能力核对 · " + verification.source.reason.replace(/。$/u, "") : "",
       completePath ? "" : "实际经过路径尚未确认",
-      listeningUnrecorded(evidence) ? "SOC 没有目标端口的监听记录" : ""
+      listeningUnrecorded(evidence) ? "SOC 查询阶段返回 NO_RECORD，未取得目标端口监听记录" : ""
     ].filter(Boolean);
     let judgementNote = rootStatus !== "SUPPORTED" && observations.length ? observations.join("。") + "。" : text(root.note, "本次证据仍不足以确定原因。");
     if (rootStatus === "CONFIRMED") {
@@ -927,6 +939,8 @@ if(rows.length)applyFilter();
       }
     } else if (rootStatus === "SUPPORTED" && present(root.title)) {
       judgementTitle = "待核实原因 · " + rootTitle;
+    } else if (!offline && rootStatus === "UNKNOWN") {
+      judgementTitle = "本次未证实访问失败";
     }
     const rootEvidence = ["CONFIRMED", "SUPPORTED"].includes(rootStatus) && judgementTitle !== "根因结论待核对"
       ? rootFacts.slice(0, 2).map((entry) => '<p class="root-evidence">' + faultFill("fact", {

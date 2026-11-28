@@ -9,6 +9,7 @@ import { registerDeviceStatus } from './device-status-runtime.mjs'
 import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedInspectionRegion } from './inspection-preparation-runtime.mjs'
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs'
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs'
+import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint } from './fault-endpoint-probe.mjs'
 import { accessRequestDirection, inventoryResolutionText, inventoryTargetForTurn, namedAccessEndpoints, namedAccessProgress,
   registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 
@@ -198,10 +199,12 @@ const faultWaitMs = 75_000
 
 type ReportDelivery = {
   kind: 'inspection' | 'fault'; turn: number; step: number; runId: string; workflow: string; callId: string; sourceId: string;
-  resumed?: boolean; view?: 'summary'; intent?: string; emitted?: boolean; claimed?: boolean; closingText?: string; failure?: string
+  resumed?: boolean; view?: 'summary' | 'verification'; intent?: string; emitted?: boolean; claimed?: boolean; closingText?: string; failure?: string
   start?: { name: string; args: RecordValue }
   resolveInput?: 'inventory' | 'access'
   requiresAdmission?: boolean
+  fallback?: boolean
+  originalLink?: string
 }
 
 function inspectionExecutionRequested(text: string) {
@@ -414,6 +417,17 @@ function operatorResultSource(ctx: any, agent: any, turn: number, step: number, 
   const user = inbound ? { data: inbound } : recorded && recorded.seq > start.seq ? recorded : undefined
   if (!user?.data?.id || user.data.source.kind !== 'user' || Object.hasOwn(user.data.source, 'dshUiReceipt')) return
   const prompt = requestText(user).trim().replace(/[。！？?!]+$/gu, '')
+  const probe = instanceProbeMode(prompt)
+  if (probe) {
+    const base = { sourceId: user.data.id, kind: 'fault' as const, runId: '', workflow: '' }
+    try {
+      const origin = selectTroubleshootingRun(agent.id, events.filter(event => event.seq < start.seq), undefined, canonical)
+      if (origin?.workflow === 'troubleshooting-business-access') {
+        return { ...base, runId: origin.run_id, workflow: origin.workflow, view: 'verification' as const, intent: probe }
+      }
+    } catch { /* 按本会话原始运行核对，来源未知时保持未执行。 */ }
+    return { ...base, closingText: '本会话没有可核对的原业务访问排故，实例侧探测未执行。' }
+  }
   const inspection = inspectionResultQuestion(prompt)
   const fault = operatorFaultQuestion(prompt)
   const report = operatorReportQuestion(prompt)
@@ -576,7 +590,7 @@ export function apply(ctx: any) {
         && event.data.turn === turn && event.data.step === current.step && event.data.message?.source?.callId === current.callId
         && event.data.message?.toolCallId === current.callId)
       const report = receipt?.data.meta ?? receipt?.data.message.meta
-      if (current.view === 'summary') {
+      if (current.view === 'summary' || current.view === 'verification') {
         const content = receipt?.data.message?.content?.find((part: any) => part.type === 'text')?.text
         let result = report
         if (!result && typeof content === 'string') {
@@ -585,7 +599,9 @@ export function apply(ctx: any) {
         current.closingText = receipt?.data.message.isError !== true && result?.session_id === agent.id
           && result.run_id === current.runId && result.kind === current.kind && typeof result.summary_text === 'string'
           ? result.summary_text
-          : current.failure ?? '原运行摘要未能读取，已保留原运行。'
+          : current.failure ?? (current.view === 'verification' ? '未取得可确认的实例侧探测回执，已保留原运行。'
+            : '原运行摘要未能读取，已保留原运行。')
+        if (current.originalLink) current.closingText = current.originalLink + '\n\n' + current.closingText
         ready.set(agent.id, current)
         return decision
       }
@@ -595,6 +611,16 @@ export function apply(ctx: any) {
       const shown = saved && report.presentation?.schema === 'inspection-chat/v1' && report.presentation.run_id === current.runId
       const noun = current.kind === 'inspection' ? '巡检' : '排故'
       const link = saved ? `[${report.filename}](${report.file_path})` : ''
+      const user = inspectionRequest(agent.session.snapshotEvents())
+      const fallback = saved && current.workflow === 'troubleshooting-business-access' && user?.data.id === current.sourceId
+        ? instanceFallbackMode(requestText(user)) : undefined
+      if (fallback) {
+        const delivery: ReportDelivery = { kind: 'fault', turn, step, runId: current.runId, workflow: current.workflow, sourceId: current.sourceId,
+          callId: `fault-verification-${randomUUID()}`, view: 'verification', intent: fallback, fallback: true, originalLink: link }
+        deliveries.set(agent.id, delivery)
+        ready.set(agent.id, delivery)
+        return decision
+      }
       current.closingText = saved
         ? current.kind === 'fault' ? link : `${shown ? '巡检结果已展示，可查看完整明细和原始报告。' : '可查看本次巡检的原始报告。'}\n\n${link}`
         : `${current.failure ?? `原${noun}报告交付未成功，已保留原运行。`}\n\n运行标识：${current.runId}`
@@ -679,7 +705,7 @@ export function apply(ctx: any) {
     parameters: { type: 'object', additionalProperties: false, required: ['kind'], properties: {
       kind: { type: 'string', enum: ['inspection', 'fault'] },
       run_id: { type: 'string', description: '可选：本会话真实启动回执的原运行编号；只核指定运行，失败、运行中或未知不得切换。inspection多run指代不清先询问；只有用户明确要求最近已完成时才传selection。fault仅允许本会话真实启动的troubleshooting故障运行，省略默认最新尝试。显式原Run不代表最新。' },
-      view: { type: 'string', enum: ['summary'], description: '仅受管的同次巡检或排故追问读取结构化摘要，不生成或导出文件。' },
+      view: { type: 'string', enum: ['summary', 'verification'], description: '仅由受管运行时使用。summary 读取同次摘要。verification 核对原排故后按当前用户请求执行实例侧对照。' },
       selection: { type: 'string', enum: ['latest_completed'], description: '仅inspection：只有用户明确要求“最近已完成的巡检报告”时，由助手按语义填写；与run_id/attachment_id互斥。可跳过已核验的未完成/失败运行，须在交付说明所选run及被跳过状态，不称为最新巡检结果。其他含糊指代不得填写。' },
       child_id: { type: 'string', description: '可选，仅无新故障组合来源时：明确导出本会话指定已完成子分析；不得与analysis/run_id混用。主助手已补证时应改用analysis。' },
       analysis: { type: 'string', minLength: 1, maxLength: 65536, description: '仅无新故障组合来源时：主助手依据本会话实际SOC只读回执整理的完整可见报告正文，含事实、推断、证据缺口、未执行建议；不是HTML或隐藏reasoning。语义分析由模型负责，来源由入口核对。' },
@@ -722,8 +748,8 @@ export function apply(ctx: any) {
         return { ...session, reuseOnly: false }
       }
       if (args?.view !== undefined) {
-        if (automatic?.view !== 'summary' || Object.keys(args).some(key => !['kind', 'run_id', 'view'].includes(key))) {
-          throw new Error('同次运行摘要仅由当前受管追问读取')
+        if (!automatic?.view || Object.keys(args).some(key => !['kind', 'run_id', 'view'].includes(key))) {
+          throw new Error('运行摘要和实例侧对照仅由当前受管请求调用')
         }
         const { agent, events } = requireDelivery()
         const kind = automatic.kind
@@ -775,6 +801,16 @@ export function apply(ctx: any) {
           }
           binding.assertCurrent()
           requireDelivery()
+          if (automatic.view === 'verification') {
+            const mode = automatic.intent
+            if (mode !== 'tcp' && mode !== 'icmp') throw new Error('缺少当前请求授权的探测方式')
+            if (automatic.fallback && !instanceProbeNeeded(detail, mode)) return reply('原运行已有对应的 SOC 状态证据，本次补测条件未触发。')
+            let input
+            try { input = instanceProbeInput(detail, mode) }
+            catch (error) { return reply(error instanceof Error ? error.message : '原连接不适用实例侧探测。') }
+            const observation = await observeInstanceEndpoint(input, exec.signal)
+            return { ...reply(instanceProbeSummary(observation, detail)), observation }
+          }
           return reply(kind === 'inspection' ? inspectionRunSummary(run, detail, automatic.intent)
             : faultRunSummary(run, detail, automatic.intent))
         } catch {
@@ -1066,7 +1102,9 @@ export function apply(ctx: any) {
           || printAttachment.attachmentId !== `sha256:${sha256}`) throw new Error('同次巡检打印附件的名称、路径、字节数或摘要不一致，未交付打印资源。')
         inspectionPresentation.printResource = { session_id: agent.id, file_path: printPath, filename: printName, bytes: printData.byteLength, sha256 }
       }
-      if (faultPresentation) exec.concludeTurn()
+      const continueVerification = autoFault?.workflow === 'troubleshooting-business-access' && request
+        && instanceFallbackMode(requestText(request))
+      if (faultPresentation && !continueVerification) exec.concludeTurn()
       return { schema_version: 'security-report/v1', kind: args.kind, session_id: agent.id,
         file_path: path, filename: attachment.name, content_type: 'text/html; charset=utf-8', bytes: attachment.bytes,
         sha256: createHash('sha256').update(data).digest('hex'), attachment_id: attachment.attachmentId,

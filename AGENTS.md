@@ -5,6 +5,7 @@
 维护时保持 `harness.yaml` 声明的相对装载路径完整；需求、定义、验收标准和主线 Harness 在本仓库保持一份当前事实源。Experiment、Run、Decision、发布来源和历史证据由 `harness-engineering-platform-data` 管理；Run 必须保存本仓库提交与评测文件摘要，不能用后续编辑覆盖历史口径。配置和凭据可一同纳入 Git。会话、日志、缓存和依赖目录保持本地忽略。
 
 提交前运行 `python3 tools/check_agents.py`、相关构建与测试；业务行为变化还须通过平台实际评测。
+用户要求提交代码时，完成验证后提交并推送到约定远端的独立业务分支，再核对远端提交。
 
 原生 MCP 配置随所属业务 Harness 的 DSH 文件保存；MCP 框架属于 harness-engineering-platform，用户配置的服务和组合编排属于 harness-engineering-platform-data，配置与开发方法属于 platform-manager-dsh-home。Harness 不存数据库，不增加 `agent/` 包装层或逐智能体的研发 AGENTS.md、README.md、source.yaml。
 
