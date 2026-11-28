@@ -331,7 +331,8 @@ export function namedAccessProgress(agent, message) {
   if (conflict) return { originId, state: 'conflict' }
   if (!source) {
     const sourceState = targets.source?.state
-    return { originId, state: 'needs_source', ...(sourceState && { sourceState }), candidates: targets.source?.candidates }
+    return { originId, state: 'needs_source', ...(sourceState && { sourceState }),
+      ...(targets.source?.candidates && { candidates: targets.source.candidates }) }
   }
   if (targets.target?.state === 'needs_selection' || targets.service?.state === 'needs_selection') {
     return { originId, state: 'needs_target', candidates: targets.target?.candidates ?? targets.service?.candidates }
@@ -525,10 +526,10 @@ export function registerInputTargetResolution(ctx, readTool) {
         const { deviceStatus, ...result } = value
         return [{ type: 'text', text: JSON.stringify({ ...result, ...(deviceStatus && { listed: deviceStatus.listed }) }) }]
       },
-      presentationMeta: (_args, value) => value.deviceStatus && ({
+      presentationMeta: (_args, value) => value.deviceStatus ? {
         v: 1, status: 'static', html: renderDeviceStatus(value.deviceStatus), title: '设备状态查询结果',
         description: '查看所选设备或区域在 SOC 中的状态。', waitForInteraction: false, deviceStatus: value.deviceStatus,
-      }),
+      } : {},
     },
     async execute(args, exec) {
       const { agent, signal } = exec

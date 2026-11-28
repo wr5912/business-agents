@@ -107,6 +107,7 @@ test('fuzzy device and region queries wait for selection and only display the ch
     const pending = await resolver.execute({ [role]: query }, { agent, callId: 'pending' })
     assert.equal(pending.targets[role].state, 'needs_selection')
     assert.equal(pending.deviceStatus, undefined)
+    assert.deepEqual(resolver.output.presentationMeta({}, pending), {})
     if (role === 'source') assert.equal(pending.access.state, 'needs_source')
     accept = true
     events[0].data.id = 'confirmed'
@@ -115,6 +116,8 @@ test('fuzzy device and region queries wait for selection and only display the ch
     if (role === 'source') {
       assert.equal(picked.access.state, 'ready')
       assert.deepEqual(picked.access.args.source, { ip: north.ip, assetId: north.assetId })
+      assert.deepEqual(JSON.parse(JSON.stringify(picked)), picked)
+      assert.deepEqual(resolver.output.presentationMeta({}, picked), {})
     } else {
       assert.equal(picked.deviceStatus.status, 'completed')
       assert.deepEqual(picked.deviceStatus.rows.map(row => row.ip), [north.ip])
