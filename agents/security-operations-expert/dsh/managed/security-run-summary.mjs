@@ -88,15 +88,19 @@ export function faultRunSummary(run, detail, intent) {
   if (intent === 'next') return [summary, judgement, recommendation].filter(Boolean).join('\n\n')
   const flow = facts.find(item => item.check === 'policyEvidence')?.flow_summary
   const path = facts.find(item => item.business_path)?.business_path ?? detail.business_path
+  const completePath = path?.complete === true && rows(path.nodes).filter(node => node.name || node.id || node.ip).length > 1
   const traffic = count(flow?.passed_count) && count(flow?.failed_count)
-    ? `同次已读取的流量记录中，放行 ${flow.passed_count} 条、阻断 ${flow.failed_count} 条。${path?.complete === true ? '' : '实际经过的路径仍待核实。'}` : ''
+    ? `同次已读取的流量记录中，放行 ${flow.passed_count} 条、阻断 ${flow.failed_count} 条。${completePath ? '' : '实际经过的路径仍待核实。'}` : ''
   const policy = causes.find(cause => cause.id === 'policy-block')
-  const policyText = policy && ['unknown', 'supported', 'insufficient_capability', 'conflict'].includes(policy.status)
-    ? policy.status === 'unknown' && flow?.passed_count > 0 && flow.failed_count === 0
-      ? '已查记录未发现策略阻断。' : '缺少将策略记录关联到故障连接的证据。'
-    : ''
+  const hasPassOnly = policy?.status === 'unknown' && count(flow?.count) && flow.count > 0
+    && flow.passed_count === flow.count && flow.failed_count === 0
+  const policyText = hasPassOnly
+    ? `SOC 返回的 ${flow.count} 条记录均为放行，已查记录中未发现策略阻断。`
+      + (completePath ? '仍需关联故障时的实际连接。' : '原客户端这次访问的实际路径尚未核实，策略影响仍待核查。')
+    : traffic + (policy && ['unknown', 'supported', 'insufficient_capability', 'conflict'].includes(policy.status)
+      ? '缺少将策略记录关联到故障连接的证据。' : '')
   const service = causes.find(cause => cause.id === 'service-not-listening')
   const serviceText = service && ['unknown', 'insufficient_capability'].includes(service.status)
     ? '目标端口的监听进程和服务状态仍待核实。' : ''
-  return [summary, judgement, traffic + policyText + serviceText, recommendation].filter(Boolean).join('\n\n')
+  return [summary, judgement, policyText + serviceText, recommendation].filter(Boolean).join('\n\n')
 }

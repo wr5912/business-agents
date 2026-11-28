@@ -769,13 +769,13 @@ test('巡检失败追问区分计划范围和实际缺口，原运行与失败�
 test('业务访问放行日志只作原证据，追问保留策略与目标监听待核实', async t => {
   const detail = { kind: 'business-access', run_id: runId,
     items: [{ check: 'policyEvidence', run_id: runId, execution_status: 'completed',
-      flow_summary: { passed_count: 100, failed_count: 0 } }],
+      flow_summary: { count: 100, passed_count: 100, failed_count: 0 } }],
     causes: [{ id: 'policy-block', status: 'unknown' }, { id: 'service-not-listening', status: 'unknown' }],
     unified_conclusion: { runId, incidentSummary: '本次连接待核实', rootCause: { statusCode: 'UNKNOWN', title: '根因尚未确认' },
       primaryRecommendation: { title: '核实目标的监听进程' } } }
   const f = await fixture(t, 'fault', { summaryDetail: detail, nativeGroup: true })
   const output = await readOperatorAnswer(f, '现在查到什么了？')
-  assert.match(output, /放行 100 条、阻断 0 条.*实际经过的路径仍待核实.*已查记录未发现策略阻断.*监听进程和服务状态仍待核实/u)
+  assert.match(output, /SOC 返回的 100 条记录均为放行，已查记录中未发现策略阻断。原客户端这次访问的实际路径尚未核实，策略影响仍待核查。.*监听进程和服务状态仍待核实/u)
   assert.doesNotMatch(output, /可排除被防火墙拦|未监听是根因/u)
   assert.deepEqual(f.readCalls.map(call => call.raw), ['get_composition_run', 'get_composition_artifact'])
 })
