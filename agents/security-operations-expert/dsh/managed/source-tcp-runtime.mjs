@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isIPv4 } from 'node:net'
+import { selectTroubleshootingRun } from './security-report-source.mjs'
 
 export const name = 'source-tcp-runtime'
 export const inject = ['mcpSessionManager']
@@ -17,7 +18,7 @@ const resultOf = event => {
   return json(text(event?.data?.message))
 }
 
-export function context(events, names) {
+export function context(events, names, sessionId) {
   const user = events.filter(e => e.type === 'user/message' && e.data?.source?.kind === 'user').at(-1)
   const turn = events.filter(e => e.type === 'turn/start').at(-1)?.data.turn
   const calls = events.filter(e => e.type === 'tool/call').map(e => ({ ...e.data, seq: e.seq }))
@@ -28,16 +29,32 @@ export function context(events, names) {
   const candidatesCall = calls.filter(c => c.name === names.candidates && json(c.arguments)?.actionKey === actionKey).at(-1)
   const candidates = resultOf(results.get(candidatesCall?.callId))?.data
   const input = text(user?.data)
+  const faultFollowup = /^(?:请\s*)?(?:按|沿用)(?:刚才的?|上一轮的?|原)(?:排故)?连接(?:做|进行|执行)?源端\s*TCP\s*探测[。！!\s]*$/iu.test(input.trim())
+  let originalPair
+  if (faultFollowup && names.diagnose && sessionId) {
+    try {
+      const run = selectTroubleshootingRun(sessionId, events, undefined,
+        name => name === names.diagnose ? 'mcp__troubleshooting-compositions__diagnose_business_access' : name)
+      const request = json(calls.find(call => call.callId === run?.start_call_id)?.arguments)
+      if (run?.workflow === 'troubleshooting-business-access' && request?.protocol === 'tcp'
+        && isIPv4(request.source?.ip ?? '') && isIPv4(request.target?.ip ?? '') && portValid(request.port)) {
+        originalPair = { sourceIp: request.source.ip, targetIp: request.target.ip, port: request.port }
+      }
+    } catch {
+      // 原组合来源缺失、冲突或未知时，不能从对话文本猜测原连接。
+    }
+  }
   const pairs = [...input.matchAll(/(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})\s*[:：]\s*(\d{1,5})(?!\d)/g)]
     .map(m => ({ targetIp: m[1], port: Number(m[2]) })).filter(p => isIPv4(p.targetIp) && portValid(p.port))
   const followup = !!previous && (/探|测/.test(input) || /^\s*\d[\d.:：\s,，、]+$/.test(input)) && !/不[再要]?探|不要|取消|仅|只问|为什么|为何|查询|记录|结果|预览|能否|可以吗|吗[？?]?$/.test(input)
   const active = current.length > 0 || /源端\s*TCP|diagnose-source-tcp/i.test(input) || followup || (!!candidatesCall && pairs.length > 0 && /^\s*\d[\d.:：\s,，、]+$/.test(input))
-  return { user, turn, calls, results, current, previous, candidatesCall, candidates, input, pairs, followup, active }
+  return { user, turn, calls, results, current, previous, candidatesCall, candidates, input, pairs, followup, active, faultFollowup, originalPair }
 }
 
 export function requestBody(body, state) {
   const p = body?.params
   if (!p || !isIPv4(p.sourceIp ?? '') || !isIPv4(p.targetIp ?? '') || !portValid(p.port)) throw new Error('探测参数不完整或格式无效，本次未执行。')
+  if ((state.faultFollowup || state.originalPair) && !same(p, state.originalPair)) throw new Error('本次探测必须沿用原排故连接。')
   const device = Array.isArray(state.candidates) && state.candidates.find(d => d.mode === 'device' && d.value === body.target?.value && d.ip === p.sourceIp)
   if (!device || body.target?.mode !== 'device') throw new Error('探测源尚未匹配动作库真实候选，本次未执行。请先选择候选设备。')
   if (state.pairs.length && !state.pairs.some(v => v.targetIp === p.targetIp && v.port === p.port)) throw new Error('目的 IP 或端口与本次请求不一致，本次未执行。')
@@ -109,12 +126,43 @@ export function apply(ctx) {
     const agent = agents.get(options.sessionId)?.deref()
     if (!agent || options.purpose) return next()
     const resolve = operation => ctx.mcpSessionManager.resolveTool('policy-response', operation) || ctx.mcpSessionManager.resolveTool('ai-soc-response', operation)
-    const names = { execute: resolve('execute_resp_agent_actions'), candidates: resolve('get_resp_actions_target_candidates'), query: resolve('get_resp_agent_actions_executions') }
+    const names = { execute: resolve('execute_resp_agent_actions'), candidates: resolve('get_resp_actions_target_candidates'), query: resolve('get_resp_agent_actions_executions'),
+      diagnose: ctx.mcpSessionManager.resolveTool('troubleshooting-compositions', 'diagnose_business_access') }
     if (!names.execute) return next()
-    const state = context(agent.session.snapshotEvents(), names)
+    const state = context(agent.session.snapshotEvents(), names, agent.session.id)
     if (!state.active) return next()
     const available = name => options.tools?.some(t => t.name === name)
     return (async function* () {
+      if (state.faultFollowup && !state.current.length) {
+        if (!state.originalPair) {
+          yield* blocksStream([textBlock('缺少可核对的原排故连接，本次未执行探测。')]); return
+        }
+        if (state.candidatesCall?.turn !== state.turn && available(names.candidates)) {
+          yield* blocksStream([callBlock(names.candidates, { actionKey })]); return
+        }
+        const matches = (Array.isArray(state.candidates) && state.candidatesCall?.turn === state.turn ? state.candidates : [])
+          .filter(device => device.mode === 'device' && device.ip === state.originalPair.sourceIp && typeof device.value === 'string' && device.value.trim())
+        if (matches.length !== 1 || !available(names.execute)) {
+          const reason = matches.length > 1 ? '原客户端匹配多个 SOC 候选' : !Array.isArray(state.candidates)
+            ? 'SOC 候选目录不可读取' : !matches.length ? '原客户端不在 SOC 合格候选中' : '本会话未授权使用 SOC 探测动作'
+          yield* blocksStream([textBlock(`${reason}，本次未执行探测。`)]); return
+        }
+        const body = requestBody({ actionKey, params: state.originalPair, target: { mode: 'device', value: matches[0].value } }, state)
+        yield* blocksStream([callBlock(names.execute, { body })]); return
+      }
+      if (state.faultFollowup) {
+        const call = state.current[0], requestId = bodyOf(call).requestId
+        const query = state.calls.findLast(item => item.turn === state.turn && item.name === names.query && json(item.arguments)?.requestId === requestId)
+        const probe = receipt(call, resultOf(state.results.get(query?.callId))) || receipt(call, resultOf(state.results.get(call.callId)))
+        if (probe?.data.finished) {
+          const verdict = probe.observation?.reason === 'OPEN' ? '本次未复现 TCP 建连失败。\n\n' : ''
+          yield* blocksStream([textBlock(verdict + render([probe], Array.isArray(state.candidates) ? state.candidates : []))]); return
+        }
+        if (!query && available(names.query)) {
+          yield* blocksStream([callBlock(names.query, { requestId })]); return
+        }
+        yield* blocksStream([textBlock('原探测未返回可确认的终态，沿用原请求查询。')]); return
+      }
       // 明确的连续 IP:端口请求由运行时补齐真实工具步骤，不依赖模型记得执行。
       if (state.followup && state.pairs.length && !state.current.length) {
         const query = state.calls.filter(c => c.name === names.query && json(c.arguments)?.requestId === bodyOf(state.previous).requestId).at(-1)

@@ -20,6 +20,55 @@ test('source TCP request is bound to a real selected candidate and current user 
   assert.throws(() => requestBody({ ...body, target: { mode: 'device', value: 'other' } }, state), /真实候选/)
 })
 
+test('排故接续只使用原冻结的源、目的和端口', () => {
+  const followup = { ...state, originalPair: body.params, pairs: [] }
+  assert.deepEqual(requestBody(body, followup).params, body.params)
+  assert.throws(() => requestBody({ ...body, params: { ...body.params, port: 443 } }, followup), /原排故连接/)
+})
+
+test('明确要求原连接实测时先查同轮候选，再发一次同范围动作', async () => {
+  const hooks = {}, events = []
+  const add = (type, data) => events.push({ seq: events.length + 1, type, data })
+  const user = (id, text) => add('user/message', { id, role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text }] })
+  const call = (callId, name, args, turn, step) => add('tool/call', { callId, name, arguments: JSON.stringify(args), turn, step })
+  const result = (callId, value, turn, step) => add('tool/result', { turn, step, message: {
+    role: 'tool', toolCallId: callId, source: { kind: 'tool', callId }, content: [{ type: 'text', text: JSON.stringify(value) }],
+  } })
+  const available = ['get_resp_actions_target_candidates', 'execute_resp_agent_actions', 'get_resp_agent_actions_executions']
+  apply({ mcpSessionManager: { resolveTool: (_group, operation) => operation }, on: (name, handler) => { hooks[name] = handler } })
+  const agent = { session: { id: 'test-fault-followup', snapshotEvents: () => events } }
+  await hooks['agent/pre-step']({ agent }, () => {})
+  const response = async () => {
+    const blocks = []
+    for await (const chunk of hooks['llm/stream']({ sessionId: agent.session.id, tools: available.map(name => ({ name })) },
+      () => assert.fail('原排故连接由受管运行时接续'))) if (chunk.type === 'block-end') blocks.push(chunk.block)
+    return blocks
+  }
+  add('turn/start', { turn: 1 })
+  user('fault-request', '排查已有连接')
+  call('diagnose', 'diagnose_business_access', {
+    source: { ip: body.params.sourceIp }, target: { ip: body.params.targetIp }, protocol: 'tcp', port: body.params.port,
+  }, 1, 1)
+  result('diagnose', { run_id: 'run-fault-fixture', composition_id: 'troubleshooting-business-access', status: 'completed' }, 1, 1)
+  add('turn/start', { turn: 2 })
+  user('verify-request', '按刚才的连接做源端 TCP 探测')
+  const [lookup] = await response()
+  assert.equal(lookup.name, available[0])
+  call('lookup', lookup.name, JSON.parse(lookup.arguments), 2, 1)
+  result('lookup', { data: state.candidates }, 2, 1)
+  const [execute] = await response()
+  assert.equal(execute.name, available[1])
+  const arguments_ = JSON.parse(execute.arguments)
+  assert.deepEqual(arguments_.body.params, body.params)
+  call('execute', execute.name, arguments_, 2, 2)
+  result('execute', { data: { actionKey: body.actionKey, requestId: arguments_.body.requestId, executionId: 'ok-1', finished: true,
+    resultJson: JSON.stringify({ transcript: 'SOC_TCP_RESULT ' + JSON.stringify({ ...body.params, scope: 'SOURCE_TO_TARGET', status: 'EXECUTED', reason: 'OPEN' }) }),
+  } }, 2, 2)
+  const [verdict] = await response()
+  assert.equal(verdict.type, 'text')
+  assert.match(verdict.text, /本次未复现 TCP 建连失败/)
+})
+
 test('only a matching real execution receipt renders a successful result', () => {
   const request = requestBody(body, state)
   const call = { arguments: JSON.stringify({ body: request }) }

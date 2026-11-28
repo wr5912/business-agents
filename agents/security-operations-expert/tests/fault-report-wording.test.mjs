@@ -41,6 +41,23 @@ test('排故结论用中文，SOC 证据原值保留大小写并附中文说明'
   assert.match(html, /实际阻断待核实/u)
 })
 
+test('放行记录未证实用户所述故障，策略行说明覆盖范围', () => {
+  const runId = 'run-policy-window'
+  const html = render({
+    kind: 'business-access', run_id: runId,
+    unified_conclusion: { rootCause: { statusCode: 'UNKNOWN' } },
+    items: [{
+      id: 'flows', check: 'policyEvidence', run_id: runId, execution_status: 'completed',
+      flow_summary: { passed_count: 100, failed_count: 0 },
+    }],
+    causes: [{ id: 'policy-block', status: 'unknown' }],
+  })
+  assert.match(html, /class="judgement-lead">本次未证实访问失败</u)
+  assert.match(html, /已查记录未发现策略阻断/u)
+  assert.match(html, /实际路径覆盖仍需核实/u)
+  assert.doesNotMatch(html, /规则是否影响连接尚未确认/u)
+})
+
 test('无效 SOC 状态、无记录、未知和有效离线分别显示', () => {
   for (const [raw, message] of [
     ['undefine', 'undefine（返回异常，缺少有效结果）'],
