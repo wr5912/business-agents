@@ -67,6 +67,19 @@ test('明确要求原连接实测时先查同轮候选，再发一次同范围�
   const [verdict] = await response()
   assert.equal(verdict.type, 'text')
   assert.match(verdict.text, /本次未复现 TCP 建连失败/)
+
+  add('turn/start', { turn: 3 })
+  const neighbor = { ...state.candidates[0], value: 'neighbor', ip: '192.0.2.5' }
+  user('compare-request', `按刚才的连接从 ${neighbor.ip} 做旁路 TCP 探测`)
+  const [compareLookup] = await response()
+  assert.equal(compareLookup.name, available[0])
+  call('compare-lookup', compareLookup.name, JSON.parse(compareLookup.arguments), 3, 1)
+  result('compare-lookup', { data: [neighbor] }, 3, 1)
+  const [compareExecute] = await response()
+  const compareArgs = JSON.parse(compareExecute.arguments)
+  assert.equal(compareExecute.name, available[1])
+  assert.deepEqual(compareArgs.body.params, { ...body.params, sourceIp: neighbor.ip })
+  assert.equal(compareArgs.body.target.value, neighbor.value)
 })
 
 test('only a matching real execution receipt renders a successful result', () => {
