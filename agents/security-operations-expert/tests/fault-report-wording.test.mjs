@@ -173,6 +173,33 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
   assert.ok(html.indexOf('链路状态（') < html.indexOf('策略阻断'))
 })
 
+test('同一实例旁路对照区分两端有响应与源端无回复', () => {
+  const run_id = 'run-endpoint-comparison'
+  const source = { ip: '192.0.2.10' }, target = { ip: '192.0.2.20' }, port = 8080
+  const observer = { address: '192.0.2.30' }
+  const report = {
+    kind: 'business-access', run_id, scope: { source, target, protocol: 'tcp', port },
+    unified_conclusion: { rootCause: { statusCode: 'UNKNOWN' } },
+    causes: ['source-abnormal', 'target-offline', 'service-not-listening'].map(id => ({ id, status: 'unknown' })),
+    items: [{ check: 'source-soc-state', run_id, execution_status: 'completed', observation_mode: 'SOC_LATEST', online: 'online' }],
+    field_checks: [
+      { check: 'source-reachability', tool: 'instance-icmp', observation: { outcome: 'reply', target: source.ip, observer } },
+      { check: 'target-reachability', tool: 'instance-icmp', observation: { outcome: 'reply', target: target.ip, observer } },
+      { check: 'instance-tcp', tool: 'instance-tcp', observation: { outcome: 'connected', target: target.ip, port, observer } },
+    ],
+  }
+  const html = render(report)
+  assert.match(html, /安全运营实例探测到源、目的地址均有响应，并成功连接 TCP\/8080。/u)
+  assert.match(html, /若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。/u)
+  report.field_checks[2].observation.outcome = 'refused'
+  assert.match(render(report), /安全运营实例探测到源、目的地址均有响应。需核对目标主机是否监听该端口/u)
+  report.field_checks[2].observation.outcome = 'connected'
+  report.field_checks[0].observation.outcome = 'no_reply'
+  const sourceNoReply = render(report)
+  assert.match(sourceNoReply, /SOC 最近记录为在线。实例探测未收到回复，仍需核对从实例到该地址的可达性。/u)
+  assert.doesNotMatch(sourceNoReply, /源、目的地址均有响应/u)
+})
+
 test('概况分别写超时和明确只读，失败的流量查询不能报零匹配', () => {
   const run_id = 'run-access-overview-scope'
   const scope = { source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port: 8080 }

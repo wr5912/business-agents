@@ -248,7 +248,7 @@ export function namedAccessEndpoints(request) {
 
 export function literalAccessParameters(request) {
   const [primary, ...qualifiers] = request.trim().split(/[，,；;]/u)
-  if (qualifiers.some(clause => !/^\s*(?:并?(?:交付|生成|给出)本次(?:排故|排查)报告|(?:不|不要|别|禁止)(?:发起|发)?(?:主动)?探测|(?:只|仅)(?:看|查|查询|读取)\s*(?:(?:已有|现有)记录|SOC\b)|SOC.{0,16}(?:无记录|证据不足)|请按这两个\s*IP\s*继续|允许(?:安全运营|从)?实例)/u.test(clause)
+  if (qualifiers.some(clause => !/^\s*(?:并?(?:交付|生成|给出)本次(?:排故|排查)报告|(?:不|不要|别|禁止)(?:发起|发)?(?:主动)?探测|(?:只|仅)(?:看|查|查询|读取)\s*(?:(?:已有|现有)?记录|SOC\b)|SOC.{0,16}(?:无记录|证据不足)|请按这两个\s*IP\s*继续|允许(?:安全运营|从)?实例)/u.test(clause)
     || /\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:取消|停止|不要)\s*(?:排查|排故|诊断)|(?:改为|换成)|(?:最近|过去|历史窗口)\s*\d/u.test(clause))) return
   const normalized = primary
     .replace(/^((?:(?:请|帮我|只读|排查|诊断|查一下|查下|查查|从)\s*)*)源(?:端)?(?:地址|IP)\s*/iu, '$1')

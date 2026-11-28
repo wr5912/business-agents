@@ -480,11 +480,11 @@ test('受管排故保存含本机实测的统一报告，同轮不重复探测',
   t.after(() => server.close())
   const port = server.address().port
   const detail = { kind: 'business-access', run_id: runId,
-    input: { source: { ip: '192.0.2.3' }, target: { ip }, protocol: 'tcp', port }, items: ['source', 'target'].map(side => ({
+    input: { source: { ip }, target: { ip }, protocol: 'tcp', port }, items: ['source', 'target'].map(side => ({
       run_id: runId, check: `${side}-soc-state`, execution_status: 'completed', online: 'online',
     })) }
   const f = await fixture(t, 'fault', { fieldReport: true, nativeGroup: true, chat: true, summaryDetail: detail,
-    request: `排查 192.0.2.3 访问 ${ip} 的 TCP/${port} 为什么不通` })
+    request: `排查 ${ip} 访问 ${ip} 的 TCP/${port} 为什么不通` })
   const evidence = await collectAccessStage(f)
   const call = (await f.step(3)).find(chunk => chunk.block?.type === 'tool-call').block
   assert.equal(call.name, 'export_security_report')
@@ -493,7 +493,7 @@ test('受管排故保存含本机实测的统一报告，同轮不重复探测',
   assert.equal(result.isError, false, JSON.stringify(result))
   assert.equal(batch.concluded, true)
   assert.deepEqual(result.value.access_checks.map(row => [row.check, row.observation.outcome ?? row.observation.state]),
-    [['instance-tcp', 'connected'], ['target-listener', 'listening']])
+    [['source-reachability', 'reply'], ['target-reachability', 'reply'], ['instance-tcp', 'connected'], ['target-listener', 'listening']])
   assert.deepEqual(result.value.access_checks, evidence.value.field_checks)
   assert.equal(f.readCalls.filter(read => read.args.artifactId === 'details').length, 1)
   assert.equal(result.value.sha256, result.value.source.delivered_sha256)

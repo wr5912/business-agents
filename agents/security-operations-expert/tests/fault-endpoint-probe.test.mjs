@@ -7,15 +7,16 @@ import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instancePr
 test('plans each endpoint gap and the distinct service checks without depending on the wording of the request', () => {
   const input = { source: { ip: '172.16.138.197' }, target: { ip: '172.16.138.210' }, protocol: 'tcp', port: 36000 }
   const detail = { kind: 'business-access', run_id: 'run-a', input, items: [{ run_id: 'run-a', check: 'source-soc-state', online: 'online', execution_status: 'completed' }] }
-  assert.deepEqual(planAccessChecks(detail, '请帮忙查一下这条业务连接为啥连不上').map(x => x.check), ['target-reachability', 'instance-tcp', 'target-listener'])
+  assert.deepEqual(planAccessChecks(detail, '请帮忙查一下这条业务连接为啥连不上').map(x => x.check), ['source-reachability', 'target-reachability', 'instance-tcp', 'target-listener'])
   assert.deepEqual(planAccessChecks({ ...detail, items: [] }, '排查这条连接').map(x => x.check), ['source-reachability', 'target-reachability', 'instance-tcp', 'target-listener'])
   assert.deepEqual(planAccessChecks(detail, '排查 172.16.138.212 的 TCP/36000'), [])
   assert.deepEqual(planAccessChecks(detail, '排查 172.16.138.210 的 TCP/36001'), [])
   assert.deepEqual(planAccessChecks(detail, '只读查历史，别主动探测'), [])
-  assert.deepEqual(planAccessChecks(detail, '只读排查这条连接').map(x => x.check), ['target-reachability', 'instance-tcp', 'target-listener'])
+  assert.deepEqual(planAccessChecks(detail, '只读排查这条连接').map(x => x.check), ['source-reachability', 'target-reachability', 'instance-tcp', 'target-listener'])
   assert.deepEqual(planAccessChecks(detail, '排查这条连接，不主动探测').map(x => x.check), ['target-listener'])
   assert.deepEqual(planAccessChecks(detail, '只查已有记录，不发起新的采集'), [])
-  assert.deepEqual(planAccessChecks(detail, '排查这条连接是否被策略禁止访问').map(x => x.check), ['target-reachability', 'instance-tcp', 'target-listener'])
+  assert.deepEqual(planAccessChecks(detail, '排查这条连接，只查记录'), [])
+  assert.deepEqual(planAccessChecks(detail, '排查这条连接是否被策略禁止访问').map(x => x.check), ['source-reachability', 'target-reachability', 'instance-tcp', 'target-listener'])
   assert.deepEqual(planAccessChecks({ ...detail, scope: { time: { query_window: {} } } }, '排查这条连接'), [])
 })
 

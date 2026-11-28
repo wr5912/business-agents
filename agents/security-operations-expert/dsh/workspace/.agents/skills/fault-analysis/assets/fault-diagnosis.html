@@ -773,6 +773,8 @@ if(rows.length)applyFilter();
     const remaining = causeRows.filter((cause) => !refutedOf(cause) && !uncoveredItems.includes(String(cause.id)));
     const endpointOf = (cause) => factsFor(cause).find(entry => sameRun(entry)
       && entry.item.execution_status === "completed" && /(?:^|-)soc-state$/u.test(entry.item.check))?.item;
+    const socReportsOnline = (endpoint) => endpoint?.observation_mode === 'SOC_LATEST'
+      && latestOnline(onlineValue(endpoint)) === '在线';
     const listeningUnrecorded = facts => facts.some(entry => sameRun(entry) && entry.item.execution_status === "completed"
       && entry.item.check === "portEvidence" && ["NO_RECORD", "NOT_OBSERVED"].includes(String(entry.item.evidence?.status).toUpperCase()));
     const policyFlowItem = byCheck.get("policyEvidence");
@@ -810,11 +812,11 @@ if(rows.length)applyFilter();
       if (side) {
         const reachability = field(`${side}-reachability`).outcome;
         if (reachability === 'reply') return '地址可达';
-        if (reachability === 'no_reply') return '设备状态待核查';
         if (endpoint && !['confirmed', 'conflict'].includes(cause.status)) {
-          if (endpoint.observation_mode === 'SOC_LATEST' && latestOnline(onlineValue(endpoint)) === '在线') return '设备在线';
-          if (reachableProbe(endpoint)) return '地址可达';
+          if (socReportsOnline(endpoint)) return '设备在线';
+          if (reachability !== 'no_reply' && reachableProbe(endpoint)) return '地址可达';
         }
+        if (reachability === 'no_reply') return '设备状态待核查';
         if (refutedOf(cause)) return '已排除本项故障假设';
         if (notInInventory(side)) return '设备状态待核查';
       }
@@ -866,6 +868,10 @@ if(rows.length)applyFilter();
       const side = endpointSide(id);
       if (side && field(`${side}-reachability`).outcome === 'reply') {
         return "故障时原客户端的访问情况仍需核查。";
+      }
+      if (side && field(`${side}-reachability`).outcome === 'no_reply' && socReportsOnline(endpointOf(cause))
+        && !['confirmed', 'conflict'].includes(cause.status)) {
+        return 'SOC 最近记录为在线。实例探测未收到回复，仍需核对从实例到该地址的可达性。';
       }
       if (side && notInInventory(side)) {
         return "需进一步核查该地址对应设备的状态。";
@@ -1047,17 +1053,23 @@ if(rows.length)applyFilter();
     } else if (rootStatus === "SUPPORTED" && present(root.title)) {
       judgementTitle = "待核实原因 · " + rootTitle;
     } else if (!offline && ['UNKNOWN', 'INSUFFICIENT_CAPABILITY'].includes(rootStatus)) {
+      const sourceReachability = field('source-reachability').outcome;
       const targetReplied = field('target-reachability').outcome === 'reply';
+      const bothReplied = sourceReachability === 'reply' && targetReplied;
+      const bothReplyNote = '安全运营实例探测到源、目的地址均有响应';
       if (tcpOutcome === 'connected') {
         judgementTitle = serviceHeadline;
         const service = `TCP/${port ?? field('instance-tcp').port}`;
-        judgementNote = (targetReplied ? `安全运营实例探测到目标地址有响应，并成功连接 ${service}。`
-          : `安全运营实例已成功连接 ${service}。`) + sourceStop + verifyBusiness;
+        judgementNote = (bothReplied ? `${bothReplyNote}，并成功连接 ${service}。`
+          : targetReplied ? `安全运营实例探测到目标地址有响应，并成功连接 ${service}。`
+          : `安全运营实例已成功连接 ${service}。`)
+          + (sourceReachability === 'no_reply' ? '实例探测源地址未收到回复。' : '') + sourceStop + verifyBusiness
+          + (bothReplied ? '若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。' : '');
       } else if (tcpOutcome === 'timeout' || tcpOutcome === 'refused') {
         judgementTitle = '从安全运营实例连接目标端口' + (tcpOutcome === 'timeout' ? '超时' : '被拒绝');
-        judgementNote = verifyListener;
+        judgementNote = (bothReplied ? bothReplyNote + '。' : '') + verifyListener;
       } else if (targetReplied) {
-        judgementTitle = '从安全运营实例可到达目标地址';
+        judgementTitle = bothReplied ? bothReplyNote : '从安全运营实例可到达目标地址';
         judgementNote = '请从原客户端复测业务访问。';
       } else if (report.access_read_only === true || report.access_no_probe === true || rootStatus === 'INSUFFICIENT_CAPABILITY') {
         judgementTitle = '故障原因待核查';

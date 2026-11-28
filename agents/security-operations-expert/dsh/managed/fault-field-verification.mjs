@@ -20,7 +20,7 @@ function verifiedAddress(detail, side) {
 
 export function accessEvidenceScope(request, detail) {
   if (detail?.scope?.time?.query_window || detail?.input?.from || detail?.input?.to
-    || /(?:只|仅)(?:查询|查看|读取|查|看)\s*(?:(?:已有|现有|历史)的?记录|SOC\b)|只读查历史/u.test(request)) return 'records'
+    || /(?:只|仅)(?:查询|查看|读取|查|看)\s*(?:(?:(?:已有|现有|历史)的?)?记录|SOC\b)|只读查历史/u.test(request)) return 'records'
   if (/(?:不要|别|禁止|暂不|无需|先不)\s*(?:发起|发)?\s*(?:主动)?\s*(?:探测|Ping\b)|不(?:发起|发)?\s*(?:主动)?\s*探测/iu.test(request)) return 'passive'
   return 'diagnostic'
 }
@@ -33,20 +33,25 @@ export function planAccessChecks(detail, request) {
   if (explicit.some(ip => ip !== detail.input?.source?.ip && ip !== detail.input?.target?.ip)) return []
   const requestedPort = /\bTCP\s*[/／]\s*(\d{1,5})(?!\d)/iu.exec(request)?.[1]
   if (requestedPort && (detail.input?.protocol !== 'tcp' || Number(requestedPort) !== detail.input?.port)) return []
+  const addresses = { source: verifiedAddress(detail, 'source'), target: verifiedAddress(detail, 'target') }
+  const { protocol, port } = detail.input ?? {}
+  const targetPortKnown = addresses.target && protocol === 'tcp' && Number.isSafeInteger(port) && port >= 1 && port <= 65535
+  const compareEndpoints = targetPortKnown && addresses.source
   const items = Array.isArray(detail.items) ? detail.items.filter(item => item.run_id === detail.run_id) : []
   const planned = []
   for (const side of scope === 'diagnostic' ? ['source', 'target'] : []) {
-    const ip = verifiedAddress(detail, side)
+    const ip = addresses[side]
     if (!ip) continue
     const fact = items.findLast(item => item.check === `${side}-soc-state` && item.execution_status === 'completed')
     const state = fact?.online ?? fact?.evidence?.online
     const known = /^(?:online|offline|true|false|在线|离线)$/iu.test(String(state))
     const weak = fact?.conflicts?.length || fact?.gaps?.some(gap => /缺少可核的当前状态|不一致/u.test(gap.reason ?? ''))
-    if (!known || weak) planned.push({ check: checkId[side], tool: 'instance-icmp', target: ip,
-      reason: !fact ? 'SOC 未取得该端状态' : !known ? 'SOC 状态缺失或不明确' : 'SOC 状态信号过期、冲突或缺少可核观测' })
+    if (compareEndpoints || !known || weak) planned.push({ check: checkId[side], tool: 'instance-icmp', target: ip,
+      reason: compareEndpoints ? '从同一实例核对原连接两端的地址可达性'
+        : !fact ? 'SOC 未取得该端状态' : !known ? 'SOC 状态缺失或不明确' : 'SOC 状态信号过期、冲突或缺少可核观测' })
   }
-  const target = verifiedAddress(detail, 'target'), { protocol, port } = detail.input ?? {}
-  if (target && protocol === 'tcp' && Number.isSafeInteger(port) && port >= 1 && port <= 65535) {
+  const { target } = addresses
+  if (targetPortKnown) {
     const fact = items.findLast(item => item.check === 'portEvidence' && item.execution_status === 'completed')
     const status = fact?.status_detail ?? fact?.evidence?.status
     const supportedListener = status === 'LISTENING' && Boolean(fact?.observed_at)
