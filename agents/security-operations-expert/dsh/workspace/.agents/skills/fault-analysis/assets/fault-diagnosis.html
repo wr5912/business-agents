@@ -747,7 +747,8 @@ if(rows.length)applyFilter();
     const fieldFor = id => fieldChecks.filter(row => ({ 'source-abnormal': ['source-reachability'],
       'target-offline': ['target-reachability'], 'service-not-listening': ['instance-tcp', 'target-listener'] })[id]?.includes(row.check));
     const field = name => fieldChecks.find(row => row.check === name)?.observation ?? {};
-    const probeLocation = item => item.observer?.hostIp ? `在宿主机 ${item.observer.hostIp} 上` : '本次';
+    const probeInstance = item => item.observer?.nodeIp ? `安全运营实例（${item.observer.nodeIp}）` : '';
+    const probeLocation = item => probeInstance(item) || '本次';
     const tcpEndpoint = item => `${item.target ?? targetIp}:${item.port ?? port}/TCP`;
     const fieldLine = row => {
       const item = asObject(row.observation);
@@ -762,7 +763,7 @@ if(rows.length)applyFilter();
         connected: `${connection}，TCP 建连成功。`,
         refused: `${connection}，连接被拒绝。`,
         timeout: `${connection}，TCP 建连超时。`,
-        execution_failed: `安全运营实例未能执行此次${row.tool === 'instance-icmp' ? '在线探测' : '端口测试'}。`,
+        execution_failed: `${probeLocation(item)}未能完成${row.tool === 'instance-icmp' ? '在线探测' : '端口测试'}。`,
         listening: `${checkedAt}已在目标主机确认端口 ${item.target_port} 正在监听。${item.bindings?.length ? `绑定地址为 ${item.bindings.join('、')}。` : ''}`,
         no_listener: `${checkedAt}已核对目标主机，端口 ${item.target_port} 当前没有监听。`,
         bound_elsewhere: `${checkedAt}目标主机的端口 ${item.target_port} 仅在其他地址上监听。`,
@@ -1054,12 +1055,15 @@ if(rows.length)applyFilter();
     ])];
     let judgementTitle = rootTitle;
     let judgementTone = 'warning';
+    let auxiliaryProbe = '';
     const reachableEndpoints = excluded.filter(cause => ["source-abnormal", "target-offline"].includes(cause.id)
       && reachableProbe(endpointOf(cause) ?? {})).map(cause => cause.id === "source-abnormal" ? "源端" : "目标");
+    const targetProbe = field('target-reachability');
+    const targetProbeNote = `${probeInstance(targetProbe) || '本次旁路'}探测到目标地址有响应`;
     const observations = offline ? [] : [
       reachableEndpoints.length ? `已排除本轮${reachableEndpoints.join("、")}设备离线假设` : "",
       connectionStatus,
-      field('target-reachability').outcome === 'reply' ? '从安全运营实例可到达目标地址' : '',
+      targetProbe.outcome === 'reply' ? targetProbeNote : '',
       serviceStatus?.label ?? '',
       verification.source?.status === 'NO_ELIGIBLE_DEVICE' ? '此次未能从原客户端实测' : '',
       '原连接实际路径待核查'
@@ -1087,24 +1091,34 @@ if(rows.length)applyFilter();
           : online === '离线' ? 'SOC 显示设备离线，需结合管理侧或采集记录核对原因。'
             : '本次未取得能判断设备离线原因的记录。';
     } else if (!offline && ['UNKNOWN', 'INSUFFICIENT_CAPABILITY'].includes(rootStatus)) {
-      const sourceReachability = field('source-reachability').outcome;
-      const targetReplied = field('target-reachability').outcome === 'reply';
+      const sourceProbe = field('source-reachability');
+      const sourceReachability = sourceProbe.outcome;
+      const targetReplied = targetProbe.outcome === 'reply';
       const bothReplied = sourceReachability === 'reply' && targetReplied;
-      const bothReplyNote = '安全运营实例探测到源、目的地址均有响应';
+      const sameProbeNode = sourceProbe.observer?.nodeIp === targetProbe.observer?.nodeIp;
+      const bothReplyNote = `${(sameProbeNode && probeInstance(targetProbe)) || '本次旁路'}探测到源、目的地址均有响应`;
       if (tcpOutcome === 'connected') {
         judgementTitle = serviceStatus.label;
         judgementTone = serviceStatus.tone;
         judgementNote = (bothReplied ? bothReplyNote + '。'
-          : targetReplied ? '安全运营实例探测到目标地址有响应。' : '')
+          : targetReplied ? targetProbeNote + '。' : '')
           + `${probeLocation(tcpObservation)}成功连接 ${tcpEndpoint(tcpObservation)}。`
           + (sourceReachability === 'no_reply' ? '实例探测源地址未收到回复。' : '') + sourceStop + verifyBusiness
           + (bothReplied ? '若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。' : '');
       } else if (tcpOutcome === 'timeout' || tcpOutcome === 'refused') {
-        judgementTitle = `${probeLocation(tcpObservation)}连接 ${tcpEndpoint(tcpObservation)} ${tcpOutcome === 'timeout' ? '超时' : '被拒绝'}`;
+        const result = tcpOutcome === 'timeout' ? '超时' : '被拒绝';
+        const tcpProbe = probeInstance(tcpObservation);
+        const connection = `连接 ${tcpEndpoint(tcpObservation)} 时${result}。`;
+        judgementTitle = `目标 TCP/${tcpObservation.port ?? port} 连接${result}，原客户端待复测`;
         judgementTone = serviceStatus.tone;
-        judgementNote = (bothReplied ? bothReplyNote + '。' : '') + verifyListener;
+        auxiliaryProbe = bothReplied && sameProbeNode && probeInstance(targetProbe) === tcpProbe
+          ? bothReplyNote + '，' + connection
+          : (bothReplied ? bothReplyNote + '。' : '') + (tcpProbe || '本次旁路探测') + connection;
+        const listenerHost = targetIp ? ` ${targetIp} 上的` : '目标主机的';
+        const originalClient = sourceIp ? ` ${sourceIp} ` : '原客户端';
+        judgementNote = `下一步　核对${listenerHost}服务监听，并从${originalClient}复测这条连接。`;
       } else if (targetReplied) {
-        judgementTitle = bothReplied ? bothReplyNote : '从安全运营实例可到达目标地址';
+        judgementTitle = bothReplied ? bothReplyNote : targetProbeNote;
         judgementTone = 'good';
         judgementNote = '请从原客户端复测业务访问。';
       } else if (report.access_read_only === true || report.access_no_probe === true || rootStatus === 'INSUFFICIENT_CAPABILITY') {
@@ -1116,8 +1130,10 @@ if(rows.length)applyFilter();
         judgementTitle = fieldChecks.length ? "故障原因待核查" : "本次未证实访问失败";
       }
     }
-    const rootEvidence = ["CONFIRMED", "SUPPORTED"].includes(rootStatus) && judgementTitle !== "根因结论待核对"
-      ? rootFacts.slice(0, 2).map((entry) => '<p class="root-evidence">' + faultFill("fact", {
+    const rootEvidence = auxiliaryProbe
+      ? `<p class="root-evidence"><strong>辅助探测</strong>　${escapeReportText(auxiliaryProbe)}</p>`
+      : ["CONFIRMED", "SUPPORTED"].includes(rootStatus) && judgementTitle !== "根因结论待核对"
+        ? rootFacts.slice(0, 2).map((entry) => '<p class="root-evidence">' + faultFill("fact", {
           SUMMARY: observationSummary(entry), REFERENCE: fragment(cite(entry))
         }) + "</p>").join("") : "";
     const conditionsByCheck = {
