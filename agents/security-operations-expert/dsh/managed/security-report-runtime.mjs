@@ -10,6 +10,7 @@ import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedIns
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs';
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs';
 import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener } from './fault-endpoint-probe.mjs';
+import { mergeAccessChecks, planAccessChecks, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs';
 import { accessRequestDirection, inventoryResolutionText, inventoryTargetForTurn, namedAccessEndpoints, namedAccessProgress, registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs';
 export const name = 'security-report-runtime';
 export const inject = ['tools'];
@@ -19,6 +20,26 @@ function service(ctx, name, method) {
     if (typeof value?.[method] !== 'function')
         throw new Error(`报告功能不可用：DSH 服务 ${name}.${method} 未就绪；普通对话不受影响`);
     return value;
+}
+async function readAccessDetails(run, read) {
+    const entries = run.artifacts?.filter((item) => item?.id === 'details') ?? [];
+    const entry = entries[0];
+    if (entries.length !== 1 || entry.filename !== 'business-access-details.json' || entry.contentType !== 'application/json'
+        || !Number.isSafeInteger(entry.bytes) || entry.bytes <= 0 || entry.bytes > 16 * 1024 * 1024)
+        throw new Error('原排故明细未就绪');
+    const value = await read(entry.id);
+    if (typeof value.body !== 'string' || value.filename !== entry.filename || value.contentType !== entry.contentType
+        || value.run_id !== undefined && value.run_id !== run.run_id || value.id !== undefined && value.id !== entry.id
+        || value.artifactId !== undefined && value.artifactId !== entry.id || Buffer.byteLength(value.body) !== entry.bytes
+        || value.bytes !== undefined && value.bytes !== entry.bytes)
+        throw new Error('明细与原排故运行不一致');
+    const digest = createHash('sha256').update(value.body).digest('hex');
+    if ([entry.sha256, value.sha256].some(expected => expected !== undefined && expected !== digest))
+        throw new Error('原排故明细摘要不一致');
+    const detail = JSON.parse(value.body);
+    if (detail.run_id !== run.run_id || detail.kind !== 'business-access')
+        throw new Error('明细与原排故运行不一致');
+    return { detail, digest };
 }
 function faultReadFailure(operation, result) {
     const raw = typeof result.error?.message === 'string' ? result.error.message
@@ -658,7 +679,7 @@ export function apply(ctx) {
             const noun = current.kind === 'inspection' ? '巡检' : '排故';
             const link = saved ? `[${report.filename}](${report.file_path})` : '';
             const user = inspectionRequest(agent.session.snapshotEvents());
-            const fallback = saved && current.workflow === 'troubleshooting-business-access' && user?.data.id === current.sourceId
+            const fallback = saved && !report.access_checks_integrated && current.workflow === 'troubleshooting-business-access' && user?.data.id === current.sourceId
                 ? instanceFallbackMode(requestText(user)) : undefined;
             if (fallback) {
                 const delivery = { kind: 'fault', turn, step, runId: current.runId, workflow: current.workflow, sourceId: current.sourceId,
@@ -957,6 +978,8 @@ export function apply(ctx) {
             let inspectionPresentation;
             let inspectionPrint;
             let faultPresentation;
+            let accessChecks;
+            let accessChecksIntegrated = false;
             const skippedInspectionRuns = [];
             if (args.kind === 'inspection') {
                 const binding = await inspectionBindings(ctx, agent);
@@ -1172,6 +1195,28 @@ export function apply(ctx) {
                 html = report.html;
                 source = { ...report.source };
                 filename = report.filename;
+                if (troubleshooting.workflow === 'troubleshooting-business-access' && faultPresentation && supportsAccessChecks(html)) {
+                    accessChecksIntegrated = true;
+                    if (autoFault && request?.seq === troubleshooting.request_seq && request.data.id === autoFault.sourceId) {
+                        const { detail, digest } = await readAccessDetails(run, artifactId => readOriginal('get_composition_artifact', 'fault-field-details', {
+                            run_id: troubleshooting.run_id, artifactId,
+                        }));
+                        const checks = planAccessChecks(detail, requestText(request));
+                        if (checks.length) {
+                            requireDelivery();
+                            binding.assertCurrent();
+                            accessChecks = await runAccessChecks(checks, exec.signal);
+                            requireDelivery();
+                            binding.assertCurrent();
+                            const merged = mergeAccessChecks(html, faultPresentation, run.run_id, accessChecks);
+                            html = merged.html;
+                            faultPresentation = merged.chat;
+                            const { source_sha256, ...originalSource } = source;
+                            const delivery = { ...originalSource, delivered_sha256: merged.sha256, delivered_bytes: merged.bytes, details_sha256: digest };
+                            source = { ...delivery, source_sha256: createHash('sha256').update(JSON.stringify(delivery)).digest('hex') };
+                        }
+                    }
+                }
             }
             else if (args.analysis !== undefined) {
                 const report = mainFaultReportSource(agent.id, events, args.analysis, args.evidence_call_ids);
@@ -1212,7 +1257,7 @@ export function apply(ctx) {
             if (!path || attachment.bytes !== data.byteLength)
                 throw new Error('HTML已保存但当前文件后端不能提供可核对的下载文件');
             if ((args.kind === 'inspection' || troubleshooting)
-                && (attachment.name !== filename || attachment.attachmentId !== `sha256:${source.original_sha256}`)) {
+                && (attachment.name !== filename || attachment.attachmentId !== `sha256:${source.delivered_sha256 ?? source.original_sha256}`)) {
                 throw new Error('HTML已保存但原生附件名称或摘要与原件不一致，未声明成功交付。');
             }
             exec.signal?.throwIfAborted();
@@ -1227,7 +1272,7 @@ export function apply(ctx) {
                     throw new Error('同次巡检打印附件的名称、路径、字节数或摘要不一致，未交付打印资源。');
                 inspectionPresentation.printResource = { session_id: agent.id, file_path: printPath, filename: printName, bytes: printData.byteLength, sha256 };
             }
-            const continueVerification = autoFault?.workflow === 'troubleshooting-business-access' && request
+            const continueVerification = !accessChecksIntegrated && autoFault?.workflow === 'troubleshooting-business-access' && request
                 && instanceFallbackMode(requestText(request));
             if (faultPresentation && !continueVerification)
                 exec.concludeTurn();
@@ -1238,6 +1283,8 @@ export function apply(ctx) {
                 ...(inspectionHandoff ? { inspection_handoff: inspectionHandoff } : {}),
                 ...(inspectionPresentation ? { presentation: inspectionPresentation } : {}),
                 ...(faultPresentation ? { presentation: faultPresentation } : {}),
+                ...(accessChecksIntegrated ? { access_checks_integrated: true } : {}),
+                ...(accessChecks ? { access_checks: accessChecks } : {}),
                 message: args.kind === 'inspection'
                     ? `已保存本会话巡检 ${source.run_id} 的${source.renderer ? '业务原件' : '原始'}完整HTML，未重跑。${args.selection === 'latest_completed'
                         ? `按用户明确要求选择最近已完成报告；跳过：${skippedInspectionRuns.map(item => `${item.run_id}（${item.status}）`).join('、') || '无'}；不是最新巡检结果声明。`

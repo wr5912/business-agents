@@ -725,10 +725,13 @@ export function selectSavedSecurityReport(parentId, input, kind, attachmentId, c
         && hasNewTroubleshootingSource(events.filter(event => event.seq < pair.call.seq), binding.start_result_seq,
           canonicalName, priorExport?.receipt_seq ?? binding.start_result_seq)) continue
       if (!binding || Object.entries(binding).some(([key, item]) => !sameJson(item, value.source[key]))
-        || value.filename !== value.source.original_filename || value.bytes !== value.source.original_bytes
-        || value.sha256.toLowerCase() !== value.source.original_sha256
+        || value.filename !== value.source.original_filename || value.bytes !== (value.source.delivered_bytes ?? value.source.original_bytes)
+        || value.sha256.toLowerCase() !== (value.source.delivered_sha256 ?? value.source.original_sha256)
+        || value.source.delivered_sha256 !== undefined && (value.access_checks_integrated !== true
+          || !Array.isArray(value.access_checks) || !value.access_checks.length
+          || !/^[a-f0-9]{64}$/u.test(value.source.details_sha256 ?? ''))
         || !object(value.source.artifact_metadata) || value.source.artifact_metadata.id !== value.source.artifact_id
-        || value.source.artifact_metadata.filename !== value.filename || value.source.artifact_metadata.bytes !== value.bytes
+        || value.source.artifact_metadata.filename !== value.filename || value.source.artifact_metadata.bytes !== value.source.original_bytes
         || value.source.artifact_metadata.contentType !== value.source.original_content_type) continue
       const { source_sha256, ...sourceBase } = value.source
       if (source_sha256 !== hash(JSON.stringify(sourceBase))) continue

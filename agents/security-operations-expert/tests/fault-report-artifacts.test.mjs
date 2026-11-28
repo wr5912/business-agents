@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
+import { mergeAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
 import { createFaultReportArtifacts, describeFaultReportTemplate, FAULT_REPORT_TEMPLATE_PATH } from '../dsh/managed/fault-report-artifacts.mjs'
 
 const path = 'agents/security-operations-expert/dsh/workspace/.agents/skills/fault-analysis/assets/fault-diagnosis.html'
@@ -32,6 +33,18 @@ function presentation(html) {
   assert.ok(data, '固定模板应携带原 Run 的呈现数据')
   return JSON.parse(data[1])
 }
+
+test('live findings are shared by the chat and printable report of the same run', () => {
+  const render = createFaultReportArtifacts(template, templateSource)
+  const [report, , chat] = render(fixture('business-access'))
+  const observations = [{ check: 'target-reachability', tool: 'instance-icmp', reason: 'SOC 未取得该端状态',
+    observation: { outcome: 'reply', target: '192.0.2.21', observedAt: '2026-11-26T01:02:00Z', observer: { address: '192.0.2.2' } } }]
+  const merged = mergeAccessChecks(report.body, { html: chat.body }, runId, observations)
+  assert.deepEqual(presentation(merged.html).report.field_checks, observations)
+  assert.deepEqual(presentation(merged.chat.html).report.field_checks, observations)
+  assert.equal(merged.sha256, hash(merged.html))
+  assert.throws(() => mergeAccessChecks(report.body, { html: chat.body }, 'another-run', observations), /不一致/u)
+})
 
 test('发布接线可从同一业务快照取得两个排故组合的规范模板来源', () => {
   const described = describeFaultReportTemplate(template, templateSource.commit)

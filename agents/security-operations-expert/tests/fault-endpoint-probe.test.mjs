@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
 import test from 'node:test'
+import { planAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
 import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeDatagramIcmp, observeInstanceEndpoint, observeInstanceListener } from '../dsh/managed/fault-endpoint-probe.mjs'
+
+test('plans each endpoint gap and the distinct service checks without depending on the wording of the request', () => {
+  const input = { source: { ip: '172.16.138.197' }, target: { ip: '172.16.138.210' }, protocol: 'tcp', port: 36000 }
+  const detail = { kind: 'business-access', run_id: 'run-a', input, items: [{ run_id: 'run-a', check: 'source-soc-state', online: 'online', execution_status: 'completed' }] }
+  assert.deepEqual(planAccessChecks(detail, '请帮忙查一下这条业务连接为啥连不上').map(x => x.check), ['target-reachability', 'instance-tcp', 'target-listener'])
+  assert.deepEqual(planAccessChecks({ ...detail, items: [] }, '排查这条连接').map(x => x.check), ['source-reachability', 'target-reachability', 'instance-tcp', 'target-listener'])
+  assert.deepEqual(planAccessChecks(detail, '排查 172.16.138.212 的 TCP/36000'), [])
+  assert.deepEqual(planAccessChecks(detail, '排查 172.16.138.210 的 TCP/36001'), [])
+  assert.deepEqual(planAccessChecks(detail, '只读查历史，别主动探测'), [])
+  assert.deepEqual(planAccessChecks({ ...detail, scope: { time: { query_window: {} } } }, '排查这条连接'), [])
+})
 
 test('only a direct request for the original endpoint authorizes the runtime check', () => {
   assert.equal(instanceProbeMode('按刚才的连接做实例侧 TCP 探测。'), 'tcp')

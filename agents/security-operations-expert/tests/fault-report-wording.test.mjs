@@ -123,10 +123,17 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
     scope: { source: { ip: '172.16.138.197' }, target: { ip: '172.16.138.210' }, protocol: 'tcp', port: 36000 },
     items: [{ check: 'unique-endpoints', execution_status: 'completed', run_id: runId,
       endpoint_identities: { target: { status: 'not_found' } } }],
-    causes: [{ id: 'service-not-listening', status: 'unknown' }],
+    causes: [{ id: 'target-offline', status: 'unknown' }, { id: 'service-not-listening', status: 'unknown' }],
+    field_checks: [{ check: 'target-reachability', tool: 'instance-icmp', reason: 'SOC 未取得该端状态',
+      observation: { outcome: 'reply', target: '172.16.138.210', observedAt: '2026-11-26T00:05:00Z', observer: { address: '192.0.2.1' } } },
+    { check: 'instance-tcp', tool: 'instance-tcp', reason: '核对当前 TCP 建连',
+      observation: { outcome: 'connected', target: '172.16.138.210', port: 36000, observedAt: '2026-11-26T00:05:00Z', observer: { address: '192.0.2.1' } } }],
   })
-  assert.match(html, /SOC 未覆盖/u)
-  assert.match(html, /SOC 台账未精确匹配目标 172\.16\.138\.210，依赖资产身份的检查未执行。目标端口监听以目标侧实际采集为准。/u)
+  assert.doesNotMatch(html, /SOC 未覆盖/u)
+  assert.match(html, /SOC 台账未精确匹配目标 172\.16\.138\.210，本轮未取得目标资产状态或采集信息/u)
+  assert.match(html, /目标地址在线（实例实测）/u)
+  assert.match(html, /实例侧 TCP 建连成功/u)
+  assert.match(html, /实例侧可建连，目标监听待核查/u)
 })
 
 test('端点离线依据保留有效观测时刻与过期心跳，根因待定时给出具体核查项', () => {

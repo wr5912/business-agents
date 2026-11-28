@@ -2,7 +2,8 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
-import { tmpdir } from 'node:os'
+import { createServer } from 'node:net'
+import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
@@ -98,11 +99,13 @@ async function fixture(t, kind = 'inspection', options = {}) {
           execution.deferContext({ id: `context-${raw}`, role: 'user', source: { kind: 'plugin', plugin: 'report-fixture' },
             content: [{ type: 'text', text: '固定只读产物回执' }] })
           if (options.fail === raw) return { isError: true, content: [{ type: 'text', text: options.failureMessage ?? '固定读取失败' }] }
-          const artifact = { id: 'report', filename: 'original-report.html', contentType: 'text/html; charset=utf-8', bytes: bytes + (options.wrongBytes ? 1 : 0) }
+          const body = options.fieldReport ? `<!doctype html><html><script id="fault-presentation-data" type="application/json">${JSON.stringify({ report: { kind: 'business-access', run_id: runId, field_checks: [] }, receipts: [] })}</script></html>` : html
+          const bodyBytes = Buffer.byteLength(body)
+          const artifact = { id: 'report', filename: 'original-report.html', contentType: 'text/html; charset=utf-8', bytes: bodyBytes + (options.wrongBytes ? 1 : 0) }
           const chat = { ...artifact, id: 'chat', filename: 'original-report-chat.html' }
           const detail = options.summaryDetail ?? { kind: inspectionKind, run_id: runId, status: 'incomplete', checks: {} }
           const detailBody = JSON.stringify(detail)
-          const inspectionDetail = { id: 'details', filename: 'original-details.json', contentType: 'application/json',
+          const inspectionDetail = { id: 'details', filename: options.fieldReport ? 'business-access-details.json' : 'original-details.json', contentType: 'application/json',
              bytes: Buffer.byteLength(detailBody) + (options.wrongDetailsBytes ? 1 : 0) }
           const status = raw === 'get_composition_run' && options.states?.shift()
           if (status instanceof Error) throw status
@@ -112,7 +115,7 @@ async function fixture(t, kind = 'inspection', options = {}) {
             artifacts: options.missingArtifact ? [] : [...(options.noCompositionReport ? [] : [artifact]), ...(options.chat ? [chat] : []),
               ...(options.details ?? (options.summaryDetail !== undefined || kind === 'inspection' && ['routine', 'deep'].includes(inspectionKind)) ? [inspectionDetail] : [])],
           } : args.artifactId === 'details' ? { ...inspectionDetail, body: detailBody }
-            : { ...(args.artifactId === 'chat' ? chat : artifact), bytes, body: html }
+            : { ...(args.artifactId === 'chat' ? chat : artifact), bytes: bodyBytes, body }
           if (options.nativeGroup) value.optionalInternalField = undefined
           if (raw === 'get_composition_artifact') {
             if (options.cancelArtifact) controller.abort()
@@ -452,6 +455,32 @@ test('直接导出原生故障面板成功后结束回复，不追加第二份�
   const batch = await f.execute()
   assert.equal(batch.results[0].result.isError, false)
   assert.equal(batch.concluded, true)
+})
+
+test('受管排故保存含本机实测的统一报告，同轮不重复探测', async t => {
+  const ip = Object.values(networkInterfaces()).flat().find(entry => entry?.family === 'IPv4' && !entry.internal)?.address
+  assert.ok(ip, '需要一个真实本机 IPv4 执行监听验收')
+  const server = createServer()
+  await new Promise(resolve => server.listen(0, ip, resolve))
+  t.after(() => server.close())
+  const port = server.address().port
+  const detail = { kind: 'business-access', run_id: runId,
+    input: { source: { ip: '192.0.2.3' }, target: { ip }, protocol: 'tcp', port }, items: ['source', 'target'].map(side => ({
+      run_id: runId, check: `${side}-soc-state`, execution_status: 'completed', online: 'online',
+    })) }
+  const f = await fixture(t, 'fault', { fieldReport: true, nativeGroup: true, chat: true, summaryDetail: detail,
+    request: `请帮忙查一下从 192.0.2.3 到 ${ip} 的 TCP/${port} 为什么连不上` })
+  const call = (await f.step(2)).find(chunk => chunk.block?.type === 'tool-call').block
+  const batch = await f.execute(JSON.parse(call.arguments), call.name, call.id)
+  const result = batch.results[0].result
+  assert.equal(result.isError, false, JSON.stringify(result))
+  assert.equal(batch.concluded, true)
+  assert.deepEqual(result.value.access_checks.map(row => [row.check, row.observation.outcome ?? row.observation.state]),
+    [['instance-tcp', 'connected'], ['target-listener', 'listening']])
+  assert.equal(result.value.sha256, result.value.source.delivered_sha256)
+  assert.notEqual(result.value.sha256, result.value.source.original_sha256)
+  const checks = body => JSON.parse(body.match(/<script id="fault-presentation-data" type="application\/json">([\s\S]*?)<\/script>/u)[1]).report.field_checks
+  assert.deepEqual(checks(f.saved[0].data.toString()), checks(result.value.presentation.html))
 })
 
 test('当轮授权的实例侧补证在原生报告落盘后继续执行', async t => {
