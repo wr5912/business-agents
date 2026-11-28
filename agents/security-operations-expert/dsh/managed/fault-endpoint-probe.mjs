@@ -131,13 +131,16 @@ function tcp({ target, port }, signal) {
 export async function observeDatagramIcmp(target, signal) {
   if (!isIPv4(target)) throw new Error('ICMP 探测参数不完整')
   try {
-    const { stdout } = await run('python3', [icmpScript, target], { timeout: 3000, signal, maxBuffer: 4096 })
+    // 现场脚本限制 ICMP 等待，外层预算还需覆盖实例内进程启动与 JSON 传递。
+    const { stdout } = await run('python3', [icmpScript, target], { timeout: 8000, signal, maxBuffer: 4096 })
     const { outcome, address, code } = JSON.parse(stdout)
     if (!['reply', 'no_reply', 'execution_failed'].includes(outcome)) throw new Error('ICMP 回执无效')
     return { outcome, mechanism: 'icmp-datagram', ...(isIPv4(address) && { address }), ...(typeof code === 'string' && { code }) }
   } catch (error) {
     signal?.throwIfAborted()
-    return { outcome: 'execution_failed', mechanism: 'icmp-datagram', ...(typeof error.code === 'string' && { code: error.code }) }
+    const code = error.killed ? 'ETIMEDOUT' : typeof error.code === 'string' ? error.code
+      : Number.isInteger(error.code) ? `EXIT_${error.code}` : 'INVALID_RECEIPT'
+    return { outcome: 'execution_failed', mechanism: 'icmp-datagram', code }
   }
 }
 
@@ -183,7 +186,7 @@ export function instanceProbeSummary(observation, detail, listener) {
       ? `SOC 台账未精确匹配目标 ${target}，未读取目标端口记录。`
       : '原运行没有可引用的对应 SOC 查询状态。'
   const location = observer.address ? `${observer.hostname}（${observer.address}）` : observer.hostname
-  const result = label[outcome] + (code && /^[A-Z_]+$/u.test(code) ? `（${code}）` : '')
+  const result = label[outcome] + (code && /^[A-Z0-9_]+$/u.test(code) ? `（${code}）` : '')
   const boundary = outcome === 'connected' ? '本次仅确认实例侧能建连。'
     : outcome === 'reply' ? '本次确认目标从实例侧可达。'
     : '本次未取得从实例侧成功访问的证据。'

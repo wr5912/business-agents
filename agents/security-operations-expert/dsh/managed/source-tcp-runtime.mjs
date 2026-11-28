@@ -153,14 +153,16 @@ export function apply(ctx) {
     const resolve = operation => ctx.mcpSessionManager.resolveTool('policy-response', operation) || ctx.mcpSessionManager.resolveTool('ai-soc-response', operation)
     const names = { execute: resolve('execute_resp_agent_actions'), candidates: resolve('get_resp_actions_target_candidates'), query: resolve('get_resp_agent_actions_executions'),
       diagnose: ctx.mcpSessionManager.resolveTool('troubleshooting-compositions', 'diagnose_business_access') }
-    if (!names.execute) return next()
     const state = context(agent.session.snapshotEvents(), names, agent.session.id)
-    if (!state.active) return next()
-    const available = name => options.tools?.some(t => t.name === name)
+    if (!state.active || !names.execute && !state.faultFollowup) return next()
+    const available = name => !!name && options.tools?.some(t => t.name === name)
     return (async function* () {
       if (state.faultFollowup && !state.current.length) {
         if (!state.originalPair) {
           yield* blocksStream([textBlock('缺少可核对的原排故连接，本次未执行探测。')]); return
+        }
+        if (!names.candidates) {
+          yield* blocksStream([textBlock('当前实例未装载真实 SOC 候选读取入口，本次未执行探测。')]); return
         }
         if (state.candidatesCall?.turn !== state.turn && available(names.candidates)) {
           yield* blocksStream([callBlock(names.candidates, { actionKey })]); return
