@@ -747,19 +747,18 @@ if(rows.length)applyFilter();
     const fieldFor = id => fieldChecks.filter(row => ({ 'source-abnormal': ['source-reachability'],
       'target-offline': ['target-reachability'], 'service-not-listening': ['instance-tcp', 'target-listener'] })[id]?.includes(row.check));
     const field = name => fieldChecks.find(row => row.check === name)?.observation ?? {};
-    const tcpOrigin = item => item.observer?.address ? `从 ${item.observer.address} ` : '本次';
+    const probeLocation = item => item.observer?.hostIp ? `在宿主机 ${item.observer.hostIp} 上` : '本次';
     const tcpEndpoint = item => `${item.target ?? targetIp}:${item.port ?? port}/TCP`;
     const fieldLine = row => {
       const item = asObject(row.observation);
-      const observer = item.observer?.address ? `安全运营实例（${item.observer.address}）` : '安全运营实例';
       const time = displayTime(item.observedAt ?? item.observed_at);
-      const when = time ? `${time} 从` : '从';
+      const when = time ? time + ' ' : '';
       const checkedAt = time ? `${time}，` : '';
       const connection = row.tool === 'instance-tcp'
-        ? `${time ? time + ' ' : ''}${tcpOrigin(item)}连接 ${tcpEndpoint(item)}` : '';
+        ? `${when}${probeLocation(item)}连接 ${tcpEndpoint(item)}` : '';
       const message = ({
-        reply: `${when}${observer}主动探测 ${item.target}，收到 ICMP 回复。`,
-        no_reply: `${when}${observer}主动探测 ${item.target}，未收到回复。`,
+        reply: `${when}${probeLocation(item)}主动探测 ${item.target}，收到 ICMP 回复。`,
+        no_reply: `${when}${probeLocation(item)}主动探测 ${item.target}，未收到回复。`,
         connected: `${connection}，TCP 建连成功。`,
         refused: `${connection}，连接被拒绝。`,
         timeout: `${connection}，TCP 建连超时。`,
@@ -1097,11 +1096,11 @@ if(rows.length)applyFilter();
         judgementTone = serviceStatus.tone;
         judgementNote = (bothReplied ? bothReplyNote + '。'
           : targetReplied ? '安全运营实例探测到目标地址有响应。' : '')
-          + `${tcpOrigin(tcpObservation)}成功连接 ${tcpEndpoint(tcpObservation)}。`
+          + `${probeLocation(tcpObservation)}成功连接 ${tcpEndpoint(tcpObservation)}。`
           + (sourceReachability === 'no_reply' ? '实例探测源地址未收到回复。' : '') + sourceStop + verifyBusiness
           + (bothReplied ? '若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。' : '');
       } else if (tcpOutcome === 'timeout' || tcpOutcome === 'refused') {
-        judgementTitle = `${tcpOrigin(tcpObservation)}连接 ${tcpEndpoint(tcpObservation)} ${tcpOutcome === 'timeout' ? '超时' : '被拒绝'}`;
+        judgementTitle = `${probeLocation(tcpObservation)}连接 ${tcpEndpoint(tcpObservation)} ${tcpOutcome === 'timeout' ? '超时' : '被拒绝'}`;
         judgementTone = serviceStatus.tone;
         judgementNote = (bothReplied ? bothReplyNote + '。' : '') + verifyListener;
       } else if (targetReplied) {
