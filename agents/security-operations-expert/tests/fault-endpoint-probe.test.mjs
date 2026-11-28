@@ -1,7 +1,19 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
 import test from 'node:test'
-import { instanceFallbackMode, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint } from '../dsh/managed/fault-endpoint-probe.mjs'
+import { planAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
+import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeDatagramIcmp, observeInstanceEndpoint, observeInstanceListener } from '../dsh/managed/fault-endpoint-probe.mjs'
+
+test('plans each endpoint gap and the distinct service checks without depending on the wording of the request', () => {
+  const input = { source: { ip: '172.16.138.197' }, target: { ip: '172.16.138.210' }, protocol: 'tcp', port: 36000 }
+  const detail = { kind: 'business-access', run_id: 'run-a', input, items: [{ run_id: 'run-a', check: 'source-soc-state', online: 'online', execution_status: 'completed' }] }
+  assert.deepEqual(planAccessChecks(detail, '请帮忙查一下这条业务连接为啥连不上').map(x => x.check), ['target-reachability', 'instance-tcp', 'target-listener'])
+  assert.deepEqual(planAccessChecks({ ...detail, items: [] }, '排查这条连接').map(x => x.check), ['source-reachability', 'target-reachability', 'instance-tcp', 'target-listener'])
+  assert.deepEqual(planAccessChecks(detail, '排查 172.16.138.212 的 TCP/36000'), [])
+  assert.deepEqual(planAccessChecks(detail, '排查 172.16.138.210 的 TCP/36001'), [])
+  assert.deepEqual(planAccessChecks(detail, '只读查历史，别主动探测'), [])
+  assert.deepEqual(planAccessChecks({ ...detail, scope: { time: { query_window: {} } } }, '排查这条连接'), [])
+})
 
 test('only a direct request for the original endpoint authorizes the runtime check', () => {
   assert.equal(instanceProbeMode('按刚才的连接做实例侧 TCP 探测。'), 'tcp')
@@ -20,6 +32,35 @@ test('same-turn fallback requires explicit authorization and a gap in the origin
   assert.equal(instanceProbeNeeded(detail('OPEN'), 'tcp'), false)
 })
 
+test('a complete current TCP incident can use address-only comparison after an exact SOC miss', () => {
+  const prompt = '排查172.16.138.197为什么不能访问172.16.138.210的TCP/36000服务'
+  const detail = { kind: 'business-access', run_id: 'run-original',
+    input: { source: { ip: '172.16.138.197' }, target: { ip: '172.16.138.210' }, protocol: 'tcp', port: 36000 },
+    endpoint_identities: { target: { status: 'not_found', requested: { ip: '172.16.138.210' } } } }
+  assert.equal(instanceFallbackMode(prompt, detail), 'tcp')
+  assert.equal(instanceProbeNeeded(detail, 'tcp'), true)
+  assert.deepEqual(instanceProbeInput(detail, 'tcp'), { mode: 'tcp', target: '172.16.138.210', port: 36000 })
+  assert.equal(instanceFallbackMode(prompt + '，不要探测', detail), undefined)
+  assert.equal(instanceFallbackMode(prompt, { ...detail, input: { ...detail.input, port: 36001 } }), undefined)
+  assert.equal(instanceFallbackMode(prompt, { ...detail, scope: { time: { query_window: {} } } }), undefined)
+  const target = { ...detail.endpoint_identities.target, status: 'failed' }
+  assert.equal(instanceProbeNeeded({ ...detail, endpoint_identities: { target } }, 'tcp'), false)
+  assert.throws(() => instanceProbeInput({ ...detail, endpoint_identities: { target: { ...target, status: 'ambiguous' } } }, 'tcp'))
+})
+
+test('the actual listener tool reports TCP bindings only for a local target', async t => {
+  const server = createServer()
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const port = server.address().port
+  const here = await observeInstanceListener({ target: '127.0.0.1', port })
+  assert.equal(here.state, 'listening', JSON.stringify(here))
+  assert.deepEqual(here.bindings, ['127.0.0.1'])
+  const remote = await observeInstanceListener({ target: '192.0.2.233', port })
+  assert.equal(remote.state, 'target_unavailable')
+  assert.equal('bindings' in remote, false)
+})
+
 test('actual socket result retains the instance observation point and the recorded SOC gap', async t => {
   const server = createServer()
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
@@ -32,15 +73,22 @@ test('actual socket result retains the instance observation point and the record
   const text = instanceProbeSummary({ ...result, target: '192.0.2.44' }, { run_id: 'run-demo', kind: 'business-access',
     input: { source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port },
     items: [{ run_id: 'run-demo', check: 'portEvidence', execution_status: 'completed', status_detail: 'NO_RECORD' }],
-  })
-  assert.match(text, /SOC 查询阶段.*NO_RECORD/u)
-  assert.match(text, /实例侧对照阶段.*TCP 建连成功/u)
-  assert.match(text, /原客户端的建连状态仍未由本次对照验证/u)
-  assert.doesNotMatch(text, /服务正常|目标端口正在监听/u)
+  }, { state: 'target_unavailable', observed_on: result.observer.hostname, observed_at: result.observedAt })
+  assert.match(text, /SOC 记录.*SOC 未查到该端口的记录/u)
+  assert.match(text, /主动探测.*安全运营实例（127\.0\.0\.1）.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}.*TCP 建连成功/u)
+  assert.match(text, /端口可连接，业务状态待核查.*应用访问日志尚未核查.*从原客户端访问实际业务地址，核对响应是否符合预期/u)
+  assert.match(text, /缺少目标主机的采集入口，未读取监听状态/u)
+  assert.ok(!text.includes(result.observer.hostname))
+  assert.doesNotMatch(text, /NO_RECORD|\dT\d|服务正常|目标端口正在监听/u)
 })
 
 test('instance ICMP result omits fields that were not observed', async () => {
   const result = await observeInstanceEndpoint({ mode: 'icmp', target: '127.0.0.1' })
   assert.equal('port' in result, false)
   assert.deepEqual(JSON.parse(JSON.stringify(result)), result, 'DSH requires a lossless JSON tool receipt')
+})
+
+test('Linux ICMP datagram fallback receives an actual reply without the ping executable', async () => {
+  const result = await observeDatagramIcmp('127.0.0.1')
+  assert.deepEqual(result, { outcome: 'reply', mechanism: 'icmp-datagram', address: '127.0.0.1' })
 })

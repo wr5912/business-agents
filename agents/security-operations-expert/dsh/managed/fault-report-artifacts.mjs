@@ -129,6 +129,9 @@ function presentation(result) {
   const projected = safeProjection(result)
   const facts = records(result.items).filter(item => item.run_id === result.run_id)
   const items = facts.map(item => ({ ...safeProjection(item),
+    ...(item.check === 'unique-endpoints' ? { endpoint_identities: Object.fromEntries(['source', 'target']
+      .filter(side => item.endpoint_identities?.[side]?.status === 'not_found')
+      .map(side => [side, { status: 'not_found' }])) } : {}),
     observation_mode: item.observation_mode === 'SOC_LATEST' ? 'SOC_LATEST' : undefined,
     atoms: records(item.atoms).map(atom => ({ ...safeProjection(atom),
       object_id: typeof atom.object_id === 'string' ? scrub(atom.object_id) : undefined,
@@ -185,6 +188,7 @@ function presentation(result) {
   }
   const conclusion = projected.unified_conclusion, savedConclusion = result.unified_conclusion
   const report = { kind: projected.kind, run_id: projected.run_id,
+    ...(result.kind === 'business-access' ? { field_checks: [] } : {}),
     scope: { ...projected.scope, time: { query_window: window ? safeProjection({ from: window.from, to: window.to }) : null } },
     input: projected.input, items, causes, unified_conclusion: conclusion && { ...conclusion,
       primaryRecommendation: savedConclusion?.primaryRecommendation && recommendation(savedConclusion.primaryRecommendation),

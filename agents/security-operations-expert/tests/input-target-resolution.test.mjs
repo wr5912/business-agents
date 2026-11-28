@@ -5,6 +5,18 @@ import * as resolution from '../dsh/managed/input-target-resolution.mjs'
 const asset = (assetId, hostname, ip) => ({ assetId, hostname, ip, assetType: 'endpoint' })
 const issue = (rows, total = rows.length) => ({ rows, total })
 
+test('a read-only qualifier preserves both literal IPs in an access request', () => {
+  const request = '只读排查 172.16.138.197 访问 172.16.138.210 的 TCP/36000 为什么不通'
+  assert.equal(resolution.namedAccessEndpoints(request), undefined)
+  assert.deepEqual(resolution.accessRequestDirection(request), {
+    source: '172.16.138.197', target: '172.16.138.210', parameters: { protocol: 'TCP', port: 36000 },
+  })
+  assert.deepEqual(resolution.literalAccessParameters(request), {
+    source: { ip: '172.16.138.197' }, target: { ip: '172.16.138.210' }, protocol: 'tcp', port: 36000,
+  })
+  assert.equal(resolution.literalAccessParameters(request + '，回看最近 3 小时'), undefined)
+})
+
 test('uses complete exact SOC identity and dynamically checks a single fuzzy match', async () => {
   const target = asset(17, '运维席位-17', '192.0.2.17')
   const queries = []

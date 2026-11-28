@@ -35,7 +35,9 @@ test('明确要求原连接实测时先查同轮候选，再发一次同范围�
     role: 'tool', toolCallId: callId, source: { kind: 'tool', callId }, content: [{ type: 'text', text: JSON.stringify(value) }],
   } })
   const available = ['get_resp_actions_target_candidates', 'execute_resp_agent_actions', 'get_resp_agent_actions_executions']
-  apply({ mcpSessionManager: { resolveTool: (_group, operation) => operation }, on: (name, handler) => { hooks[name] = handler } })
+  let executeAttached = true
+  apply({ mcpSessionManager: { resolveTool: (_group, operation) => operation === available[1] && !executeAttached ? undefined : operation },
+    on: (name, handler) => { hooks[name] = handler } })
   const agent = { session: { id: 'test-fault-followup', snapshotEvents: () => events } }
   await hooks['agent/pre-step']({ agent }, () => {})
   const response = async () => {
@@ -80,6 +82,17 @@ test('明确要求原连接实测时先查同轮候选，再发一次同范围�
   assert.equal(compareExecute.name, available[1])
   assert.deepEqual(compareArgs.body.params, { ...body.params, sourceIp: neighbor.ip })
   assert.equal(compareArgs.body.target.value, neighbor.value)
+
+  executeAttached = false
+  add('turn/start', { turn: 4 })
+  user('missing-action', '按刚才的连接做源端 TCP 探测')
+  const [stillLookup] = await response()
+  assert.equal(stillLookup.name, available[0])
+  call('blocked-lookup', stillLookup.name, JSON.parse(stillLookup.arguments), 4, 1)
+  result('blocked-lookup', { data: state.candidates }, 4, 1)
+  const [unavailable] = await response()
+  assert.equal(unavailable.type, 'text')
+  assert.match(unavailable.text, /未授权使用 SOC 探测动作/)
 })
 
 test('only a matching real execution receipt renders a successful result', () => {

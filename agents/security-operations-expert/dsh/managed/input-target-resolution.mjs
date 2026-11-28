@@ -232,7 +232,7 @@ function connectionAnswer(request) {
 
 function parseAccessEndpoints(text) {
   if (/^(?:请\s*)?(?:帮我\s*)?(?:不要|别|先别|取消|暂不|如何|怎么|什么是|能否|只看)/u.test(text)) return
-  const match = /^(?:(?:请\s*)?(?:帮我\s*)?(?:排查|诊断|查一下|查下|查查)\s*)?(?:从\s*)?([^，。！；？!?;\n]{1,80}?)\s*(?:访问到|连接到|访问|到)\s*([^，。！；？!?;\n]{1,80}?)\s*(?:为什么|为何)?\s*(?:不通|连不上|访问失败|连接失败|时通时断)[。！!？?\s]*$/u.exec(text)
+  const match = /^(?:(?:请\s*)?(?:帮我\s*)?(?:只读\s*)?(?:排查|诊断|查一下|查下|查查)\s*)?(?:从\s*)?([^，。！；？!?;\n]{1,80}?)\s*(?:访问到|连接到|访问|到)\s*([^，。！；？!?;\n]{1,80}?)\s*(?:为什么|为何)?\s*(?:不通|连不上|访问失败|连接失败|时通时断)[。！!？?\s]*$/u.exec(text)
   if (!match) return
   const source = match[1].trim()
   const details = /^(.*?)\s*(?:的\s*)?(\b(?:TCP|UDP)\s*(?:[/／:：]\s*|\s+)\d{1,5})$/iu.exec(match[2].trim())
@@ -244,6 +244,13 @@ function parseAccessEndpoints(text) {
 export function namedAccessEndpoints(request) {
   const endpoints = parseAccessEndpoints(request.trim())
   return endpoints && !(isIP(endpoints.source) && isIP(endpoints.target)) ? endpoints : undefined
+}
+
+export function literalAccessParameters(request) {
+  const value = parseAccessEndpoints(request.trim())
+  if (isIP(value?.source ?? '') && isIP(value?.target ?? '') && value.parameters?.protocol && value.parameters?.port) {
+    return { source: { ip: value.source }, target: { ip: value.target }, protocol: value.parameters.protocol.toLowerCase(), port: value.parameters.port }
+  }
 }
 
 export function accessRequestDirection(request) {
