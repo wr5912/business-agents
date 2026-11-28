@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
 import test from 'node:test'
-import { instanceFallbackMode, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint } from '../dsh/managed/fault-endpoint-probe.mjs'
+import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener } from '../dsh/managed/fault-endpoint-probe.mjs'
 
 test('only a direct request for the original endpoint authorizes the runtime check', () => {
   assert.equal(instanceProbeMode('按刚才的连接做实例侧 TCP 探测。'), 'tcp')
@@ -18,6 +18,35 @@ test('same-turn fallback requires explicit authorization and a gap in the origin
   const detail = status_detail => ({ run_id: 'r', items: [{ run_id: 'r', check: 'portEvidence', execution_status: 'completed', status_detail }] })
   assert.equal(instanceProbeNeeded(detail('NO_RECORD'), 'tcp'), true)
   assert.equal(instanceProbeNeeded(detail('OPEN'), 'tcp'), false)
+})
+
+test('a complete current TCP incident can use address-only comparison after an exact SOC miss', () => {
+  const prompt = '排查172.16.138.197为什么不能访问172.16.138.210的TCP/36000服务'
+  const detail = { kind: 'business-access', run_id: 'run-original',
+    input: { source: { ip: '172.16.138.197' }, target: { ip: '172.16.138.210' }, protocol: 'tcp', port: 36000 },
+    endpoint_identities: { target: { status: 'not_found', requested: { ip: '172.16.138.210' } } } }
+  assert.equal(instanceFallbackMode(prompt, detail), 'tcp')
+  assert.equal(instanceProbeNeeded(detail, 'tcp'), true)
+  assert.deepEqual(instanceProbeInput(detail, 'tcp'), { mode: 'tcp', target: '172.16.138.210', port: 36000 })
+  assert.equal(instanceFallbackMode(prompt + '，不要探测', detail), undefined)
+  assert.equal(instanceFallbackMode(prompt, { ...detail, input: { ...detail.input, port: 36001 } }), undefined)
+  assert.equal(instanceFallbackMode(prompt, { ...detail, scope: { time: { query_window: {} } } }), undefined)
+  const target = { ...detail.endpoint_identities.target, status: 'failed' }
+  assert.equal(instanceProbeNeeded({ ...detail, endpoint_identities: { target } }, 'tcp'), false)
+  assert.throws(() => instanceProbeInput({ ...detail, endpoint_identities: { target: { ...target, status: 'ambiguous' } } }, 'tcp'))
+})
+
+test('the actual listener tool reports TCP bindings only for a local target', async t => {
+  const server = createServer()
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  t.after(() => server.close())
+  const port = server.address().port
+  const here = await observeInstanceListener({ target: '127.0.0.1', port })
+  assert.equal(here.state, 'listening', JSON.stringify(here))
+  assert.deepEqual(here.bindings, ['127.0.0.1'])
+  const remote = await observeInstanceListener({ target: '192.0.2.233', port })
+  assert.equal(remote.state, 'target_unavailable')
+  assert.equal('bindings' in remote, false)
 })
 
 test('actual socket result retains the instance observation point and the recorded SOC gap', async t => {

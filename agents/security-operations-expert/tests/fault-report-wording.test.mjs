@@ -117,6 +117,18 @@ test('缺少同次证据的根因结论交付为待核对', () => {
   assert.match(html, /原运行缺少可核对的同次根因依据/u)
 })
 
+test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留待核', () => {
+  const runId = 'run-unregistered-target'
+  const html = render({ kind: 'business-access', run_id: runId,
+    scope: { source: { ip: '172.16.138.197' }, target: { ip: '172.16.138.210' }, protocol: 'tcp', port: 36000 },
+    items: [{ check: 'unique-endpoints', execution_status: 'completed', run_id: runId,
+      endpoint_identities: { target: { status: 'not_found' } } }],
+    causes: [{ id: 'service-not-listening', status: 'unknown' }],
+  })
+  assert.match(html, /SOC 未覆盖/u)
+  assert.match(html, /SOC 台账未精确匹配目标 172\.16\.138\.210，依赖资产身份的检查未执行。目标端口监听以目标侧实际采集为准。/u)
+})
+
 test('端点离线依据保留有效观测时刻与过期心跳，根因待定时给出具体核查项', () => {
   const runId = 'run-offline-evidence-fixture'
   const html = render({

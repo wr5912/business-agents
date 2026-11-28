@@ -1,20 +1,29 @@
 import { execFile } from 'node:child_process'
 import { createConnection, isIPv4 } from 'node:net'
-import { hostname } from 'node:os'
+import { hostname, networkInterfaces } from 'node:os'
 import { promisify } from 'node:util'
+import { fileURLToPath } from 'node:url'
 
 const run = promisify(execFile)
 const portValid = port => Number.isSafeInteger(port) && port > 0 && port <= 65535
+const endpointScript = fileURLToPath(new URL('../workspace/.agents/skills/fault-analysis/scripts/endpoint-evidence.py', import.meta.url))
+const directTcpRequest = /^(?:请\s*)?排查\s*(\d+(?:\.\d+){3})\s*(?:为什么\s*(?:不能|无法)\s*访问|访问|→|->)\s*(\d+(?:\.\d+){3})\s*(?:的|[:：])?\s*TCP\s*[/／]\s*(\d{1,5})\s*(?:服务)?\s*(?:为什么\s*(?:不通|无法访问)|不通|失败)?[？?。！!]*$/iu
 
 export function instanceProbeMode(text) {
   const match = /^(?:请\s*)?(?:按(?:刚才的?|原)(?:排故)?连接|对(?:刚才|本次)排故的目标)(?:做|进行|执行)实例侧\s*(TCP|Ping|ICMP)\s*探测[。！!]*$/iu.exec(text.trim())
   return match && (match[1].toLowerCase() === 'tcp' ? 'tcp' : 'icmp') || undefined
 }
 
-export function instanceFallbackMode(text) {
-  if (/只读|不要|暂不|无需|禁止/u.test(text)) return
+export function instanceFallbackMode(text, detail) {
+  if (/只读|不要|暂不|无需|禁止|别做|不探测|仅查/u.test(text)) return
   const match = /[，；;]\s*(?:如|如果)\s*(?:SOC\s*)?(?:证据不足|无记录)[，,]\s*(?:允许|请)(?:从实例侧|实例侧)(?:做|执行)\s*(?:单端口\s*)?(TCP|Ping|ICMP)\s*探测[。！!\s]*$/iu.exec(text)
-  return match && (match[1].toLowerCase() === 'tcp' ? 'tcp' : 'icmp') || undefined
+  if (match) return match[1].toLowerCase() === 'tcp' ? 'tcp' : 'icmp'
+  const connection = directTcpRequest.exec(text.trim())
+  if (!connection || !isIPv4(connection[1]) || !isIPv4(connection[2]) || !portValid(Number(connection[3]))) return
+  if (detail && (detail.input?.source?.ip !== connection[1] || detail.input?.target?.ip !== connection[2]
+    || detail.input?.protocol !== 'tcp' || detail.input?.port !== Number(connection[3])
+    || detail.scope?.time?.query_window || detail.input?.from || detail.input?.to)) return
+  return 'tcp'
 }
 
 function socFact(detail, mode) {
@@ -24,10 +33,12 @@ function socFact(detail, mode) {
 }
 
 export function instanceProbeNeeded(detail, mode) {
+  if (detail.identity_blocker || Object.values(detail.endpoint_identities ?? {}).some(identity => ['failed', 'ambiguous'].includes(identity.status))) return false
+  if (detail.gaps?.some(gap => /\b(?:401|403)\b|权限拒绝/u.test(gap.reason ?? ''))) return false
   const item = socFact(detail, mode)
   const status = mode === 'tcp' ? item?.status_detail ?? item?.evidence?.status
     : item?.online ?? item?.evidence?.online
-  return status === undefined || ['NO_RECORD', 'UNKNOWN'].includes(String(status).toUpperCase())
+  return status === undefined || ['NO_RECORD', 'UNKNOWN', 'NOT_COLLECTED'].includes(String(status).toUpperCase())
     || (Array.isArray(detail.causes) ? detail.causes : []).some(cause => cause.status === 'conflict' &&
       ['service-not-listening', 'target-offline', 'policy-block'].includes(cause.id))
 }
@@ -36,8 +47,11 @@ export function instanceProbeInput(detail, mode) {
   const input = detail?.input
   const target = input?.target?.ip
   const identity = detail?.endpoint_identities?.target
+  const addressOnly = identity?.status === 'not_found' && identity.requested?.ip === target
+    && identity.requested.assetId === undefined && input?.target?.assetId === undefined
+    && !identity.secondary_address_conflicts?.length
   if (detail?.kind !== 'business-access' || detail.identity_blocker || !isIPv4(target)
-    || identity && (identity.status !== 'resolved' || identity.selected?.ip !== target)
+    || identity && !addressOnly && (identity.status !== 'resolved' || identity.selected?.ip !== target)
     || mode === 'tcp' && (input.protocol !== 'tcp' || !portValid(input.port))) {
     throw new Error('原运行没有唯一核实的目标与所需协议端口，实例侧探测未执行。')
   }
@@ -46,6 +60,32 @@ export function instanceProbeInput(detail, mode) {
     throw new Error('该地址不属于支持的业务目标范围，实例侧探测未执行。')
   }
   return { mode, target, ...(mode === 'tcp' ? { port: input.port } : {}) }
+}
+
+export async function observeInstanceListener({ target, port }, signal) {
+  if (!isIPv4(target) || !portValid(port)) throw new Error('监听检查参数不完整')
+  signal?.throwIfAborted()
+  const startedAt = new Date().toISOString()
+  const note = { schema: 'fault-endpoint-evidence/v1', check: 'target-listener', observed_on: hostname(),
+    started_at: startedAt, protocol: 'tcp', target_ip: target, target_port: port }
+  try {
+    if (!Object.values(networkInterfaces()).flat().some(entry => entry?.family === 'IPv4' && entry.address === target)) {
+      return { ...note, observed_at: new Date().toISOString(), state: 'target_unavailable', stage: 'local-interface' }
+    }
+    const { stdout } = await run('python3', [endpointScript, 'target-listener', target, String(port)], { timeout: 5500, signal, maxBuffer: 16384 })
+    const result = JSON.parse(stdout)
+    if (result.schema !== 'fault-endpoint-evidence/v1' || result.check !== 'target-listener' || result.target_ip !== target
+      || result.target_port !== port || result.protocol !== 'tcp' || typeof result.observed_on !== 'string'
+      || !Number.isFinite(Date.parse(result.observed_at))
+      || !['target_unavailable', 'query_failed', 'listening', 'no_listener', 'bound_elsewhere', 'binding_unknown'].includes(result.state)) {
+      throw new Error('监听回执与本次检查不一致')
+    }
+    return result
+  } catch (error) {
+    signal?.throwIfAborted()
+    return { ...note, observed_at: new Date().toISOString(), state: 'query_failed', stage: 'runner',
+      reason: typeof error.code === 'string' ? error.code : error.name }
+  }
 }
 
 function tcp({ target, port }, signal) {
@@ -95,23 +135,32 @@ const label = {
   reply: '收到 ICMP 响应', no_reply: '本次未收到 ICMP 响应', execution_failed: '工具执行失败，未取得有效探测结果',
 }
 
-export function instanceProbeSummary(observation, detail) {
+export function instanceProbeSummary(observation, detail, listener) {
   const { mode, observer, outcome, target, port, observedAt, code } = observation
   const fact = socFact(detail, mode)
   const raw = mode === 'tcp' ? fact?.status_detail ?? fact?.evidence?.status
     : fact?.online ?? fact?.evidence?.online
   const initial = /^(?:NO_RECORD|UNKNOWN|OPEN|CLOSED|ONLINE|OFFLINE|true|false)$/iu.test(String(raw))
     ? `原运行 SOC ${mode === 'tcp' ? '端口' : '目标设备状态'}查询返回 \`${raw}\`。`
-    : '原运行没有可引用的对应 SOC 查询状态。'
+    : detail.endpoint_identities?.target?.status === 'not_found'
+      ? `SOC 台账未精确匹配目标 ${target}，未读取目标端口记录。`
+      : '原运行没有可引用的对应 SOC 查询状态。'
   const location = observer.address ? `${observer.hostname}（${observer.address}）` : observer.hostname
   const result = label[outcome] + (code && /^[A-Z_]+$/u.test(code) ? `（${code}）` : '')
   const boundary = outcome === 'connected' ? '本次仅确认实例侧能建连。'
     : outcome === 'reply' ? '本次确认目标从实例侧可达。'
     : '本次未取得从实例侧成功访问的证据。'
+  const listenState = {
+    listening: '目标本机有该地址或 IPv4 通配地址的监听', no_listener: '目标本机未发现该端口的监听',
+    bound_elsewhere: '目标本机的该端口仅绑定其他地址', binding_unknown: '目标本机的监听绑定仍需核实',
+    target_unavailable: '实例本机地址与目标地址不匹配，未读取远端监听', query_failed: '本机采集执行失败，未取得监听结果',
+  }
+  const targetBinding = detail.endpoint_verification?.target?.reason
   return [
     `**SOC 查询阶段**　${initial}`,
     `**实例侧对照阶段**　${location} 于 ${observedAt} 对 ${mode === 'tcp' ? `${target}:${port}/TCP` : target} 实测，${result}。`,
-    `**排查结论**　${boundary} 原客户端的建连状态仍未由本次对照验证。目标本机监听与业务响应以各自证据为准。`,
+    ...(listener ? [`**目标监听阶段**　${listener.observed_on} 于 ${listener.observed_at} 核对 ${target}:${port}/TCP，${listenState[listener.state]}。${listener.state === 'target_unavailable' && typeof targetBinding === 'string' ? targetBinding : ''}`] : []),
+    `**排查结论**　${boundary} 原客户端的建连状态仍未由本次对照验证。业务是否恢复以原客户端实际请求为准。`,
     `原排故运行 \`${detail.run_id}\``,
   ].join('\n\n')
 }

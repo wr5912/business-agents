@@ -9,7 +9,7 @@ import { registerDeviceStatus } from './device-status-runtime.mjs';
 import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedInspectionRegion } from './inspection-preparation-runtime.mjs';
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs';
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs';
-import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint } from './fault-endpoint-probe.mjs';
+import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener } from './fault-endpoint-probe.mjs';
 import { accessRequestDirection, inventoryResolutionText, inventoryTargetForTurn, namedAccessEndpoints, namedAccessProgress, registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs';
 export const name = 'security-report-runtime';
 export const inject = ['tools'];
@@ -871,8 +871,11 @@ export function apply(ctx) {
                         const mode = automatic.intent;
                         if (mode !== 'tcp' && mode !== 'icmp')
                             throw new Error('缺少当前请求授权的探测方式');
+                        if (automatic.fallback && instanceFallbackMode(requestText(inspectionRequest(events)), detail) !== mode) {
+                            return reply('当前请求与原连接或观测时间不匹配，实例侧补测未执行。');
+                        }
                         if (automatic.fallback && !instanceProbeNeeded(detail, mode))
-                            return reply('原运行已有对应的 SOC 状态证据，本次补测条件未触发。');
+                            return reply('原运行的证据或授权条件未触发本次实例侧补测。');
                         let input;
                         try {
                             input = instanceProbeInput(detail, mode);
@@ -880,8 +883,11 @@ export function apply(ctx) {
                         catch (error) {
                             return reply(error instanceof Error ? error.message : '原连接不适用实例侧探测。');
                         }
-                        const observation = await observeInstanceEndpoint(input, exec.signal);
-                        return { ...reply(instanceProbeSummary(observation, detail)), observation };
+                        const [observation, targetListener] = await Promise.all([
+                            observeInstanceEndpoint(input, exec.signal),
+                            mode === 'tcp' ? observeInstanceListener(input, exec.signal) : undefined,
+                        ]);
+                        return { ...reply(instanceProbeSummary(observation, detail, targetListener)), observation, ...(targetListener && { targetListener }) };
                     }
                     return reply(kind === 'inspection' ? inspectionRunSummary(run, detail, automatic.intent)
                         : faultRunSummary(run, detail, automatic.intent));

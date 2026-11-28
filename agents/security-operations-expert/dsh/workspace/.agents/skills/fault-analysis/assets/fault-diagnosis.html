@@ -750,9 +750,15 @@ if(rows.length)applyFilter();
     const completePath = path.complete === true && pathNodes.length > 1;
     const verificationFact = byCheck.get("endpointVerification");
     const verification = verificationFact && sameRun(verificationFact) ? asObject(verificationFact.item.endpoint_verification) : {};
+    const identityFact = byCheck.get("unique-endpoints");
+    const targetNotInSoc = identityFact && sameRun(identityFact) && identityFact.item.execution_status === "completed"
+      && identityFact.item.endpoint_identities?.target?.status === "not_found";
+    const targetLookupMiss = `SOC 台账未精确匹配目标 ${text(targetIp, "地址")}`;
+    const targetDependent = id => ["target-offline", "service-not-listening", "policy-block", "link-abnormal"].includes(id);
     const stateCn = (cause) => {
       const id = String(cause.id);
       if (refutedOf(cause)) return "已排除";
+      if (targetNotInSoc && uncoveredItems.includes(id) && targetDependent(id)) return "SOC 未覆盖";
       if (uncoveredItems.includes(id)) return id === "authentication" ? "本次未检查应用登录" : "本次未检查";
       if (cause.status === "confirmed") return "已确认";
       if (cause.status === "conflict") return "证据冲突";
@@ -793,6 +799,10 @@ if(rows.length)applyFilter();
     };
     const reasonOf = (cause) => {
       const facts = factsFor(cause), id = String(cause.id);
+      if (targetNotInSoc && uncoveredItems.includes(id) && targetDependent(id)) {
+        return `${targetLookupMiss}，依赖资产身份的检查未执行。`
+          + (id === "service-not-listening" ? "目标端口监听以目标侧实际采集为准。" : "");
+      }
       if (uncoveredItems.includes(id)) return id === "authentication" ? "本次没有检查应用登录，无法判断连接建立后的认证是否正常。" : "本次没有执行这项检查，现有结果无法判断这一原因。";
       if (refutedOf(cause)) {
         const endpoint = endpointOf(cause);
@@ -929,7 +939,8 @@ if(rows.length)applyFilter();
       connectionStatus,
       verification.source?.reason ? "补证能力核对 · " + verification.source.reason.replace(/。$/u, "") : "",
       completePath ? "" : "实际经过路径尚未确认",
-      listeningUnrecorded(evidence) ? "SOC 查询阶段返回 NO_RECORD，未取得目标端口监听记录" : ""
+      listeningUnrecorded(evidence) ? "SOC 查询阶段返回 NO_RECORD，未取得目标端口监听记录"
+        : targetNotInSoc ? targetLookupMiss : ""
     ].filter(Boolean);
     let judgementNote = rootStatus !== "SUPPORTED" && observations.length ? observations.join("。") + "。" : text(root.note, "本次证据仍不足以确定原因。");
     if (rootStatus === "CONFIRMED") {
