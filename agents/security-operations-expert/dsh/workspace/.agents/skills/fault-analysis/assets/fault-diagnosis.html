@@ -517,9 +517,9 @@ if(rows.length)applyFilter();
     const current = probe || signals.find(validSignal);
     const expired = signals.find(signal => signal.source === "AGENT_HEARTBEAT" && signal.validity === "EXPIRED");
     return [
-      "SOC 返回状态为 " + onlineEvidence(item) + (current && !probe ? "，有效观测时间 " + current.observedAt : "") + "。",
-      probe && "SOC 探测记录为可达，观测时间 " + probe.observedAt + "。排查时该探测记录有效。",
-      expired && ("SOC 标记代理心跳已过期" + (expired.observedAt ? "，最后心跳时间 " + expired.observedAt : "") + "。"),
+      "SOC 返回状态为 " + onlineEvidence(item) + (current && !probe ? "，有效观测时间 " + displayTime(current.observedAt) : "") + "。",
+      probe && "SOC 探测记录为可达，观测时间 " + displayTime(probe.observedAt) + "。排查时该探测记录有效。",
+      expired && ("SOC 标记代理心跳已过期" + (expired.observedAt ? "，最后心跳时间 " + displayTime(expired.observedAt) : "") + "。"),
     ].filter(Boolean);
   }
   function endpointObservation(item) {
@@ -585,7 +585,7 @@ if(rows.length)applyFilter();
     const gaps = includeGaps ? evidenceGaps(item) : [];
     const gapText = gaps.length ? `\uFF1B\u7F3A\u53E3\uFF1A${gaps.slice(0, 2).join("\uFF1B")}` : "";
     const timezone = item.source_timezone && item.source_timezone !== "unknown" ? item.source_timezone : "未标明";
-    const timeText = `观测时间 ${item.observed_at ?? "未提供"}（时区 ${timezone}）`;
+    const timeText = `观测时间 ${displayTime(item.observed_at) || "未提供"}（时区 ${timezone}）`;
     const online = onlineValue(item), signals = ev.stateEvidence?.signals ?? item.stateEvidence?.signals;
     if (online !== void 0) return `SOC 在线记录为 ${onlineEvidence(item)}，信号 ${Array.isArray(signals) ? signals.length : "未提供"} 条；${timeText}${gapText}`;
     if (typeof item.message === "string" && item.message.trim()) return socStateInEvidence(item.message) + gapText;
@@ -683,6 +683,10 @@ if(rows.length)applyFilter();
       });
     }).join("") || empty("\u672C\u8F6E\u672A\u4FDD\u5B58\u8BC1\u636E\u8BB0\u5F55\u3002");
   }
+  function displayTime(value) {
+    if (typeof value !== 'string') return '';
+    return value.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/u, '$1 $2');
+  }
   function contextA(report, evidence, receipts = [], receiptChars = Infinity) {
     const c = asObject(report.unified_conclusion), scope = asObject(c.impactScope), root = asObject(c.rootCause);
     const objects = asObject(scope.objects);
@@ -731,18 +735,27 @@ if(rows.length)applyFilter();
     const fieldFor = id => fieldChecks.filter(row => ({ 'source-abnormal': ['source-reachability'],
       'target-offline': ['target-reachability'], 'service-not-listening': ['instance-tcp', 'target-listener'] })[id]?.includes(row.check));
     const field = name => fieldChecks.find(row => row.check === name)?.observation ?? {};
-    const fieldLabel = outcome => ({ reply: '收到 ICMP 回包，地址从实例侧可达', no_reply: '未收到 ICMP 回包', connected: '实例侧 TCP 建连成功',
-      refused: '实例侧 TCP 建连被拒绝', timeout: '实例侧 TCP 建连超时', execution_failed: '探测执行失败',
-      listening: '目标本机已监听', no_listener: '目标本机该端口无监听', bound_elsewhere: '该端口绑定在其他地址',
-      binding_unknown: '监听地址适用性待核查', target_unavailable: '远端目标没有本机采集绑定，未执行监听读取',
-      query_failed: '目标监听读取失败' })[outcome] ?? '未取得可核结果';
     const fieldLine = row => {
-      const item = asObject(row.observation), observer = item.observer?.address ?? item.observer?.hostname ?? item.observed_on;
-      const destination = item.target ?? item.target_ip, port = item.port ?? item.target_port;
-      const when = item.observedAt ?? item.observed_at;
-      const method = ({ 'instance-icmp': '实例侧 ICMP', 'instance-tcp': '实例侧 TCP', 'local-listener': '本机监听采集' })[row.tool] ?? row.tool;
-      const result = fieldLabel(item.outcome ?? item.state);
-      return `<p class="flow-fact">${escapeHtml(`${method} · ${destination}${port ? ':' + port : ''} · ${result}。观察点 ${observer}，${when}。触发依据 ${row.reason}。${item.code ? `错误 ${item.code}。` : ''}${item.bindings?.length ? `绑定地址 ${item.bindings.join('、')}。` : ''}`)}</p>`;
+      const item = asObject(row.observation);
+      const observer = item.observer?.address ? `安全运营实例（${item.observer.address}）` : '安全运营实例';
+      const time = displayTime(item.observedAt ?? item.observed_at);
+      const when = time ? `${time} 从` : '从';
+      const checkedAt = time ? `${time}，` : '';
+      const message = ({
+        reply: `${when}${observer}主动探测 ${item.target}，收到 ICMP 回复。`,
+        no_reply: `${when}${observer}主动探测 ${item.target}，未收到回复。`,
+        connected: `${when}${observer}连接 ${item.target}:${item.port}，TCP 建连成功。`,
+        refused: `${when}${observer}连接 ${item.target}:${item.port}，连接被拒绝。`,
+        timeout: `${when}${observer}连接 ${item.target}:${item.port}，TCP 建连超时。`,
+        execution_failed: `安全运营实例未能执行此次${row.tool === 'instance-icmp' ? '在线探测' : '端口测试'}。`,
+        listening: `${checkedAt}已在目标主机确认端口 ${item.target_port} 正在监听。${item.bindings?.length ? `绑定地址为 ${item.bindings.join('、')}。` : ''}`,
+        no_listener: `${checkedAt}已核对目标主机，端口 ${item.target_port} 当前没有监听。`,
+        bound_elsewhere: `${checkedAt}目标主机的端口 ${item.target_port} 仅在其他地址上监听。`,
+        binding_unknown: `${checkedAt}目标主机已有监听，访问地址是否适用待核查。`,
+        target_unavailable: '缺少目标主机的采集入口，未读取监听状态。',
+        query_failed: '目标主机监听状态读取失败。',
+      })[item.outcome ?? item.state];
+      return message ? `<p class="flow-fact">${escapeHtml(message)}</p>` : '';
     };
     const executedOf = (entry) => ["completed", "failed", "unavailable"].includes(String(entry?.item?.execution_status ?? ""));
     const coveredOf = (cause) => {
@@ -768,16 +781,30 @@ if(rows.length)applyFilter();
     const verificationFact = byCheck.get("endpointVerification");
     const verification = verificationFact && sameRun(verificationFact) ? asObject(verificationFact.item.endpoint_verification) : {};
     const identityFact = byCheck.get("unique-endpoints");
-    const targetNotInSoc = identityFact && sameRun(identityFact) && identityFact.item.execution_status === "completed"
-      && identityFact.item.endpoint_identities?.target?.status === "not_found";
+    const notInInventory = side => sameRun(identityFact) && identityFact.item.execution_status === "completed"
+      && identityFact.item.endpoint_identities?.[side]?.status === "not_found";
+    const noSocState = side => {
+      const state = byCheck.get(`${side}-soc-state`);
+      return notInInventory(side) || (sameRun(state) && state.item.execution_status === 'completed'
+        && /^NO_RECORD$/iu.test(String(state.item.online ?? state.item.evidence?.online)));
+    };
+    const targetNotInSoc = notInInventory('target');
     const targetLookupMiss = `SOC 台账未精确匹配目标 ${text(targetIp, "地址")}`;
+    const onlineHeadline = side => `${side === 'source' ? '源' : '目标'}地址在线（${noSocState(side) ? 'SOC 无记录，' : ''}主动探测）`;
+    const tcpOutcome = field('instance-tcp').outcome;
+    const serviceHeadline = ({ connected: '服务端口可达，服务可用性待核查', timeout: '服务端口连接超时，服务可用性待核查',
+      refused: '服务端口连接被拒绝，服务可用性待核查', execution_failed: '端口测试失败，服务可用性待核查' })[tcpOutcome];
+    const routeEntry = byCheck.get('routeEvidence');
+    const routeChecked = sameRun(routeEntry) && routeEntry.item.execution_status === 'completed';
+    const routes = records(routeEntry?.item.evidence?.candidates);
     const stateCn = (cause) => {
       const id = String(cause.id);
-      if (id === "target-offline" && field('target-reachability').outcome === 'reply') return "目标地址在线（实例实测）";
-      if (id === "source-abnormal" && field('source-reachability').outcome === 'reply') return "源地址在线（实例实测）";
-      if (id === "service-not-listening" && field('target-listener').state === 'listening') return "目标本机已监听";
-      if (id === "service-not-listening" && field('instance-tcp').outcome === 'connected') return "实例侧可建连，目标监听待核查";
+      if (id === "target-offline" && field('target-reachability').outcome === 'reply') return onlineHeadline('target');
+      if (id === "source-abnormal" && field('source-reachability').outcome === 'reply') return onlineHeadline('source');
+      if (id === "service-not-listening" && serviceHeadline) return serviceHeadline;
+      if (id === "service-not-listening" && field('target-listener').state === 'listening') return "目标本机已监听，服务可用性待核查";
       if (refutedOf(cause)) return "已排除";
+      if (!offline && id === 'link-abnormal' && cause.status !== 'confirmed' && cause.status !== 'conflict') return '原连接路径待核查';
       if (uncoveredItems.includes(id)) return id === "authentication" ? "本次未检查应用登录" : "本次未检查";
       if (cause.status === "confirmed") return "已确认";
       if (cause.status === "conflict") return "证据冲突";
@@ -796,7 +823,7 @@ if(rows.length)applyFilter();
       if (id === "policy-block") {
         if (cause.status === "supported" || facts.some(entry => records(entry.item.policy_checks).some(check => check.status === "abnormal"))) return "发现策略拒绝线索";
         if (hasPassOnly) return "已查记录未发现策略阻断";
-        if (flows.count === 0) return "策略查询无匹配记录";
+        if (flows.count === 0) return "未查到匹配记录，策略影响待核查";
         if (flows.failed_count > 0) return "查到拒绝记录，尚未关联故障会话";
       }
       if (facts.some(entry => entry.item.execution_status === "failed")) return "检查失败";
@@ -812,8 +839,9 @@ if(rows.length)applyFilter();
       const id = String(cause.id);
       if (!offline && id === "source-abnormal") return `源端设备状态（${text(sourceIp, "\u6E90\u7AEF")}）`;
       if (!offline && id === "target-offline") return `目的端设备状态（${text(targetIp, "\u76EE\u6807")}）`;
-      if (!offline && id === "service-not-listening") return `目标服务监听状态（${text(targetIp, "\u76EE\u6807")}:${text(port, "\u7AEF\u53E3")}/${protocol}\uFF09`;
+      if (!offline && id === "service-not-listening") return `目标服务（${text(targetIp, "\u76EE\u6807")}:${text(port, "\u7AEF\u53E3")}/${protocol}\uFF09`;
       if (!offline && id === "link-abnormal") return `链路状态（${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")}\uFF09`;
+      if (!offline && id === 'policy-block') return '策略阻断';
       if (id === "authentication") return "\u4E1A\u52A1\u8BA4\u8BC1\u5F02\u5E38";
       return text(cause.title, cause.id);
     };
@@ -824,11 +852,15 @@ if(rows.length)applyFilter();
           + (field('target-reachability').outcome === 'reply' ? "实例收到 ICMP 回包，确认该目标地址在观测时可达。" : "");
       }
       if (id === "service-not-listening" && fieldFor(id).length) {
-        const soc = listeningUnrecorded(facts) ? "SOC 已查端口记录，返回 NO_RECORD。" : "";
         const listener = field('target-listener').state;
-        if (listener === 'listening') return soc + "已从目标本机读取监听绑定，应用响应仍需独立验证。";
-        if (listener === 'no_listener' || listener === 'bound_elsewhere') return soc + fieldLabel(listener) + "。是否影响原客户端需结合本次连接证据。";
-        return soc + "目标监听以实际目标本机证据为准。实例侧建连结果仅适用于该观察点。";
+        if (tcpOutcome === 'connected') return "已从实例完成 TCP 建连，待核对目标服务是否返回预期业务响应。";
+        if (listener === 'no_listener' || listener === 'bound_elsewhere') return "需核对服务进程和访问地址，再从原客户端复测。";
+        return "当前只取得实例侧测试结果，待核对目标监听和原客户端到端口的连接。";
+      }
+      if (!offline && id === 'link-abnormal' && cause.status !== 'confirmed' && !refutedOf(cause)) {
+        if (routeChecked) return (routes.length ? `SOC 查到 ${routes.length} 条候选路由。` : 'SOC 已查路由，未取得候选路径。') + '待核对故障时原客户端的去程和回程。';
+        if (completePath) return '已取得配置路径，待核对故障时原客户端实际经过的设备和回程。';
+        return '尚未确认原客户端实际经过的设备和回程。';
       }
       if (uncoveredItems.includes(id)) return id === "authentication" ? "本次没有检查应用登录，无法判断连接建立后的认证是否正常。" : "本次没有执行这项检查，现有结果无法判断这一原因。";
       if (refutedOf(cause)) {
@@ -867,7 +899,7 @@ if(rows.length)applyFilter();
       if (id === "service-not-listening") return cause.status === "supported" ? "\u5DF2\u53D1\u73B0\u76D1\u542C\u5F02\u5E38\u7EBF\u7D22\uFF0C\u4ECD\u9700\u6838\u5BF9\u670D\u52A1\u72B6\u6001\u3002" : "\u76D1\u542C\u8FDB\u7A0B\u53CA\u670D\u52A1\u72B6\u6001\u4ECD\u5F85\u6838\u67E5\u3002";
       return text(cause.message, "\u5F85\u53D6\u5F97\u8BE5\u5BF9\u8C61\u7684\u5BF9\u5E94\u68C0\u67E5\u7ED3\u679C\u3002");
     };
-    const order = ["source-abnormal", "target-offline", "policy-block", "link-abnormal", "service-not-listening", "authentication"];
+    const order = ["source-abnormal", "target-offline", "service-not-listening", "authentication", "link-abnormal", "policy-block"];
     const ordered = offline ? causeRows : [...order.map((id) => causeRows.find((cause) => cause.id === id)).filter((cause) => Boolean(cause)), ...causeRows.filter((cause) => !order.includes(cause.id))];
     function renderInlineEvidenceList(rows) {
       if (rows.length < 2) return rows[0] || "";
@@ -880,8 +912,10 @@ if(rows.length)applyFilter();
     function checkObservations(entries) {
       return renderInlineEvidenceList(entries.flatMap(entry => {
         const item = entry.item;
+        const portStatus = sameRun(entry) && item.execution_status === 'completed' && item.check === 'portEvidence'
+          ? ({ NO_RECORD: 'SOC 未查到该端口的记录。', NOT_OBSERVED: 'SOC 未观测到该端口监听。' })[item.evidence?.status] : undefined;
         const lines = sameRun(entry) && item.execution_status === "completed" && /(?:^|-)soc-state$/u.test(item.check)
-          ? endpointObservationLines(item) : [pathGaps(entry)[0] ?? observationSummary(entry)];
+          ? endpointObservationLines(item) : [portStatus ?? pathGaps(entry)[0] ?? observationSummary(entry)];
         return lines.map((line,index) => faultFill("fact", {
           REFERENCE: fragment(index === 0 ? cite(entry) : ""), SUMMARY: line
         }));
@@ -913,7 +947,7 @@ if(rows.length)applyFilter();
       const visibleFacts = cause.id === "target-offline" && byCheck.has("target-soc-state") ? facts.filter((entry) => entry.item.check === "target-soc-state") : facts;
       const mainFacts = cause.id === "policy-block" ? visibleFacts.filter((entry) => entry.item.check !== "policyEvidence") : visibleFacts;
       let detail = checkObservations(mainFacts);
-      if (!detail) detail = checkObservations(resolvableFacts(cause.support?.evidence_ids)) || (fieldFor(cause.id).length ? "" : cause.id === "authentication" ? "\u672C\u8F6E\u6CA1\u6709\u5BF9\u5E94\u7684\u5E94\u7528\u8BA4\u8BC1\u68C0\u67E5\u8BB0\u5F55\u3002" : "\u672C\u8F6E\u672A\u68C0\u67E5");
+      if (!detail) detail = checkObservations(resolvableFacts(cause.support?.evidence_ids)) || (fieldFor(cause.id).length || cause.id === 'policy-block' && policyFlowItem ? "" : cause.id === "authentication" ? "\u672C\u8F6E\u6CA1\u6709\u5BF9\u5E94\u7684\u5E94\u7528\u8BA4\u8BC1\u68C0\u67E5\u8BB0\u5F55\u3002" : "\u672C\u8F6E\u672A\u68C0\u67E5");
       if (cause.id === "policy-block" && facts.some((entry) => records(entry.item.candidate_policy_checks).length)) {
         const candidate = facts.find((entry) => records(entry.item.candidate_policy_checks).length);
         detail = checkObservations([byCheck.get("configuration-path"), candidate].filter(Boolean));
@@ -925,16 +959,14 @@ if(rows.length)applyFilter();
       const tone = refutedOf(cause) ? "refuted" : uncoveredItems.includes(String(cause.id)) ? "uncovered" : cause.status === "confirmed" ? "confirmed" : "pending";
       return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: tone, STATE: stateCn(cause), FACTS: fragment(detail), OBJECTS: fragment(objectRows + flows + fieldFor(cause.id).map(fieldLine).join('')), REASON: reasonOf(cause) });
     }).join("") || empty("\u672A\u4FDD\u5B58\u672C\u8F6E\u5019\u9009\u53CA\u9010\u9879\u68C0\u67E5\u3002");
-    const routeEntry = evidence.find(entry => entry.item.check === "routeEvidence" && sameRun(entry) && entry.item.execution_status === "completed");
-    const candidates = records(routeEntry?.item.evidence?.candidates);
     const pathText = pathNodes.map(node => node.name || node.id
       ? (node.name || node.id) + (node.ip ? "（"+node.ip+"）" : "") : node.ip).join(" → ");
     const verifiedLinks = records(pathEntry?.item.link_checks).filter(check => ["normal","abnormal"].includes(check.status)
       && typeof check.object === "string" && check.object.includes("→")).map(check => check.object);
-    const pathSummary = completePath ? pathText
+    const pathSummary = completePath ? pathText + '（配置路径，实际经过待核查）'
       : (verifiedLinks.length ? "已核对的相邻链路 "+[...new Set(verifiedLinks)].join("、")+"。" : "")
         + "尚未确认本次连接的完整路径。"
-        + (candidates.length ? "SOC 返回 "+candidates.length+" 条候选路由。" : "");
+        + (routes.length ? "SOC 返回 "+routes.length+" 条候选路由。" : "");
     const relatedDevices = [...new Map(evidence.filter(sameRun).flatMap(entry => records(entry.item.related_devices))
       .map(node => [node.id ?? node.ip ?? node.name, node])).values()];
     const relatedText = relatedDevices.length ? faultFill("related", {
@@ -965,12 +997,10 @@ if(rows.length)applyFilter();
     const observations = offline ? [] : [
       reachableEndpoints.length ? `已排除本轮${reachableEndpoints.join("、")}设备离线假设` : "",
       connectionStatus,
-      field('target-reachability').outcome === 'reply' ? '目标地址在线（实例侧 ICMP 实测）' : '',
-      field('instance-tcp').outcome ? fieldLabel(field('instance-tcp').outcome) : '',
-      verification.source?.reason ? "补证能力核对 · " + verification.source.reason.replace(/。$/u, "") : "",
-      completePath ? "" : "实际经过路径尚未确认",
-      listeningUnrecorded(evidence) ? "SOC 查询阶段返回 NO_RECORD，未取得目标端口监听记录"
-        : targetNotInSoc ? targetLookupMiss : ""
+      field('target-reachability').outcome === 'reply' ? onlineHeadline('target') : '',
+      serviceHeadline ?? '',
+      verification.source?.status === 'NO_ELIGIBLE_DEVICE' ? '此次未能从原客户端实测' : '',
+      '原连接实际路径待核查'
     ].filter(Boolean);
     let judgementNote = rootStatus !== "SUPPORTED" && observations.length ? observations.join("。") + "。" : text(root.note, "本次证据仍不足以确定原因。");
     if (rootStatus === "CONFIRMED") {
@@ -985,7 +1015,7 @@ if(rows.length)applyFilter();
     } else if (rootStatus === "SUPPORTED" && present(root.title)) {
       judgementTitle = "待核实原因 · " + rootTitle;
     } else if (!offline && rootStatus === "UNKNOWN") {
-      judgementTitle = "本次未证实访问失败";
+      judgementTitle = fieldChecks.length ? "故障原因待核查" : "本次未证实访问失败";
     }
     const rootEvidence = ["CONFIRMED", "SUPPORTED"].includes(rootStatus) && judgementTitle !== "根因结论待核对"
       ? rootFacts.slice(0, 2).map((entry) => '<p class="root-evidence">' + faultFill("fact", {

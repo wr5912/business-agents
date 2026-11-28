@@ -73,11 +73,13 @@ test('actual socket result retains the instance observation point and the record
   const text = instanceProbeSummary({ ...result, target: '192.0.2.44' }, { run_id: 'run-demo', kind: 'business-access',
     input: { source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port },
     items: [{ run_id: 'run-demo', check: 'portEvidence', execution_status: 'completed', status_detail: 'NO_RECORD' }],
-  })
-  assert.match(text, /SOC 查询阶段.*NO_RECORD/u)
-  assert.match(text, /实例侧对照阶段.*TCP 建连成功/u)
-  assert.match(text, /原客户端的建连状态仍未由本次对照验证/u)
-  assert.doesNotMatch(text, /服务正常|目标端口正在监听/u)
+  }, { state: 'target_unavailable', observed_on: result.observer.hostname, observed_at: result.observedAt })
+  assert.match(text, /SOC 记录.*SOC 未查到该端口的记录/u)
+  assert.match(text, /主动探测.*安全运营实例（127\.0\.0\.1）.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}.*TCP 建连成功/u)
+  assert.match(text, /服务端口可达，服务可用性待核查.*待核对目标服务是否返回预期业务响应/u)
+  assert.match(text, /缺少目标主机的采集入口，未读取监听状态/u)
+  assert.ok(!text.includes(result.observer.hostname))
+  assert.doesNotMatch(text, /NO_RECORD|\dT\d|服务正常|目标端口正在监听/u)
 })
 
 test('instance ICMP result omits fields that were not observed', async () => {

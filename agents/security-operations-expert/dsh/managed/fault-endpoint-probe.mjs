@@ -176,31 +176,41 @@ const label = {
 }
 
 export function instanceProbeSummary(observation, detail, listener) {
-  const { mode, observer, outcome, target, port, observedAt, code, mechanism } = observation
+  const { mode, observer, outcome, target, port, observedAt } = observation
   const fact = socFact(detail, mode)
   const raw = mode === 'tcp' ? fact?.status_detail ?? fact?.evidence?.status
     : fact?.online ?? fact?.evidence?.online
-  const initial = /^(?:NO_RECORD|UNKNOWN|OPEN|CLOSED|ONLINE|OFFLINE|true|false)$/iu.test(String(raw))
-    ? `原运行 SOC ${mode === 'tcp' ? '端口' : '目标设备状态'}查询返回 \`${raw}\`。`
-    : detail.endpoint_identities?.target?.status === 'not_found'
-      ? `SOC 台账未精确匹配目标 ${target}，未读取目标端口记录。`
-      : '原运行没有可引用的对应 SOC 查询状态。'
-  const location = observer.address ? `${observer.hostname}（${observer.address}）` : observer.hostname
-  const result = label[outcome] + (code && /^[A-Z0-9_]+$/u.test(code) ? `（${code}）` : '')
-  const boundary = outcome === 'connected' ? '本次仅确认实例侧能建连。'
-    : outcome === 'reply' ? '本次确认目标从实例侧可达。'
-    : '本次未取得从实例侧成功访问的证据。'
+  const recorded = mode === 'tcp' ? {
+    NO_RECORD: 'SOC 未查到该端口的记录。', NOT_OBSERVED: 'SOC 未观测到该端口监听。',
+    OPEN: 'SOC 记录的端口状态为开放。', CLOSED: 'SOC 记录的端口状态为关闭。', UNKNOWN: 'SOC 记录的端口状态不明。',
+  } : {
+    NO_RECORD: 'SOC 未查到目标设备状态记录。', ONLINE: 'SOC 记录目标设备在线。', TRUE: 'SOC 记录目标设备在线。',
+    OFFLINE: 'SOC 记录目标设备离线。', FALSE: 'SOC 记录目标设备离线。', UNKNOWN: 'SOC 记录的设备状态不明。',
+  }
+  const inventoryMiss = mode === 'icmp' && detail.endpoint_identities?.target?.status === 'not_found'
+  const initial = recorded[String(raw).toUpperCase()] ?? (inventoryMiss
+    ? 'SOC 台账未匹配该目标地址，本次未取得目标设备状态或采集信息。'
+    : '本次没有可引用的 SOC 查询结果。')
+  const location = observer?.address ? `安全运营实例（${observer.address}）` : '安全运营实例'
+  const time = observedAt?.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/u, '$1 $2')
+  const endpoint = mode === 'tcp' ? `${target}:${port}/TCP` : target
+  const conclusion = ({
+    connected: '服务端口可达，服务可用性待核查。待核对目标服务是否返回预期业务响应。',
+    refused: '服务端口连接被拒绝，服务可用性待核查。待核对目标监听及拒绝发生的位置。',
+    timeout: '服务端口连接超时，服务可用性待核查。待核对目标监听和原客户端的连接路径。',
+    reply: `目标地址在线（${inventoryMiss || raw === 'NO_RECORD' ? 'SOC 无记录，' : ''}主动探测）。`,
+    no_reply: '本次主动探测未收到回复，设备状态待核查。',
+    execution_failed: '未取得有效探测结果，状态待核查。',
+  })[outcome]
   const listenState = {
     listening: '目标本机有该地址或 IPv4 通配地址的监听', no_listener: '目标本机未发现该端口的监听',
     bound_elsewhere: '目标本机的该端口仅绑定其他地址', binding_unknown: '目标本机的监听绑定仍需核实',
-    target_unavailable: '实例本机地址与目标地址不匹配，未读取远端监听', query_failed: '本机采集执行失败，未取得监听结果',
+    target_unavailable: '缺少目标主机的采集入口，未读取监听状态', query_failed: '目标主机监听状态读取失败',
   }
-  const targetBinding = detail.endpoint_verification?.target?.reason
   return [
-    `**SOC 查询阶段**　${initial}`,
-    `**实例侧对照阶段**　${location} 于 ${observedAt} 对 ${mode === 'tcp' ? `${target}:${port}/TCP` : target} 实测，${result}。${mechanism === 'icmp-datagram' ? '取证方式为实例本机 ICMP 数据报。' : ''}`,
-    ...(listener ? [`**目标监听阶段**　${listener.observed_on} 于 ${listener.observed_at} 核对 ${target}:${port}/TCP，${listenState[listener.state]}。${listener.state === 'target_unavailable' && typeof targetBinding === 'string' ? targetBinding : ''}`] : []),
-    `**排查结论**　${boundary} 原客户端的建连状态仍未由本次对照验证。业务是否恢复以原客户端实际请求为准。`,
-    `原排故运行 \`${detail.run_id}\``,
+    `**SOC 记录**　${initial}`,
+    `**主动探测**　从${location}${time ? `于 ${time}` : ''}测试 ${endpoint}，${label[outcome]}。`,
+    ...(listener ? [`**目标监听**　${listenState[listener.state]}。`] : []),
+    `**排查结论**　${conclusion} 原客户端的实际业务连接待核查。`,
   ].join('\n\n')
 }

@@ -123,17 +123,27 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
     scope: { source: { ip: '172.16.138.197' }, target: { ip: '172.16.138.210' }, protocol: 'tcp', port: 36000 },
     items: [{ check: 'unique-endpoints', execution_status: 'completed', run_id: runId,
       endpoint_identities: { target: { status: 'not_found' } } }],
-    causes: [{ id: 'target-offline', status: 'unknown' }, { id: 'service-not-listening', status: 'unknown' }],
+    causes: ['source-abnormal', 'target-offline', 'policy-block', 'link-abnormal', 'service-not-listening', 'authentication']
+      .map(id => ({ id, status: 'unknown' })),
     field_checks: [{ check: 'target-reachability', tool: 'instance-icmp', reason: 'SOC 未取得该端状态',
-      observation: { outcome: 'reply', target: '172.16.138.210', observedAt: '2026-11-26T00:05:00Z', observer: { address: '192.0.2.1' } } },
+      observation: { outcome: 'reply', target: '172.16.138.210', observedAt: '2026-11-26T00:05:00Z', observer: { address: '192.0.2.1', hostname: '40bd4bd93584' } } },
     { check: 'instance-tcp', tool: 'instance-tcp', reason: '核对当前 TCP 建连',
-      observation: { outcome: 'connected', target: '172.16.138.210', port: 36000, observedAt: '2026-11-26T00:05:00Z', observer: { address: '192.0.2.1' } } }],
+      observation: { outcome: 'connected', target: '172.16.138.210', port: 36000, observedAt: '2026-11-26T00:05:00Z', observer: { address: '192.0.2.1' } } },
+    { check: 'target-listener', tool: 'local-listener', reason: 'SOC 端口查询无记录',
+      observation: { state: 'target_unavailable', target_ip: '172.16.138.210', target_port: 36000, observed_at: '2026-11-26T00:05:00Z', observed_on: '40bd4bd93584' } }],
   })
   assert.doesNotMatch(html, /SOC 未覆盖/u)
   assert.match(html, /SOC 台账未精确匹配目标 172\.16\.138\.210，本轮未取得目标资产状态或采集信息/u)
-  assert.match(html, /目标地址在线（实例实测）/u)
-  assert.match(html, /实例侧 TCP 建连成功/u)
-  assert.match(html, /实例侧可建连，目标监听待核查/u)
+  assert.match(html, /目标地址在线（SOC 无记录，主动探测）/u)
+  assert.match(html, /服务端口可达，服务可用性待核查/u)
+  assert.match(html, /待核对目标服务是否返回预期业务响应/u)
+  assert.match(html, /缺少目标主机的采集入口，未读取监听状态/u)
+  assert.doesNotMatch(html, /40bd4bd93584|触发依据|远端目标没有本机采集绑定|本机监听采集 ·/u)
+  assert.match(html, /从安全运营实例（192\.0\.2\.1）/u)
+  assert.match(html, /2026-11-26 00:05:00/u)
+  assert.doesNotMatch(html, /2026-11-26T00:05:00/u)
+  assert.ok(html.indexOf('目标服务（') < html.indexOf('链路状态（'))
+  assert.ok(html.indexOf('链路状态（') < html.indexOf('策略阻断'))
 })
 
 test('端点离线依据保留有效观测时刻与过期心跳，根因待定时给出具体核查项', () => {
@@ -155,9 +165,9 @@ test('端点离线依据保留有效观测时刻与过期心跳，根因待定�
     causes: [{ id: 'target-offline', status: 'supported' }],
   })
   assert.match(html, /offline（离线）/u)
-  assert.match(html, /有效观测时间 2026-11-23T14:32:53.020255/u)
+  assert.match(html, /有效观测时间 2026-11-23 14:32:53/u)
   assert.doesNotMatch(html, /时区未标明/u)
-  assert.match(html, /SOC 标记代理心跳已过期.*2026-11-10T08:57:59.298349/u)
+  assert.match(html, /SOC 标记代理心跳已过期.*2026-11-10 08:57:59/u)
   assert.match(html, /id="next-section"[^]*?核对目标端接入口的运行状态和采集时间/u)
 })
 
@@ -256,7 +266,7 @@ test('短依据直接显示，多条依据按同次证据和设备逐条列出',
   assert.match(next, /<li>首跳还没查到 [^]*?\[F3\][^]*?<\/li><li>回程还没查到<\/li><li>查到候选路由，实际走哪一条还要核实/u)
   assert.equal((next.match(/首跳还没查到/gu) ?? []).length, 1)
   assert.doesNotMatch(next, /status=CANDIDATES/u)
-  assert.match(html, /目标服务监听状态（198\.51\.100\.20:8080\/TCP）/u)
+  assert.match(html, /目标服务（198\.51\.100\.20:8080\/TCP）/u)
   assert.doesNotMatch(html, /目标服务未监听（198\.51\.100\.20:8080\/TCP）/u)
   assert.match(html, /<div class="observation">[^]*?<ul class="evidence-rows"><li>[^]*?<\/li><li>/u)
 })
@@ -363,9 +373,10 @@ test('有同次探测反证时报告排除本轮目标离线，目标监听仍�
       { id: 'listener', run_id: runId, check: 'portEvidence', execution_status: 'completed', evidence: { status: 'NO_RECORD' } },
     ],
   })
-  assert.match(html, /class="reading-note">已排除本轮目标设备离线假设。.*SOC 查询阶段返回 NO_RECORD/u)
+  assert.match(html, /class="reading-note">已排除本轮目标设备离线假设。/u)
+  assert.match(html, /SOC 未查到该端口的记录/u)
   assert.match(html, /data-state="refuted">已排除/u)
-  assert.match(html, /SOC 探测记录为可达，观测时间 2026-11-27T18:05:20.118321。/u)
-  assert.match(html, /SOC 标记代理心跳已过期，最后心跳时间 2026-11-10T08:57:59.298349。/u)
+  assert.match(html, /SOC 探测记录为可达，观测时间 2026-11-27 18:05:20。/u)
+  assert.match(html, /SOC 标记代理心跳已过期，最后心跳时间 2026-11-10 08:57:59。/u)
   assert.match(html, /没有端口监听记录/u)
 })
