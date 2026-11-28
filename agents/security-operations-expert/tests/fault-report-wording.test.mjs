@@ -418,16 +418,19 @@ test('设备状态同步使用中性标题，只显示本次同步检查的观�
       { id: 'device-offline', title: '设备离线', status: 'unknown' },
       { id: 'soc-data-not-updated', title: 'SOC数据未更新', status: 'unknown' },
     ],
+    unified_conclusion: { rootCause: { statusCode: 'UNKNOWN', note: '不以证据不足填充具体根因' } },
     items: [{
       run_id, id: 'live-state', check: 'soc-state', online: 'online', execution_status: 'completed',
       stateEvidence: { signals: [{ source: 'PROBE_OR_COLLECTION_CONFIRMATION', validity: 'CURRENT', supportsOnline: true,
-        observedAt: '2026-11-28T17:06:57' }] },
+        outcome: 'reachable', observedAt: '2026-11-28T17:06:57' }] },
     }, {
       run_id: 'older-run', id: 'old-sync', check: 'state-synchronization', execution_status: 'completed', message: '旧运行中的同步记录',
     }],
   }
   const article = html => html.match(/<article class="check-item">(?:(?!<\/article>)[\s\S])*?<h3>设备状态同步检查<\/h3>[\s\S]*?<\/article>/u)?.[0]
   const first = render(report)
+  assert.match(first, /设备当前显示在线，SOC 探测有响应。故障发生时的设备状态仍需核实。/u)
+  assert.doesNotMatch(first, /不以证据不足填充具体根因/u)
   assert.match(first, /SOC 返回状态为 online（在线）/u)
   assert.doesNotMatch(first, /<h3>SOC数据未更新<\/h3>/u)
   const noSync = article(first)

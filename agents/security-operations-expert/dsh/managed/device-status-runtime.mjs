@@ -1,4 +1,5 @@
 import {createHash} from 'node:crypto'
+import {BlockList, isIP} from 'node:net'
 
 const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const json=v=>JSON.stringify(v,null,2)
@@ -6,6 +7,7 @@ const sha=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex')
 const state=row=>['online','offline','unknown'].includes(row.online)?row.online:'missing'
 const label={online:'在线',offline:'离线',unknown:'SOC未采集到状态数据',missing:'未返回状态',failed:'读取失败'}
 const observed=row=>row.stateEvaluatedAt??row.stateEvidence?.evaluatedAt??null
+const displayTime=value=>String(value??'未记录').replace(/\b(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?!\d)/gu,'$1 $2')
 function facts(row){
  const keys=['assetId','hostAssetId','hostname','ip','online','onlineBasis','stateEvaluatedAt','lastSeenAt','lastProbeAt','probeState','source','stateEvidence']
  return Object.fromEntries(keys.filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]))
@@ -34,13 +36,73 @@ async function binding(ctx,agent){
  const assertCurrent=()=>{if(manager.currentGroup(group,2)?.targetDigest!==current.targetDigest)throw Error('设备状态查询来源已变化')}
  assertCurrent();return{name,assertCurrent}
 }
+
+export async function readScopedDeviceStatus(role, selected, properties, read, signal) {
+ const scopeName = role === 'device' ? `${selected.hostname || '所选设备'}（${selected.ip}）` : selected.name
+ const filters = {}
+ let matches
+ if (role === 'device') {
+  if (properties.ip) filters.ip = selected.ip
+  matches = row => String(row.assetId) === String(selected.assetId) && row.ip === selected.ip
+ } else if (selected.scope?.layerIds?.length === 1) {
+  const [layerId] = selected.scope.layerIds
+  if (properties.layerId) filters.layerId = /^\d+$/u.test(layerId) ? Number(layerId) : layerId
+  matches = row => String(row.layerId) === layerId
+ } else if (selected.scope?.deptIds?.length === 1 && properties.deptId) {
+  const [deptId] = selected.scope.deptIds
+  filters.deptId = deptId
+  matches = row => row.deptId == null || String(row.deptId) === String(deptId)
+ } else if (selected.scope?.cidrs?.length === 1) {
+  const [address, bits] = selected.scope.cidrs[0].split('/')
+  const family = isIP(address)
+  const type = family === 4 ? 'ipv4' : 'ipv6'
+  const range = new BlockList()
+  range.addSubnet(address, Number(bits), type)
+  matches = row => isIP(row.ip ?? '') === family && range.check(row.ip, type)
+ }
+ const rows = [], pages = [], errors = [], identities = new Set()
+ let total = null
+ if (!matches) errors.push('本次未取得所选区域的设备范围。')
+ else for (let pageNum = 1; pageNum <= 100; pageNum++) {
+  try {
+   signal?.throwIfAborted()
+   const page = assetPage(await read({ ...filters, pageNum, pageSize: 100 }, pageNum))
+   total ??= page.total
+   if (page.total !== total || page.rows.length !== Math.min(100, Math.max(0, total - (pageNum - 1) * 100))) {
+    errors.push('查询期间设备清单发生了变化，只显示已核对的结果。')
+    break
+   }
+   pages.push({ pageNum, count: page.rows.length, total: page.total, sha256: sha(page.rows) })
+   for (const row of page.rows) {
+    const id = String(row?.assetId ?? '')
+    if (!/^[1-9]\d*$/u.test(id) || identities.has(id)) throw Error('设备清单包含重复或无法核实的记录')
+    identities.add(id)
+    if (matches(row)) rows.push(facts(row))
+   }
+   if (role === 'device' && rows.length || identities.size === total) break
+  } catch {
+   signal?.throwIfAborted()
+   errors.push('读取 SOC 设备清单失败，只显示已核对的结果。')
+   break
+  }
+ }
+ const complete = errors.length === 0 && (role === 'device' ? rows.length === 1 : total !== null && identities.size === total)
+ if (!complete && !errors.length) errors.push(role === 'device'
+  ? '本次未查到与所选设备一致的记录。' : '设备清单未全部读完，只显示已核对的结果。')
+ const counts = { online: 0, offline: 0, unknown: 0, missing: 0, failed: 0 }
+ for (const row of rows) counts[state(row)]++
+ return { status: complete ? 'completed' : 'partial', scopeName, rows, counts, total: complete ? rows.length : null,
+  listed: rows.length, unread: 0, pages, errors }
+}
+
 export function renderDeviceStatus(result){
  const {rows,counts,total,listed,unread,pages,errors}=result
  const metric=(name,n)=>`<div><strong>${n}</strong><span>${name}</span></div>`
- const records=rows.map(row=>`<tr data-asset-id="${escape(row.assetId)}" data-online="${state(row)}"><td><strong>${escape(row.hostname||'未命名设备')}</strong>${row.hostAssetId!=null?`<small>宿主资产 ${escape(row.hostAssetId)}</small>`:''}</td><td>${escape(row.ip||'未返回IP')}<small>资产 ${escape(row.assetId)}</small></td><td><span class="status ${state(row)}">${label[state(row)]}</span></td><td><details><summary>状态证据</summary><dl><dt>SOC原状态</dt><dd>${escape(row.online??'未返回')}</dd><dt>观测时间</dt><dd>${escape(observed(row)??'未返回')}</dd><dt>来源</dt><dd>SOC资产状态 · list_soc_asset</dd></dl><pre>${escape(json(facts(row)))}</pre></details></td></tr>`).join('')
+ const scopeName = escape(result.scopeName ?? '全部纳管资产')
+ const records=rows.map(row=>`<tr data-asset-id="${escape(row.assetId)}" data-online="${state(row)}"><td><strong>${escape(row.hostname||'未命名设备')}</strong>${row.hostAssetId!=null?`<small>宿主资产 ${escape(row.hostAssetId)}</small>`:''}</td><td>${escape(row.ip||'未返回IP')}<small>资产 ${escape(row.assetId)}</small></td><td><span class="status ${state(row)}">${label[state(row)]}</span></td><td><details><summary>状态依据</summary><dl><dt>SOC 设备状态</dt><dd>${label[state(row)]}</dd><dt>状态判定时间</dt><dd>${escape(displayTime(observed(row)))}</dd><dt>来源</dt><dd>SOC 资产台账</dd></dl><details><summary>展开原始记录</summary><pre>${escape(json(facts(row)))}</pre></details></details></td></tr>`).join('')
  return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><style>
 *{box-sizing:border-box}body{margin:0;color:var(--dsw-alias-label-primary,#263344);background:var(--dsw-alias-bg-base,#fff);font:14px/1.65 system-ui,sans-serif}main{padding:18px}h2{font-size:19px;margin:0 0 5px}p{margin:7px 0}header{border-bottom:1px solid #dce4ed;padding-bottom:12px}.muted,small,dt{color:var(--dsw-alias-label-secondary,#627184)}.metrics{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;margin:16px 0}.metrics div{border:1px solid #dce4ed;border-radius:8px;padding:10px}.metrics strong,.metrics span,small{display:block}.metrics strong{font-size:23px}.metrics span{font-size:12px}section.advice{padding:10px 13px;border-left:3px solid #7c9abb;background:#f3f7fb;margin-bottom:15px}details{border-top:1px solid #dce4ed;margin-top:10px}summary{padding:12px 0;cursor:pointer;font-weight:600;min-height:44px}summary:focus-visible,input:focus-visible,select:focus-visible{outline:2px solid #2868b0;outline-offset:2px}.filters{display:flex;gap:8px;margin:0 0 10px}input,select{font:inherit;padding:8px;border:1px solid #bdcbd9;border-radius:5px;min-width:0}input{flex:1}.device-scroll{max-height:520px;overflow:auto}table{border-collapse:collapse;width:100%;table-layout:fixed}th,td{text-align:left;vertical-align:top;border-bottom:1px solid #e2e8ef;padding:9px 6px;overflow-wrap:anywhere}th{font-size:12px;color:#627184}th:nth-child(1){width:26%}th:nth-child(2){width:28%}th:nth-child(3){width:19%}th:nth-child(4){width:27%}.status{font-weight:600}.offline{color:#a63138}.online{color:#285b4b}.unknown,.missing{color:#80631e}td details{margin:0;border:0}td summary{padding:0;min-height:30px}dl{margin:7px 0}dd{margin:0 0 7px;overflow-wrap:anywhere}pre{font:11px/1.5 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;margin:8px 0;background:#f5f7fa;padding:8px}footer{font-size:12px;color:#627184;margin-top:12px}@media(max-width:480px){main{padding:12px}.metrics{grid-template-columns:repeat(3,minmax(0,1fr))}.metrics div{padding:8px}td,th{padding:8px 3px}body{font-size:13px}.filters{flex-wrap:wrap}.filters input{flex-basis:100%}}@media print{.device-scroll{max-height:none;overflow:visible}.filters{display:none}details>*,details:not([open])>*{display:block!important}tr{break-inside:avoid}}
-</style></head><body><main data-inspection-kind="status"><header><h2>设备状态巡检结果</h2><p>${result.status==='completed'?`已完整读取 ${listed} 台设备`:`部分结果：已读取 ${listed} / ${total??'未知'} 台设备`} · 仅读取已有SOC状态</p></header><section class="metrics" aria-label="状态汇总">${metric('设备总数',total??'未知')}${metric('在线',counts.online)}${metric('离线',counts.offline)}${metric('未采集 / 未返回',counts.unknown+counts.missing)}${metric('读取失败 / 未读取',counts.failed+unread)}</section>${counts.offline?`<section class="advice" aria-label="重点建议"><strong>${counts.offline} 台离线设备待核对</strong><p>请核对对应设备的SOC状态、最近观测和维护记录；本次未执行探测或修复。</p></section>`:''}${errors.length?`<p>${errors.map(escape).join('；')}</p>`:''}<details id="status-devices"><summary>查看全部设备结果（${listed}台）</summary><div class="filters"><input id="status-search" aria-label="按设备名称、IP或资产ID筛选" placeholder="搜索设备名称、IP或资产ID"><select id="status-filter" aria-label="按设备状态筛选"><option value="all">全部状态</option>${Object.entries(label).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div><p id="status-filter-count" class="muted">显示 ${listed} / ${listed} 台</p><div class="device-scroll"><table><thead><tr><th>设备</th><th>IP / 资产ID</th><th>状态</th><th>证据</th></tr></thead><tbody>${records}</tbody></table></div></details><details id="status-source"><summary>范围与来源</summary><p>全部纳管资产；已读取 ${pages.length} 页，去重 ${listed} 台${unread?`，尚未读取 ${unread} 台`:''}。观测时间保留SOC原值；未附时区的值不自行换算。</p><p>来源：SOC只读资产状态查询。源分页SHA-256供核对：</p><pre>${escape(json(pages))}</pre></details><footer>本次未执行扫描、修复、配置变更或处置；完整设备结果与证据均在本条回复内。</footer></main><script>const rows=[...document.querySelectorAll('[data-asset-id]')],search=document.getElementById('status-search'),filter=document.getElementById('status-filter');function apply(){const q=search.value.trim().toLowerCase();let n=0;for(const r of rows){r.hidden=!(filter.value==='all'||r.dataset.online===filter.value)||!r.textContent.toLowerCase().includes(q);if(!r.hidden)n++;else r.querySelectorAll('details').forEach(d=>d.open=false)}document.getElementById('status-filter-count').textContent='显示 '+n+' / '+rows.length+' 台'}search.addEventListener('input',apply);filter.addEventListener('change',apply);</script></body></html>`
+</style></head><body><main data-inspection-kind="status"><header><h2>${result.scopeName ? '设备状态查询结果' : '设备状态巡检结果'}</h2><p>范围：${scopeName}</p><p>${result.status==='completed'?`已完整读取 ${listed} 台设备`:`部分结果：已读取 ${listed} / ${total??'未知'} 台设备`} · 仅读取已有SOC状态</p></header><section class="metrics" aria-label="状态汇总">${metric('设备总数',total??'未知')}${metric('在线',counts.online)}${metric('离线',counts.offline)}${metric('未采集 / 未返回',counts.unknown+counts.missing)}${metric('读取失败 / 未读取',counts.failed+unread)}</section>${counts.offline?`<section class="advice" aria-label="重点建议"><strong>${counts.offline} 台离线设备待核对</strong><p>请核对对应设备的SOC状态、最近观测和维护记录；本次未执行探测或修复。</p></section>`:''}${errors.length?`<p>${errors.map(escape).join('；')}</p>`:''}<details id="status-devices"${result.scopeName ? ' open' : ''}><summary>查看全部设备结果（${listed}台）</summary><div class="filters"><input id="status-search" aria-label="按设备名称、IP或资产ID筛选" placeholder="搜索设备名称、IP或资产ID"><select id="status-filter" aria-label="按设备状态筛选"><option value="all">全部状态</option>${Object.entries(label).map(([k,v])=>`<option value="${k}">${v}</option>`).join('')}</select></div><p id="status-filter-count" class="muted">显示 ${listed} / ${listed} 台</p><div class="device-scroll"><table><thead><tr><th>设备</th><th>IP / 资产ID</th><th>状态</th><th>证据</th></tr></thead><tbody>${records}</tbody></table></div></details><details id="status-source"><summary>范围与来源</summary><p>${scopeName}。已读取 ${pages.length} 页，显示 ${listed} 台${unread?`，尚未读取 ${unread} 台`:''}。页面时间显示到秒，原始时间见每台设备的记录。</p><details><summary>查看查询凭据</summary><pre>${escape(json(pages))}</pre></details></details><footer>本次未执行扫描、修复、配置变更或处置；完整设备结果与证据均在本条回复内。</footer></main><script>const rows=[...document.querySelectorAll('[data-asset-id]')],search=document.getElementById('status-search'),filter=document.getElementById('status-filter');function apply(){const q=search.value.trim().toLowerCase();let n=0;for(const r of rows){r.hidden=!(filter.value==='all'||r.dataset.online===filter.value)||!r.textContent.toLowerCase().includes(q);if(!r.hidden)n++;else r.querySelectorAll('details').forEach(d=>d.open=false)}document.getElementById('status-filter-count').textContent='显示 '+n+' / '+rows.length+' 台'}search.addEventListener('input',apply);filter.addEventListener('change',apply);</script></body></html>`
 }
 export function registerDeviceStatus(ctx,readTool){
  const cache=new WeakMap()

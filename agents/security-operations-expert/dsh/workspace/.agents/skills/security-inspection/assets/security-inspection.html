@@ -510,10 +510,11 @@ html body main.answer[data-report-layout] .print-table th,.inspection-results-di
   let current;
   const answer = document.getElementById('answer');
   const nameOf = function (r) { return r.hostname || r.name || '未命名设备'; };
+  const displayTime = value => String(value).replace(/\b(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?!\d)/gu, '$1 $2');
   const el = function (tag, cls, text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
-    if (text !== undefined && text !== null) node.textContent = String(text);
+    if (text !== undefined && text !== null) node.textContent = tag === 'pre' ? String(text) : displayTime(text);
     return node;
   };
   function append(parent) { for (let i = 1; i < arguments.length; i++) if (arguments[i]) parent.appendChild(arguments[i]); return parent; }
@@ -526,7 +527,7 @@ html body main.answer[data-report-layout] .print-table th,.inspection-results-di
       ['设备基线符合', count(rows, 'passed'), 'good'],
       ['设备未绑定基线模板', count(rows, 'no_template')],
       ['未采集基线数据', count(rows, 'no_data')],
-      ['基线报告结论、模板绑定、采集或适用项证据不一致', count(rows, 'conflict'), 'warning'],
+      ['基线记录不一致', count(rows, 'conflict'), 'warning'],
     ];
     const failed = count(rows, 'failed');
     if (failed) metrics.push(['基线数据读取失败', failed, 'warning']);
@@ -554,7 +555,7 @@ html body main.answer[data-report-layout] .print-table th,.inspection-results-di
       value.classList.add('baseline-summary');
       baselineMetrics().forEach(function ([label, number, tone]) { metric(label, number, tone, '台'); });
     } else if (dim === 'reachability') { metric('不符合要求', count(current.rules, 'abnormal'), 'risk', '条'); metric('待核实规则', count(current.rules, 'incomplete'), 'warning'); metric('无适用对象', count(current.rules, 'not_applicable')); }
-    else { metric('有历史记录设备', count(current.vulnerabilityAssets, 'has_records'), 'risk'); metric('完整读取为空', count(current.vulnerabilityAssets, 'empty')); }
+    else { metric('有漏洞记录', count(current.vulnerabilityAssets, 'has_records'), 'risk'); metric('未查到漏洞记录', count(current.vulnerabilityAssets, 'empty')); }
     return value;
   }
   function baselineCategory(r) {
@@ -668,13 +669,13 @@ html body main.answer[data-report-layout] .print-table th,.inspection-results-di
     if (dim === 'status') return '离线 ' + count(current.status, 'offline') + ' 台 · 在线 ' + count(current.status, 'online') + ' 台';
     if (dim === 'baseline') return baselineMetrics().map(function ([label, number]) { return label + ' ' + number + ' 台'; }).join(' · ');
     if (dim === 'reachability') return '不符合规则 ' + count(current.rules, 'abnormal') + ' 条 · 待核实 ' + count(current.rules, 'incomplete') + ' 条规则 · 无适用对象 ' + count(current.rules, 'not_applicable') + ' 条';
-    return '有历史记录 ' + count(current.vulnerabilityAssets, 'has_records') + ' 台 · 完整读取为空 ' + count(current.vulnerabilityAssets, 'empty') + ' 台';
+    return '有漏洞记录 ' + count(current.vulnerabilityAssets, 'has_records') + ' 台 · 未查到漏洞记录 ' + count(current.vulnerabilityAssets, 'empty') + ' 台';
   }
   function deviceExamples(rows, limit) {
     return rows.slice(0, limit || 2).map(function (r) { const a = r.raw || r.asset; return nameOf(a) + (a.ip ? '（' + a.ip + '）' : ''); }).join('、');
   }
   function observedAt(value) {
-    return value ? ' · 观测时间 '+String(value).replace('T',' ').replace(/Z$/, ' UTC') : '';
+    return value ? ' · 观测时间 ' + displayTime(value) : '';
   }
   function scopeSummary() {
     const scope = current.data.scope || {};
@@ -859,7 +860,7 @@ html body main.answer[data-report-layout] .print-table th,.inspection-results-di
     const sources = el('div', 'disclosure');
     sources.append(el('p', 'source-heading', '这次查了哪些设备，结果怎么统计'));
     const body = el('div', 'source-copy');
-    append(body, el('p', '', '范围：' + (current.data.scope?.requested?.all ? '全部纳管资产' : '本次选定的设备') + '，共 ' + (current.data.scope?.count ?? '未返回') + ' 台。检查范围确定于 ' + (current.data.scope?.frozen_at ?? '未返回') + '（Z表示UTC）。'),
+    append(body, el('p', '', '范围：' + (current.data.scope?.requested?.all ? '全部纳管资产' : '本次选定的设备') + '，共 ' + (current.data.scope?.count ?? '未返回') + ' 台。检查范围确定于 ' + (current.data.scope?.frozen_at ?? '未记录') + '。'),
       el('p', '', '设备没绑定模板、SOC 没采到数据，或规则没有适用对象时，报告会单独列出。这些项目不计通过，也不计入执行缺口。读取失败、未执行、设备身份不一致和缺少关键证据，另列为检查缺口。'),
       el('p', '', '优先事项根据已有记录的严重程度、明确离线的设备和还需要查证的问题排序。设备离线时，业务是否受影响仍需核实。漏洞统计按历史记录计数。'),
       el('p', '', '本页使用这次巡检的原始明细，保留 SOC 记录的观测时间。筛选和展开只改变页面显示。'),
@@ -982,7 +983,7 @@ html body main.answer[data-report-layout] .print-table th,.inspection-results-di
     if (dimension === 'baseline') return [['all', '全部基线结果'], ['issues', '与基线问题有关']].concat(Object.entries(baselineLabels));
     if (dimension === 'reachability') return [['all', '全部业务规则']].concat(Object.entries(ruleLabels));
     if (vulnerabilityView === 'records') return [['all', '全部原始级别'],['priority','严重／高危']].concat(Object.entries(severityLabels));
-    return [['all', '全部受检设备'], ['has_records', '有历史漏洞记录'], ['empty', '完整读取为空'], ['incomplete', '读取不完整']];
+    return [['all', '全部受检设备'], ['has_records', '有历史漏洞记录'], ['empty', '未查到已有漏洞记录'], ['incomplete', '读取不完整']];
   }
   function searchable(r,dimension,vulnerabilityView) {
     if (dimension === 'reachability') return [r.name, r.ruleId].concat(r.items.flatMap(function (i) { return [i.srcIp, i.dstIp]; })).join(' ');
@@ -1022,7 +1023,7 @@ html body main.answer[data-report-layout] .print-table th,.inspection-results-di
       return [device, result, mainSmall(run.id ? '已有报告 ' + run.id : '无可用报告', run.templateId ? '模板 ID ' + run.templateId : '未返回模板ID')];
     }
     return [device, el('span', '', r.category === 'incomplete' && !r.records.length ? '未完整取得' : r.records.length + ' 条'),
-      el('span', 'state-' + r.category, r.category === 'empty' ? '已有记录完整读取：没有漏洞' : r.category === 'has_records' ? '已有记录待复核' : '读取不完整')];
+      el('span', 'state-' + r.category, r.category === 'empty' ? '未查到已有漏洞记录' : r.category === 'has_records' ? '已有记录待复核' : '读取不完整')];
   }
   function renderResult(host,dimension,vulnerabilityView,initialFilter) {
     vulnerabilityView = vulnerabilityView || 'assets';
@@ -1088,13 +1089,13 @@ html body main.answer[data-report-layout] .print-table th,.inspection-results-di
     append(section, el('strong', '', dimension === 'reachability' ? r.name + ' · 检查记录' : dimension === 'vulnerabilities' && vulnerabilityView === 'records' ? '漏洞记录与来源建议' : nameOf(raw) + ' · ' + definitions.find(function (d) { return d.id === dimension; }).title));
     let source = raw || { rule: r.rule, checks: r.items };
     if (dimension === 'status') {
-      detailFields(section, [['SOC原状态', raw.facts && raw.facts.online], ['观测时间', raw.observed_at], ['公开宿主资产ID', raw.hostAssetId], ['来源', '本Run已保存的SOC设备状态']]);
+      detailFields(section, [['SOC 设备状态', onlineLabels[r.category]], ['观测时间', raw.observed_at], ['宿主资产编号', raw.hostAssetId], ['来源', '本次巡检取得的 SOC 设备状态']]);
     } else if (dimension === 'baseline') {
       const report = raw.facts && raw.facts.report || {}, run = report.run || {}, findings = Array.isArray(report.findings) ? report.findings : [];
       const failures = r.failures || [];
       const conclusion = failures.length && r.reportRead
         ? '最新基线报告已读取。缺少基线就绪信息，无法判定基线符合性。' : raw.message;
-      const fields = [[failures.length ? '本次结论' : '原子结论', conclusion], ['原因码', raw.reasonCode],
+      const fields = [['核查结果', conclusion],
         ['观测时间', raw.observed_at], ['已有报告ID / 模板ID', (run.id || '未返回') + ' / ' + (run.templateId || '未返回')]];
       for (const failure of failures) {
         fields.push(['失败接口', failure.operation], ['接口返回', failure.response]);
@@ -1105,19 +1106,19 @@ html body main.answer[data-report-layout] .print-table th,.inspection-results-di
       if (findings.length) {
         section.append(el('h4', '', '已有基线检查项（' + findings.length + ' 项）'));
         section.append(nestedTable(['检查项', '来源结果', '实际值', '要求值 / 依据'], findings.map(function (f) { return [f.itemName || f.itemId, f.status, f.actualValue, f.expectedValue || f.expected || '未单独返回；原始证据保留模板快照']; }), 'baseline-finding'));
-      } else section.append(el('p', 'reading-note', '该原子结论没有返回可展示的检查项，不能补造实际值或要求值。'));
+      } else section.append(el('p', 'reading-note', '本次没有查到具体检查项的实际值和要求值。'));
     } else if (dimension === 'reachability') {
       detailFields(section, [['规则要求', r.rule.ruleType === 'FORBIDDEN' ? '应阻断' : '应允许'], ['规则ID', r.ruleId], ['检查记录', r.items.length], ['统计单位', '无适用记录不等于一个实际连接检查对']]);
       section.append(nestedTable(['源 → 目的', '核查结论', '已保存说明'], r.items.map(function (i) { return [i.srcIp && i.dstIp ? i.srcIp + ' → ' + i.dstIp : '本次范围无匹配检查对', recordLabels[i.status] || i.status, i.message]; }), 'reachability-record'));
       section.append(el('p', 'reading-note', '本次读取已有路径和策略证据，未执行主动连通探测。'));
     } else if (vulnerabilityView === 'assets') {
-      detailFields(section, [['读取结论', r.category === 'empty' ? '已有漏洞记录完整读取：没有漏洞' : raw.message], ['已有记录数', r.records.length], ['观测时间', raw.observed_at], ['来源覆盖', raw.coverage]]);
+      detailFields(section, [['读取结论', r.category === 'empty' ? '未查到已有漏洞记录' : raw.message], ['已有记录数', r.records.length], ['观测时间', raw.observed_at], ['来源覆盖', raw.coverage]]);
       if (r.records.length) section.append(nestedTable(['漏洞标识', '来源资产ID', '原始级别', '来源观测时间'], r.records.map(function (v) { return [v.record.cve_id || '未提供', v.observation.sourceAssetId, severityLabels[v.category] || v.category, v.record.observed_at || v.record.last_seen_at]; }), 'vulnerability-record'));
     } else {
       source = { inspectedAsset: { assetId: r.asset.assetId, hostname: r.asset.hostname, ip: r.asset.ip, hostAssetId: r.asset.hostAssetId }, observation: r.observation };
       detailFields(section, [['受检资产ID', r.asset.assetId], ['实际来源资产ID', r.observation.sourceAssetId], ['原始级别 / CVSS', (r.record.severity || '未提供') + ' / ' + (r.record.cvss_score === undefined ? '未提供' : r.record.cvss_score)], ['来源 / 时间', (r.record.source || '未提供') + ' / ' + (r.record.observed_at || r.record.last_seen_at || '未提供')]]);
       section.append(el('h4', '', '来源建议（尚未执行，适用性待复核）'));
-      section.append(el('p', 'source-remediation', r.record.remediation || '来源未提供整改建议，不能补造修复命令。'));
+      section.append(el('p', 'source-remediation', r.record.remediation || '漏洞记录未提供整改建议。'));
     }
     const original = el('details', 'raw-details'); append(original, el('summary', '', '展开本条原始证据'), el('pre', '', JSON.stringify(source, null, 2))); section.append(original); return section;
   }

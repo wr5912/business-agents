@@ -643,8 +643,9 @@ if(rows.length)applyFilter();
     const source = scope.source?.ip ?? input.source?.ip, target = scope.target?.ip ?? input.target?.ip;
     const tuple = `${text(source, "\u6E90\u7AEF")} \u2192 ${text(target, "\u76EE\u6807")} \xB7 ${text(scope.protocol ?? input.protocol, "?").toUpperCase()}/${text(scope.port ?? input.port, "?")}`;
     const service = `${text(target, "\u76EE\u6807")}:${text(scope.port ?? input.port, "?")}/${text(scope.protocol ?? input.protocol, "?").toUpperCase()}`;
-    const origin = /soc-state|endpoints|portEvidence|collectionCapability/.test(item.check) ? "SOC\u8D44\u4EA7\u8BB0\u5F55" : "SOC\u8DEF\u5F84\u4E0E\u7B56\u7565";
-    const base = [["\u6570\u636E\u6765\u6E90", `${origin} \xB7 ${sameRun ? "\u672CRun\u5DF2\u5F52\u6863" : "\u5F15\u7528\u5F52\u5C5E\u5F85\u6838\u5BF9"}`]];
+    const origin = item.check === 'state-synchronization' ? '设备状态同步记录'
+      : /soc-state|endpoints|portEvidence|collectionCapability/.test(item.check) ? 'SOC 资产记录' : 'SOC 路径与策略';
+    const base = [['数据来源', `${origin} · ${sameRun ? '本次排查已保存' : '仍需核对记录归属'}`]];
     if (!sameRun || item.execution_status !== "completed") return [...base, ["\u68C0\u67E5\u72B6\u6001", statusLabel(item.execution_status)], ["\u5F52\u6863\u8BF4\u660E", observationSummary({ item })]];
     switch (item.check) {
       case "unique-endpoints":
@@ -703,7 +704,7 @@ if(rows.length)applyFilter();
     const protocol = String(objects.protocol ?? report?.scope?.protocol ?? "tcp").toUpperCase();
     const port = objects.port ?? report?.scope?.port;
     const offline = report.kind === "device-offline";
-    const title = offline ? `\u8BBE\u5907 ${text(objects.asset ?? report?.scope?.asset?.ip, "\u5BF9\u8C61")} \u5728\u7EBF\u6545\u969C\u6392\u67E5` : `${text(objects.source ?? report?.scope?.source?.ip, "\u6E90\u7AEF")} \u8BBF\u95EE ${text(objects.target ?? report?.scope?.target?.ip, "\u76EE\u6807")}:${text(port, "\u7AEF\u53E3")} \u6392\u67E5`;
+    const title = offline ? `设备 ${text(objects.asset ?? report?.scope?.asset?.ip, '对象')} 状态排查` : `${text(objects.source ?? report?.scope?.source?.ip, "\u6E90\u7AEF")} \u8BBF\u95EE ${text(objects.target ?? report?.scope?.target?.ip, "\u76EE\u6807")}:${text(port, "\u7AEF\u53E3")} \u6392\u67E5`;
     const causeRows = records(report.causes).filter((cause) => cause.id !== "insufficient-evidence");
     const byCheck = new Map(evidence.map((entry) => [String(entry.item?.check ?? ""), entry]));
     const byId = new Map(evidence.map((entry) => [String(entry.item?.id ?? ""), entry]));
@@ -1077,6 +1078,15 @@ if(rows.length)applyFilter();
       }
     } else if (rootStatus === "SUPPORTED" && present(root.title)) {
       judgementTitle = "待核实原因 · " + rootTitle;
+    } else if (offline && ['UNKNOWN', 'INSUFFICIENT_CAPABILITY'].includes(rootStatus)) {
+      const snapshot = byCheck.get('soc-state');
+      const current = sameRun(snapshot) && snapshot.item.execution_status === 'completed' ? snapshot.item : {};
+      const online = latestOnline(onlineValue(current));
+      judgementNote = online === '在线' && reachableProbe(current)
+        ? '设备当前显示在线，SOC 探测有响应。故障发生时的设备状态仍需核实。'
+        : online === '在线' ? 'SOC 当前显示设备在线，故障发生时的设备状态仍需核实。'
+          : online === '离线' ? 'SOC 显示设备离线，需结合管理侧或采集记录核对原因。'
+            : '本次未取得能判断设备离线原因的记录。';
     } else if (!offline && ['UNKNOWN', 'INSUFFICIENT_CAPABILITY'].includes(rootStatus)) {
       const sourceReachability = field('source-reachability').outcome;
       const targetReplied = field('target-reachability').outcome === 'reply';

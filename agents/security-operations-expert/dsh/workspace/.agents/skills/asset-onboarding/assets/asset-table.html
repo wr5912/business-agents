@@ -170,6 +170,7 @@
   let embedded = null;
   try { const node = document.getElementById('asset-preview-data'); if (node && node.textContent.trim() && node.textContent.trim() !== '__ASSET_PREVIEW_DATA__') embedded = JSON.parse(node.textContent); } catch { embedded = null; }
   const data = window.__ASSET_PREVIEW__ || embedded || (window.dsh && window.dsh.data) || {};
+  const displayTime = value => String(value ?? '').replace(/\b(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?!\d)/gu, '$1 $2');
   // 冻结机器列保持 IP/名称；仅展示层改为 IP 地址/资产名称。
   const columns = ['序号', 'IP', '名称', '设备类型', '操作系统', '部署形态', '状态'];
   const displayLabels = ['序号', 'IP 地址', '资产名称', '设备类型', '操作系统', '部署形态', '状态'];
@@ -199,7 +200,7 @@
       const term = document.createElement('dt');
       const description = document.createElement('dd');
       term.textContent = label;
-      description.textContent = detail;
+      description.textContent = displayTime(detail);
       if (imported && label === '扫描状态') term.textContent = '网络扫描';
       if (imported && label === '发现结果' && Number.isSafeInteger(candidates) && candidates >= 0) {
         term.textContent = '清单条目';
@@ -234,7 +235,7 @@
       for (const [label, value] of [['IP 地址', asset.ip], ['资产名称', asset.name || '未提供'], ['原因', asset.reason]]) {
         const cell = row.insertCell();
         cell.dataset.label = label;
-        cell.textContent = value;
+        cell.textContent = label === '原因' ? displayTime(value) : value;
       }
     }
     document.getElementById('review').hidden = false;
@@ -322,13 +323,13 @@
     locate.setAttribute('aria-label', `定位第${Math.floor(missingIndex / PAGE_SIZE) + 1}页缺项：${missingLabels.join('、')}`);
     document.getElementById('confirm-count').textContent = `（${draftRows.length}）`;
     if (typeof window.dsh?.setDraft === 'function') window.dsh.setDraft({ ...payloadBase(), complete: complete(), draft_rows: draftRows });
-    if (settled) hint.textContent = '本清单已结束，请查看最新服务端结果。';
-    else if (channelError) hint.textContent = channelError;
-    else if (pendingAction === 'cancel') hint.textContent = '正在取消…请等待服务端确认。';
-    else if (pendingAction === 'confirm') hint.textContent = '确认请求已发送，请等待服务端结果。';
-    else if (bridgeSending) hint.textContent = '请求处理中，请等待服务端结果。';
+    if (settled) hint.textContent = '这份清单已处理，请查看聊天中的最新结果。';
+    else if (channelError) hint.textContent = displayTime(channelError);
+    else if (pendingAction === 'cancel') hint.textContent = '正在取消，请稍等。';
+    else if (pendingAction === 'confirm') hint.textContent = '已提交确认，请等候纳管结果。';
+    else if (bridgeSending) hint.textContent = '正在处理，请稍等。';
     else if (empty) hint.textContent = '没有待纳管设备。';
-    else if (!bridgeReady()) hint.textContent = '交互通道未就绪，暂不可操作。';
+    else if (!bridgeReady()) hint.textContent = '页面还在加载，请稍后再操作。';
     else if (blocked || baselineBlocked) hint.textContent = '本批暂不可提交，请先核对冲突或登记状态待核实的设备。';
     else if (overLimit) hint.textContent = '超过单批上限，请拆分后重新预览。';
     else if (!pending) hint.textContent = '本清单没有确认待纳管项。';

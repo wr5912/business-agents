@@ -11,11 +11,13 @@ const playwright = process.env.SECOPS_PLAYWRIGHT_MODULE
 assert.ok(playwright, 'Set SECOPS_PLAYWRIGHT_MODULE to playwright-core/index.mjs')
 const { chromium } = await import(pathToFileURL(playwright).href)
 const runId = 'run-report-presentation-test'
+const rawTime = '2026-11-28T06:20:43.307Z'
+const readableTime = '2026-11-28 06:20:43'
 const inspection = {
   kind: 'routine', run_id: runId, complete: false,
-  scope: { count: 3, assetIds: [10, 11, 12] },
+  scope: { count: 3, assetIds: [10, 11, 12], frozen_at: rawTime },
   checks: {
-    status: { items: [{ assetId: 10, ip: '192.0.2.10', facts: { online: 'online' } }] },
+    status: { items: [{ assetId: 10, ip: '192.0.2.10', facts: { online: 'online' }, observed_at: rawTime }] },
     baseline: { items: [] },
     reachability: { items: [{
       ruleId: 12, ruleName: '核心区隔离规则', status: 'abnormal', ruleType: 'FORBIDDEN',
@@ -48,7 +50,7 @@ test('资产卡片显示连续的章号并保持紧凑字体间距', async () =>
     summary: { pending: 0 },
   }
   for (const skipped of [[], [{ ip: '192.0.2.20', name: '主机', assetId: 20 }]]) {
-    const html = renderAssetPreview({ ...preview, skipped }, [['扫描范围', '本次清单']])
+    const html = renderAssetPreview({ ...preview, skipped }, [['扫描范围', '本次清单'], ['台账核对时间', rawTime]])
     await inspect(html, async page => {
       const headings = page.locator('.preview-heading:visible')
       const numbers = await headings.locator('.section-number').allTextContents()
@@ -61,6 +63,8 @@ test('资产卡片显示连续的章号并保持紧凑字体间距', async () =>
       }))
       assert.equal(new Set(left.map(row => row.x)).size, 1)
       assert.equal(await page.locator('h1').innerText(), '资产纳管核对结果')
+      const visible = await page.locator('#overview-facts').innerText()
+      assert.ok(visible.includes(readableTime) && !visible.includes(rawTime))
       assert.equal(await page.locator('.table-wrap').isVisible(), false)
       assert.equal(await page.locator('#hint').innerText(), '没有待纳管设备。')
       assert.equal(await page.locator('.toolbar').isVisible(), false)
@@ -72,6 +76,8 @@ test('资产卡片显示连续的章号并保持紧凑字体间距', async () =>
 test('巡检从本 Run 区分范围、核实设备与规则异常，并直接显示支撑信息', async () => {
   await inspect(renderInspectionDocument(inspection), async page => {
     assert.match(await page.locator('.result-intro').innerText(), /本次范围\s*3 台设备.*已核实在线状态\s*1 台，2 台待核实/)
+    const scope = await page.locator('.source-copy').innerText()
+    assert.ok(scope.includes(readableTime) && !scope.includes(rawTime))
     const first = page.locator('.priority-item').first()
     assert.deepEqual(await first.locator('dt').allTextContents(), ['相关对象', '判断依据', '处理建议', '验证方式'])
     assert.match(await first.innerText(), /核心区隔离规则.*192\.0\.2\.10\s*→\s*192\.0\.2\.20/)
@@ -91,6 +97,11 @@ test('巡检从本 Run 区分范围、核实设备与规则异常，并直接显
     await page.locator('[data-result-dimension=status]').getByRole('button', { name: /查看明细/ }).click()
     assert.equal(await page.getByRole('dialog').locator('select').inputValue(), 'all')
     assert.equal(await page.getByRole('dialog').locator('.table-count').isVisible(), false)
+    const dialog = page.getByRole('dialog')
+    assert.equal(await dialog.locator('.time-value').innerText(), readableTime)
+    await dialog.getByRole('button', {name:'查看详情',exact:true}).first().click()
+    assert.ok((await dialog.locator('.evidence-grid').innerText()).includes(readableTime))
+    assert.ok((await dialog.locator('pre').textContent()).includes(rawTime))
     await page.keyboard.press('Escape')
     assert.equal(await results.isVisible(), false)
   })
@@ -196,7 +207,7 @@ test('巡检基线按原回执区分失败接口，保留已读取报告及每�
     const evidence = results.locator('.evidence-row .evidence-grid')
     assert.match(await evidence.innerText(), /最新基线报告已读取/)
     assert.match(await evidence.innerText(), /GET \/admin\/baseline\/readiness/)
-    assert.match(await evidence.innerText(), /2026-11-26T03:46:10\.696Z/)
+    assert.match(await evidence.innerText(), /2026-11-26 03:46:10/)
     assert.match(await evidence.innerText(), new RegExp(firstTrace))
     assert.doesNotMatch(await evidence.innerText(), /example\.invalid/)
     await results.locator('[data-asset-id="11"]').getByRole('button', { name: '查看详情' }).click()

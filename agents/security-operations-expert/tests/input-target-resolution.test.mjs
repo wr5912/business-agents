@@ -53,6 +53,75 @@ test('uses complete exact SOC identity and dynamically checks a single fuzzy mat
   assert.equal(queries[1].keyword, '运维席位')
 })
 
+test('why-can’t-access accepts device names and preserves the requested endpoint and transport', () => {
+  for (const [source, prompt] of [
+    ['Linux-主机-138-197', '排查Linux-主机-138-197为什么不能访问172.16.138.210的TCP/36000服务'],
+    ['值班终端', '请排查值班终端为何无法连接到172.16.138.210的TCP/36000服务？'],
+  ]) {
+    const expected = { source, target: '172.16.138.210', parameters: { protocol: 'TCP', port: 36000 } }
+    assert.deepEqual(resolution.namedAccessEndpoints(prompt), expected)
+    assert.deepEqual(resolution.accessRequestDirection(prompt), expected)
+    assert.equal(resolution.literalAccessParameters(prompt), undefined)
+    assert.equal(resolution.namedAccessEndpoints('取消' + prompt), undefined)
+  }
+})
+
+test('scoped device and region inquiries retain the given name', () => {
+  assert.deepEqual(resolution.inspectionLookup('帮我查看 Linux-主机-138-197 的状态'), { role: 'device', query: 'Linux-主机-138-197' })
+  assert.deepEqual(resolution.inspectionLookup('查看汇聚区域的设备'), { role: 'region', query: '汇聚区域' })
+  assert.equal(resolution.inspectionLookup('不要查看汇聚区域的设备'), undefined)
+  assert.equal(resolution.inspectionLookup('查看刚才的巡检报告'), undefined)
+})
+
+test('fuzzy device and region queries wait for selection and only display the chosen scope', async () => {
+  const north = { ...asset(91, '北区终端一', '192.0.2.91'), layerId: 3, online: 'online' }
+  const south = { ...asset(92, '北区终端二', '192.0.2.92'), layerId: 4, online: 'offline' }
+  for (const [prompt, role, query] of [
+    ['查看北区终端的状态', 'device', '北区终端'],
+    ['查看北区域的设备', 'region', '北区域'],
+    ['排查北区终端为什么不能访问198.51.100.12的TCP/36000服务', 'source', '北区终端'],
+  ]) {
+    const events = [{ type: 'user/message', data: { id: 'current', source: { kind: 'user' }, content: [{ type: 'text', text: prompt }] } }]
+    const agent = { session: { id: 'scoped-query', snapshotEvents: () => events } }
+    const tools = {
+      list_soc_asset: { parameters: { properties: { hostname: {}, keyword: {}, ip: {}, pageNum: {}, pageSize: {} } } },
+      list_soc_layer: { parameters: { properties: {} } },
+    }
+    const calls = []
+    let resolver, questionCount = 0, accept = false
+    const provider = { ask: ({questions}) => {
+      questionCount++
+      assert.equal(calls.filter(args => args.ip === north.ip || args.pageSize === 100).length, 0)
+      assert.equal(questions[0].options.length, 3)
+      return accept ? { answers: [{ id: questions[0].id, selected: [questions[0].options[0].label] }] } : undefined
+    } }
+    const ctx = {
+      tools: { register: value => { resolver = value }, get: name => tools[name] },
+      get: name => name === 'mcpSessionManager' ? { resolveTool: (_group, operation) => operation } : provider,
+    }
+    resolution.registerInputTargetResolution(ctx, (name, args) => {
+      calls.push(args)
+      if (name === 'list_soc_layer') return { value: [{ id: 3, name: '北区一' }, { id: 4, name: '北区二' }] }
+      return { value: issue(args.hostname ? [] : args.ip ? [north] : [north, south]) }
+    })
+    const pending = await resolver.execute({ [role]: query }, { agent, callId: 'pending' })
+    assert.equal(pending.targets[role].state, 'needs_selection')
+    assert.equal(pending.deviceStatus, undefined)
+    if (role === 'source') assert.equal(pending.access.state, 'needs_source')
+    accept = true
+    events[0].data.id = 'confirmed'
+    const picked = await resolver.execute({ [role]: query }, { agent, callId: 'confirmed' })
+    assert.equal(questionCount, 2)
+    if (role === 'source') {
+      assert.equal(picked.access.state, 'ready')
+      assert.deepEqual(picked.access.args.source, { ip: north.ip, assetId: north.assetId })
+    } else {
+      assert.equal(picked.deviceStatus.status, 'completed')
+      assert.deepEqual(picked.deviceStatus.rows.map(row => row.ip), [north.ip])
+    }
+  }
+})
+
 test('does not confuse several exact matches, unrelated keyword matches, and an incomplete page with a unique asset', async () => {
   const first = asset(11, '巡管台', '192.0.2.11')
   const second = asset(12, '巡管台', '192.0.2.12')
