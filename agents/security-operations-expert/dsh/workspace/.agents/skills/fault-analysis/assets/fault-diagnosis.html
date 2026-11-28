@@ -549,7 +549,7 @@ if(rows.length)applyFilter();
     "management-unreachable": ["management-observation", "configuration-path"],
     "collection-interrupted": ["collection-binding", "collection-run-state", "collection-config", "raw-heartbeat"],
     "network-link-abnormal": ["configuration-path"],
-    "soc-data-not-updated": ["soc-state", "state-synchronization"],
+    "soc-data-not-updated": ["state-synchronization"],
     "identity-gap": ["resolve"]
   };
   var causeChecks = (kind) => kind === "device-offline" ? CAUSE_CHECKS_OFFLINE : CAUSE_CHECKS_ACCESS;
@@ -713,7 +713,8 @@ if(rows.length)applyFilter();
       return entry && sameRun(entry);
     }).map((id) => byId.get(String(id)));
     const checksOf = causeChecks(String(report.kind ?? "business-access"));
-    const factsFor = (cause) => (checksOf[String(cause.id)] ?? []).map((check) => byCheck.get(check)).filter(Boolean);
+    const factsFor = (cause) => (checksOf[String(cause.id)] ?? []).map((check) => check === "state-synchronization"
+      ? evidence.findLast(entry => sameRun(entry) && entry.item.check === check) : byCheck.get(check)).filter(Boolean);
     const atomIndex = /* @__PURE__ */ new Map();
     for (const entry of evidence) for (const atom of entry.item?.atoms ?? []) if (typeof atom?.id === "string") atomIndex.set(atom.id, { entry, atom });
     const frozen = asObject(report.scope);
@@ -774,6 +775,7 @@ if(rows.length)applyFilter();
     const executedOf = (entry) => ["completed", "failed", "unavailable"].includes(String(entry?.item?.execution_status ?? ""));
     const coveredOf = (cause) => {
       const facts = factsFor(cause);
+      if (cause.id === "soc-data-not-updated") return facts.some(executedOf);
       return fieldFor(cause.id).length > 0 || facts.some(executedOf) || resolvableFacts(cause.support?.evidence_ids).length > 0 || resolvableFacts(cause.refutation?.evidence_ids).length > 0 || resolvableFacts(cause.confirmation?.evidence_ids ?? cause.confirm?.evidence_ids).length > 0;
     };
     const refutedOf = (cause) => cause.status === "refuted" && resolvedAtoms(cause.refutation?.evidence_ids).length > 0;
@@ -870,6 +872,7 @@ if(rows.length)applyFilter();
     const cite = (entry) => faultFill("reference", { ALIAS: alias.get(String(entry?.id)) ?? "F?", CHECK: String(entry?.item?.check ?? "") });
     const labelOf = (cause) => {
       const id = String(cause.id);
+      if (offline && id === "soc-data-not-updated") return "设备状态同步检查";
       if (!offline && id === "source-abnormal") return `源端设备状态（${text(sourceIp, "\u6E90\u7AEF")}）`;
       if (!offline && id === "target-offline") return `目的端设备状态（${text(targetIp, "\u76EE\u6807")}）`;
       if (!offline && id === "service-not-listening") return `目标服务（${text(targetIp, "\u76EE\u6807")}:${text(port, "\u7AEF\u53E3")}/${protocol}\uFF09`;
@@ -880,6 +883,9 @@ if(rows.length)applyFilter();
     };
     const reasonOf = (cause) => {
       const facts = factsFor(cause), id = String(cause.id);
+      if (offline && id === "soc-data-not-updated" && !facts.some(entry => entry.item.execution_status === "completed")) {
+        return "本次未核实设备状态是否及时同步到 SOC。";
+      }
       const side = endpointSide(id);
       if (side && field(`${side}-reachability`).outcome === 'reply') {
         return "故障时原客户端的访问情况仍需核查。";
@@ -991,6 +997,7 @@ if(rows.length)applyFilter();
       const mainFacts = cause.id === "policy-block" ? visibleFacts.filter((entry) => entry.item.check !== "policyEvidence") : visibleFacts;
       const side = endpointSide(cause.id);
       let detail = checkObservations(mainFacts);
+      if (!detail && cause.id === "soc-data-not-updated") detail = "没有本次设备状态同步记录。";
       if (!detail) detail = checkObservations(resolvableFacts(cause.support?.evidence_ids)) || (fieldFor(cause.id).length || side && notInInventory(side) || cause.id === 'policy-block' && policyFlowItem ? "" : cause.id === "authentication" ? "\u672C\u8F6E\u6CA1\u6709\u5BF9\u5E94\u7684\u5E94\u7528\u8BA4\u8BC1\u68C0\u67E5\u8BB0\u5F55\u3002" : "\u672C\u8F6E\u672A\u68C0\u67E5");
       if (cause.id === "policy-block" && facts.some((entry) => records(entry.item.candidate_policy_checks).length)) {
         const candidate = facts.find((entry) => records(entry.item.candidate_policy_checks).length);
