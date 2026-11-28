@@ -194,13 +194,15 @@ test('同一实例旁路对照区分两端有响应与源端无回复', () => {
   assert.match(html, /若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。/u)
   report.field_checks[2].observation.outcome = 'refused'
   const refused = render(report)
-  assert.match(refused, /class="judgement-lead">安全运营实例（192\.0\.2\.30）连接 192\.0\.2\.20:8080\/TCP 被拒绝/u)
+  const overview = refused.match(/<div class="overall-verdict"[^>]*>.*?<\/div>/su)?.[0]
+  assert.match(overview, /class="judgement-lead">目标 TCP\/8080 连接被拒绝，原客户端待复测<\/strong>/u)
+  assert.match(overview, /<strong>辅助探测<\/strong>　安全运营实例（192\.0\.2\.30）探测到源、目的地址均有响应，连接 192\.0\.2\.20:8080\/TCP 时被拒绝。<\/p>/u)
+  assert.match(overview, /class="reading-note">下一步　核对 192\.0\.2\.20 上的服务监听，并从 192\.0\.2\.10 复测这条连接。<\/p>/u)
   assert.match(refused, /安全运营实例（192\.0\.2\.30）连接 192\.0\.2\.20:8080\/TCP，连接被拒绝。/u)
-  assert.match(refused, /安全运营实例（192\.0\.2\.30）探测到源、目的地址均有响应。需核对目标主机是否监听该端口/u)
   assert.doesNotMatch(refused, /192\.0\.2\.99/u)
   report.field_checks[2].observation.observer = { address: observer.address }
   const unknownHost = render(report)
-  assert.match(unknownHost, /本次连接 192\.0\.2\.20:8080\/TCP 被拒绝/u)
+  assert.match(unknownHost, /安全运营实例（192\.0\.2\.30）探测到源、目的地址均有响应。本次旁路探测连接 192\.0\.2\.20:8080\/TCP 时被拒绝/u)
   assert.doesNotMatch(unknownHost, /192\.0\.2\.99/u)
   report.field_checks[2].observation.observer = observer
   report.field_checks[2].observation.outcome = 'connected'
@@ -222,7 +224,8 @@ test('概况分别写超时和明确只读，失败的流量查询不能报零�
       observation: { outcome: 'timeout', target: scope.target.ip, port: scope.port } }],
   }
   const active = render(report)
-  assert.match(active, /class="judgement-lead">本次连接 192\.0\.2\.44:8080\/TCP 超时</u)
+  assert.match(active, /class="judgement-lead">目标 TCP\/8080 连接超时，原客户端待复测</u)
+  assert.match(active, /<strong>辅助探测<\/strong>　本次旁路探测连接 192\.0\.2\.44:8080\/TCP 时超时。/u)
   assert.match(active, /需核对目标主机是否监听该端口，并从原客户端复测/u)
   assert.doesNotMatch(active, /能力不足，无法继续判定|未查到.*连接记录/u)
   const readOnly = render({ ...report, access_read_only: true, field_checks: [] })

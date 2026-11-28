@@ -1055,6 +1055,7 @@ if(rows.length)applyFilter();
     ])];
     let judgementTitle = rootTitle;
     let judgementTone = 'warning';
+    let auxiliaryProbe = '';
     const reachableEndpoints = excluded.filter(cause => ["source-abnormal", "target-offline"].includes(cause.id)
       && reachableProbe(endpointOf(cause) ?? {})).map(cause => cause.id === "source-abnormal" ? "源端" : "目标");
     const targetProbe = field('target-reachability');
@@ -1105,9 +1106,17 @@ if(rows.length)applyFilter();
           + (sourceReachability === 'no_reply' ? '实例探测源地址未收到回复。' : '') + sourceStop + verifyBusiness
           + (bothReplied ? '若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。' : '');
       } else if (tcpOutcome === 'timeout' || tcpOutcome === 'refused') {
-        judgementTitle = `${probeLocation(tcpObservation)}连接 ${tcpEndpoint(tcpObservation)} ${tcpOutcome === 'timeout' ? '超时' : '被拒绝'}`;
+        const result = tcpOutcome === 'timeout' ? '超时' : '被拒绝';
+        const tcpProbe = probeInstance(tcpObservation);
+        const connection = `连接 ${tcpEndpoint(tcpObservation)} 时${result}。`;
+        judgementTitle = `目标 TCP/${tcpObservation.port ?? port} 连接${result}，原客户端待复测`;
         judgementTone = serviceStatus.tone;
-        judgementNote = (bothReplied ? bothReplyNote + '。' : '') + verifyListener;
+        auxiliaryProbe = bothReplied && sameProbeNode && probeInstance(targetProbe) === tcpProbe
+          ? bothReplyNote + '，' + connection
+          : (bothReplied ? bothReplyNote + '。' : '') + (tcpProbe || '本次旁路探测') + connection;
+        const listenerHost = targetIp ? ` ${targetIp} 上的` : '目标主机的';
+        const originalClient = sourceIp ? ` ${sourceIp} ` : '原客户端';
+        judgementNote = `下一步　核对${listenerHost}服务监听，并从${originalClient}复测这条连接。`;
       } else if (targetReplied) {
         judgementTitle = bothReplied ? bothReplyNote : targetProbeNote;
         judgementTone = 'good';
@@ -1121,8 +1130,10 @@ if(rows.length)applyFilter();
         judgementTitle = fieldChecks.length ? "故障原因待核查" : "本次未证实访问失败";
       }
     }
-    const rootEvidence = ["CONFIRMED", "SUPPORTED"].includes(rootStatus) && judgementTitle !== "根因结论待核对"
-      ? rootFacts.slice(0, 2).map((entry) => '<p class="root-evidence">' + faultFill("fact", {
+    const rootEvidence = auxiliaryProbe
+      ? `<p class="root-evidence"><strong>辅助探测</strong>　${escapeReportText(auxiliaryProbe)}</p>`
+      : ["CONFIRMED", "SUPPORTED"].includes(rootStatus) && judgementTitle !== "根因结论待核对"
+        ? rootFacts.slice(0, 2).map((entry) => '<p class="root-evidence">' + faultFill("fact", {
           SUMMARY: observationSummary(entry), REFERENCE: fragment(cite(entry))
         }) + "</p>").join("") : "";
     const conditionsByCheck = {
