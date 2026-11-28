@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
+import { mergeAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
 import { createFaultReportArtifacts } from '../dsh/managed/fault-report-artifacts.mjs'
 
 // Uses the same optional Playwright module as business-presentation.browser.mjs.
@@ -15,10 +16,16 @@ const recommendation = { evidenceRefs: [evidence.id], completionCriteria: '确�
 const fixture = {
   kind: 'business-access', run_id: runId,
   scope: { source: { ip: '192.0.2.10' }, target: { ip: '198.51.100.20' }, protocol: 'tcp', port: 8080 },
-  causes: [{ id: 'source-abnormal' }, { id: 'target-offline' }, { id: 'policy-block', title: '策略阻断' },
+  causes: [{ id: 'source-abnormal', status: 'confirmed' }, { id: 'target-offline' }, { id: 'policy-block', title: '策略阻断' },
     { id: 'link-abnormal' }, { id: 'service-not-listening' }, { id: 'authentication' }],
   items: [evidence],
+  field_checks: [
+    { check: 'source-reachability', tool: 'instance-icmp', observation: { outcome: 'reply', target: '192.0.2.10' } },
+    { check: 'target-reachability', tool: 'instance-icmp', observation: { outcome: 'reply', target: '198.51.100.20' } },
+    { check: 'instance-tcp', tool: 'instance-tcp', observation: { outcome: 'connected', target: '198.51.100.20', port: 8080 } },
+  ],
   unified_conclusion: {
+    rootCause: { statusCode: 'UNKNOWN' },
     primaryRecommendation: { ...recommendation, title: '核对服务监听进程' },
     followupRecommendations: [
       { ...recommendation, title: '核对服务进程状态' },
@@ -48,8 +55,20 @@ const bridge = `<script>
     dispatchEvent(new CustomEvent('dsh:layout', {detail: layout}));
   });
 </script>`
-const document = faultReportArtifacts(fixture).find(artifact => artifact.id === 'chat').body
-  .replace('</head>', bridge + '</head>')
+const artifacts = faultReportArtifacts(fixture)
+const delivery = mergeAccessChecks(artifacts.find(artifact => artifact.id === 'report').body,
+  { html: artifacts.find(artifact => artifact.id === 'chat').body }, runId, fixture.field_checks)
+const hostClient = await readFile(new URL('../dsh/managed/dsh-ui-html/lib/client.js', import.meta.url), 'utf8')
+const hostStyle = hostClient.match(/const BUSINESS_CSS = `([\s\S]*?)`/u)[1]
+const document = delivery.chat.html
+  .replace('<html lang="zh-CN">', '<html lang="zh-CN" data-dsh-business="fault">')
+  .replace('</head>', '<style>' + hostStyle + '</style>' + bridge + '</head>')
+const verdictColors = element => {
+  const verdicts = [...element.querySelectorAll('.judgement-lead,.check-state')]
+  return Object.fromEntries(['地址可达', '端口可连接，业务状态待核查', '本次未检查应用登录'].map(label => [
+    label, verdicts.filter(row => row.textContent === label).map(row => getComputedStyle(row).color),
+  ]))
+}
 
 const browser = await chromium.launch({ executablePath: '/opt/google/chrome/chrome', headless: true, args: ['--no-sandbox'] })
 try {
@@ -102,6 +121,23 @@ try {
     await chat.evaluate(el => { el.scrollTop = el.scrollHeight })
     await open.click()
     await preview.waitFor()
+    if (width === 1280) {
+      const standalone = await browser.newPage()
+      await standalone.setContent(delivery.html)
+      for (const [colorScheme, expected] of [
+        ['light', ['rgb(40, 107, 84)', 'rgb(136, 92, 30)', 'rgb(82, 97, 109)']],
+        ['dark', ['rgb(154, 213, 170)', 'rgb(229, 189, 126)', 'rgb(176, 186, 197)']],
+      ]) {
+        await page.emulateMedia({ colorScheme })
+        await standalone.emulateMedia({ colorScheme })
+        const colors = await frame.locator('main.fault-answer > .report-content').evaluate(verdictColors)
+        assert.deepEqual(Object.values(colors), [[expected[0], expected[0]], [expected[1], expected[1]], [expected[2]]])
+        assert.deepEqual(await preview.locator('.preview-content').evaluate(verdictColors), colors)
+        assert.deepEqual(await standalone.locator('main.fault-answer > .report-content').evaluate(verdictColors), colors)
+      }
+      await standalone.close()
+      await page.emulateMedia({ colorScheme: 'light' })
+    }
 
     const settle = () => frame.locator('dialog.preview-dialog').evaluate(() => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve))))
     const assertPreviewFits = async () => {

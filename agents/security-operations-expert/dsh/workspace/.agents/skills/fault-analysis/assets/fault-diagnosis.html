@@ -179,8 +179,13 @@ html body main.fault-answer[data-fault-business] :is(.overall-verdict,.overview-
 html body main.fault-answer[data-fault-business] .overall-verdict {margin-block:12px 10px;padding:0;background:transparent}
 html body main.fault-answer[data-fault-business] .judgement-lead {
   display:block;padding:3px 8px;font-size:14px;line-height:1.55;font-weight:650;
-  border-radius:3px;background:light-dark(#fdf4e4,#3d3221);color:var(--ink);
+  border-radius:3px;background:light-dark(#fdf4e4,#3d3221);color:var(--verdict-color,var(--ink));
 }
+.fault-answer [data-verdict-tone=good] {--verdict-color:light-dark(#286b54,#9ad5aa)}
+.fault-answer [data-verdict-tone=warning] {--verdict-color:light-dark(#885c1e,#e5bd7e)}
+.fault-answer [data-verdict-tone=danger] {--verdict-color:light-dark(#ae4036,#f0a299)}
+.fault-answer [data-verdict-tone=neutral] {--verdict-color:var(--muted)}
+html body main.fault-answer[data-fault-business] .check-state[data-verdict-tone] {color:var(--verdict-color,var(--ink));font-weight:600}
 html body main.fault-answer[data-fault-business] :is(.reading-note,.root-evidence) {margin-top:4px}
 html body main.fault-answer[data-fault-business] :is(.reading-note,.root-evidence,.section-note,.overview-facts dt,.overview-facts dd,
   .overview-facts dd small,.check-body,.check-reason,.line-label,.observation,.next-fields,.next-fields dt,.next-fields dd,
@@ -221,7 +226,7 @@ html body main.fault-answer[data-fault-business] .report-id {font-size:12px;over
     </header>
     <section class="answer-section" id="overview-section">
       <h2 class="reply-section-title"><span class="section-number">1</span><span>{{OVERVIEW_TITLE}}</span></h2>
-      <div class="overall-verdict"><strong class="judgement-lead">{{ROOT_TITLE}}</strong>{{ROOT_EVIDENCE}}<p class="reading-note">{{ROOT_NOTE}}</p></div>
+      <div class="overall-verdict" data-verdict-tone="{{ROOT_TONE}}"><strong class="judgement-lead">{{ROOT_TITLE}}</strong>{{ROOT_EVIDENCE}}<p class="reading-note">{{ROOT_NOTE}}</p></div>
       <dl class="overview-facts"><div><dt>{{OBJECT_LABEL}}</dt><dd>{{CONNECTION}}</dd></div>{{IMPACT}}{{PATH}}{{RELATED}}<div><dt>排查进展</dt><dd class="progress-counts"><span>已排除 <b>{{EXCLUDED}}</b> 项</span><span>有检查结果、仍需判断 <b>{{REMAINING_COUNT}}</b> 项</span><span>本次未检查 <b>{{UNCOVERED}}</b> 项</span></dd></div></dl>
     </section>
     <section class="answer-section" id="checks-section"><h2 class="reply-section-title"><span class="section-number">2</span><span>{{CHECKS_TITLE}}</span></h2><div class="check-list">{{CHECKS}}</div></section>
@@ -246,7 +251,7 @@ html body main.fault-answer[data-fault-business] .report-id {font-size:12px;over
   <section class="report-print-evidence" hidden></section>
 </main>
 </template>
-<template data-fault-part="check"><article class="check-item"><div class="check-heading"><span class="item-number">2.{{INDEX}}</span><h3>{{LABEL}}</h3><span class="check-state" data-state="{{TONE}}">{{STATE}}</span></div><div class="check-body"><div class="observation"><span class="line-label">观测</span><div>{{FACTS}}{{OBJECTS}}</div></div><p class="check-reason"><span class="line-label">判断</span><span>{{REASON}}</span></p></div></article></template>
+<template data-fault-part="check"><article class="check-item"><div class="check-heading"><span class="item-number">2.{{INDEX}}</span><h3>{{LABEL}}</h3><span class="check-state" data-verdict-tone="{{TONE}}" data-state="{{STATE_CODE}}">{{STATE}}</span></div><div class="check-body"><div class="observation"><span class="line-label">观测</span><div>{{FACTS}}{{OBJECTS}}</div></div><p class="check-reason"><span class="line-label">判断</span><span>{{REASON}}</span></p></div></article></template>
 <template data-fault-part="fact"><span>{{SUMMARY}} {{REFERENCE}}</span></template>
 <template data-fault-part="object"><li><strong>{{OBJECT}}</strong><span>{{MESSAGE}}{{INTERFACE}}</span></li></template>
 <template data-fault-part="reference"><button type="button" class="ref" data-evidence-ref="{{ALIAS}}" aria-haspopup="dialog" aria-expanded="false" aria-label="查看证据 {{ALIAS}} {{CHECK}}">[{{ALIAS}}]</button><span class="print-reference">[{{ALIAS}}]</span></template>
@@ -740,18 +745,22 @@ if(rows.length)applyFilter();
     const fieldFor = id => fieldChecks.filter(row => ({ 'source-abnormal': ['source-reachability'],
       'target-offline': ['target-reachability'], 'service-not-listening': ['instance-tcp', 'target-listener'] })[id]?.includes(row.check));
     const field = name => fieldChecks.find(row => row.check === name)?.observation ?? {};
+    const tcpOrigin = item => item.observer?.address ? `从 ${item.observer.address} ` : '本次';
+    const tcpEndpoint = item => `${item.target ?? targetIp}:${item.port ?? port}/TCP`;
     const fieldLine = row => {
       const item = asObject(row.observation);
       const observer = item.observer?.address ? `安全运营实例（${item.observer.address}）` : '安全运营实例';
       const time = displayTime(item.observedAt ?? item.observed_at);
       const when = time ? `${time} 从` : '从';
       const checkedAt = time ? `${time}，` : '';
+      const connection = row.tool === 'instance-tcp'
+        ? `${time ? time + ' ' : ''}${tcpOrigin(item)}连接 ${tcpEndpoint(item)}` : '';
       const message = ({
         reply: `${when}${observer}主动探测 ${item.target}，收到 ICMP 回复。`,
         no_reply: `${when}${observer}主动探测 ${item.target}，未收到回复。`,
-        connected: `${when}${observer}连接 ${item.target}:${item.port}，TCP 建连成功。`,
-        refused: `${when}${observer}连接 ${item.target}:${item.port}，连接被拒绝。`,
-        timeout: `${when}${observer}连接 ${item.target}:${item.port}，TCP 建连超时。`,
+        connected: `${connection}，TCP 建连成功。`,
+        refused: `${connection}，连接被拒绝。`,
+        timeout: `${connection}，TCP 建连超时。`,
         execution_failed: `安全运营实例未能执行此次${row.tool === 'instance-icmp' ? '在线探测' : '端口测试'}。`,
         listening: `${checkedAt}已在目标主机确认端口 ${item.target_port} 正在监听。${item.bindings?.length ? `绑定地址为 ${item.bindings.join('、')}。` : ''}`,
         no_listener: `${checkedAt}已核对目标主机，端口 ${item.target_port} 当前没有监听。`,
@@ -797,59 +806,65 @@ if(rows.length)applyFilter();
     const notInInventory = side => sameRun(identityFact) && identityFact.item.execution_status === "completed"
       && identityFact.item.endpoint_identities?.[side]?.status === "not_found";
     const endpointSide = id => id === 'target-offline' ? 'target' : id === 'source-abnormal' ? 'source' : undefined;
-    const tcpOutcome = field('instance-tcp').outcome;
-    const serviceHeadline = ({ connected: '端口可连接，业务状态待核查', timeout: '端口连接超时',
-      refused: '端口连接被拒绝', execution_failed: '端口测试失败' })[tcpOutcome];
+    const tcpObservation = field('instance-tcp');
+    const tcpOutcome = tcpObservation.outcome;
+    const status = (label, tone = 'warning') => ({ label, tone });
+    const serviceStatus = ({
+      connected: status('端口可连接，业务状态待核查'),
+      timeout: status('端口连接超时'),
+      refused: status('端口连接被拒绝', 'danger'),
+      execution_failed: status('端口测试失败'),
+    })[tcpOutcome];
     const verifyBusiness = '从原客户端访问实际业务地址，核对响应是否符合预期。';
     const verifyListener = '需核对目标主机是否监听该端口，并从原客户端复测。';
     const routeEntry = byCheck.get('routeEvidence');
     const routeChecked = sameRun(routeEntry) && routeEntry.item.execution_status === 'completed';
     const routes = records(routeEntry?.item.evidence?.candidates);
-    const stateCn = (cause) => {
+    const stateOf = (cause) => {
       const id = String(cause.id);
       const side = endpointSide(id);
       const endpoint = endpointOf(cause);
       if (side) {
         const reachability = field(`${side}-reachability`).outcome;
-        if (reachability === 'reply') return '地址可达';
+        if (reachability === 'reply') return status('地址可达', 'good');
         if (endpoint && !['confirmed', 'conflict'].includes(cause.status)) {
-          if (socReportsOnline(endpoint)) return '设备在线';
-          if (reachability !== 'no_reply' && reachableProbe(endpoint)) return '地址可达';
+          if (socReportsOnline(endpoint)) return status('设备在线', 'good');
+          if (reachability !== 'no_reply' && reachableProbe(endpoint)) return status('地址可达', 'good');
         }
-        if (reachability === 'no_reply') return '设备状态待核查';
-        if (refutedOf(cause)) return '已排除本项故障假设';
-        if (notInInventory(side)) return '设备状态待核查';
+        if (reachability === 'no_reply') return status('设备状态待核查');
+        if (refutedOf(cause)) return status('已排除本项故障假设', 'good');
+        if (notInInventory(side)) return status('设备状态待核查');
       }
-      if (id === "service-not-listening" && serviceHeadline) return serviceHeadline;
-      if (id === "service-not-listening" && field('target-listener').state === 'listening') return "目标主机正在监听，业务状态待核查";
-      if (refutedOf(cause)) return "已排除";
-      if (!offline && id === 'link-abnormal' && cause.status !== 'confirmed' && cause.status !== 'conflict') return '原连接路径待核查';
-      if (uncoveredItems.includes(id)) return id === "authentication" ? "本次未检查应用登录" : "本次未检查";
-      if (cause.status === "confirmed") return "已确认";
-      if (cause.status === "conflict") return "证据冲突";
-      if (cause.status === "insufficient_capability") return "当前无法执行此项检查";
+      if (id === "service-not-listening" && serviceStatus) return serviceStatus;
+      if (id === "service-not-listening" && field('target-listener').state === 'listening') return status("目标主机正在监听，业务状态待核查");
+      if (refutedOf(cause)) return status("已排除", 'good');
+      if (!offline && id === 'link-abnormal' && cause.status !== 'confirmed' && cause.status !== 'conflict') return status('原连接路径待核查');
+      if (uncoveredItems.includes(id)) return status(id === "authentication" ? "本次未检查应用登录" : "本次未检查", 'neutral');
+      if (cause.status === "confirmed") return status("已确认", 'danger');
+      if (cause.status === "conflict") return status("证据冲突");
+      if (cause.status === "insufficient_capability") return status("当前无法执行此项检查", 'neutral');
       if (endpoint) {
-        if (reachableProbe(endpoint)) return "探测可达";
+        if (reachableProbe(endpoint)) return status("探测可达", 'good');
         const value = onlineValue(endpoint);
-        if (value === true || /^(?:online|true)$/iu.test(value)) return "查到在线记录";
-        if (value === false || /^(?:offline|false|down)$/iu.test(value)) return "查到离线记录";
-        if (/^NO_RECORD$/iu.test(value)) return "没有设备状态记录";
-        if (endpointSignals(endpoint).some(signal => signal.source === "AGENT_HEARTBEAT" && signal.validity === "EXPIRED")) return "代理心跳已过期";
+        if (value === true || /^(?:online|true)$/iu.test(value)) return status("查到在线记录", 'good');
+        if (value === false || /^(?:offline|false|down)$/iu.test(value)) return status("查到离线记录");
+        if (/^NO_RECORD$/iu.test(value)) return status("没有设备状态记录");
+        if (endpointSignals(endpoint).some(signal => signal.source === "AGENT_HEARTBEAT" && signal.validity === "EXPIRED")) return status("代理心跳已过期");
       }
       const facts = factsFor(cause).filter(sameRun);
-      if (id === "service-not-listening" && listeningUnrecorded(facts)) return "端口状态待核查";
+      if (id === "service-not-listening" && listeningUnrecorded(facts)) return status("端口状态待核查");
       if (id === "policy-block") {
-        if (cause.status === "supported" || facts.some(entry => records(entry.item.policy_checks).some(check => check.status === "abnormal"))) return "发现策略拒绝线索";
-        if (hasPassOnly) return "已查记录未发现策略阻断";
-        if (flows.count === 0) return "未查到匹配记录，策略影响待核查";
-        if (flows.failed_count > 0) return "查到拒绝记录，尚未关联故障会话";
+        if (cause.status === "supported" || facts.some(entry => records(entry.item.policy_checks).some(check => check.status === "abnormal"))) return status("发现策略拒绝线索");
+        if (hasPassOnly) return status("已查记录未发现策略阻断");
+        if (flows.count === 0) return status("未查到匹配记录，策略影响待核查");
+        if (flows.failed_count > 0) return status("查到拒绝记录，尚未关联故障会话");
       }
-      if (facts.some(entry => entry.item.execution_status === "failed")) return "检查失败";
-      if (facts.some(entry => entry.item.execution_status === "unavailable")) return "当前无法执行此项检查";
-      if (id === "policy-block") return "缺少实际策略命中证据";
-      if (id === "link-abnormal" && !facts.some(entry => entry.item.business_path?.complete === true)) return "缺少实际经过设备和接口";
-      if (cause.status === "supported") return "发现异常，根因尚未确认";
-      return "证据不足，无法判断";
+      if (facts.some(entry => entry.item.execution_status === "failed")) return status("检查失败");
+      if (facts.some(entry => entry.item.execution_status === "unavailable")) return status("当前无法执行此项检查", 'neutral');
+      if (id === "policy-block") return status("缺少实际策略命中证据");
+      if (id === "link-abnormal" && !facts.some(entry => entry.item.business_path?.complete === true)) return status("缺少实际经过设备和接口");
+      if (cause.status === "supported") return status("发现异常，根因尚未确认");
+      return status("证据不足，无法判断");
     };
     const alias = new Map(evidence.map((entry, index) => [String(entry.id), `F${index + 1}`]));
     const cite = (entry) => faultFill("reference", { ALIAS: alias.get(String(entry?.id)) ?? "F?", CHECK: String(entry?.item?.check ?? "") });
@@ -909,7 +924,7 @@ if(rows.length)applyFilter();
           : "SOC 的探测记录支持排查时设备地址可达。" + (id === "target-offline" && present(port)
             ? protocol + "/" + port + " 是否可用仍需核实。" : "本次业务连接是否可用仍需核实。");
       }
-      if (endpoint && ["设备在线","查到在线记录","查到离线记录"].includes(stateCn(cause))) return "这是 SOC 保存的设备状态记录，业务连接是否受到影响仍需核实。";
+      if (endpoint && ["设备在线","查到在线记录","查到离线记录"].includes(stateOf(cause).label)) return "这是 SOC 保存的设备状态记录，业务连接是否受到影响仍需核实。";
       if (id === "service-not-listening" && listeningUnrecorded(facts)) return verifyListener;
       if (id === "policy-block") {
         const checks2 = facts.flatMap((entry) => records(entry.item.policy_checks));
@@ -994,8 +1009,9 @@ if(rows.length)applyFilter();
       const flows = cause.id === "policy-block" ? facts.filter((entry) => entry.item.check === "policyEvidence").map((entry) => `<p class="flow-fact">\u6D41\u91CF\u8BB0\u5F55\uFF1A${escapeReportText(observationSummary(entry))} ${cite(entry)}</p>`).join("") : "";
       const serviceRecords = cause.id === 'service-not-listening' && connectionRecords
         ? `<p class="flow-fact">${escapeReportText(connectionRecords)} ${cite(policyFlowItem)}</p>` : '';
-      const tone = refutedOf(cause) ? "refuted" : uncoveredItems.includes(String(cause.id)) ? "uncovered" : cause.status === "confirmed" ? "confirmed" : "pending";
-      return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: tone, STATE: stateCn(cause), FACTS: fragment(detail), OBJECTS: fragment(objectRows + flows + serviceRecords + fieldFor(cause.id).map(fieldLine).join('')), REASON: reasonOf(cause) });
+      const stateCode = refutedOf(cause) ? "refuted" : uncoveredItems.includes(String(cause.id)) ? "uncovered" : cause.status === "confirmed" ? "confirmed" : "pending";
+      const verdict = stateOf(cause);
+      return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: verdict.tone, STATE_CODE: stateCode, STATE: verdict.label, FACTS: fragment(detail), OBJECTS: fragment(objectRows + flows + serviceRecords + fieldFor(cause.id).map(fieldLine).join('')), REASON: reasonOf(cause) });
     }).join("") || empty("\u672A\u4FDD\u5B58\u672C\u8F6E\u5019\u9009\u53CA\u9010\u9879\u68C0\u67E5\u3002");
     const pathText = pathNodes.map(node => node.name || node.id
       ? (node.name || node.id) + (node.ip ? "（"+node.ip+"）" : "") : node.ip).join(" → ");
@@ -1030,13 +1046,14 @@ if(rows.length)applyFilter();
       ...resolvedAtoms(rootIds).map(({ entry }) => entry)
     ])];
     let judgementTitle = rootTitle;
+    let judgementTone = 'warning';
     const reachableEndpoints = excluded.filter(cause => ["source-abnormal", "target-offline"].includes(cause.id)
       && reachableProbe(endpointOf(cause) ?? {})).map(cause => cause.id === "source-abnormal" ? "源端" : "目标");
     const observations = offline ? [] : [
       reachableEndpoints.length ? `已排除本轮${reachableEndpoints.join("、")}设备离线假设` : "",
       connectionStatus,
       field('target-reachability').outcome === 'reply' ? '从安全运营实例可到达目标地址' : '',
-      serviceHeadline ?? '',
+      serviceStatus?.label ?? '',
       verification.source?.status === 'NO_ELIGIBLE_DEVICE' ? '此次未能从原客户端实测' : '',
       '原连接实际路径待核查'
     ].filter(Boolean);
@@ -1045,6 +1062,7 @@ if(rows.length)applyFilter();
       const hasTitle = typeof root.title === "string" && root.title.trim() && !/^undefine(d)?$/iu.test(root.title.trim());
       if (hasTitle && rootFacts.length) {
         judgementTitle = "已确认根因 · " + rootTitle;
+        judgementTone = 'danger';
         judgementNote = "同次排查依据 " + rootFacts.map((entry) => alias.get(entry.id)).join("、") + "。";
       } else {
         judgementTitle = "根因结论待核对";
@@ -1058,18 +1076,20 @@ if(rows.length)applyFilter();
       const bothReplied = sourceReachability === 'reply' && targetReplied;
       const bothReplyNote = '安全运营实例探测到源、目的地址均有响应';
       if (tcpOutcome === 'connected') {
-        judgementTitle = serviceHeadline;
-        const service = `TCP/${port ?? field('instance-tcp').port}`;
-        judgementNote = (bothReplied ? `${bothReplyNote}，并成功连接 ${service}。`
-          : targetReplied ? `安全运营实例探测到目标地址有响应，并成功连接 ${service}。`
-          : `安全运营实例已成功连接 ${service}。`)
+        judgementTitle = serviceStatus.label;
+        judgementTone = serviceStatus.tone;
+        judgementNote = (bothReplied ? bothReplyNote + '。'
+          : targetReplied ? '安全运营实例探测到目标地址有响应。' : '')
+          + `${tcpOrigin(tcpObservation)}成功连接 ${tcpEndpoint(tcpObservation)}。`
           + (sourceReachability === 'no_reply' ? '实例探测源地址未收到回复。' : '') + sourceStop + verifyBusiness
           + (bothReplied ? '若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。' : '');
       } else if (tcpOutcome === 'timeout' || tcpOutcome === 'refused') {
-        judgementTitle = '从安全运营实例连接目标端口' + (tcpOutcome === 'timeout' ? '超时' : '被拒绝');
+        judgementTitle = `${tcpOrigin(tcpObservation)}连接 ${tcpEndpoint(tcpObservation)} ${tcpOutcome === 'timeout' ? '超时' : '被拒绝'}`;
+        judgementTone = serviceStatus.tone;
         judgementNote = (bothReplied ? bothReplyNote + '。' : '') + verifyListener;
       } else if (targetReplied) {
         judgementTitle = bothReplied ? bothReplyNote : '从安全运营实例可到达目标地址';
+        judgementTone = 'good';
         judgementNote = '请从原客户端复测业务访问。';
       } else if (report.access_read_only === true || report.access_no_probe === true || rootStatus === 'INSUFFICIENT_CAPABILITY') {
         judgementTitle = '故障原因待核查';
@@ -1151,6 +1171,7 @@ if(rows.length)applyFilter();
       UNCOVERED: uncoveredItems.length,
       CHECKS: fragment(checks),
       ROOT_TITLE: judgementTitle,
+      ROOT_TONE: judgementTone,
       ROOT_NOTE: judgementNote,
       ROOT_EVIDENCE: fragment(rootEvidence),
       CONTENTS: fragment(contents),

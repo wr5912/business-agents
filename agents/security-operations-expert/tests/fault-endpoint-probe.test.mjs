@@ -86,7 +86,7 @@ test('actual socket result retains the instance observation point and the record
     items: [{ run_id: 'run-demo', check: 'portEvidence', execution_status: 'completed', status_detail: 'NO_RECORD' }],
   }, { state: 'target_unavailable', observed_on: result.observer.hostname, observed_at: result.observedAt })
   assert.match(text, /SOC 记录.*SOC 未查到该端口的记录/u)
-  assert.match(text, /主动探测.*安全运营实例（127\.0\.0\.1）.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}.*TCP 建连成功/u)
+  assert.match(text, /主动探测.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 从 127\.0\.0\.1 测试.*TCP 建连成功/u)
   assert.match(text, /端口可连接，业务状态待核查.*应用访问日志尚未核查.*从原客户端访问实际业务地址，核对响应是否符合预期/u)
   assert.match(text, /缺少目标主机的采集入口，未读取监听状态/u)
   assert.ok(!text.includes(result.observer.hostname))
@@ -97,6 +97,20 @@ test('instance ICMP result omits fields that were not observed', async () => {
   const result = await observeInstanceEndpoint({ mode: 'icmp', target: '127.0.0.1' })
   assert.equal('port' in result, false)
   assert.deepEqual(JSON.parse(JSON.stringify(result)), result, 'DSH requires a lossless JSON tool receipt')
+})
+
+test('a refused TCP connection retains its actual local socket address', async () => {
+  const server = createServer()
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const port = server.address().port
+  await new Promise(resolve => server.close(resolve))
+  const result = await observeInstanceEndpoint({ mode: 'tcp', target: '127.0.0.1', port })
+  assert.equal(result.outcome, 'refused')
+  assert.equal(result.observer.address, '127.0.0.1')
+  assert.ok(result.observer.sourcePort > 0)
+  const message = instanceProbeSummary(result, {})
+  assert.match(message, /从 127\.0\.0\.1 测试 127\.0\.0\.1:/u)
+  assert.doesNotMatch(message, /安全运营实例/u)
 })
 
 test('Linux ICMP datagram fallback receives an actual reply without the ping executable', async () => {
