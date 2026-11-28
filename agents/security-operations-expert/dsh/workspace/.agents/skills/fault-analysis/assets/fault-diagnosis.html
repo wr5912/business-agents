@@ -643,8 +643,9 @@ if(rows.length)applyFilter();
     const source = scope.source?.ip ?? input.source?.ip, target = scope.target?.ip ?? input.target?.ip;
     const tuple = `${text(source, "\u6E90\u7AEF")} \u2192 ${text(target, "\u76EE\u6807")} \xB7 ${text(scope.protocol ?? input.protocol, "?").toUpperCase()}/${text(scope.port ?? input.port, "?")}`;
     const service = `${text(target, "\u76EE\u6807")}:${text(scope.port ?? input.port, "?")}/${text(scope.protocol ?? input.protocol, "?").toUpperCase()}`;
-    const origin = /soc-state|endpoints|portEvidence|collectionCapability/.test(item.check) ? "SOC\u8D44\u4EA7\u8BB0\u5F55" : "SOC\u8DEF\u5F84\u4E0E\u7B56\u7565";
-    const base = [["\u6570\u636E\u6765\u6E90", `${origin} \xB7 ${sameRun ? "\u672CRun\u5DF2\u5F52\u6863" : "\u5F15\u7528\u5F52\u5C5E\u5F85\u6838\u5BF9"}`]];
+    const origin = item.check === 'state-synchronization' ? '设备状态同步记录'
+      : /soc-state|endpoints|portEvidence|collectionCapability/.test(item.check) ? 'SOC 资产记录' : 'SOC 路径与策略';
+    const base = [['数据来源', `${origin} · ${sameRun ? '本次排查已保存' : '仍需核对记录归属'}`]];
     if (!sameRun || item.execution_status !== "completed") return [...base, ["\u68C0\u67E5\u72B6\u6001", statusLabel(item.execution_status)], ["\u5F52\u6863\u8BF4\u660E", observationSummary({ item })]];
     switch (item.check) {
       case "unique-endpoints":
@@ -703,7 +704,7 @@ if(rows.length)applyFilter();
     const protocol = String(objects.protocol ?? report?.scope?.protocol ?? "tcp").toUpperCase();
     const port = objects.port ?? report?.scope?.port;
     const offline = report.kind === "device-offline";
-    const title = offline ? `\u8BBE\u5907 ${text(objects.asset ?? report?.scope?.asset?.ip, "\u5BF9\u8C61")} \u5728\u7EBF\u6545\u969C\u6392\u67E5` : `${text(objects.source ?? report?.scope?.source?.ip, "\u6E90\u7AEF")} \u8BBF\u95EE ${text(objects.target ?? report?.scope?.target?.ip, "\u76EE\u6807")}:${text(port, "\u7AEF\u53E3")} \u6392\u67E5`;
+    const title = offline ? `设备 ${text(objects.asset ?? report?.scope?.asset?.ip, '对象')} 状态排查` : `${text(objects.source ?? report?.scope?.source?.ip, "\u6E90\u7AEF")} \u8BBF\u95EE ${text(objects.target ?? report?.scope?.target?.ip, "\u76EE\u6807")}:${text(port, "\u7AEF\u53E3")} \u6392\u67E5`;
     const causeRows = records(report.causes).filter((cause) => cause.id !== "insufficient-evidence");
     const byCheck = new Map(evidence.map((entry) => [String(entry.item?.check ?? ""), entry]));
     const byId = new Map(evidence.map((entry) => [String(entry.item?.id ?? ""), entry]));
@@ -746,19 +747,18 @@ if(rows.length)applyFilter();
     const fieldFor = id => fieldChecks.filter(row => ({ 'source-abnormal': ['source-reachability'],
       'target-offline': ['target-reachability'], 'service-not-listening': ['instance-tcp', 'target-listener'] })[id]?.includes(row.check));
     const field = name => fieldChecks.find(row => row.check === name)?.observation ?? {};
-    const tcpOrigin = item => item.observer?.address ? `从 ${item.observer.address} ` : '本次';
+    const probeLocation = item => item.observer?.hostIp ? `在宿主机 ${item.observer.hostIp} 上` : '本次';
     const tcpEndpoint = item => `${item.target ?? targetIp}:${item.port ?? port}/TCP`;
     const fieldLine = row => {
       const item = asObject(row.observation);
-      const observer = item.observer?.address ? `安全运营实例（${item.observer.address}）` : '安全运营实例';
       const time = displayTime(item.observedAt ?? item.observed_at);
-      const when = time ? `${time} 从` : '从';
+      const when = time ? time + ' ' : '';
       const checkedAt = time ? `${time}，` : '';
       const connection = row.tool === 'instance-tcp'
-        ? `${time ? time + ' ' : ''}${tcpOrigin(item)}连接 ${tcpEndpoint(item)}` : '';
+        ? `${when}${probeLocation(item)}连接 ${tcpEndpoint(item)}` : '';
       const message = ({
-        reply: `${when}${observer}主动探测 ${item.target}，收到 ICMP 回复。`,
-        no_reply: `${when}${observer}主动探测 ${item.target}，未收到回复。`,
+        reply: `${when}${probeLocation(item)}主动探测 ${item.target}，收到 ICMP 回复。`,
+        no_reply: `${when}${probeLocation(item)}主动探测 ${item.target}，未收到回复。`,
         connected: `${connection}，TCP 建连成功。`,
         refused: `${connection}，连接被拒绝。`,
         timeout: `${connection}，TCP 建连超时。`,
@@ -1077,6 +1077,15 @@ if(rows.length)applyFilter();
       }
     } else if (rootStatus === "SUPPORTED" && present(root.title)) {
       judgementTitle = "待核实原因 · " + rootTitle;
+    } else if (offline && ['UNKNOWN', 'INSUFFICIENT_CAPABILITY'].includes(rootStatus)) {
+      const snapshot = byCheck.get('soc-state');
+      const current = sameRun(snapshot) && snapshot.item.execution_status === 'completed' ? snapshot.item : {};
+      const online = latestOnline(onlineValue(current));
+      judgementNote = online === '在线' && reachableProbe(current)
+        ? '设备当前显示在线，SOC 探测有响应。故障发生时的设备状态仍需核实。'
+        : online === '在线' ? 'SOC 当前显示设备在线，故障发生时的设备状态仍需核实。'
+          : online === '离线' ? 'SOC 显示设备离线，需结合管理侧或采集记录核对原因。'
+            : '本次未取得能判断设备离线原因的记录。';
     } else if (!offline && ['UNKNOWN', 'INSUFFICIENT_CAPABILITY'].includes(rootStatus)) {
       const sourceReachability = field('source-reachability').outcome;
       const targetReplied = field('target-reachability').outcome === 'reply';
@@ -1087,11 +1096,11 @@ if(rows.length)applyFilter();
         judgementTone = serviceStatus.tone;
         judgementNote = (bothReplied ? bothReplyNote + '。'
           : targetReplied ? '安全运营实例探测到目标地址有响应。' : '')
-          + `${tcpOrigin(tcpObservation)}成功连接 ${tcpEndpoint(tcpObservation)}。`
+          + `${probeLocation(tcpObservation)}成功连接 ${tcpEndpoint(tcpObservation)}。`
           + (sourceReachability === 'no_reply' ? '实例探测源地址未收到回复。' : '') + sourceStop + verifyBusiness
           + (bothReplied ? '若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。' : '');
       } else if (tcpOutcome === 'timeout' || tcpOutcome === 'refused') {
-        judgementTitle = `${tcpOrigin(tcpObservation)}连接 ${tcpEndpoint(tcpObservation)} ${tcpOutcome === 'timeout' ? '超时' : '被拒绝'}`;
+        judgementTitle = `${probeLocation(tcpObservation)}连接 ${tcpEndpoint(tcpObservation)} ${tcpOutcome === 'timeout' ? '超时' : '被拒绝'}`;
         judgementTone = serviceStatus.tone;
         judgementNote = (bothReplied ? bothReplyNote + '。' : '') + verifyListener;
       } else if (targetReplied) {

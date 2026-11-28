@@ -81,12 +81,13 @@ test('actual socket result retains the instance observation point and the record
   assert.equal(result.outcome, 'connected')
   assert.equal(result.observer.address, '127.0.0.1')
   assert.deepEqual(JSON.parse(JSON.stringify(result)), result, 'DSH requires a lossless JSON tool receipt')
-  const text = instanceProbeSummary({ ...result, target: '192.0.2.44' }, { run_id: 'run-demo', kind: 'business-access',
+  const text = instanceProbeSummary({ ...result, target: '192.0.2.44', observer: { ...result.observer, hostIp: '192.0.2.80' } }, { run_id: 'run-demo', kind: 'business-access',
     input: { source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port },
     items: [{ run_id: 'run-demo', check: 'portEvidence', execution_status: 'completed', status_detail: 'NO_RECORD' }],
   }, { state: 'target_unavailable', observed_on: result.observer.hostname, observed_at: result.observedAt })
   assert.match(text, /SOC 记录.*SOC 未查到该端口的记录/u)
-  assert.match(text, /主动探测.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 从 127\.0\.0\.1 测试.*TCP 建连成功/u)
+  assert.match(text, /主动探测.*\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} 在宿主机 192\.0\.2\.80 上测试.*TCP 建连成功/u)
+  assert.doesNotMatch(text, /127\.0\.0\.1/u)
   assert.match(text, /端口可连接，业务状态待核查.*应用访问日志尚未核查.*从原客户端访问实际业务地址，核对响应是否符合预期/u)
   assert.match(text, /缺少目标主机的采集入口，未读取监听状态/u)
   assert.ok(!text.includes(result.observer.hostname))
@@ -99,7 +100,7 @@ test('instance ICMP result omits fields that were not observed', async () => {
   assert.deepEqual(JSON.parse(JSON.stringify(result)), result, 'DSH requires a lossless JSON tool receipt')
 })
 
-test('a refused TCP connection retains its actual local socket address', async () => {
+test('a refused TCP connection keeps the local socket address in the receipt', async () => {
   const server = createServer()
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
   const port = server.address().port
@@ -108,8 +109,8 @@ test('a refused TCP connection retains its actual local socket address', async (
   assert.equal(result.outcome, 'refused')
   assert.equal(result.observer.address, '127.0.0.1')
   assert.ok(result.observer.sourcePort > 0)
-  const message = instanceProbeSummary(result, {})
-  assert.match(message, /从 127\.0\.0\.1 测试 127\.0\.0\.1:/u)
+  const message = instanceProbeSummary({ ...result, observer: { ...result.observer, hostIp: '192.0.2.80' } }, {})
+  assert.match(message, /在宿主机 192\.0\.2\.80 上测试 127\.0\.0\.1:/u)
   assert.doesNotMatch(message, /安全运营实例/u)
 })
 

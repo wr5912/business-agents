@@ -188,7 +188,7 @@ export function instanceProbeSummary(observation, detail, listener) {
   const initial = recorded[String(raw).toUpperCase()] ?? (inventoryMiss
     ? 'SOC 台账未匹配该目标地址，本次未取得目标设备状态或采集信息。'
     : '本次没有可引用的 SOC 查询结果。')
-  const location = observer?.address ? `从 ${observer.address} ` : ''
+  const location = observer?.hostIp ? `在宿主机 ${observer.hostIp} 上` : ''
   const time = observedAt?.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/u, '$1 $2')
   const endpoint = mode === 'tcp' ? `${target}:${port}/TCP` : target
   const conclusion = ({

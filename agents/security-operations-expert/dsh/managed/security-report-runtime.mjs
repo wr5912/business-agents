@@ -11,7 +11,7 @@ import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evid
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs';
 import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener } from './fault-endpoint-probe.mjs';
 import { accessEvidenceScope, mergeAccessChecks, planAccessChecks, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs';
-import { accessRequestDirection, inventoryResolutionText, inventoryTargetForTurn, literalAccessParameters, namedAccessEndpoints, namedAccessProgress, registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs';
+import { accessRequestDirection, inspectionLookup, inventoryResolutionText, inventoryTargetForTurn, literalAccessParameters, namedAccessEndpoints, namedAccessProgress, registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs';
 export const name = 'security-report-runtime';
 export const inject = ['tools'];
 const record = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
@@ -447,8 +447,9 @@ function namedAccessDelivery(ctx, agent, sourceId, progress) {
     const closingText = progress.state === 'cancelled' ? '本次排故已取消。'
         : progress.state === 'submitted' ? '本次排故已提交，请查看原运行。'
             : progress.state === 'conflict' ? '收到的访问参数有冲突。请重新说清两端、协议和端口，本次未启动排故。'
-                : progress.state === 'needs_source' ? sourceLookupText(progress.sourceState)
-                    : `还需要${progress.missingText}。请在聊天中补充，本次还未启动排故。`;
+                : progress.state === 'needs_source' ? candidatePrompt(progress.candidates, '源端设备') ?? sourceLookupText(progress.sourceState)
+                    : progress.state === 'needs_target' ? candidatePrompt(progress.candidates, '目的设备') ?? '请提供准确的目的设备名或 IP。'
+                        : `还需要${progress.missingText}。请在聊天中补充，本次还未启动排故。`;
     return { ...base, closingText };
 }
 function sourceLookupText(state) {
@@ -456,6 +457,28 @@ function sourceLookupText(state) {
         return '本次没能从 SOC 台账核实源端设备，排故还未启动。';
     }
     return '还不能确认从哪台设备访问。请提供准确的源设备名或 IP。';
+}
+function candidatePrompt(candidates, noun) {
+    if (!candidates?.length)
+        return;
+    return `查到相似的${noun}。请确认你指的是哪一个。\n\n` + candidates
+        .map((row, index) => `${index + 1}. ${row.hostname ?? row.name}${row.ip ? `（${row.ip}）` : ''}`).join('\n');
+}
+function inspectionLookupReply(receipt, selected, lookup) {
+    const noun = lookup.role === 'device' ? '设备' : '区域';
+    const meta = receipt?.data.meta ?? receipt?.data.message?.meta;
+    if (receipt?.data.message?.isError !== true && meta?.deviceStatus)
+        return '已展示所选范围内的设备状态，可展开查看依据。';
+    if (selected?.state === 'confirmed')
+        return '已经确认查询范围，本次未能读取设备状态。';
+    const matches = candidatePrompt(selected?.candidates, noun);
+    if (matches)
+        return matches;
+    if (selected?.state === 'not_found')
+        return `SOC 台账未找到「${lookup.query}」。请补充准确的${noun}名称${lookup.role === 'device' ? '或 IP' : ''}。`;
+    if (['unavailable', 'denied', 'failed', 'incomplete'].includes(selected?.state))
+        return '本次未能从 SOC 台账核对查询范围。';
+    return `请补充准确的${noun}名称${lookup.role === 'device' ? '或 IP' : ''}。`;
 }
 function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
     if (step !== 1)
@@ -497,6 +520,10 @@ function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
         if (accessContinuation)
             return accessContinuation;
         if (ctx.tools.get(TARGET_RESOLUTION, agent)) {
+            const lookup = inspectionLookup(prompt);
+            if (lookup)
+                return { sourceId: user.data.id, kind: 'inspection', runId: '', workflow: '',
+                    start: { name: TARGET_RESOLUTION, args: { [lookup.role]: lookup.query } }, resolveInput: 'inspection-lookup', lookup };
             const access = namedAccessEndpoints(prompt), inventory = inventoryTargetForTurn(agent, user.data);
             const region = namedInspectionRegion(prompt);
             const direct = !access ? accessRequestDirection(prompt) : undefined;
@@ -682,10 +709,16 @@ export function apply(ctx) {
         }
         const current = deliveries.get(agent.id);
         if (current?.turn === turn && current.step + 1 === step && current.resolveInput) {
-            const nextInput = current.resolveInput === 'inventory'
+            const lookup = current.lookup;
+            const receipt = lookup ? agent.session.snapshotEvents().findLast((event) => event.type === 'tool/result' && event.data.turn === turn && event.data.message?.toolCallId === current.callId
+                && event.data.message?.source?.callId === current.callId) : undefined;
+            const nextInput = lookup
                 ? { sourceId: current.sourceId, kind: 'inspection', runId: '', workflow: '',
-                    closingText: inventoryResolutionText(selectedAssetTargets(agent)?.device) }
-                : namedAccessDelivery(ctx, agent, current.sourceId, namedAccessProgress(agent));
+                    closingText: inspectionLookupReply(receipt, selectedAssetTargets(agent)?.[lookup.role], lookup) }
+                : current.resolveInput === 'inventory'
+                    ? { sourceId: current.sourceId, kind: 'inspection', runId: '', workflow: '',
+                        closingText: inventoryResolutionText(selectedAssetTargets(agent)?.device) }
+                    : namedAccessDelivery(ctx, agent, current.sourceId, namedAccessProgress(agent));
             if (nextInput) {
                 const delivery = { ...nextInput, turn, step, callId: `${nextInput.kind}-report-${randomUUID()}` };
                 deliveries.set(agent.id, delivery);

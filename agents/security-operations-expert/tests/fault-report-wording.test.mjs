@@ -148,17 +148,17 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
     causes: ['source-abnormal', 'target-offline', 'policy-block', 'link-abnormal', 'service-not-listening', 'authentication']
       .map(id => ({ id, status: 'unknown' })),
     field_checks: [{ check: 'target-reachability', tool: 'instance-icmp', reason: 'SOC 未取得该端状态',
-      observation: { outcome: 'reply', target: '172.16.138.210', observedAt: '2026-11-26T00:05:00Z', observer: { address: '192.0.2.1', hostname: '40bd4bd93584' } } },
+      observation: { outcome: 'reply', target: '172.16.138.210', observedAt: '2026-11-26T00:05:00Z', observer: { address: '192.0.2.99', hostIp: '192.0.2.1', hostname: '40bd4bd93584' } } },
     { check: 'instance-tcp', tool: 'instance-tcp', reason: '核对当前 TCP 建连',
-      observation: { outcome: 'connected', target: '172.16.138.210', port: 36000, observedAt: '2026-11-26T00:05:00Z', observer: { address: '192.0.2.1' } } },
+      observation: { outcome: 'connected', target: '172.16.138.210', port: 36000, observedAt: '2026-11-26T00:05:00Z', observer: { address: '192.0.2.99', hostIp: '192.0.2.1' } } },
     { check: 'target-listener', tool: 'local-listener', reason: 'SOC 端口查询无记录',
       observation: { state: 'target_unavailable', target_ip: '172.16.138.210', target_port: 36000, observed_at: '2026-11-26T00:05:00Z', observed_on: '40bd4bd93584' } }],
   })
   assert.doesNotMatch(html, /SOC 未覆盖/u)
-  assert.match(html, /<span class="check-state"[^>]*>地址可达<\/span>[\s\S]*?SOC 台账未找到目标地址 172\.16\.138\.210，没有对应的设备状态或采集信息[\s\S]*?从安全运营实例（192\.0\.2\.1）主动探测 172\.16\.138\.210，收到 ICMP 回复/u)
+  assert.match(html, /<span class="check-state"[^>]*>地址可达<\/span>[\s\S]*?SOC 台账未找到目标地址 172\.16\.138\.210，没有对应的设备状态或采集信息[\s\S]*?在宿主机 192\.0\.2\.1 上主动探测 172\.16\.138\.210，收到 ICMP 回复/u)
   const overview = html.match(/<div class="overall-verdict"[^>]*>.*?<\/div>/su)?.[0]
   assert.match(overview, /class="judgement-lead">端口可连接，业务状态待核查</u)
-  assert.match(overview, /安全运营实例探测到目标地址有响应。从 192\.0\.2\.1 成功连接 172\.16\.138\.210:36000\/TCP/u)
+  assert.match(overview, /安全运营实例探测到目标地址有响应。在宿主机 192\.0\.2\.1 上成功连接 172\.16\.138\.210:36000\/TCP/u)
   assert.match(overview, /从原客户端访问实际业务地址，核对响应是否符合预期/u)
   assert.match(html, /SOC 在所查时段内未查到原客户端访问该端口的连接记录/u)
   assert.match(html, /本次进行了 TCP 建连测试。应用访问日志尚未核查/u)
@@ -166,7 +166,8 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
   assert.doesNotMatch(html, /目标地址在线（|实例侧可建连/u)
   assert.match(html, /缺少目标主机的采集入口，未读取监听状态/u)
   assert.doesNotMatch(html, /40bd4bd93584|触发依据|远端目标没有本机采集绑定|本机监听采集 ·/u)
-  assert.match(html, /从安全运营实例（192\.0\.2\.1）/u)
+  assert.match(html, /在宿主机 192\.0\.2\.1 上/u)
+  assert.doesNotMatch(html, /192\.0\.2\.99/u)
   assert.match(html, /2026-11-26 00:05:00/u)
   assert.doesNotMatch(html, /2026-11-26T00:05:00/u)
   assert.ok(html.indexOf('目标服务（') < html.indexOf('链路状态（'))
@@ -176,7 +177,7 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
 test('同一实例旁路对照区分两端有响应与源端无回复', () => {
   const run_id = 'run-endpoint-comparison'
   const source = { ip: '192.0.2.10' }, target = { ip: '192.0.2.20' }, port = 8080
-  const observer = { address: '192.0.2.30' }
+  const observer = { address: '192.0.2.99', hostIp: '192.0.2.30' }
   const report = {
     kind: 'business-access', run_id, scope: { source, target, protocol: 'tcp', port },
     unified_conclusion: { rootCause: { statusCode: 'UNKNOWN' } },
@@ -189,16 +190,18 @@ test('同一实例旁路对照区分两端有响应与源端无回复', () => {
     ],
   }
   const html = render(report)
-  assert.match(html, /安全运营实例探测到源、目的地址均有响应。从 192\.0\.2\.30 成功连接 192\.0\.2\.20:8080\/TCP。/u)
+  assert.match(html, /安全运营实例探测到源、目的地址均有响应。在宿主机 192\.0\.2\.30 上成功连接 192\.0\.2\.20:8080\/TCP。/u)
   assert.match(html, /若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。/u)
   report.field_checks[2].observation.outcome = 'refused'
   const refused = render(report)
-  assert.match(refused, /class="judgement-lead">从 192\.0\.2\.30 连接 192\.0\.2\.20:8080\/TCP 被拒绝/u)
-  assert.match(refused, /从 192\.0\.2\.30 连接 192\.0\.2\.20:8080\/TCP，连接被拒绝。/u)
+  assert.match(refused, /class="judgement-lead">在宿主机 192\.0\.2\.30 上连接 192\.0\.2\.20:8080\/TCP 被拒绝/u)
+  assert.match(refused, /在宿主机 192\.0\.2\.30 上连接 192\.0\.2\.20:8080\/TCP，连接被拒绝。/u)
   assert.match(refused, /安全运营实例探测到源、目的地址均有响应。需核对目标主机是否监听该端口/u)
-  assert.doesNotMatch(refused, /从安全运营实例连接/u)
-  delete report.field_checks[2].observation.observer
-  assert.match(render(report), /本次连接 192\.0\.2\.20:8080\/TCP 被拒绝/u)
+  assert.doesNotMatch(refused, /192\.0\.2\.99/u)
+  report.field_checks[2].observation.observer = { address: observer.address }
+  const unknownHost = render(report)
+  assert.match(unknownHost, /本次连接 192\.0\.2\.20:8080\/TCP 被拒绝/u)
+  assert.doesNotMatch(unknownHost, /192\.0\.2\.99/u)
   report.field_checks[2].observation.observer = observer
   report.field_checks[2].observation.outcome = 'connected'
   report.field_checks[0].observation.outcome = 'no_reply'
@@ -418,16 +421,19 @@ test('设备状态同步使用中性标题，只显示本次同步检查的观�
       { id: 'device-offline', title: '设备离线', status: 'unknown' },
       { id: 'soc-data-not-updated', title: 'SOC数据未更新', status: 'unknown' },
     ],
+    unified_conclusion: { rootCause: { statusCode: 'UNKNOWN', note: '不以证据不足填充具体根因' } },
     items: [{
       run_id, id: 'live-state', check: 'soc-state', online: 'online', execution_status: 'completed',
       stateEvidence: { signals: [{ source: 'PROBE_OR_COLLECTION_CONFIRMATION', validity: 'CURRENT', supportsOnline: true,
-        observedAt: '2026-11-28T17:06:57' }] },
+        outcome: 'reachable', observedAt: '2026-11-28T17:06:57' }] },
     }, {
       run_id: 'older-run', id: 'old-sync', check: 'state-synchronization', execution_status: 'completed', message: '旧运行中的同步记录',
     }],
   }
   const article = html => html.match(/<article class="check-item">(?:(?!<\/article>)[\s\S])*?<h3>设备状态同步检查<\/h3>[\s\S]*?<\/article>/u)?.[0]
   const first = render(report)
+  assert.match(first, /设备当前显示在线，SOC 探测有响应。故障发生时的设备状态仍需核实。/u)
+  assert.doesNotMatch(first, /不以证据不足填充具体根因/u)
   assert.match(first, /SOC 返回状态为 online（在线）/u)
   assert.doesNotMatch(first, /<h3>SOC数据未更新<\/h3>/u)
   const noSync = article(first)

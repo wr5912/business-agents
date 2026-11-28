@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
+import { readScopedDeviceStatus, renderDeviceStatus } from './device-status-runtime.mjs'
 
 export const TARGET_RESOLUTION = 'resolve_secops_asset_targets'
 const GROUP = 'soc-readonly'
@@ -141,7 +142,7 @@ export async function findRegionTarget(query, read) {
     regions.set(String(row.id), { layerId: String(row.id), name: displayText(row.name), code: displayText(row.code), category, scope })
   }
   return matchNamedRecords(query, [...regions.values()], row => [row.name, row.code],
-    name => name.toLocaleLowerCase().replace(/(?:区域|图层|区|层)$/u, ''))
+    name => name.toLocaleLowerCase().replace(/(?:区域|图层|网段|部门|区|层|部)$/u, ''))
 }
 
 export function targetQuestions(binding, targets) {
@@ -232,7 +233,10 @@ function connectionAnswer(request) {
 
 function parseAccessEndpoints(text) {
   if (/^(?:请\s*)?(?:帮我\s*)?(?:不要|别|先别|取消|暂不|如何|怎么|什么是|能否|只看)/u.test(text)) return
-  const match = /^(?:(?:请\s*)?(?:帮我\s*)?(?:只读\s*)?(?:排查|诊断|查一下|查下|查查)\s*)?(?:从\s*)?([^，。！；？!?;\n]{1,80}?)\s*(?:访问到|连接到|访问|到)\s*([^，。！；？!?;\n]{1,80}?)\s*(?:为什么|为何)?\s*(?:不通|连不上|访问失败|连接失败|时通时断)[。！!？?\s]*$/u.exec(text)
+  const normalized = text
+    .replace(/\s*(?:为什么|为何)\s*(?:不能|无法)\s*((?:访问|连接)(?:到)?.+?)[。！!？?\s]*$/u, ' $1 为什么不通')
+    .replace(/(\b(?:TCP|UDP)(?:\s*[/／:：]\s*|\s+)\d+)\s*服务(?=\s*(?:为什么|为何|[。！？!?]|$))/iu, '$1')
+  const match = /^(?:(?:请\s*)?(?:帮我\s*)?(?:只读\s*)?(?:排查|诊断|查一下|查下|查查)\s*)?(?:从\s*)?([^，。！；？!?;\n]{1,80}?)\s*(?:访问到|连接到|访问|连接|到)\s*([^，。！；？!?;\n]{1,80}?)\s*(?:为什么|为何)?\s*(?:不通|连不上|访问失败|连接失败|时通时断)[。！!？?\s]*$/u.exec(normalized)
   if (!match) return
   const source = match[1].trim()
   const details = /^(.*?)\s*(?:的\s*)?(\b(?:TCP|UDP)\s*(?:[/／:：]\s*|\s+)\d{1,5})$/iu.exec(match[2].trim())
@@ -253,8 +257,6 @@ export function literalAccessParameters(request) {
   const normalized = primary
     .replace(/^((?:(?:请|帮我|只读|排查|诊断|查一下|查下|查查|从)\s*)*)源(?:端)?(?:地址|IP)\s*/iu, '$1')
     .replace(/((?:访问|连接)(?:到)?\s*)(?:目的|目标)(?:端)?(?:地址|IP)\s*/iu, '$1')
-    .replace(/(\d)\s*(?:为什么|为何)\s*(?:不能|无法)\s*((?:访问|连接)(?:到)?.+)$/u, '$1 $2 为什么不通')
-    .replace(/(\b(?:TCP|UDP)\s*[/／:：]\s*\d+)\s*服务(?=\s*(?:为什么|为何|[。？?]|$))/iu, '$1')
   const value = parseAccessEndpoints(normalized)
   if (isIP(value?.source ?? '') && isIP(value?.target ?? '') && value.parameters?.protocol && value.parameters?.port) {
     const mentioned = qualifiers.join(' ').matchAll(/\b(TCP|UDP)\s*[/／:：]\s*(\d{1,5})(?!\d)/giu)
@@ -268,6 +270,16 @@ export function accessRequestDirection(request) {
   if (/(?:不要|先别|暂不|取消|停止)\s*(?:排查|排故|诊断|启动|执行)/u.test(text)) return
   const clause = text.replace(/[，,；;]\s*(?:回看|查询历史|查看日志|时间窗口|最近|过去).+$/su, '')
   return parseAccessEndpoints(clause)
+}
+
+export function inspectionLookup(request) {
+  const inquiry = /^(?:(?:请|帮我)\s*)*(?:只读\s*)?(?:查看|查询|看看|看一下|查一下|查查)\s*([^，。！？；,!?:;\n]{1,100}?)[。！？!?]*$/u.exec(request.trim())?.[1]
+  if (!inquiry) return
+  const region = /^(.+?(?:区域|图层|部门|网段|区|层|部))(?:内|里|中)?(?:的)?(?:所有|全部)?(?:已纳管|纳管)?(?:设备|资产)$/u.exec(inquiry)?.[1]
+    ?? /^(.+?)(?:内|里|中)?的(?:所有|全部)?(?:已纳管|纳管)?(?:设备|资产)$/u.exec(inquiry)?.[1]
+  if (region) return { role: 'region', query: region.trim() }
+  const device = /^(?:设备\s+)?(.+?)(?:\s+(?:这台)?(?:设备|主机)|这台设备|这台主机)?(?:的)?(?:在线状态|设备状态|状态)$/u.exec(inquiry)?.[1]
+  if (device?.trim()) return { role: 'device', query: device.trim() }
 }
 
 function currentAnswers(agent, message) {
@@ -290,7 +302,8 @@ export function namedAccessProgress(agent, message) {
     : targets.source?.state === 'confirmed' && targets.source.query === named.source ? targets.source.selected : undefined
   const registered = targets.service?.state === 'confirmed' && targets.service.query === named.target ? targets.service.selected.endpoint : undefined
   const target = targets.target?.state === 'confirmed' && targets.target.query === named.target ? targets.target.selected : undefined
-  const fixed = { ...(isIP(named.target) && { ip: named.target }), ...registered }
+  const targetIp = isIP(named.target) ? named.target : target?.ip
+  const fixed = { ...(targetIp && { ip: targetIp }), ...registered }
   const fields = { ...fixed }
   let conflict = false
   const merge = answer => {
@@ -318,7 +331,11 @@ export function namedAccessProgress(agent, message) {
   if (conflict) return { originId, state: 'conflict' }
   if (!source) {
     const sourceState = targets.source?.state
-    return { originId, state: 'needs_source', ...(sourceState && { sourceState }) }
+    return { originId, state: 'needs_source', ...(sourceState && { sourceState }),
+      ...(targets.source?.candidates && { candidates: targets.source.candidates }) }
+  }
+  if (targets.target?.state === 'needs_selection' || targets.service?.state === 'needs_selection') {
+    return { originId, state: 'needs_target', candidates: targets.target?.candidates ?? targets.service?.candidates }
   }
   const missing = Object.entries(accessMissing).filter(([key]) => fields[key] === undefined).map(([, label]) => label)
   if (missing.length) return { originId, state: 'needs_parameters', missing, missingText: accessFieldList.format(missing) }
@@ -392,6 +409,7 @@ export function targetBindingProblem(request, args, targets, offline) {
     if (access.state === 'submitted') return '原排故已提交一次，请沿原回执查询。'
     if (access.state === 'conflict') return '访问参数有冲突，请重新明确要排查的连接。'
     if (access.state === 'needs_source') return '请先用当前 SOC 台账核对源端设备。'
+    if (access.state === 'needs_target') return '请先从候选中确认目的端设备。'
     if (access.state !== 'ready') return '本次排故仍需补充实际访问参数。'
     const frozen = access.args
     if (!sameEndpoint(frozen.source, args?.source) || !sameEndpoint(frozen.target, args?.target)
@@ -462,7 +480,7 @@ async function socBindings(ctx, { agent, signal, toolSet }) {
   const manager = ctx.get('mcpSessionManager')
   const current = manager?.currentGroup?.(GROUP, 2)
   if (!current?.targetDigest || !manager?.listGroupTools) {
-    return Object.fromEntries([LIST, SERVICE_LIST].flatMap(operation => {
+    return Object.fromEntries([LIST, SERVICE_LIST, LAYER_LIST].flatMap(operation => {
       const name = manager?.resolveTool?.(GROUP, operation)
       const tool = name && ctx.tools.get(name, agent, toolSet)
       if (!tool?.parameters?.properties) return []
@@ -502,16 +520,29 @@ export function registerInputTargetResolution(ctx, readTool) {
     description: '只读核对当前 SOC 的真实设备、巡检区域或业务服务。传用户原文中的 source 源端、target 目的设备、device 单个设备、region 现有区域名称、service 实际业务或服务名称。歧义项合并为一次候选选择。工具只查询，不能发起巡检、诊断、扫描或登记。',
     parameters: { type: 'object', properties: Object.fromEntries(roles.map(role => [role, targetInput])), additionalProperties: false, minProperties: 1 },
     isConcurrencySafe: () => false,
-    output: { schema: { type: 'object', additionalProperties: true },
-      render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
+    output: {
+      schema: { type: 'object', additionalProperties: true },
+      render: (_args, value) => {
+        const { deviceStatus, ...result } = value
+        return [{ type: 'text', text: JSON.stringify({ ...result, ...(deviceStatus && { listed: deviceStatus.listed }) }) }]
+      },
+      presentationMeta: (_args, value) => value.deviceStatus ? {
+        v: 1, status: 'static', html: renderDeviceStatus(value.deviceStatus), title: '设备状态查询结果',
+        description: '查看所选设备或区域在 SOC 中的状态。', waitForInteraction: false, deviceStatus: value.deviceStatus,
+      } : {},
+    },
     async execute(args, exec) {
       const { agent, signal } = exec
       const current = currentUser(agent)
       if (!current?.id || (agent?.session?.header?.delegationDepth ?? 0) !== 0 || !object(args)) return { state: 'disallowed' }
       const request = messageText(current)
+      const inspection = inspectionLookup(request)
       const entries = Object.entries(args)
       if (!entries.length || entries.some(([role, query]) => !roles.includes(role) || !displayText(query) || !request.includes(query))) {
         return { state: 'invalid', message: '请使用用户本次实际给出的设备名称或 IP。' }
+      }
+      if (inspection && (entries.length !== 1 || args[inspection.role] !== inspection.query)) {
+        return { state: 'invalid', message: '请按本次填写的设备名或区域名查询。' }
       }
       const direction = accessRequestDirection(request)
       if (direction && entries.some(([role, query]) => role === 'source' ? query !== direction.source
@@ -526,27 +557,43 @@ export function registerInputTargetResolution(ctx, readTool) {
       try { directory = await socBindings(ctx, exec) }
       catch (error) { lookupError = lookupFailure(error) }
       signal?.throwIfAborted()
-      await Promise.all(lookup.map(async ([role, query]) => {
+      const read = (binding, suffix) => async filters => {
+        signal?.throwIfAborted()
+        binding.assertCurrent()
+        if (Object.keys(filters).some(field => !Object.hasOwn(binding.properties, field))) {
+          throw Error('当前台账查询不支持所需名称或分页字段')
+        }
+        const value = await readTool(binding.name, filters, `${exec.callId}:${suffix}`, exec)
+        binding.assertCurrent()
+        return socValue(value)
+      }
+      const resolve = async (role, query, phase = role) => {
         const binding = directory?.[role === 'service' ? SERVICE_LIST : role === 'region' ? LAYER_LIST : LIST]
-        if (!binding) { targets[role] = { ...(lookupError ?? { state: 'unavailable' }), query }; return }
+        if (!binding) return { ...(lookupError ?? { state: 'unavailable' }), query }
         let sequence = 0
         const find = role === 'service' ? findServiceTarget : role === 'region' ? findRegionTarget : findAssetTarget
-        const result = await find(query, async filters => {
-          signal?.throwIfAborted()
-          binding.assertCurrent()
-          if (Object.keys(filters).some(field => !Object.hasOwn(binding.properties, field))) {
-            throw Error('当前台账查询不支持所需名称或分页字段')
-          }
-          const value = await readTool(binding.name, filters, `${exec.callId}:${role}:${++sequence}`, exec)
-          binding.assertCurrent()
-          return socValue(value)
-        })
-        targets[role] = { ...result, query }
+        return { ...await find(query, filters => read(binding, `${phase}:${++sequence}`)(filters)), query }
+      }
+      await Promise.all(lookup.map(async ([role, query]) => {
+        targets[role] = await resolve(role, query)
       }))
+      if (inspection?.role === 'device' && targets.device?.state === 'not_found' && /(?:设备|主机)$/u.test(inspection.query)) {
+        const shorter = inspection.query.replace(/(?:设备|主机)$/u, '').trim()
+        if (shorter) {
+          const similar = await resolve('device', shorter, 'device-shorter')
+          if (similar.state === 'confirmed') {
+            targets.device = { ...candidateResult([similar.selected]), query: inspection.query }
+          } else if (similar.state !== 'not_found') targets.device = { ...similar, query: inspection.query }
+        }
+      }
+      const named = namedAccessEndpoints(request)
+      const fallback = named && lookup.some(([role]) => role === 'service')
+        && ['not_found', 'unavailable'].includes(targets.service?.state) && !targets.target
+      if (fallback) targets.target = await resolve('target', named.target)
       signal?.throwIfAborted()
       const active = record?.userId === current.id ? { ...record, targets } : { userId: current.id, targets }
       activeTargets.set(agent, active)
-      const pending = Object.fromEntries(lookup.map(([role]) => [role, targets[role]]))
+      const pending = Object.fromEntries([...lookup.map(([role]) => [role, targets[role]]), ...(fallback ? [['target', targets.target]] : [])])
       const questions = targetQuestions(`${agent.session.id}:${current.id}`, pending)
       let resolved = targets
       if (questions.length) {
@@ -562,6 +609,16 @@ export function registerInputTargetResolution(ctx, readTool) {
       if (currentUser(agent)?.id !== current.id) return { state: 'superseded' }
       for (const binding of Object.values(directory ?? {})) binding.assertCurrent()
       active.targets = resolved
+      const selected = inspection && resolved[inspection.role]
+      if (selected?.state === 'confirmed' && directory?.[LIST]) {
+        const binding = directory[LIST]
+        const deviceStatus = await readScopedDeviceStatus(inspection.role, selected.selected, binding.properties,
+          (filters, page) => read(binding, `status:${page}`)(filters), signal)
+        signal?.throwIfAborted()
+        if (currentUser(agent)?.id !== current.id) return { state: 'superseded' }
+        binding.assertCurrent()
+        return { state: 'resolved', targets: resolved, deviceStatus }
+      }
       const access = namedAccessProgress(agent)
       if (access?.state === 'needs_parameters' && !active.offeredAccessQuestion) {
         const id = `secops-access-parameters-${current.id}`
