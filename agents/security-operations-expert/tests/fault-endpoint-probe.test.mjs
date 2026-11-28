@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:net'
 import test from 'node:test'
-import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener } from '../dsh/managed/fault-endpoint-probe.mjs'
+import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeDatagramIcmp, observeInstanceEndpoint, observeInstanceListener } from '../dsh/managed/fault-endpoint-probe.mjs'
 
 test('only a direct request for the original endpoint authorizes the runtime check', () => {
   assert.equal(instanceProbeMode('按刚才的连接做实例侧 TCP 探测。'), 'tcp')
@@ -72,4 +72,9 @@ test('instance ICMP result omits fields that were not observed', async () => {
   const result = await observeInstanceEndpoint({ mode: 'icmp', target: '127.0.0.1' })
   assert.equal('port' in result, false)
   assert.deepEqual(JSON.parse(JSON.stringify(result)), result, 'DSH requires a lossless JSON tool receipt')
+})
+
+test('Linux ICMP datagram fallback receives an actual reply without the ping executable', async () => {
+  const result = await observeDatagramIcmp('127.0.0.1')
+  assert.deepEqual(result, { outcome: 'reply', mechanism: 'icmp-datagram', address: '127.0.0.1' })
 })

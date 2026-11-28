@@ -1,12 +1,13 @@
 import { execFile } from 'node:child_process'
-import { createConnection, isIPv4 } from 'node:net'
-import { hostname, networkInterfaces } from 'node:os'
+import { readFile } from 'node:fs/promises'
+import { createConnection, isIPv4, SocketAddress } from 'node:net'
+import { endianness, hostname, networkInterfaces } from 'node:os'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
 
 const run = promisify(execFile)
 const portValid = port => Number.isSafeInteger(port) && port > 0 && port <= 65535
-const endpointScript = fileURLToPath(new URL('../workspace/.agents/skills/fault-analysis/scripts/endpoint-evidence.py', import.meta.url))
+const icmpScript = fileURLToPath(new URL('../workspace/.agents/skills/fault-analysis/scripts/instance-icmp.py', import.meta.url))
 const directTcpRequest = /^(?:请\s*)?排查\s*(\d+(?:\.\d+){3})\s*(?:为什么\s*(?:不能|无法)\s*访问|访问|→|->)\s*(\d+(?:\.\d+){3})\s*(?:的|[:：])?\s*TCP\s*[/／]\s*(\d{1,5})\s*(?:服务)?\s*(?:为什么\s*(?:不通|无法访问)|不通|失败)?[？?。！!]*$/iu
 
 export function instanceProbeMode(text) {
@@ -62,6 +63,25 @@ export function instanceProbeInput(detail, mode) {
   return { mode, target, ...(mode === 'tcp' ? { port: input.port } : {}) }
 }
 
+function kernelListenerBindings(table, family, port) {
+  const [header, ...rows] = table.trim().split('\n')
+  if (!/^sl\s+local_address\s/u.test(header)) throw new Error('内核端口表格式无法核对')
+  const width = family === 'ipv4' ? 8 : 32
+  const bindings = []
+  for (const row of rows) {
+    const [, local, , state] = row.trim().split(/\s+/u)
+    if (!local || !state) throw new Error('内核端口表读取不完整')
+    const [address, portHex] = local.split(':')
+    if (state !== '0A' || Number.parseInt(portHex, 16) !== port) continue
+    if (address.length !== width || !/^[A-F0-9]+$/iu.test(address)) throw new Error('内核监听地址无法核对')
+    const bytes = Buffer.from(address, 'hex')
+    if (endianness() === 'LE') bytes.swap32()
+    const ip = family === 'ipv4' ? [...bytes].join('.') : bytes.toString('hex').match(/.{4}/gu).join(':')
+    bindings.push(new SocketAddress({ address: ip, family }).address)
+  }
+  return bindings
+}
+
 export async function observeInstanceListener({ target, port }, signal) {
   if (!isIPv4(target) || !portValid(port)) throw new Error('监听检查参数不完整')
   signal?.throwIfAborted()
@@ -72,18 +92,21 @@ export async function observeInstanceListener({ target, port }, signal) {
     if (!Object.values(networkInterfaces()).flat().some(entry => entry?.family === 'IPv4' && entry.address === target)) {
       return { ...note, observed_at: new Date().toISOString(), state: 'target_unavailable', stage: 'local-interface' }
     }
-    const { stdout } = await run('python3', [endpointScript, 'target-listener', target, String(port)], { timeout: 5500, signal, maxBuffer: 16384 })
-    const result = JSON.parse(stdout)
-    if (result.schema !== 'fault-endpoint-evidence/v1' || result.check !== 'target-listener' || result.target_ip !== target
-      || result.target_port !== port || result.protocol !== 'tcp' || typeof result.observed_on !== 'string'
-      || !Number.isFinite(Date.parse(result.observed_at))
-      || !['target_unavailable', 'query_failed', 'listening', 'no_listener', 'bound_elsewhere', 'binding_unknown'].includes(result.state)) {
-      throw new Error('监听回执与本次检查不一致')
-    }
-    return result
+    const read = path => readFile(path, { encoding: 'utf8', signal })
+    const [tcp4, tcp6] = await Promise.all([read('/proc/net/tcp'), read('/proc/net/tcp6').catch(error => {
+      if (error.code !== 'ENOENT') throw error
+      return null
+    })])
+    const bindings = [...new Set([...kernelListenerBindings(tcp4, 'ipv4', port),
+      ...(tcp6 === null ? [] : kernelListenerBindings(tcp6, 'ipv6', port))])].sort()
+    const mapped = new SocketAddress({ address: `::ffff:${target}`, family: 'ipv6' }).address
+    let state = bindings.length ? 'bound_elsewhere' : 'no_listener'
+    if (bindings.includes(target) || bindings.includes('0.0.0.0')) state = 'listening'
+    else if (bindings.includes('::') || bindings.includes(mapped)) state = 'binding_unknown'
+    return { ...note, observed_at: new Date().toISOString(), state, stage: 'proc-net', bindings }
   } catch (error) {
     signal?.throwIfAborted()
-    return { ...note, observed_at: new Date().toISOString(), state: 'query_failed', stage: 'runner',
+    return { ...note, observed_at: new Date().toISOString(), state: 'query_failed', stage: 'proc-net',
       reason: typeof error.code === 'string' ? error.code : error.name }
   }
 }
@@ -105,14 +128,28 @@ function tcp({ target, port }, signal) {
   })
 }
 
+export async function observeDatagramIcmp(target, signal) {
+  if (!isIPv4(target)) throw new Error('ICMP 探测参数不完整')
+  try {
+    const { stdout } = await run('python3', [icmpScript, target], { timeout: 3000, signal, maxBuffer: 4096 })
+    const { outcome, address, code } = JSON.parse(stdout)
+    if (!['reply', 'no_reply', 'execution_failed'].includes(outcome)) throw new Error('ICMP 回执无效')
+    return { outcome, mechanism: 'icmp-datagram', ...(isIPv4(address) && { address }), ...(typeof code === 'string' && { code }) }
+  } catch (error) {
+    signal?.throwIfAborted()
+    return { outcome: 'execution_failed', mechanism: 'icmp-datagram', ...(typeof error.code === 'string' && { code: error.code }) }
+  }
+}
+
 async function icmp(target, signal) {
   try {
     await run('ping', ['-4', '-n', '-c', '1', '-W', '2', target], { timeout: 3000, signal, maxBuffer: 8192 })
-    return { outcome: 'reply' }
+    return { outcome: 'reply', mechanism: 'ping' }
   } catch (error) {
+    if (error.code === 'ENOENT') return observeDatagramIcmp(target, signal)
     return error.code === 1 && !error.killed
-      ? { outcome: 'no_reply' }
-      : { outcome: 'execution_failed', code: typeof error.code === 'string' ? error.code : undefined }
+      ? { outcome: 'no_reply', mechanism: 'ping' }
+      : { outcome: 'execution_failed', mechanism: 'ping', code: typeof error.code === 'string' ? error.code : undefined }
   }
 }
 
@@ -120,12 +157,12 @@ export async function observeInstanceEndpoint({ mode, target, port }, signal) {
   if (!isIPv4(target) || !['tcp', 'icmp'].includes(mode) || mode === 'tcp' && !portValid(port)) throw new Error('探测参数不完整')
   signal?.throwIfAborted()
   const startedAt = new Date().toISOString()
-  const { address, sourcePort, outcome, code } = mode === 'tcp' ? await tcp({ target, port }, signal) : await icmp(target, signal)
+  const { address, sourcePort, outcome, code, mechanism } = mode === 'tcp' ? await tcp({ target, port }, signal) : await icmp(target, signal)
   signal?.throwIfAborted()
   return { schema: 'fault-instance-observation/v1', provider: 'instance-runtime', mode, target, startedAt,
     observedAt: new Date().toISOString(), outcome,
     ...(mode === 'tcp' && { port }),
-    ...(code && { code }),
+    ...(code && { code }), ...(mechanism && { mechanism }),
     observer: { hostname: hostname(), ...(address && { address }),
       ...(Number.isInteger(sourcePort) && { sourcePort }) } }
 }
@@ -136,7 +173,7 @@ const label = {
 }
 
 export function instanceProbeSummary(observation, detail, listener) {
-  const { mode, observer, outcome, target, port, observedAt, code } = observation
+  const { mode, observer, outcome, target, port, observedAt, code, mechanism } = observation
   const fact = socFact(detail, mode)
   const raw = mode === 'tcp' ? fact?.status_detail ?? fact?.evidence?.status
     : fact?.online ?? fact?.evidence?.online
@@ -158,7 +195,7 @@ export function instanceProbeSummary(observation, detail, listener) {
   const targetBinding = detail.endpoint_verification?.target?.reason
   return [
     `**SOC 查询阶段**　${initial}`,
-    `**实例侧对照阶段**　${location} 于 ${observedAt} 对 ${mode === 'tcp' ? `${target}:${port}/TCP` : target} 实测，${result}。`,
+    `**实例侧对照阶段**　${location} 于 ${observedAt} 对 ${mode === 'tcp' ? `${target}:${port}/TCP` : target} 实测，${result}。${mechanism === 'icmp-datagram' ? '取证方式为实例本机 ICMP 数据报。' : ''}`,
     ...(listener ? [`**目标监听阶段**　${listener.observed_on} 于 ${listener.observed_at} 核对 ${target}:${port}/TCP，${listenState[listener.state]}。${listener.state === 'target_unavailable' && typeof targetBinding === 'string' ? targetBinding : ''}`] : []),
     `**排查结论**　${boundary} 原客户端的建连状态仍未由本次对照验证。业务是否恢复以原客户端实际请求为准。`,
     `原排故运行 \`${detail.run_id}\``,
