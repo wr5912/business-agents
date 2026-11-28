@@ -454,6 +454,22 @@ test('直接导出原生故障面板成功后结束回复，不追加第二份�
   assert.equal(batch.concluded, true)
 })
 
+test('当轮授权的实例侧补证在原生报告落盘后继续执行', async t => {
+  const request = '排查 192.0.2.3 访问 192.0.2.44 的 TCP/8080 为什么不通；如 SOC 无记录，允许从实例侧做单端口 TCP 探测。'
+  const f = await fixture(t, 'fault', { nativeGroup: true, chat: true, request })
+  const call = (await f.step(2)).find(chunk => chunk.block?.type === 'tool-call').block
+  const batch = await f.execute(JSON.parse(call.arguments), call.name, call.id)
+  assert.equal(batch.results[0].result.isError, false)
+  assert.notEqual(batch.concluded, true)
+  const result = batch.results[0].result
+  f.events.push({ seq: 5, type: 'tool/result', data: { turn: 1, step: 2, meta: result.value, message: {
+    role: 'tool', toolCallId: call.id, source: { kind: 'tool', callId: call.id }, isError: false, content: result.content,
+  } } })
+  const verification = (await f.step(3)).find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.equal(verification?.name, 'export_security_report')
+  assert.deepEqual(JSON.parse(verification.arguments), { kind: 'fault', run_id: runId, view: 'verification' })
+})
+
 test('故障报告沿受信原生组服务读取，避免嵌套会话HTTP代理，仍核对同Run原字节', async t => {
   const f = await fixture(t, 'fault', { nativeGroup: true, request: '排查172.16.138.226访问172.16.1.160 TCP/8834为什么不通' })
   const result = (await f.execute()).results[0].result

@@ -1221,7 +1221,9 @@ export function apply(ctx) {
                     throw new Error('同次巡检打印附件的名称、路径、字节数或摘要不一致，未交付打印资源。');
                 inspectionPresentation.printResource = { session_id: agent.id, file_path: printPath, filename: printName, bytes: printData.byteLength, sha256 };
             }
-            if (faultPresentation)
+            const continueVerification = autoFault?.workflow === 'troubleshooting-business-access' && request
+                && instanceFallbackMode(requestText(request));
+            if (faultPresentation && !continueVerification)
                 exec.concludeTurn();
             return { schema_version: 'security-report/v1', kind: args.kind, session_id: agent.id,
                 file_path: path, filename: attachment.name, content_type: 'text/html; charset=utf-8', bytes: attachment.bytes,
