@@ -923,9 +923,9 @@ if(rows.length)applyFilter();
     const observations = offline ? [] : [
       reachableEndpoints.length ? `已排除本轮${reachableEndpoints.join("、")}设备离线假设` : "",
       connectionStatus,
-      verification.source?.reason ? "源端补证：" + verification.source.reason : "",
+      verification.source?.reason ? "补证能力核对 · " + verification.source.reason.replace(/。$/u, "") : "",
       completePath ? "" : "实际经过路径尚未确认",
-      listeningUnrecorded(evidence) ? "SOC 没有目标端口的监听记录" : ""
+      listeningUnrecorded(evidence) ? "SOC 查询阶段返回 NO_RECORD，未取得目标端口监听记录" : ""
     ].filter(Boolean);
     let judgementNote = rootStatus !== "SUPPORTED" && observations.length ? observations.join("。") + "。" : text(root.note, "本次证据仍不足以确定原因。");
     if (rootStatus === "CONFIRMED") {

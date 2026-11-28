@@ -764,6 +764,15 @@ test('业务访问放行日志只作原证据，追问保留策略与目标监�
   assert.deepEqual(f.readCalls.map(call => call.raw), ['get_composition_run', 'get_composition_artifact'])
 })
 
+test('实例侧对照先读取同会话原 Run 并拒绝有歧义的目标', async t => {
+  const detail = { kind: 'business-access', run_id: runId, identity_blocker: { sides: ['target'] },
+    input: { source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port: 443 } }
+  const f = await fixture(t, 'fault', { summaryDetail: detail, nativeGroup: true })
+  const output = await readOperatorAnswer(f, '按刚才的连接做实例侧 TCP 探测')
+  assert.match(output, /没有唯一核实的目标.*实例侧探测未执行/u)
+  assert.deepEqual(f.readCalls.map(call => call.raw), ['get_composition_run', 'get_composition_artifact'])
+})
+
 test('设备离线与原报告使用同一条首要建议，异 Run 制品不能替代', async t => {
   for (const wrongDetail of [false, true]) {
     const f = await fixture(t, 'fault', { faultKind: 'device-offline', summaryDetail: {

@@ -339,7 +339,7 @@ test('有同次探测反证时报告排除本轮目标离线，目标监听仍�
       { id: 'listener', run_id: runId, check: 'portEvidence', execution_status: 'completed', evidence: { status: 'NO_RECORD' } },
     ],
   })
-  assert.match(html, /class="reading-note">已排除本轮目标设备离线假设。.*SOC 没有目标端口的监听记录/u)
+  assert.match(html, /class="reading-note">已排除本轮目标设备离线假设。.*SOC 查询阶段返回 NO_RECORD/u)
   assert.match(html, /data-state="refuted">已排除/u)
   assert.match(html, /SOC 探测记录为可达，观测时间 2026-11-27T18:05:20.118321。/u)
   assert.match(html, /SOC 标记代理心跳已过期，最后心跳时间 2026-11-10T08:57:59.298349。/u)
