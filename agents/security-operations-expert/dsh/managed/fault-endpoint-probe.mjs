@@ -195,10 +195,10 @@ export function instanceProbeSummary(observation, detail, listener) {
   const time = observedAt?.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/u, '$1 $2')
   const endpoint = mode === 'tcp' ? `${target}:${port}/TCP` : target
   const conclusion = ({
-    connected: '服务端口可达，服务可用性待核查。待核对目标服务是否返回预期业务响应。',
-    refused: '服务端口连接被拒绝，服务可用性待核查。待核对目标监听及拒绝发生的位置。',
-    timeout: '服务端口连接超时，服务可用性待核查。待核对目标监听和原客户端的连接路径。',
-    reply: `目标地址在线（${inventoryMiss || raw === 'NO_RECORD' ? 'SOC 无记录，' : ''}主动探测）。`,
+    connected: '端口可连接，业务响应待验证。从原客户端发起实际业务请求，核对服务是否返回预期响应。',
+    refused: '端口连接被拒绝。需核对目标监听及拒绝发生的位置。',
+    timeout: '端口连接超时。需核对目标监听，并从原客户端复测。',
+    reply: '从安全运营实例可到达目标地址。',
     no_reply: '本次主动探测未收到回复，设备状态待核查。',
     execution_failed: '未取得有效探测结果，状态待核查。',
   })[outcome]
@@ -211,6 +211,6 @@ export function instanceProbeSummary(observation, detail, listener) {
     `**SOC 记录**　${initial}`,
     `**主动探测**　从${location}${time ? `于 ${time}` : ''}测试 ${endpoint}，${label[outcome]}。`,
     ...(listener ? [`**目标监听**　${listenState[listener.state]}。`] : []),
-    `**排查结论**　${conclusion} 原客户端的实际业务连接待核查。`,
+    `**排查结论**　${conclusion}`,
   ].join('\n\n')
 }
