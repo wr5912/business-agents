@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 
 const run = promisify(execFile)
 const portValid = port => Number.isSafeInteger(port) && port > 0 && port <= 65535
-const icmpScript = fileURLToPath(new URL('../workspace/.agents/skills/fault-analysis/scripts/instance-icmp.py', import.meta.url))
+const icmpScript = fileURLToPath(new URL('./instance-icmp.py', import.meta.url))
 const directTcpRequest = /^(?:请\s*)?排查\s*(\d+(?:\.\d+){3})\s*(?:为什么\s*(?:不能|无法)\s*访问|访问|→|->)\s*(\d+(?:\.\d+){3})\s*(?:的|[:：])?\s*TCP\s*[/／]\s*(\d{1,5})\s*(?:服务)?\s*(?:为什么\s*(?:不通|无法访问)|不通|失败)?[？?。！!]*$/iu
 
 export function instanceProbeMode(text) {

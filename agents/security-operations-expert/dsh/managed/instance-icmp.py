@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Observe one IPv4 ICMP echo from the current network namespace."""
+"""Observe one IPv4 ICMP echo from the managed network namespace."""
 
 import errno
 from ipaddress import IPv4Address
