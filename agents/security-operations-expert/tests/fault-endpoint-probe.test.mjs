@@ -77,6 +77,12 @@ test('常用续查问法由原运行接续，既有记录查询不变成复测',
   const offline = { kind: 'device-offline', input: { asset: { ip: '192.0.2.20' } }, scope: { asset: { ip: '192.0.2.20', assetId: 7 } } }
   assert.deepEqual(planFaultSupplement(offline, 'retest', '复测', '排查是否离线').map(row => row.target), ['192.0.2.20'])
   assert.deepEqual(planFaultSupplement({ ...offline, scope: { asset: { ip: '192.0.2.21', assetId: 7 } } }, 'retest', '复测', '排查是否离线'), [])
+  const unresolved = { ...offline, run_id: 'run-device', scope: {}, items: [{ run_id: 'run-device', check: 'resolve',
+    execution_status: 'completed', ready: false, exact_matches: { asset: 0, observer: 0 } }] }
+  assert.deepEqual(planFaultSupplement(unresolved, 'retest', '复测', '排查是否离线').map(row => row.target), ['192.0.2.20'])
+  for (const exact_matches of [{ asset: 2, observer: 0 }, { asset: 0, observer: 2 }]) {
+    assert.deepEqual(planFaultSupplement({ ...unresolved, items: [{ ...unresolved.items[0], exact_matches }] }, 'retest', '复测', '排查是否离线'), [])
+  }
 })
 
 test('补查只比较同一观察点，拒绝建连时保留未读监听的证据缺口', () => {

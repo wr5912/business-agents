@@ -1084,8 +1084,11 @@ export function apply(ctx) {
                         const originalSummary = () => faultRunSummary(run, detail, 'progress');
                         if (intent === 'policy')
                             return reply(`**原排故的策略与路径证据**\n\n${originalSummary()}\n\n本轮复核了已保存的证据；故障发生在另一时段时，需要按实际发生时间查对应记录。`);
-                        if (intent === 'continue' && earlier.length)
-                            return reply(`${faultSupplementSummary(earlier, [], '同次已取得的现场证据')}\n\n${faultRunSummary(run, detail, 'next')}`);
+                        if (intent === 'continue' && earlier.length) {
+                            const currentTcp = earlier.find(row => row.check === 'instance-tcp')?.observation?.outcome;
+                            const next = ['connected', 'refused', 'timeout'].includes(currentTcp) ? '' : `\n\n${faultRunSummary(run, detail, 'next')}`;
+                            return reply(faultSupplementSummary(earlier, [], '同次已取得的现场证据') + next);
+                        }
                         const plan = planFaultSupplement(detail, intent === 'continue' ? 'retest' : intent, query, requestText(previous));
                         if (!plan.length)
                             return reply(`当前对象或查询范围未提供可用的补测条件。\n\n${originalSummary()}`);

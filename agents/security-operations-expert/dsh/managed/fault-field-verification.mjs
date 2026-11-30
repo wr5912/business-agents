@@ -42,8 +42,12 @@ export function planFaultSupplement(detail, intent, request, originalRequest) {
   if (detail.kind === 'device-offline' && intent === 'retest') {
     const asset = detail.scope?.asset
     const target = detail.input?.asset?.ip
+    const resolution = detail.items?.find(item => item.run_id === detail.run_id && item.check === 'resolve'
+      && item.execution_status === 'completed')
+    const addressOnly = !asset && detail.input?.asset?.assetId === undefined && !detail.input?.observer
+      && resolution?.ready === false && resolution.exact_matches?.asset === 0 && resolution.exact_matches?.observer === 0
     if (!isIPv4(target ?? '') || /^(?:0\.|127\.|169\.254\.)/u.test(target) || Number(target.split('.')[0]) >= 224
-      || target !== asset?.ip || !asset?.assetId || detail.identity_blocker
+      || !addressOnly && (target !== asset?.ip || !asset?.assetId) || detail.identity_blocker
       || detail.gaps?.some(gap => /\b(?:401|403)\b|权限拒绝|SOC认证/u.test(gap?.reason ?? gap?.message ?? gap))) return []
     return [{ check: 'device-reachability', tool: 'instance-icmp', target, reason: '从当前节点复测原设备地址' }]
   }
@@ -64,7 +68,7 @@ export function faultSupplementSummary(checks, prior = [], heading = '本次补�
     const time = displayBusinessTime(observation.observedAt ?? observation.observed_at)
     const prefix = time ? `${time} ` : ''
     const observer = observation.observer?.nodeIp ?? observation.observer?.address
-    const place = observer ? `从当前节点 ${observer}` : '从当前节点'
+    const place = observer ? `从当前节点 ${observer} ` : '从当前节点'
     if (tool === 'local-listener') return `${prefix}目标 ${observation.target_ip}:${observation.target_port}/TCP，${listener[observation.state]}。`
     if (tool === 'instance-tcp') return `${prefix}${place}复测 ${observation.target}:${observation.port}/TCP，${tcp[observation.outcome]}。`
     return `${prefix}${place}探测 ${observation.target}，${icmp[observation.outcome]}。`
@@ -76,7 +80,11 @@ export function faultSupplementSummary(checks, prior = [], heading = '本次补�
       && [before.outcome, current.outcome].every(outcome => outcome in tcp && outcome !== 'execution_failed')) {
     lines.push(`同一观察点的 TCP 结果，上次${tcp[before.outcome]}，本次${tcp[current.outcome]}。`)
   }
-  if (current) lines.push('以上结果适用于当前观察点。原客户端的实际业务访问仍需按原业务条件核实。')
+  if (current) {
+    lines.push('以上结果适用于当前观察点。原客户端的实际业务访问仍需按原业务条件核实。')
+    if (current.outcome === 'refused' || current.outcome === 'timeout')
+      lines.push('优先核实目标端口的监听和服务进程。若同期监听正常，再查原连接的实际路径和拒绝位置。')
+  }
   if (checks.some(row => row.check === 'device-reachability')) lines.push('地址响应记录用于判断当前可达性。设备运行状态与离线原因仍按同设备的管理或现场证据判断。')
   return [`**${heading}**`, ...lines].join('\n\n')
 }
