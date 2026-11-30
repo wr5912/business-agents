@@ -36,12 +36,16 @@ function presentation(html) {
 
 test('live findings are shared by the chat and printable report of the same run', () => {
   const render = createFaultReportArtifacts(template, templateSource)
-  const [report, , chat] = render(fixture('business-access'))
+  const window = { from: '2026-11-26T00:52:00Z', to: '2026-11-26T01:02:00Z' }
+  const [report, , chat] = render({ ...fixture('business-access'), scope: { time: { query_window: null, initial_log_window: window } } })
   const observations = [{ check: 'target-reachability', tool: 'instance-icmp', reason: 'SOC 未取得该端状态',
     observation: { outcome: 'reply', target: '192.0.2.21', observedAt: '2026-11-26T01:02:00Z', observer: { address: '192.0.2.2' } } }]
   const merged = mergeAccessChecks(report.body, { html: chat.body }, runId, observations)
   assert.deepEqual(presentation(merged.html).report.field_checks, observations)
   assert.deepEqual(presentation(merged.chat.html).report.field_checks, observations)
+  for (const html of [merged.html, merged.chat.html]) {
+    assert.deepEqual(presentation(html).report.scope.time, { query_window: null, initial_log_window: window })
+  }
   assert.equal(merged.sha256, hash(merged.html))
   assert.throws(() => mergeAccessChecks(report.body, { html: chat.body }, 'another-run', observations), /不一致/u)
 })
