@@ -32,13 +32,13 @@ test('原客户端首轮使用现有 SOC 候选和同一请求的终态', async 
     provider: 'SOC', action: 'diagnose-source-tcp' } }
   const observation = await observeOriginalTcp(body.params, verification, state.user, async (operation, params) => {
     seen.push([operation, params])
-    if (operation === 'get_resp_actions_target_candidates') return { data: state.candidates }
+    if (operation === 'get_resp_actions_target_candidates') return state.candidates
     if (operation === 'execute_resp_agent_actions') {
       assert.deepEqual(params.body.params, body.params)
       return { data: { actionKey: body.actionKey, requestId: params.body.requestId, executionId: 'execution-1', finished: false } }
     }
     assert.deepEqual(params, { requestId: seen[1][1].body.requestId })
-    return { data: { actionKey: body.actionKey, requestId: params.requestId, executionId: 'execution-1', finished: true,
+    return { result: { actionKey: body.actionKey, requestId: params.requestId, executionId: 'execution-1', finished: true,
       resultJson: JSON.stringify({ transcript: 'SOC_TCP_RESULT ' + JSON.stringify({ ...body.params, scope: 'SOURCE_TO_TARGET',
         status: 'EXECUTED', reason: 'OPEN', observedAt: new Date().toISOString() }) }),
     } }

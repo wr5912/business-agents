@@ -209,7 +209,7 @@ const addressField = /^(?:(?:实际)?(?:访问地址|目的(?:端)?(?:地址|IP)
 const portField = /^(?:(?:目的|目标|服务)?端口(?:号)?(?:是|为|[:：])?\s*)?(\d{1,5})$/u
 const accessMissing = { ip: '实际访问地址', protocol: '协议', port: '端口' }
 const accessFieldList = new Intl.ListFormat('zh-CN')
-const accessQualifier = /^\s*(?:并?(?:交付|生成|给出)本次(?:排故|排查)报告|(?:不|不要|别|禁止)(?:发起|发)?(?:主动)?探测|(?:只|仅)(?:看|查|查询|读取)\s*(?:(?:已有|现有)?记录|SOC\b)|SOC.{0,16}(?:无记录|证据不足)|请按这两个\s*IP\s*继续|允许(?:安全运营|从)?实例)/u
+const accessQualifier = /^\s*(?:(?:(?:并|请)\s*)?(?:交付|生成|给出)(?:本次)?(?:排故|排查)报告|(?:不|不要|别|禁止)(?:发起|发)?(?:主动)?探测|(?:只|仅)(?:看|查|查询|读取)\s*(?:(?:已有|现有)?记录|SOC\b)|SOC.{0,16}(?:无记录|证据不足)|请按这两个\s*IP\s*继续|允许(?:安全运营|从)?实例)/u
 const historicalQualifier = /^\s*(?:回看|查询历史|查看日志|时间窗口|最近|过去)/u
 const accessName = value => value.trim().replace(/^(?:「(.+)」|『(.+)』|“(.+)”|【(.+)】)$/u, (_all, ...groups) => groups.slice(0, 4).find(Boolean))
 
@@ -462,7 +462,10 @@ export function targetBindingProblem(request, args, targets, offline) {
   if (named && isIP(named.source) && named.source !== args?.source?.ip) return '源端地址与用户所报地址不一致。'
   if (named && isIP(named.target) && named.target !== args?.target?.ip) return '目的地址与用户所报地址不一致。'
   for (const role of ['source', 'target']) {
-    if (targets?.[role] && (targets[role].state !== 'confirmed' || !sameEndpoint(targets[role].selected, args?.[role]))) {
+    const resolved = targets?.[role]
+    const literalMiss = resolved?.state === 'not_found' && named && isIP(named[role])
+      && resolved.query === named[role] && args?.[role]?.ip === named[role] && args[role].assetId === undefined
+    if (resolved && !literalMiss && (resolved.state !== 'confirmed' || !sameEndpoint(resolved.selected, args?.[role]))) {
       return `请先确认本次${labels[role]}，再沿所选设备继续排查。`
     }
   }

@@ -103,8 +103,9 @@ export async function observeOriginalTcp(params, verification, user, invoke, sig
   if (verified?.ip !== params.sourceIp || verified.status !== 'AUTHORIZATION_REQUIRED'
     || verified.provider !== 'SOC' || verified.action !== actionKey) return
   const unavailable = reason => ({ check: 'endpoint-provider', tool: 'endpoint-observation', observation: { reason } })
+  const dataOf = value => value?.data ?? value?.result?.data ?? value?.result ?? value
   const started = Date.now()
-  const candidates = (await invoke('get_resp_actions_target_candidates', { actionKey }))?.data
+  const candidates = dataOf(await invoke('get_resp_actions_target_candidates', { actionKey }))
   if (!Array.isArray(candidates)) return unavailable('SOC 未返回可核对的原客户端探测候选。')
   const matches = candidates.filter(d => d.mode === 'device' && d.ip === params.sourceIp && typeof d.value === 'string' && d.value.trim())
   if (matches.length !== 1) return unavailable(matches.length ? '原客户端对应多个 SOC 探测候选。' : 'SOC 当前探测候选中缺少原客户端。')
@@ -113,7 +114,7 @@ export async function observeOriginalTcp(params, verification, user, invoke, sig
   const call = { arguments: JSON.stringify({ body }) }
   let probe
   try {
-    probe = receipt(call, await invoke('execute_resp_agent_actions', { body }))
+    probe = receipt(call, { data: dataOf(await invoke('execute_resp_agent_actions', { body })) })
   } catch (error) {
     signal?.throwIfAborted()
     if (!/超时|timeout|timed out/iu.test(error?.message ?? '')) throw error
@@ -121,7 +122,7 @@ export async function observeOriginalTcp(params, verification, user, invoke, sig
   // 有界查询原请求；延迟或缺终态时不重新下发。
   for (let i = 0; i < 5 && !probe?.data.finished; i += 1) {
     if (i) await delay(1_500 * i, undefined, { signal })
-    const readBack = receipt(call, await invoke('get_resp_agent_actions_executions', { requestId: body.requestId }))
+    const readBack = receipt(call, { data: dataOf(await invoke('get_resp_agent_actions_executions', { requestId: body.requestId })) })
     if (!readBack) break
     probe = readBack
   }

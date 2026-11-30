@@ -930,7 +930,8 @@ export function apply(ctx) {
                 const result = await readTool(tool, args, `${exec.callId}:source:${++step}`, exec, undefined, false);
                 if (result.isError) throw new Error(`SOC 原客户端取证失败（${operation}）：${faultToolErrorReason(result)}`);
                 assertCurrent();
-                const payload = toolPayload(result.value);
+                // 与同一原生工具在聊天中的回执一致，优先使用工具渲染后的 JSON 正文。
+                const payload = toolPayload(result.content?.some(part => part.type === 'text') ? { content: result.content } : result.value);
                 if (record(payload) && Object.hasOwn(payload, 'code') && String(payload.code) !== '200')
                     throw new Error(`SOC ${operation} 返回业务失败：${faultToolErrorReason({ error: { message: payload.msg ?? payload.message } })}`);
                 return payload;
