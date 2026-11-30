@@ -846,6 +846,15 @@ if(rows.length)applyFilter();
     const path = asObject(pathEntry?.item.business_path ?? report.business_path);
     const pathNodes = records(path.nodes).filter(node => node.name || node.id || node.ip);
     const completePath = path.complete === true && pathNodes.length > 1;
+    const candidateEntry = evidence.find(entry => sameRun(entry) && records(entry.item.candidate_path?.candidates).length);
+    const candidateSections = records(candidateEntry?.item.candidate_path?.candidates)
+      .flatMap(candidate => records(candidate.sections)).filter(section => records(section.steps).length);
+    const candidateLabel = (node, port) => [text(node?.name || node?.ip || node?.id, "未知设备"),
+      ...(node?.ip && node.name && node.ip !== node.name ? [`（${node.ip}）`] : []),
+      ...(port ? [`（${port}）`] : [])].join("");
+    const candidateRows = candidateSections.map(section => `<ul class="policy-facts">${records(section.steps).map(step =>
+      faultFill("object", { OBJECT: `${candidateLabel(step.from, step.fromPort)} → ${candidateLabel(step.to, step.toPort)}`,
+        MESSAGE: step.evidence === "MAC_LEARNING" ? "相邻关系来源为 MAC 学习记录" : "相邻关系来源为 SOC 路径查询", INTERFACE: "" })).join("")}</ul>`).join("");
     const verificationFact = byCheck.get("endpointVerification");
     const verification = verificationFact && sameRun(verificationFact) ? asObject(verificationFact.item.endpoint_verification) : {};
     const sourceStop = ({
@@ -896,7 +905,8 @@ if(rows.length)applyFilter();
       if (id === "service-not-listening" && serviceStatus) return serviceStatus;
       if (id === "service-not-listening" && field('target-listener').state === 'listening') return status("目标主机正在监听，业务状态待核查");
       if (refutedOf(cause)) return status("已排除", 'good');
-      if (!offline && id === 'link-abnormal' && cause.status !== 'confirmed' && cause.status !== 'conflict') return status('原连接路径待核查');
+      if (!offline && id === 'link-abnormal' && cause.status !== 'confirmed' && cause.status !== 'conflict')
+        return status(candidateSections.length ? '故障段尚未确认' : '原连接路径待核查');
       if (uncoveredItems.includes(id)) return status(id === "authentication" ? "本次未检查应用登录" : "本次未检查", 'neutral');
       if (cause.status === "confirmed") return status("已确认", 'danger');
       if (cause.status === "conflict") return status("证据冲突");
@@ -972,8 +982,9 @@ if(rows.length)applyFilter();
         return verifyListener;
       }
       if (!offline && id === 'link-abnormal' && cause.status !== 'confirmed' && !refutedOf(cause)) {
-        if (routeChecked) return (routes.length ? `SOC 查到 ${routes.length} 条候选路由。` : 'SOC 已查路由，未取得候选路径。') + '待核对故障时原客户端的去程和回程。';
         if (completePath) return '已取得配置路径，待核对故障时原客户端实际经过的设备和回程。';
+        if (candidateSections.length) return '需核实原客户端的首跳和中间三层转发，再确认故障出在哪一段。';
+        if (routeChecked) return (routes.length ? `SOC 查到 ${routes.length} 条候选路由。` : 'SOC 已查路由，未取得候选路径。') + '待核对故障时原客户端的去程和回程。';
         return '尚未确认原客户端实际经过的设备和回程。';
       }
       if (uncoveredItems.includes(id)) return id === "authentication" ? "本次没有检查应用登录，无法判断连接建立后的认证是否正常。" : "本次没有执行这项检查，现有结果无法判断这一原因。";
@@ -1087,16 +1098,18 @@ if(rows.length)applyFilter();
         ? `<p class="flow-fact">${escapeReportText(connectionRecords)} ${cite(policyFlowItem)}</p>` : '';
       const stateCode = refutedOf(cause) ? "refuted" : uncoveredItems.includes(String(cause.id)) ? "uncovered" : cause.status === "confirmed" ? "confirmed" : "pending";
       const verdict = stateOf(cause);
-      return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: verdict.tone, STATE_CODE: stateCode, STATE: verdict.label, FACTS: fragment(detail), OBJECTS: fragment(objectRows + flows + serviceRecords + fieldFor(cause.id).map(fieldLine).join('')), REASON: reasonOf(cause) });
+      const sections = cause.id === "link-abnormal" ? candidateRows : "";
+      return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: verdict.tone, STATE_CODE: stateCode, STATE: verdict.label, FACTS: fragment(detail), OBJECTS: fragment(objectRows + sections + flows + serviceRecords + fieldFor(cause.id).map(fieldLine).join('')), REASON: reasonOf(cause) });
     }).join("") || empty("\u672A\u4FDD\u5B58\u672C\u8F6E\u5019\u9009\u53CA\u9010\u9879\u68C0\u67E5\u3002");
     const pathText = pathNodes.map(node => node.name || node.id
       ? (node.name || node.id) + (node.ip ? "（"+node.ip+"）" : "") : node.ip).join(" → ");
     const verifiedLinks = records(pathEntry?.item.link_checks).filter(check => ["normal","abnormal"].includes(check.status)
       && typeof check.object === "string" && check.object.includes("→")).map(check => check.object);
-    const pathSummary = completePath ? pathText + '（配置路径，实际经过待核查）'
+    const pathSummary = (completePath ? pathText + '（配置路径，实际经过待核查）'
       : (verifiedLinks.length ? "已核对的相邻链路 "+[...new Set(verifiedLinks)].join("、")+"。" : "")
         + "尚未确认本次连接的完整路径。"
-        + (routes.length ? "SOC 返回 "+routes.length+" 条候选路由。" : "");
+        + (routes.length ? "SOC 返回 "+routes.length+" 条候选路由。" : ""))
+      + (candidateSections.length ? ` 已查到 ${candidateSections.length} 段候选链路，详见链路状态。` : "");
     const relatedDevices = [...new Map(evidence.filter(sameRun).flatMap(entry => records(entry.item.related_devices))
       .map(node => [node.id ?? node.ip ?? node.name, node])).values()];
     const relatedText = relatedDevices.length ? faultFill("related", {
@@ -1105,7 +1118,7 @@ if(rows.length)applyFilter();
       NOTE: "共 "+relatedDevices.length+" 条设备记录，实际经过顺序以业务路径的证据为准。"
     }) : "";
     const pathOverview = offline ? "" : faultFill("path", { NODES: pathSummary, REFERENCE: fragment(
-      [pathEntry, completePath ? null : routeEntry].filter(Boolean).map(cite).join(" ")
+      [...new Set([pathEntry, candidateEntry, completePath ? null : routeEntry].filter(Boolean))].map(cite).join(" ")
     ) });
     const connectionStatus = flows.passed_count > 0 && flows.failed_count > 0 ? "SOC 返回放行和阻断记录，尚未关联到原客户端的故障连接"
       : flows.failed_count > 0 ? "SOC 返回阻断记录，尚未关联到原客户端的故障连接"
