@@ -38,12 +38,43 @@ test('正式报告和聊天交付保留候选接入分段及接口，故障段�
   for (const document of [delivered.html, delivered.chat.html]) {
     const payload = JSON.parse(document.match(/<script id="fault-presentation-data" type="application\/json">([\s\S]*?)<\/script>/u)[1])
     const html = render(payload.report, payload.receipts)
-    assert.match(html, /已查到 2 段候选链路/u)
+    const overview = html.match(/<section[^>]*id="overview-section">([\s\S]*?)<\/section>/u)[1]
+    assert.match(overview, /已查到 2 段候选链路/u)
+    assert.match(overview, /终端甲 → 交换机甲/u)
+    assert.match(overview, /交换机乙 → 终端乙/u)
+    assert.match(overview, /MAC 学习记录/u)
+    assert.doesNotMatch(overview, /详见链路状态|终端甲 → 交换机甲 → 交换机乙/u)
     assert.match(html, /终端甲[^(<]*（Ethernet1）.*交换机甲（GE1\/0\/2）/u)
     assert.match(html, /交换机乙（GE1\/0\/7）.*终端乙/u)
     assert.match(html, /MAC 学习记录/u)
     assert.match(html, /故障段尚未确认/u)
     assert.doesNotMatch(html, /终端甲（Ethernet1） → 交换机甲（GE1\/0\/2） → 交换机乙|根因已确认/u)
+  }
+})
+
+test('概览按设备顺序展示配置路径，只将同次有接口异常证据的相邻段标红', () => {
+  const run_id = 'run-ordered-route'
+  const route = { id: 'soc-route', run_id, check: 'configuration-path', execution_status: 'completed',
+    business_path: { complete: true, nodes: [...'ABCDE'].map(name => ({ id: `device-${name}`, name })) },
+    link_checks: [
+      { object: 'A → B', status: 'normal' },
+      { object: 'B → C', status: 'unknown' },
+      { object: 'C → D', status: 'abnormal', interface: 'GE1/0/7', message: 'SOC记录接口链路异常' },
+      { object: 'D → E', status: 'unknown' },
+      { object: 'B → D', status: 'abnormal' },
+    ],
+  }
+  for (const path of [route, { ...route, status: 'partial', execution_status: 'failed',
+    request_attempts: [{ name: 'get_reachability_acl_hit', status: 'failed', error: '逐设备策略读取失败' }] }]) {
+    const html = render({ kind: 'business-access', run_id, causes: [{ id: 'link-abnormal', status: 'supported' }],
+      items: [{ ...route, id: 'old-run', run_id: 'old-run', link_checks: [{ object: 'B → C', status: 'abnormal' }] }, path] })
+    const overview = html.match(/<section[^>]*id="overview-section">([\s\S]*?)<\/section>/u)[1]
+    assert.match(overview.replace(/<[^>]*>/gu, ''), /A → B → C → D → E/u)
+    assert.match(overview, /C\s+<[^>]*data-verdict-tone="danger"[^>]*>→<\/[^>]+>\s+D/u)
+    assert.match(overview, /data-verdict-tone="danger"[^>]*>C → D（接口 GE1\/0\/7）/u)
+    assert.equal((overview.match(/class="path-alert"/gu) ?? []).length, 1)
+    assert.match(overview, /SOC 配置路径，实际转发待核实/u)
+    assert.doesNotMatch(overview, /根因已确认/u)
   }
 })
 
@@ -659,7 +690,7 @@ test('探测可达与旧心跳分别显示，候选设备不串成已确认路�
   const path = fixture.items[1].business_path
   path.complete = true
   path.nodes.splice(1, 0, { name: '已核对设备' })
-  assert.match(render(fixture), /<dt>业务路径<\/dt><dd>源端 → 已核对设备 → 目标/u)
+  assert.match(render(fixture), /<dt>业务路径<\/dt><dd><span class="path-chain">源端 → 已核对设备 → 目标/u)
 })
 
 test('有同次探测反证时报告排除本轮目标离线，目标监听仍是独立缺口', () => {

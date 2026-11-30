@@ -185,6 +185,10 @@ html body main.fault-answer[data-fault-business] .judgement-lead {
 .fault-answer [data-verdict-tone=warning] {--verdict-color:light-dark(#885c1e,#e5bd7e)}
 .fault-answer [data-verdict-tone=danger] {--verdict-color:light-dark(#ae4036,#f0a299)}
 .fault-answer [data-verdict-tone=neutral] {--verdict-color:var(--muted)}
+.fault-answer .path-chain {font-weight:600}
+.fault-answer .path-alerts,.fault-answer .path-candidates {margin:4px 0 0;padding:0;list-style:none}
+.fault-answer .path-alert,.fault-answer .path-arrow[data-verdict-tone] {color:var(--verdict-color);font-weight:700}
+.fault-answer .path-arrow[data-verdict-tone] {padding-inline:.2em;border-radius:3px;background:color-mix(in srgb,var(--verdict-color) 15%,transparent)}
 html body main.fault-answer[data-fault-business] .check-state[data-verdict-tone] {color:var(--verdict-color,var(--ink));font-weight:600}
 html body main.fault-answer[data-fault-business] :is(.reading-note,.root-evidence) {margin-top:4px}
 html body main.fault-answer[data-fault-business] :is(.reading-note,.root-evidence,.section-note,.overview-facts dt,.overview-facts dd,
@@ -842,7 +846,9 @@ if(rows.length)applyFilter();
         ? `SOC 在所查时段内查到 ${flows.count} 条匹配的连接记录。` : "";
     const hasPassOnly = Number.isSafeInteger(flows.count) && flows.count > 0
       && flows.passed_count === flows.count && flows.failed_count === 0;
-    const pathEntry = evidence.find(entry => entry.item.business_path && sameRun(entry) && entry.item.execution_status === "completed");
+    const pathEntries = evidence.filter(entry => entry.item.business_path && sameRun(entry)
+      && (entry.item.execution_status === "completed" || (entry.item.status === "partial" && entry.item.business_path.complete === true)));
+    const pathEntry = pathEntries.find(entry => entry.item.business_path.complete === true) ?? pathEntries[0];
     const path = asObject(pathEntry?.item.business_path ?? report.business_path);
     const pathNodes = records(path.nodes).filter(node => node.name || node.id || node.ip);
     const completePath = path.complete === true && pathNodes.length > 1;
@@ -1101,15 +1107,42 @@ if(rows.length)applyFilter();
       const sections = cause.id === "link-abnormal" ? candidateRows : "";
       return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: verdict.tone, STATE_CODE: stateCode, STATE: verdict.label, FACTS: fragment(detail), OBJECTS: fragment(objectRows + sections + flows + serviceRecords + fieldFor(cause.id).map(fieldLine).join('')), REASON: reasonOf(cause) });
     }).join("") || empty("\u672A\u4FDD\u5B58\u672C\u8F6E\u5019\u9009\u53CA\u9010\u9879\u68C0\u67E5\u3002");
-    const pathText = pathNodes.map(node => node.name || node.id
-      ? (node.name || node.id) + (node.ip ? "（"+node.ip+"）" : "") : node.ip).join(" → ");
-    const verifiedLinks = records(pathEntry?.item.link_checks).filter(check => ["normal","abnormal"].includes(check.status)
+    const pathLabels = pathNodes.map(node => node.name || node.id
+      ? (node.name || node.id) + (node.ip ? "（"+node.ip+"）" : "") : node.ip);
+    const linkChecks = records(pathEntry?.item.link_checks);
+    const verifiedLinks = linkChecks.filter(check => ["normal","abnormal"].includes(check.status)
       && typeof check.object === "string" && check.object.includes("→")).map(check => check.object);
-    const pathSummary = (completePath ? pathText + '（配置路径，实际经过待核查）'
-      : (verifiedLinks.length ? "已核对的相邻链路 "+[...new Set(verifiedLinks)].join("、")+"。" : "")
+    let pathSummary;
+    if (completePath) {
+      const adjacent = pathLabels.slice(1).map((label, index) => `${pathLabels[index]} → ${label}`);
+      const abnormal = adjacent.map(pair => {
+        const matches = linkChecks.filter(check => check.object === pair);
+        if (matches.length === 1 && matches[0].status === "abnormal" && adjacent.indexOf(pair) === adjacent.lastIndexOf(pair)) return matches[0];
+      });
+      const chain = pathLabels.map((label, index) => {
+        const arrow = abnormal[index - 1] ? ' <strong class="path-arrow" data-verdict-tone="danger">→</strong> ' : ' → ';
+        return (index ? arrow : "") + escapeReportText(label);
+      }).join("");
+      const alerts = abnormal.filter(Boolean).map(check => {
+        const intf = check.interface ? `（接口 ${check.interface}）` : "";
+        return `<li><strong class="path-alert" data-verdict-tone="danger">${escapeReportText(check.object + intf)} · 接口链路异常（SOC 记录）</strong></li>`;
+      });
+      pathSummary = `<span class="path-chain">${chain}</span><small>SOC 配置路径，实际转发待核实</small>`
+        + (alerts.length ? `<ul class="path-alerts">${alerts.join("")}</ul>` : "");
+    } else if (candidateSections.length) {
+      const shortLabel = node => text(node?.ip || node?.name || node?.id, "未知设备");
+      const macOnly = candidateSections.every(section => records(section.steps).every(step => step.evidence === "MAC_LEARNING"));
+      const groups = candidateSections.map(section => {
+        const steps = records(section.steps).map(step => `${shortLabel(step.from)} → ${shortLabel(step.to)}`);
+        return `<li>${escapeReportText(steps.join(" · "))}</li>`;
+      });
+      pathSummary = `<span>已查到 ${candidateSections.length} 段候选链路（${macOnly ? "SOC 的 MAC 学习记录" : "SOC 路径查询"}）</span>`
+        + `<ul class="path-candidates">${groups.join("")}</ul><small>原连接的首跳和中间三层转发仍待核实，故障段尚未确认。</small>`;
+    } else {
+      pathSummary = escapeReportText((verifiedLinks.length ? "已核对的相邻链路 "+[...new Set(verifiedLinks)].join("、")+"。" : "")
         + "尚未确认本次连接的完整路径。"
-        + (routes.length ? "SOC 返回 "+routes.length+" 条候选路由。" : ""))
-      + (candidateSections.length ? ` 已查到 ${candidateSections.length} 段候选链路，详见链路状态。` : "");
+        + (routes.length ? "SOC 返回 "+routes.length+" 条候选路由。" : ""));
+    }
     const relatedDevices = [...new Map(evidence.filter(sameRun).flatMap(entry => records(entry.item.related_devices))
       .map(node => [node.id ?? node.ip ?? node.name, node])).values()];
     const relatedText = relatedDevices.length ? faultFill("related", {
@@ -1117,7 +1150,7 @@ if(rows.length)applyFilter();
       DEVICES: relatedDevices.map(node => node.ip && node.ip !== node.name ? `${node.name || node.id}（${node.ip}）` : node.name || node.id || node.ip).join("、"),
       NOTE: "共 "+relatedDevices.length+" 条设备记录，实际经过顺序以业务路径的证据为准。"
     }) : "";
-    const pathOverview = offline ? "" : faultFill("path", { NODES: pathSummary, REFERENCE: fragment(
+    const pathOverview = offline ? "" : faultFill("path", { NODES: fragment(pathSummary), REFERENCE: fragment(
       [...new Set([pathEntry, candidateEntry, completePath ? null : routeEntry].filter(Boolean))].map(cite).join(" ")
     ) });
     const connectionStatus = flows.passed_count > 0 && flows.failed_count > 0 ? "SOC 返回放行和阻断记录，尚未关联到原客户端的故障连接"
