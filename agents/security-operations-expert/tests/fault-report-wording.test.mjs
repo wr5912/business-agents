@@ -52,6 +52,32 @@ test('正式报告和聊天交付保留候选接入分段及接口，故障段�
   }
 })
 
+test('概览合并同组 MAC 学习关系的共同交换机，保留源端分支与接口依据', () => {
+  const run_id = 'run-candidate-relationships'
+  const source = { id: 'asset:1', ip: '192.0.2.10' }, target = { id: 'asset:2', ip: '198.51.100.20' }
+  const common = { id: 'asset:3', name: '接入交换机' }, other = { id: 'asset:4', name: '另一交换机' }
+  const section = (from, to, fromPort, toPort) => ({ steps: [{ from, to, fromPort, toPort, evidence: 'MAC_LEARNING' }] })
+  const sourceLink = section(source, common, 'Ethernet1', 'GE1/0/2')
+  const targetLink = section(common, target, 'GE1/0/2', '')
+  const branch = section(source, other, 'Ethernet0', 'GE1/0/8')
+  const report = { kind: 'business-access', run_id, scope: { source, target, protocol: 'tcp', port: 443 },
+    causes: [{ id: 'link-abnormal', status: 'unknown' }], items: [{
+      id: 'mac-path', check: 'configuration-path', run_id, execution_status: 'completed',
+      business_path: { complete: false }, candidate_path: { candidates: [{ sections: [sourceLink, branch, targetLink] }] },
+    }] }
+  const html = render(report)
+  const overview = html.match(/<section[^>]*id="overview-section">([\s\S]*?)<\/section>/u)[1]
+  assert.match(overview, /192\.0\.2\.10 ┄ 接入交换机 ┄ 198\.51\.100\.20/u)
+  assert.match(overview, /源端另有关联 另一交换机/u)
+  assert.match(overview, /虚线表示 MAC 学习关系/u)
+  assert.match(overview, /接入交换机的两条记录均指向 GE1\/0\/2/u)
+  assert.doesNotMatch(overview, /192\.0\.2\.10 → 接入交换机|接入交换机 → 198\.51\.100\.20|path-alert/u)
+  assert.match(html, /Ethernet1.*GE1\/0\/2/u)
+  assert.match(html, /Ethernet0.*GE1\/0\/8/u)
+  report.items[0].candidate_path.candidates = [{ sections: [sourceLink, branch] }, { sections: [targetLink] }]
+  assert.doesNotMatch(render(report), /192\.0\.2\.10 ┄ 接入交换机 ┄ 198\.51\.100\.20/u)
+})
+
 test('概览按设备顺序展示配置路径，只将同次有接口异常证据的相邻段标红', () => {
   const run_id = 'run-ordered-route'
   const route = { id: 'soc-route', run_id, check: 'configuration-path', execution_status: 'completed',
