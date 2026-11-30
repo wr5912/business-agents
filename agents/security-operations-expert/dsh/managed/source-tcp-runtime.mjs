@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isIPv4 } from 'node:net'
+import { setTimeout as delay } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
 import { selectTroubleshootingRun } from './security-report-source.mjs'
 
@@ -31,6 +32,7 @@ export function context(events, names, sessionId) {
   const candidates = resultOf(results.get(candidatesCall?.callId))?.data
   const input = text(user?.data)
   const request = input.trim()
+  const queryOnly = !!previous && /^(?:请|帮我)?\s*(?:查询|查一下|查看|核对)(?:刚才的?|原|上次的?)(?:旁路|源端)?(?:TCP\s*)?探测(?:结果|状态|进度)[。！？!\s]*$/iu.test(request)
   const comparisonIp = /^(?:请\s*)?按(?:刚才的?|原)(?:排故)?连接从\s*([\d.]+)\s*做旁路\s*TCP\s*探测[。！!\s]*$/iu.exec(request)?.[1]
     ?? /^(?:请|帮我)?\s*从\s*((?:\d{1,3}\.){3}\d{1,3})\s*(?:再)?(?:复测|测一下|探测)(?:刚才的?|原来的?|这条|原)(?:排故)?连接[。！!\s]*$/u.exec(request)?.[1]
   const faultFollowup = !!comparisonIp || /^(?:请\s*)?(?:按|沿用)(?:刚才的?|上一轮的?|原)(?:排故)?连接(?:做|进行|执行)?源端\s*TCP\s*探测[。！!\s]*$/iu.test(request)
@@ -64,8 +66,8 @@ export function context(events, names, sessionId) {
   const pairs = [...input.matchAll(/(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})\s*[:：]\s*(\d{1,5})(?!\d)/g)]
     .map(m => ({ targetIp: m[1], port: Number(m[2]) })).filter(p => isIPv4(p.targetIp) && portValid(p.port))
   const followup = !!previous && (/探|测/.test(input) || /^\s*\d[\d.:：\s,，、]+$/.test(input)) && !/不[再要]?探|不要|取消|仅|只问|为什么|为何|查询|记录|结果|预览|能否|可以吗|吗[？?]?$/.test(input)
-  const active = faultFollowup || current.length > 0 || /源端\s*TCP|diagnose-source-tcp/i.test(input) || followup || (!!candidatesCall && pairs.length > 0 && /^\s*\d[\d.:：\s,，、]+$/.test(input))
-  return { user, turn, calls, results, current, previous, candidatesCall, candidates, input, pairs, followup, active, faultFollowup, originalPair, comparisonIp, primary }
+  const active = queryOnly || faultFollowup || current.length > 0 || /源端\s*TCP|diagnose-source-tcp/i.test(input) || followup || (!!candidatesCall && pairs.length > 0 && /^\s*\d[\d.:：\s,，、]+$/.test(input))
+  return { user, turn, calls, results, current, previous, candidatesCall, candidates, input, pairs, followup, active, queryOnly, faultFollowup, originalPair, comparisonIp, primary }
 }
 
 export function requestBody(body, state) {
@@ -171,6 +173,18 @@ export function apply(ctx) {
     if (!state.active || !names.execute && !state.faultFollowup) return next()
     const available = name => !!name && options.tools?.some(t => t.name === name)
     return (async function* () {
+      if (state.queryOnly) {
+        const call = state.previous, requestId = bodyOf(call).requestId
+        const probe = executionReceipt(call, state, names.query)
+        if (probe?.data.finished) {
+          yield* blocksStream([textBlock(render([probe], Array.isArray(state.candidates) ? state.candidates : []))]); return
+        }
+        const queried = state.calls.some(item => item.turn === state.turn && item.name === names.query && json(item.arguments)?.requestId === requestId)
+        if (!queried && available(names.query)) {
+          yield* blocksStream([callBlock(names.query, { requestId })]); return
+        }
+        yield* blocksStream([textBlock('原探测尚未取得可确认的终态，本轮未重复派发。')]); return
+      }
       if (state.faultFollowup && !state.current.length) {
         if (!state.originalPair) {
           yield* blocksStream([textBlock('缺少可核对的原排故连接，本次未执行探测。')]); return
@@ -194,14 +208,16 @@ export function apply(ctx) {
       }
       if (state.faultFollowup) {
         const call = state.current[0], requestId = bodyOf(call).requestId
-        const query = state.calls.findLast(item => item.turn === state.turn && item.name === names.query && json(item.arguments)?.requestId === requestId)
+        const queries = state.calls.filter(item => item.turn === state.turn && item.name === names.query && json(item.arguments)?.requestId === requestId)
+        const query = queries.at(-1)
         const probe = receipt(call, resultOf(state.results.get(query?.callId))) || receipt(call, resultOf(state.results.get(call.callId)))
         if (probe?.data.finished) {
           const verdict = state.comparisonIp ? comparisonSummary(state.primary, probe.observation) + '\n\n'
             : probe.observation?.reason === 'OPEN' ? '本次未复现 TCP 建连失败。\n\n' : ''
           yield* blocksStream([textBlock(verdict + render([probe], Array.isArray(state.candidates) ? state.candidates : []))]); return
         }
-        if (!query && available(names.query)) {
+        if (available(names.query) && queries.length < 5 && (!query || probe?.data.finished === false)) {
+          if (query) await delay(1_500 * queries.length, undefined, { signal: options.signal })
           yield* blocksStream([callBlock(names.query, { requestId })]); return
         }
         yield* blocksStream([textBlock('原探测未返回可确认的终态，沿用原请求查询。')]); return

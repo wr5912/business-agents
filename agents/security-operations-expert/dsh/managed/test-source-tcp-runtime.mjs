@@ -82,6 +82,21 @@ test('明确要求原连接实测时先查同轮候选，再发一次同范围�
   assert.equal(compareExecute.name, available[1])
   assert.deepEqual(compareArgs.body.params, { ...body.params, sourceIp: neighbor.ip })
   assert.equal(compareArgs.body.target.value, neighbor.value)
+  call('compare-execute', compareExecute.name, compareArgs, 3, 2)
+  const pending = { actionKey: body.actionKey, requestId: compareArgs.body.requestId, executionId: 'pending-exec', finished: false, status: 'RUNNING' }
+  result('compare-execute', { data: pending }, 3, 2)
+  const [poll] = await response()
+  assert.equal(poll.name, available[2])
+  call('compare-poll', poll.name, JSON.parse(poll.arguments), 3, 3)
+  result('compare-poll', { data: pending }, 3, 3)
+  const [retryPoll] = await response()
+  assert.equal(retryPoll.name, available[2])
+  assert.deepEqual(JSON.parse(retryPoll.arguments), { requestId: compareArgs.body.requestId })
+  call('compare-poll-2', retryPoll.name, JSON.parse(retryPoll.arguments), 3, 4)
+  result('compare-poll-2', { data: { ...pending, finished: true, status: 'SUCCESS', resultJson: JSON.stringify({ transcript: 'SOC_TCP_RESULT '
+    + JSON.stringify({ ...compareArgs.body.params, scope: 'SOURCE_TO_TARGET', status: 'EXECUTED', reason: 'OPEN' }) }) } }, 3, 4)
+  const [comparison] = await response()
+  assert.match(comparison.text, /旁路 TCP 建连成功/u)
 
   executeAttached = false
   add('turn/start', { turn: 4 })
@@ -93,6 +108,13 @@ test('明确要求原连接实测时先查同轮候选，再发一次同范围�
   const [unavailable] = await response()
   assert.equal(unavailable.type, 'text')
   assert.match(unavailable.text, /未授权使用 SOC 探测动作/)
+  executeAttached = true
+  add('turn/start', { turn: 5 })
+  user('read-comparison', '查询刚才的旁路探测结果。')
+  const [readOnly] = await response()
+  assert.equal(readOnly.type, 'text')
+  assert.match(readOnly.text, /连接成功（OPEN）/u)
+  assert.match(readOnly.text, new RegExp(neighbor.ip.replaceAll('.', '\\.'), 'u'))
 })
 
 test('only a matching real execution receipt renders a successful result', () => {
