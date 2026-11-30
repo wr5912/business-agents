@@ -13,16 +13,26 @@ const runId = 'run-preview-browser-fixture'
 const evidence = { id: 'service-check', run_id: runId, check: 'portEvidence', execution_status: 'completed',
   raw_receipt_refs: [{ run_id: runId, receipt_id: 'service-receipt' }] }
 const recommendation = { evidenceRefs: [evidence.id], completionCriteria: '确认目标主机的监听状态、观测时刻与采集来源。' }
+const observer = { nodeIp: '192.0.2.30' }
 const fixture = {
   kind: 'business-access', run_id: runId,
   scope: { source: { ip: '192.0.2.10' }, target: { ip: '198.51.100.20' }, protocol: 'tcp', port: 8080 },
   causes: [{ id: 'source-abnormal', status: 'confirmed' }, { id: 'target-offline' }, { id: 'policy-block', title: '策略阻断' },
     { id: 'link-abnormal' }, { id: 'service-not-listening' }, { id: 'authentication' }],
-  items: [evidence],
+  items: [evidence, {
+    id: 'path-check', run_id: runId, check: 'configuration-path', execution_status: 'failed',
+    request_attempts: [{ name: 'get_graph_path_query', status: 'failed', http_status: 504, error: '查询路径超时' }],
+  }, {
+    id: 'route-check', run_id: runId, check: 'routeEvidence', execution_status: 'failed',
+    request_attempts: [{ name: 'get_reachability_route_candidates', status: 'failed', http_status: 403, error: '路由接口拒绝读取' }],
+  }, {
+    id: 'flow-check', run_id: runId, check: 'policyEvidence', execution_status: 'completed',
+    flow_summary: { count: 0, passed_count: 0, failed_count: 0 },
+  }],
   field_checks: [
-    { check: 'source-reachability', tool: 'instance-icmp', observation: { outcome: 'reply', target: '192.0.2.10' } },
-    { check: 'target-reachability', tool: 'instance-icmp', observation: { outcome: 'reply', target: '198.51.100.20' } },
-    { check: 'instance-tcp', tool: 'instance-tcp', observation: { outcome: 'connected', target: '198.51.100.20', port: 8080 } },
+    { check: 'source-reachability', tool: 'instance-icmp', observation: { outcome: 'reply', target: '192.0.2.10', observer } },
+    { check: 'target-reachability', tool: 'instance-icmp', observation: { outcome: 'reply', target: '198.51.100.20', observer } },
+    { check: 'instance-tcp', tool: 'instance-tcp', observation: { outcome: 'connected', target: '198.51.100.20', port: 8080, observer } },
   ],
   unified_conclusion: {
     rootCause: { statusCode: 'UNKNOWN' },
@@ -124,6 +134,15 @@ try {
     if (width === 1280) {
       const standalone = await browser.newPage()
       await standalone.setContent(delivery.html)
+      for (const surface of [frame.locator('main.fault-answer > .report-content'), preview.locator('.preview-content'),
+        standalone.locator('main.fault-answer > .report-content')]) {
+        const text = await surface.innerText()
+        assert.match(text, /从192\.0\.2\.30探测到源、目的地址均有响应/u)
+        assert.doesNotMatch(text, /安全运营实例/u)
+        assert.match(text, /SOC 业务路径查询失败（get_graph_path_query）：HTTP 504，查询路径超时/u)
+        assert.match(text, /SOC 候选路由查询失败（get_reachability_route_candidates）：HTTP 403，路由接口拒绝读取/u)
+        assert.match(text, /SOC 策略流量查询成功，所查范围内无匹配记录/u)
+      }
       for (const [colorScheme, expected] of [
         ['light', ['rgb(40, 107, 84)', 'rgb(136, 92, 30)', 'rgb(82, 97, 109)']],
         ['dark', ['rgb(154, 213, 170)', 'rgb(229, 189, 126)', 'rgb(176, 186, 197)']],
