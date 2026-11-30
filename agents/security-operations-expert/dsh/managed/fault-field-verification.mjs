@@ -82,8 +82,19 @@ export function faultSupplementSummary(checks, prior = [], heading = '本次补�
   }
   if (current) {
     lines.push('以上结果适用于当前观察点。原客户端的实际业务访问仍需按原业务条件核实。')
-    if (current.outcome === 'refused' || current.outcome === 'timeout')
+    const source = checks.find(row => row.check === 'source-reachability')?.observation
+    const target = checks.find(row => row.check === 'target-reachability')?.observation
+    const nodeIp = current.observer?.nodeIp
+    if (current.outcome === 'timeout' && target?.outcome === 'no_reply' && target.target === current.target
+      && nodeIp && target.observer?.nodeIp === nodeIp) {
+      lines.push('优先核对目标设备和接入链路。恢复目标可达性后，再复查端口监听和访问策略。')
+    } else if (current.outcome === 'connected' && source?.outcome === 'no_reply' && nodeIp && source.observer?.nodeIp === nodeIp) {
+      lines.push('优先核对原客户端的网络接入和出站路径，包括只影响该客户端的访问策略。')
+    } else if (current.outcome === 'refused') {
       lines.push('优先核实目标端口的监听和服务进程。若同期监听正常，再查原连接的实际路径和拒绝位置。')
+    } else if (current.outcome === 'timeout') {
+      lines.push('核对目标端口监听、原连接路径和策略命中。')
+    }
   }
   if (checks.some(row => row.check === 'device-reachability')) lines.push('地址响应记录用于判断当前可达性。设备运行状态与离线原因仍按同设备的管理或现场证据判断。')
   return [`**${heading}**`, ...lines].join('\n\n')

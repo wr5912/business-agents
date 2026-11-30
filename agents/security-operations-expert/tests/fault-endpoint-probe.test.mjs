@@ -100,6 +100,24 @@ test('补查只比较同一观察点，拒绝建连时保留未读监听的证�
   assert.doesNotMatch(fieldVerification.faultSupplementSummary(after, [tcp('connected', '192.0.2.40')]), /上次建连成功/u)
 })
 
+test('地址和端口补查按故障方向给出下一步', () => {
+  const nodeIp = '192.0.2.30'
+  const address = (side, target, outcome) => ({ check: `${side}-reachability`, tool: 'instance-icmp',
+    observation: { target, outcome, observer: { nodeIp } } })
+  const connection = outcome => ({ check: 'instance-tcp', tool: 'instance-tcp',
+    observation: { target: '192.0.2.20', port: 443, outcome, observer: { nodeIp } } })
+  const destination = fieldVerification.faultSupplementSummary([
+    address('source', '192.0.2.10', 'reply'), address('target', '192.0.2.20', 'no_reply'), connection('timeout'),
+  ])
+  assert.match(destination, /优先核对目标设备和接入链路/u)
+  assert.doesNotMatch(destination, /优先核实目标端口的监听|已确认离线/u)
+  const origin = fieldVerification.faultSupplementSummary([
+    address('source', '192.0.2.10', 'no_reply'), address('target', '192.0.2.20', 'reply'), connection('connected'),
+  ])
+  assert.match(origin, /优先核对原客户端的网络接入和出站路径/u)
+  assert.doesNotMatch(origin, /已确认离线|已确认.*策略/u)
+})
+
 test('same-turn fallback requires explicit authorization and a gap in the original evidence', () => {
   const suffix = '；如 SOC 无记录，允许从实例侧做单端口 TCP 探测。'
   assert.equal(instanceFallbackMode('排查实际连接' + suffix), 'tcp')
