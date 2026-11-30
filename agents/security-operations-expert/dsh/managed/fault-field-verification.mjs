@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { isIPv4 } from 'node:net'
-import { injectJsonData } from './business-html.mjs'
+import { displayBusinessTime, injectJsonData } from './business-html.mjs'
 import { observeInstanceEndpoint, observeInstanceListener } from './fault-endpoint-probe.mjs'
 
 const island = /(<script id="fault-presentation-data" type="application\/json">)([\s\S]*?)(<\/script>)/u
@@ -23,6 +23,62 @@ export function accessEvidenceScope(request, detail) {
     || /(?:只|仅)(?:查询|查看|读取|使用|依据|分析|核对|查|看)\s*(?:(?:(?:已有|现有|历史)的?)?(?:记录|日志|证据)|SOC\b)|只读查历史/u.test(request)) return 'records'
   if (/(?:不要|别|禁止|暂不|无需|先不|不)\s*(?:发起|发|做|进行|执行|开展)?\s*(?:任何)?\s*(?:主动)?\s*(?:单点)?\s*(?:探测|Ping\b|TCP\s*建连测试)/iu.test(request)) return 'passive'
   return 'diagnostic'
+}
+
+export function faultContinuationIntent(request) {
+  const text = request.trim().replace(/[。！？?!]+$/gu, '')
+  if (/^(?:请|帮我)?\s*(?:(?:还是|仍然|依然)不通[，,、]?\s*(?:请|帮我)?\s*)?(?:再|继续)?\s*(?:复测|重新测一下|复测这台设备(?:是否在线|的可达性)?)$/u.test(text)
+    || /^(?:现在)?(?:还是|仍然|依然)不通$/u.test(text)) return 'retest'
+  if (/^(?:请|帮我)?\s*(?:继续|再)?(?:核对|查(?:一下)?|排查)(?:这条连接的|原连接的|实际)?(?:策略(?:命中|阻断)?|ACL)$/iu.test(text)) return 'policy'
+  if (/^(?:请|帮我)?\s*(?:继续|再)?(?:核对|查(?:一下)?|排查)(?:目标(?:端|主机)?|服务端|服务)?(?:的)?(?:端口)?监听(?:状态)?$/u.test(text)) return 'listener'
+  if (/^(?:\d{1,5}\s*就是(?:服务端口|所在服务)[，,]\s*)?(?:请|帮我)?\s*继续(?:排故|排查)(?:这条连接)?$/u.test(text)) return 'continue'
+}
+
+export function planFaultSupplement(detail, intent, request, originalRequest) {
+  const originalScope = accessEvidenceScope(originalRequest, detail)
+  const currentScope = accessEvidenceScope(request, detail)
+  if (originalScope === 'records' || currentScope === 'records') return []
+  if (intent === 'retest' && (originalScope !== 'diagnostic' || currentScope !== 'diagnostic')) return []
+  if (detail.kind === 'device-offline' && intent === 'retest') {
+    const asset = detail.scope?.asset
+    const target = detail.input?.asset?.ip
+    if (!isIPv4(target ?? '') || /^(?:0\.|127\.|169\.254\.)/u.test(target) || Number(target.split('.')[0]) >= 224
+      || target !== asset?.ip || !asset?.assetId || detail.identity_blocker
+      || detail.gaps?.some(gap => /\b(?:401|403)\b|权限拒绝|SOC认证/u.test(gap?.reason ?? gap?.message ?? gap))) return []
+    return [{ check: 'device-reachability', tool: 'instance-icmp', target, reason: '从当前节点复测原设备地址' }]
+  }
+  if (intent === 'retest') return planAccessChecks(detail, request)
+  if (intent === 'listener') {
+    const pending = { ...detail, items: detail.items?.filter(item => item.check !== 'portEvidence') }
+    return planAccessChecks(pending, '不主动探测').filter(row => row.check === 'target-listener')
+  }
+  return []
+}
+
+export function faultSupplementSummary(checks, prior = [], heading = '本次补查') {
+  const tcp = { connected: '建连成功', refused: '连接被拒绝', timeout: '连接超时', execution_failed: '探测执行失败' }
+  const icmp = { reply: '收到地址响应', no_reply: '未收到地址响应', execution_failed: '探测执行失败' }
+  const listener = { listening: '有该地址的监听', no_listener: '当前未监听', bound_elsewhere: '仅绑定其他地址',
+    binding_unknown: '监听绑定待核实', target_unavailable: '缺少目标机采集入口，本次未读取监听', query_failed: '监听读取失败' }
+  const lines = checks.map(({ tool, observation }) => {
+    const time = displayBusinessTime(observation.observedAt ?? observation.observed_at)
+    const prefix = time ? `${time} ` : ''
+    const observer = observation.observer?.nodeIp ?? observation.observer?.address
+    const place = observer ? `从当前节点 ${observer}` : '从当前节点'
+    if (tool === 'local-listener') return `${prefix}目标 ${observation.target_ip}:${observation.target_port}/TCP，${listener[observation.state]}。`
+    if (tool === 'instance-tcp') return `${prefix}${place}复测 ${observation.target}:${observation.port}/TCP，${tcp[observation.outcome]}。`
+    return `${prefix}${place}探测 ${observation.target}，${icmp[observation.outcome]}。`
+  })
+  const before = prior.find(row => row.check === 'instance-tcp')?.observation
+  const current = checks.find(row => row.check === 'instance-tcp')?.observation
+  if (before && current && before.target === current.target && before.port === current.port
+      && before.observer?.nodeIp && before.observer.nodeIp === current.observer?.nodeIp
+      && [before.outcome, current.outcome].every(outcome => outcome in tcp && outcome !== 'execution_failed')) {
+    lines.push(`同一观察点的 TCP 结果，上次${tcp[before.outcome]}，本次${tcp[current.outcome]}。`)
+  }
+  if (current) lines.push('以上结果适用于当前观察点。原客户端的实际业务访问仍需按原业务条件核实。')
+  if (checks.some(row => row.check === 'device-reachability')) lines.push('地址响应记录用于判断当前可达性。设备运行状态与离线原因仍按同设备的管理或现场证据判断。')
+  return [`**${heading}**`, ...lines].join('\n\n')
 }
 
 export function planAccessChecks(detail, request) {

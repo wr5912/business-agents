@@ -10,7 +10,7 @@ import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedIns
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs';
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs';
 import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener, readProbeNodeIp } from './fault-endpoint-probe.mjs';
-import { accessEvidenceScope, mergeAccessChecks, planAccessChecks, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs';
+import { accessEvidenceScope, faultContinuationIntent, faultSupplementSummary, mergeAccessChecks, planAccessChecks, planFaultSupplement, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs';
 import { accessRequestDirection, inspectionLookup, inventoryResolutionText, inventoryTargetForTurn, literalAccessParameters, namedAccessEndpoints, namedAccessProgress, registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs';
 export const name = 'security-report-runtime';
 export const inject = ['tools'];
@@ -505,7 +505,8 @@ function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
         return { ...base, closingText: '本会话没有可核对的原业务访问排故，实例侧探测未执行。' };
     }
     const inspection = inspectionResultQuestion(prompt);
-    const fault = operatorFaultQuestion(prompt);
+    const continuation = faultContinuationIntent(prompt);
+    const fault = operatorFaultQuestion(prompt) ?? continuation;
     const report = operatorReportQuestion(prompt);
     if (!inspection && !fault && !report) {
         const literal = literalAccessParameters(prompt);
@@ -568,7 +569,7 @@ function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
         if (event.type !== 'user/message' || event.data?.source?.kind !== 'user')
             return false;
         const text = requestText(event).trim().replace(/[。！？?!]+$/gu, '');
-        return !(kind === 'inspection' ? inspectionResultQuestion(text) : operatorFaultQuestion(text)) && operatorReportQuestion(text) !== kind;
+        return !(kind === 'inspection' ? inspectionResultQuestion(text) : operatorFaultQuestion(text) || faultContinuationIntent(text)) && operatorReportQuestion(text) !== kind;
     });
     const priorText = previousUser ? requestText(previousUser) : '';
     const explicitInspection = operatorInspectionStart(priorText);
@@ -582,7 +583,7 @@ function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
         return;
     if (!report && !inspection && (explicitInspection || !explicitFault && (!previousTool || !faultStarts.has(previousTool))))
         return;
-    const base = { sourceId: user.data.id, kind, view: 'summary', intent: inspection ?? fault };
+    const base = { sourceId: user.data.id, kind, view: kind === 'fault' && continuation ? 'supplement' : 'summary', intent: inspection ?? fault };
     if ((kind === 'inspection' ? explicitInspection : explicitFault) && previousUser
         && !prior.some(event => event.seq > previousUser.seq && event.type === 'tool/call'
             && (kind === 'inspection' ? inspectionStarts : faultStarts).has(canonical(event.data.name)))) {
@@ -595,8 +596,12 @@ function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
     try {
         const selected = kind === 'inspection' ? selectInspectionRuns(prior, undefined, canonical, 'latest_completed')[0]
             : selectTroubleshootingRun(agent.id, prior, undefined, canonical);
-        if (selected)
+        if (selected) {
+            if (continuation === 'continue' && resumeFaultRequest.test(requestText(user))
+                && selectSavedSecurityReport(agent.id, prior, 'fault', undefined, canonical)?.value.source?.run_id !== selected.run_id)
+                return;
             return { ...base, runId: selected.run_id, workflow: selected.workflow };
+        }
     }
     catch { /* 没有可信的原运行时如实结束本轮。 */ }
     return { ...base, runId: '', workflow: '', closingText: kind === 'inspection'
@@ -701,6 +706,26 @@ function savedAccessEvidence(agentId, events, runId, requestSeq) {
             return receipt;
     }
 }
+function earlierFaultChecks(agentId, events, runId, requestSeq) {
+    const calls = new Set(events.filter(event => event.seq > requestSeq && event.type === 'tool/call'
+        && event.data.name === exportTool && event.data.callId?.startsWith('fault-report-')).map(event => event.data.callId));
+    const latest = new Map();
+    for (const event of events.slice().reverse()) {
+        const message = event.data?.message;
+        if (event.type !== 'tool/result' || event.seq <= requestSeq || message?.isError
+            || !calls.has(message?.toolCallId) || message.source?.callId !== message.toolCallId)
+            continue;
+        const receipt = event.data.meta ?? message.meta;
+        if (receipt?.schema === 'secops-fault-supplement/v1' && receipt.session_id === agentId
+            && receipt.run_id === runId && receipt.request_seq === requestSeq && Array.isArray(receipt.field_checks)) {
+            for (const row of receipt.field_checks)
+                if (!latest.has(row.check)) latest.set(row.check, row);
+        }
+    }
+    for (const row of savedAccessEvidence(agentId, events, runId, requestSeq)?.field_checks ?? [])
+        if (!latest.has(row.check)) latest.set(row.check, row);
+    return [...latest.values()];
+}
 /** 沿原运行读取报告；明确给出单一 IP 的离线排故使用已装载的只读诊断。 */
 export function apply(ctx) {
     const deliveries = new Map();
@@ -750,7 +775,7 @@ export function apply(ctx) {
                 return decision;
             }
             const report = receipt?.data.meta ?? receipt?.data.message.meta;
-            if (current.view === 'summary' || current.view === 'verification') {
+            if (current.view === 'summary' || current.view === 'verification' || current.view === 'supplement') {
                 const content = receipt?.data.message?.content?.find((part) => part.type === 'text')?.text;
                 let result = report;
                 if (!result && typeof content === 'string') {
@@ -940,7 +965,7 @@ export function apply(ctx) {
         parameters: { type: 'object', additionalProperties: false, required: ['kind'], properties: {
                 kind: { type: 'string', enum: ['inspection', 'fault'] },
                 run_id: { type: 'string', description: '可选：本会话真实启动回执的原运行编号；只核指定运行，失败、运行中或未知不得切换。inspection多run指代不清先询问；只有用户明确要求最近已完成时才传selection。fault仅允许本会话真实启动的troubleshooting故障运行，省略默认最新尝试。显式原Run不代表最新。' },
-                view: { type: 'string', enum: ['summary', 'verification'], description: '仅由受管运行时使用。summary 读取同次摘要。verification 核对原排故后按当前用户请求执行实例侧对照。' },
+                view: { type: 'string', enum: ['summary', 'verification', 'supplement'], description: '仅由受管运行时使用，按当前请求读取同次摘要、对照或补查。' },
                 selection: { type: 'string', enum: ['latest_completed'], description: '仅inspection：只有用户明确要求“最近已完成的巡检报告”时，由助手按语义填写；与run_id/attachment_id互斥。可跳过已核验的未完成/失败运行，须在交付说明所选run及被跳过状态，不称为最新巡检结果。其他含糊指代不得填写。' },
                 child_id: { type: 'string', description: '可选，仅无新故障组合来源时：明确导出本会话指定已完成子分析；不得与analysis/run_id混用。主助手已补证时应改用analysis。' },
                 analysis: { type: 'string', minLength: 1, maxLength: 65536, description: '仅无新故障组合来源时：主助手依据本会话实际SOC只读回执整理的完整可见报告正文，含事实、推断、证据缺口、未执行建议；不是HTML或隐藏reasoning。语义分析由模型负责，来源由入口核对。' },
@@ -1045,6 +1070,35 @@ export function apply(ctx) {
                     }
                     binding.assertCurrent();
                     requireDelivery();
+                    if (automatic.view === 'supplement') {
+                        const origin = select();
+                        const previous = events.find(event => event.type === 'user/message' && event.seq === origin?.request_seq);
+                        if (!previous || previous.data.source?.kind !== 'user')
+                            throw new Error('原始排故请求不可核实');
+                        const intent = automatic.intent;
+                        const query = requestText(inspectionRequest(events));
+                        const declaredPort = /^\s*(\d{1,5})\s*就是/u.exec(query)?.[1];
+                        if (declaredPort && Number(declaredPort) !== detail.input?.port)
+                            return reply('这次提到的端口和原排故不一致。请先确认要查哪条连接。');
+                        const earlier = earlierFaultChecks(agent.id, events, runId, previous.seq);
+                        const originalSummary = () => faultRunSummary(run, detail, 'progress');
+                        if (intent === 'policy')
+                            return reply(`**原排故的策略与路径证据**\n\n${originalSummary()}\n\n本轮复核了已保存的证据；故障发生在另一时段时，需要按实际发生时间查对应记录。`);
+                        if (intent === 'continue' && earlier.length)
+                            return reply(`${faultSupplementSummary(earlier, [], '同次已取得的现场证据')}\n\n${faultRunSummary(run, detail, 'next')}`);
+                        const plan = planFaultSupplement(detail, intent === 'continue' ? 'retest' : intent, query, requestText(previous));
+                        if (!plan.length)
+                            return reply(`当前对象或查询范围未提供可用的补测条件。\n\n${originalSummary()}`);
+                        const nodeIp = plan.some(check => check.tool !== 'local-listener')
+                            ? await readProbeNodeIp(ctx.get('businessRuntime')?.binding) : undefined;
+                        binding.assertCurrent();
+                        requireDelivery();
+                        const checks = await runAccessChecks(plan, exec.signal, nodeIp);
+                        binding.assertCurrent();
+                        requireDelivery();
+                        return { ...reply(faultSupplementSummary(checks, earlier)), schema: 'secops-fault-supplement/v1',
+                            request_seq: previous.seq, field_checks: checks };
+                    }
                     if (automatic.view === 'verification') {
                         const mode = automatic.intent;
                         if (mode !== 'tcp' && mode !== 'icmp')

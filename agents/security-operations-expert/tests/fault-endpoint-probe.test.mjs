@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { planAccessChecks, runAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
+import * as fieldVerification from '../dsh/managed/fault-field-verification.mjs'
 import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeDatagramIcmp, observeInstanceEndpoint, observeInstanceListener, readProbeNodeIp } from '../dsh/managed/fault-endpoint-probe.mjs'
 
 test('only matching automatic URLs from the managed deployment can supply the node address', async t => {
@@ -57,6 +58,40 @@ test('only a direct request for the original endpoint authorizes the runtime che
   for (const text of ['实例侧 TCP 探测可以查什么', '不要做实例侧 TCP 探测', '按刚才的连接做实例侧 TCP 探测 192.0.2.4:8080']) {
     assert.equal(instanceProbeMode(text), undefined)
   }
+})
+
+test('常用续查问法由原运行接续，既有记录查询不变成复测', () => {
+  const { faultContinuationIntent, planFaultSupplement } = fieldVerification
+  assert.equal(faultContinuationIntent('还是不通，请复测。'), 'retest')
+  assert.equal(faultContinuationIntent('36000 就是服务端口，请继续排故'), 'continue')
+  assert.equal(faultContinuationIntent('继续核对这条连接的策略'), 'policy')
+  assert.equal(faultContinuationIntent('再查一下目标监听'), 'listener')
+  assert.equal(faultContinuationIntent('不要复测'), undefined)
+  assert.equal(faultContinuationIntent('复测 192.0.2.99 的 TCP/443'), undefined)
+  const detail = { kind: 'business-access', run_id: 'run-1', input: { source: { ip: '192.0.2.10' }, target: { ip: '192.0.2.20' }, protocol: 'tcp', port: 36000 } }
+  assert.deepEqual(planFaultSupplement(detail, 'retest', '复测', '只查记录'), [])
+  assert.deepEqual(planFaultSupplement(detail, 'retest', '复测', '排查这条连接').map(row => row.check),
+    ['source-reachability', 'target-reachability', 'instance-tcp', 'target-listener'])
+  assert.deepEqual(planFaultSupplement(detail, 'listener', '再查一下目标监听', '排查这条连接').map(row => row.check), ['target-listener'])
+  assert.deepEqual(planFaultSupplement(detail, 'listener', '再查一下目标监听', '只查记录'), [])
+  const offline = { kind: 'device-offline', input: { asset: { ip: '192.0.2.20' } }, scope: { asset: { ip: '192.0.2.20', assetId: 7 } } }
+  assert.deepEqual(planFaultSupplement(offline, 'retest', '复测', '排查是否离线').map(row => row.target), ['192.0.2.20'])
+  assert.deepEqual(planFaultSupplement({ ...offline, scope: { asset: { ip: '192.0.2.21', assetId: 7 } } }, 'retest', '复测', '排查是否离线'), [])
+})
+
+test('补查只比较同一观察点，拒绝建连时保留未读监听的证据缺口', () => {
+  const tcp = (outcome, nodeIp) => ({ check: 'instance-tcp', tool: 'instance-tcp', observation: {
+    target: '192.0.2.20', port: 36000, outcome, observer: { nodeIp }, observedAt: '2026-11-30T09:00:00Z',
+  } })
+  const before = [tcp('connected', '192.0.2.30')]
+  const after = [tcp('refused', '192.0.2.30'), { check: 'target-listener', tool: 'local-listener', observation: {
+    target_ip: '192.0.2.20', target_port: 36000, state: 'target_unavailable',
+  } }]
+  const summary = fieldVerification.faultSupplementSummary(after, before)
+  assert.match(summary, /上次建连成功，本次连接被拒绝/u)
+  assert.match(summary, /缺少目标机采集入口，本次未读取监听/u)
+  assert.doesNotMatch(summary, /当前未监听|已确认服务停止/u)
+  assert.doesNotMatch(fieldVerification.faultSupplementSummary(after, [tcp('connected', '192.0.2.40')]), /上次建连成功/u)
 })
 
 test('same-turn fallback requires explicit authorization and a gap in the original evidence', () => {

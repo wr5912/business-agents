@@ -30,8 +30,11 @@ export function context(events, names, sessionId) {
   const candidatesCall = calls.filter(c => c.name === names.candidates && json(c.arguments)?.actionKey === actionKey).at(-1)
   const candidates = resultOf(results.get(candidatesCall?.callId))?.data
   const input = text(user?.data)
-  const comparisonIp = /^(?:请\s*)?按(?:刚才的?|原)(?:排故)?连接从\s*([\d.]+)\s*做旁路\s*TCP\s*探测[。！!\s]*$/iu.exec(input.trim())?.[1]
-  const faultFollowup = !!comparisonIp || /^(?:请\s*)?(?:按|沿用)(?:刚才的?|上一轮的?|原)(?:排故)?连接(?:做|进行|执行)?源端\s*TCP\s*探测[。！!\s]*$/iu.test(input.trim())
+  const request = input.trim()
+  const comparisonIp = /^(?:请\s*)?按(?:刚才的?|原)(?:排故)?连接从\s*([\d.]+)\s*做旁路\s*TCP\s*探测[。！!\s]*$/iu.exec(request)?.[1]
+    ?? /^(?:请|帮我)?\s*从\s*((?:\d{1,3}\.){3}\d{1,3})\s*(?:再)?(?:复测|测一下|探测)(?:刚才的?|原来的?|这条|原)(?:排故)?连接[。！!\s]*$/u.exec(request)?.[1]
+  const faultFollowup = !!comparisonIp || /^(?:请\s*)?(?:按|沿用)(?:刚才的?|上一轮的?|原)(?:排故)?连接(?:做|进行|执行)?源端\s*TCP\s*探测[。！!\s]*$/iu.test(request)
+    || /^(?:请|帮我)?\s*从原客户端(?:再)?(?:复测|测一下|探测)(?:(?:刚才的?|原|这条)连接)?[。！!\s]*$/u.test(request)
   let originalPair
   let primary
   if (faultFollowup && names.diagnose && sessionId) {

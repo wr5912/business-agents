@@ -53,7 +53,7 @@ test('明确要求原连接实测时先查同轮候选，再发一次同范围�
   }, 1, 1)
   result('diagnose', { run_id: 'run-fault-fixture', composition_id: 'troubleshooting-business-access', status: 'completed' }, 1, 1)
   add('turn/start', { turn: 2 })
-  user('verify-request', '按刚才的连接做源端 TCP 探测')
+  user('verify-request', '请从原客户端复测这条连接。')
   const [lookup] = await response()
   assert.equal(lookup.name, available[0])
   call('lookup', lookup.name, JSON.parse(lookup.arguments), 2, 1)
@@ -72,7 +72,7 @@ test('明确要求原连接实测时先查同轮候选，再发一次同范围�
 
   add('turn/start', { turn: 3 })
   const neighbor = { ...state.candidates[0], value: 'neighbor', ip: '192.0.2.5' }
-  user('compare-request', `按刚才的连接从 ${neighbor.ip} 做旁路 TCP 探测`)
+  user('compare-request', `从 ${neighbor.ip} 再测一下刚才的连接。`)
   const [compareLookup] = await response()
   assert.equal(compareLookup.name, available[0])
   call('compare-lookup', compareLookup.name, JSON.parse(compareLookup.arguments), 3, 1)
