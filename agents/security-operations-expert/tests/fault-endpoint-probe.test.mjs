@@ -42,6 +42,13 @@ test('plans each endpoint gap and the distinct service checks without depending 
   assert.deepEqual(planAccessChecks(detail, '排查这条连接，只查记录'), [])
   assert.deepEqual(planAccessChecks(detail, '排查这条连接是否被策略禁止访问').map(x => x.check), ['source-reachability', 'target-reachability', 'instance-tcp', 'target-listener'])
   assert.deepEqual(planAccessChecks({ ...detail, scope: { time: { query_window: {} } } }, '排查这条连接'), [])
+  const request = '只读排查 172.16.138.197 访问 172.16.138.210 的 TCP/36000 为什么不通。'
+  const recent = { ...detail, scope: { time: { initial_log_window: { from: '2026-11-30T07:20:00Z', to: '2026-11-30T07:30:00Z' } } } }
+  const warning = { reason: 'SOC 图谱查询 HTTP 403' }
+  assert.deepEqual(planAccessChecks({ ...recent, gaps: [warning], diagnostic_loop: { denied_sources: ['ai-soc-graph'] } }, request).map(x => x.check),
+    ['source-reachability', 'target-reachability', 'instance-tcp', 'target-listener'])
+  assert.deepEqual(planAccessChecks({ ...recent, gaps: [warning], diagnostic_loop: { blocker: { kind: 'soc-authentication' } } }, request), [])
+  assert.deepEqual(planAccessChecks({ ...recent, gaps: [warning] }, request), [])
 })
 
 test('only a direct request for the original endpoint authorizes the runtime check', () => {
@@ -94,6 +101,25 @@ test('the actual listener tool reports TCP bindings only for a local target', as
   ])
   assert.equal(broken.observation.outcome, 'execution_failed')
   assert.equal(captured.observation.state, 'listening')
+})
+
+test('a controlled loopback service changes from listening to refused and recovers', async t => {
+  const target = '127.0.0.1'
+  const server = createServer()
+  t.after(() => { if (server.listening) server.close() })
+  const listen = port => new Promise(resolve => server.listen(port, target, resolve))
+  await listen(0)
+  const port = server.address().port
+  const connect = () => observeInstanceEndpoint({ mode: 'tcp', target, port })
+  const listener = () => observeInstanceListener({ target, port })
+  assert.equal((await connect()).outcome, 'connected')
+  assert.equal((await listener()).state, 'listening')
+  await new Promise(resolve => server.close(resolve))
+  assert.equal((await connect()).outcome, 'refused')
+  assert.equal((await listener()).state, 'no_listener')
+  await listen(port)
+  assert.equal((await connect()).outcome, 'connected')
+  assert.equal((await listener()).state, 'listening')
 })
 
 test('actual socket result retains the instance observation point and the recorded SOC gap', async t => {

@@ -227,7 +227,7 @@ html body main.fault-answer[data-fault-business] .report-id {font-size:12px;over
     <section class="answer-section" id="overview-section">
       <h2 class="reply-section-title"><span class="section-number">1</span><span>{{OVERVIEW_TITLE}}</span></h2>
       <div class="overall-verdict" data-verdict-tone="{{ROOT_TONE}}"><strong class="judgement-lead">{{ROOT_TITLE}}</strong>{{ROOT_NOTE}}{{ROOT_EVIDENCE}}{{ROOT_NEXT}}</div>
-      <dl class="overview-facts"><div><dt>{{OBJECT_LABEL}}</dt><dd>{{CONNECTION}}</dd></div>{{IMPACT}}{{PATH}}{{RELATED}}<div><dt>排查进展</dt><dd class="progress-counts"><span>已排除 <b>{{EXCLUDED}}</b> 项</span><span>有检查结果、仍需判断 <b>{{REMAINING_COUNT}}</b> 项</span><span>本次未检查 <b>{{UNCOVERED}}</b> 项</span></dd></div></dl>
+      <dl class="overview-facts"><div><dt>{{OBJECT_LABEL}}</dt><dd>{{CONNECTION}}</dd></div>{{IMPACT}}{{LOG_WINDOW}}{{PATH}}{{RELATED}}<div><dt>排查进展</dt><dd class="progress-counts"><span>已排除 <b>{{EXCLUDED}}</b> 项</span><span>有检查结果、仍需判断 <b>{{REMAINING_COUNT}}</b> 项</span><span>本次未检查 <b>{{UNCOVERED}}</b> 项</span></dd></div></dl>
     </section>
     <section class="answer-section" id="checks-section"><h2 class="reply-section-title"><span class="section-number">2</span><span>{{CHECKS_TITLE}}</span></h2><div class="check-list">{{CHECKS}}</div></section>
     {{NEXT_SECTION}}
@@ -1122,6 +1122,7 @@ if(rows.length)applyFilter();
       .every(probe => (probe.observer?.nodeIp || probe.observer?.address) === observer);
     const sameAccess = sameNode && sourceProbe.target === sourceIp && targetProbe.target === targetIp
       && tcpObservation.target === targetIp && Number(tcpObservation.port) === Number(port);
+    const currentSourceOffline = !offline && socReportsCurrentOffline('source', endpointOf({ id: 'source-abnormal' }));
     const currentTargetOffline = !offline && socReportsCurrentOffline('target', endpointOf({ id: 'target-offline' }));
     const deviceOfflineObservation = offline && offlineObservation(endpointOf({ id: 'device-offline' }));
     const conflictingEvidence = rootStatus === 'CONFLICT' || causeRows.some(cause => cause.status === 'conflict');
@@ -1157,6 +1158,12 @@ if(rows.length)applyFilter();
       const auxiliaryOrigin = observerIp ? `从当前节点${observerIp}发起辅助探测` : '本次辅助探测';
       auxiliaryProbe = `${auxiliaryOrigin}到源地址有响应，目标地址未回应，连接 ${tcpEndpoint(tcpObservation)} 超时。`;
       judgementNext = `核对 ${targetIp} 的运行状态及接入接口，区分设备自身故障和接入链路故障。原客户端的实际访问仍需复测。`;
+    } else if (currentSourceOffline && sameAccess && !conflictingEvidence
+      && sourceProbe.outcome === 'no_reply' && targetProbe.outcome === 'reply' && tcpOutcome === 'connected') {
+      judgementTitle = '根因尚未确认，已将排查范围缩小到源设备及其接入链路。';
+      judgementNote = 'SOC 当前判定源设备离线。';
+      auxiliaryProbe = `${probeOrigin(sourceProbe) || '本次'}发起辅助探测，源地址未回应，目标地址有响应，成功连接 ${tcpEndpoint(tcpObservation)}。`;
+      judgementNext = `核对 ${sourceIp} 的运行状态及接入接口，再从原客户端复测实际访问。`;
     } else if (deviceOfflineObservation) {
       judgementNote = `设备离线（SOC 当前判定）。SOC 在 ${displayTime(deviceOfflineObservation.observedAt)} 探测设备不可达。`;
     } else if (offline) {
@@ -1178,7 +1185,8 @@ if(rows.length)applyFilter();
         judgementNote = `${serviceStatus.label}。` + (bothReplied ? bothReplyNote + '。'
           : targetReplied ? targetProbeNote + '。' : '')
           + `${probeOrigin(tcpObservation) || '本次'}成功连接 ${tcpEndpoint(tcpObservation)}。`
-          + (sourceReachability === 'no_reply' ? `${probeOrigin(sourceProbe) || '本次旁路'}探测源地址未收到回复。` : '') + sourceStop;
+          + (sourceReachability === 'no_reply' ? `${probeOrigin(sourceProbe) || '本次旁路'}探测源地址未收到回复。` : '')
+          + '从当前节点未复现 TCP 建连失败，原客户端的实际访问待核实。' + sourceStop;
         judgementNext = verifyBusiness
           + (bothReplied ? '若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。' : '');
       } else if (tcpOutcome === 'timeout' || tcpOutcome === 'refused') {
@@ -1191,7 +1199,14 @@ if(rows.length)applyFilter();
           : (bothReplied ? bothReplyNote + '。' : '') + (tcpProbe || '本次旁路探测') + connection;
         const listenerHost = targetIp ? ` ${targetIp} 上的` : '目标主机的';
         const originalClient = sourceIp ? ` ${sourceIp} ` : '原客户端';
-        judgementNext = `核对${listenerHost}服务监听，并从${originalClient}复测这条连接。`;
+        const listener = field('target-listener');
+        if (!conflictingEvidence && listener.state === 'no_listener' && listener.stage === 'proc-net'
+          && listener.target_ip === targetIp && listener.target_port === port && listener.protocol === 'tcp' && present(listener.observed_at)) {
+          judgementNote = `${displayTime(listener.observed_at)} 已在实际目标核对，TCP/${port} 当前未监听。`;
+          judgementNext = `核对${listenerHost}服务进程状态，并从${originalClient}复测这条连接。`;
+        } else {
+          judgementNext = `核对${listenerHost}服务监听，并从${originalClient}复测这条连接。`;
+        }
       } else if (targetReplied) {
         judgementNote = (bothReplied ? bothReplyNote : targetProbeNote) + '。';
       } else if (report.access_read_only === true || report.access_no_probe === true || rootStatus === 'INSUFFICIENT_CAPABILITY') {
@@ -1262,6 +1277,8 @@ if(rows.length)applyFilter();
       ? '<p class="section-note recovery-note"><strong>恢复复验</strong>　' + escapeReportText(
         `处置完成后，从原客户端 ${sourceIp} 复测 ${targetIp}:${port}/${protocol} 对应的实际业务地址，记录建连、预期业务响应和时间。`) + '</p>' : "";
     const asset = asObject(frozen.asset);
+    const initialWindow = asObject(frozen.time?.initial_log_window);
+    const initialWindowTimes = [displayTime(initialWindow.from), displayTime(initialWindow.to)];
     const offlineState = offline && present(asset.assetId) ? evidence.find(entry =>
       entry.item.check === "soc-state" && sameRun(entry) && entry.item.execution_status === "completed"
       && String(entry.item.assetId) === String(asset.assetId)
@@ -1276,6 +1293,8 @@ if(rows.length)applyFilter();
       OBJECT_LABEL: offline ? "\u5F02\u5E38\u5BF9\u8C61" : "\u8BBF\u95EE\u5BF9\u8C61",
       CONNECTION: offline ? `设备 ${text(objects.asset ?? asset.ip, "未核")}${offlineStatus}` : `${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")} \xB7 ${protocol}/${text(port, "?")}`,
       IMPACT: fragment(offline ? "<div><dt>业务影响</dt><dd>" + escapeHtml(businessImpact) + "</dd></div>" : ""),
+      LOG_WINDOW: fragment(!offline && initialWindowTimes.every(Boolean)
+        ? `<div><dt>近期日志初查</dt><dd>${escapeHtml(initialWindowTimes.join(' 至 '))}</dd></div>` : ''),
       PATH: fragment(pathOverview),
       RELATED: fragment(relatedText),
       EXCLUDED: excluded.length,

@@ -13,6 +13,7 @@ import { assetOnboardingBackground, businessAccessRequest, deviceOfflineRequest,
 import { inventoryTargetForTurn, markNamedAccessSubmitted, namedAccessEndpoints, selectedAssetTargets,
   targetBindingProblem, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 import { selectTroubleshootingRun } from './security-report-source.mjs'
+import { accessEvidenceScope } from './fault-field-verification.mjs'
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager']
@@ -933,6 +934,11 @@ export function apply(ctx, _config, dependencies = {}) {
       return { isError: true, error: { message: error.message }, content: [{ type: 'text', text: error.message }] }
     }
     if (window) exec.arguments = { ...exec.arguments, ...window }
+    if (!offlineTool && !exec.arguments?.resume_run_id) {
+      const { lookupRecent: _provided, ...args } = exec.arguments ?? {}
+      exec.arguments = !args.from && !args.to && accessEvidenceScope(request, { input: args }) !== 'records'
+        ? { ...args, lookupRecent: true } : args
+    }
     faultStarts.set(agent, { turnSeq: boundary.seq, userId, callId: exec.callId })
     if (targets?.access?.state === 'ready') markNamedAccessSubmitted(agent, targets.access.originId)
     const result = await next()

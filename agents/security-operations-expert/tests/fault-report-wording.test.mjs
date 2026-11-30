@@ -364,6 +364,73 @@ test('独立设备离线报告的概况明确 SOC 判定及待定位的离线原
   assert.doesNotMatch(render(report), /设备离线（SOC 当前判定）/u)
 })
 
+test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t => {
+  const run_id = 'run-tcp36000-acceptance'
+  const source = { ip: '172.16.138.197', assetId: 197 }
+  const target = { ip: '172.16.138.210', assetId: 210 }
+  const port = 36000
+  const at = '2026-11-30T15:30:00Z'
+  const observer = { nodeIp: '172.16.138.228' }
+  const status = (side, endpoint, down) => ({
+    id: side, run_id, check: `${side}-soc-state`, execution_status: 'completed',
+    observation_mode: 'SOC_LATEST', ip: endpoint.ip, assetId: endpoint.assetId, online: down ? 'offline' : 'online',
+    atoms: [{ id: `${side}-current-probe`, object_id: `asset:${endpoint.assetId}`, predicate: `${side}-online`, value: !down,
+      provenance_verified: true, result: 'observed', applicability: 'applicable', observation_mode: 'SOC_LATEST', observed_at: at }],
+    stateEvidence: { signals: [{ source: 'PROBE_OR_COLLECTION_CONFIRMATION', outcome: down ? 'unreachable' : 'reachable',
+      validity: 'CURRENT', supportsOnline: !down, observedAt: at }] },
+  })
+  const sample = ({ sourceDown = false, targetDown = false, sourceReply = 'reply', targetReply = 'reply',
+    outcome = 'connected', listener = 'target_unavailable' } = {}) => ({
+    run_id, kind: 'business-access', scope: { source, target, protocol: 'tcp', port,
+      time: { initial_log_window: { from: '2026-11-30T15:20:00Z', to: at } } },
+    unified_conclusion: { rootCause: { statusCode: 'UNKNOWN' } },
+    causes: ['source-abnormal', 'target-offline', 'service-not-listening', 'policy-block', 'link-abnormal'].map(id => ({ id, status: 'unknown' })),
+    items: [status('source', source, sourceDown), status('target', target, targetDown),
+      { id: 'port', run_id, check: 'portEvidence', execution_status: 'completed', evidence: { status: 'NO_RECORD' } }],
+    field_checks: [
+      { check: 'source-reachability', tool: 'instance-icmp', observation: { outcome: sourceReply, target: source.ip, observer } },
+      { check: 'target-reachability', tool: 'instance-icmp', observation: { outcome: targetReply, target: target.ip, observer } },
+      { check: 'instance-tcp', tool: 'instance-tcp', observation: { outcome, target: target.ip, port, observer } },
+      { check: 'target-listener', tool: 'local-listener', observation: { state: listener, target_ip: target.ip, target_port: port,
+        protocol: 'tcp', stage: listener === 'no_listener' ? 'proc-net' : 'local-interface', observed_at: at } },
+    ],
+  })
+  const overview = report => render(report).match(/<section class="answer-section" id="overview-section">[\s\S]*?<\/section>/u)?.[0]
+
+  await t.test('1 旁路正常，原客户端仍需核实', () => {
+    const html = overview(sample())
+    assert.match(html, /从当前节点未复现 TCP 建连失败，原客户端的实际访问待核实/u)
+    assert.match(html, /近期日志初查.*2026-11-30 15:20:00 至 2026-11-30 15:30:00/u)
+    assert.doesNotMatch(html, /用户误报|根因已确认/u)
+  })
+  await t.test('2 源端可信离线证据与对照一致时收窄到源侧', () => {
+    const html = overview(sample({ sourceDown: true, sourceReply: 'no_reply' }))
+    assert.match(html, /已将排查范围缩小到源设备及其接入链路/u)
+    assert.match(html, /SOC 当前判定源设备离线/u)
+    assert.doesNotMatch(overview(sample({ sourceReply: 'no_reply' })), /已将排查范围缩小到源设备/u)
+  })
+  await t.test('3 目标可信离线证据与对照一致时收窄到目标侧', () => {
+    const html = overview(sample({ targetDown: true, targetReply: 'no_reply', outcome: 'timeout' }))
+    assert.match(html, /已将排查范围缩小到目的设备及其接入链路/u)
+    assert.doesNotMatch(overview(sample({ targetReply: 'no_reply', outcome: 'timeout' })), /已将排查范围缩小到目的设备/u)
+  })
+  await t.test('4 两端有回应而端口失败，监听必须单独取证', () => {
+    for (const outcome of ['refused', 'timeout']) {
+      assert.match(overview(sample({ outcome })), /核对 172\.16\.138\.210 上的服务监听/u)
+      assert.doesNotMatch(overview(sample({ outcome })), /服务没启动|当前未监听|根因已确认/u)
+    }
+    const actual = overview(sample({ outcome: 'refused', listener: 'no_listener' }))
+    assert.match(actual, /已在实际目标核对，TCP\/36000 当前未监听/u)
+    assert.match(actual, /核对 172\.16\.138\.210 上的服务进程状态/u)
+    assert.doesNotMatch(actual, /根因已确认|服务没启动/u)
+  })
+  await t.test('5 旁路可达仍按原客户端实际路径和规则核查', () => {
+    const html = overview(sample())
+    assert.match(html, /若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中/u)
+    assert.doesNotMatch(html, /根因已确认|已确认策略阻断|已确认链路故障/u)
+  })
+})
+
 test('证据目录保留同次 Run 脱敏回执，并提供统一的浮窗操作', () => {
   const runId = 'run-evidence-panel'
   const html = render({

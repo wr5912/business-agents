@@ -27,8 +27,11 @@ export function accessEvidenceScope(request, detail) {
 
 export function planAccessChecks(detail, request) {
   const scope = accessEvidenceScope(request, detail)
+  const loop = detail?.diagnostic_loop
+  const scopedFailure = Array.isArray(loop?.denied_sources) && loop.denied_sources.length > 0 && !loop.blocker
   if (detail?.kind !== 'business-access' || detail.identity_blocker || scope === 'records'
-    || detail.gaps?.some(gap => /\b(?:401|403)\b|权限拒绝/u.test(gap.reason ?? ''))) return []
+    || loop?.blocker?.kind === 'soc-authentication'
+    || !scopedFailure && detail.gaps?.some(gap => /\b(?:401|403)\b|权限拒绝/u.test(gap.reason ?? ''))) return []
   const explicit = request.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/gu)?.filter(ip => isIPv4(ip)) ?? []
   if (explicit.some(ip => ip !== detail.input?.source?.ip && ip !== detail.input?.target?.ip)) return []
   const requestedPort = /\bTCP\s*[/／]\s*(\d{1,5})(?!\d)/iu.exec(request)?.[1]
