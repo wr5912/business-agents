@@ -9,6 +9,7 @@
 | `agents/<agent-id>/dsh/workspace/` | 运行指令、Skill 及业务参考资料 |
 | `agents/<agent-id>/dsh/presets/` | 原生 DSH Preset 与工具选择 |
 | `agents/<agent-id>/dsh/managed/` | Profile、业务插件和 MCP 客户端连接配置 |
+| `agents/<agent-id>/variants/<variant-id>/` | 算力变体的独立资产根。目录内的 `harness.yaml`、`dsh/` 和 `variant.json` 分别声明装载、存放原生文件和登记固定来源 |
 | [`contract/`](contract/CHANGELOG.md) | 版本化业务资产合同、公开接口与检验样例 |
 | `tools/` | 仓库资产维护工具 |
 
@@ -17,6 +18,8 @@
 托管与独立智能体使用同一套 DSH 原生 MCP 发现、调用、资源与重连机制。Harness 保存服务 ID、分组与工具选择；托管实例从平台当前登记动态取得连接参数及凭据，宿主回环服务通过平台 MCP 出口访问，不把现场 IP 固定在 Harness。独立实例使用目标环境的本地配置。分组 Token 由平台生成，保存分组即可取得连接。MCP 服务框架、LFX 和组合执行器由 `harness-engineering-platform` 维护并在平台端运行；用户组合、服务配置、Run 与实例状态由 `harness-engineering-platform-data` 管理，配置和开发方法由 `platform-manager-dsh-home` 维护。Harness 保持文件形式，不存入数据库。
 
 当前来源使用 `business:<agent-id>`，固定版本使用 `business:<agent-id>@<URL编码后的Git tag或commit>`。通过平台资产、评测和部署入口使用同一 Harness；未提交修改允许运行，dirty 仅提醒。独立部署保持智能体生命周期独立，使用平台组合服务仍需网络连接平台；包内提供运行依赖，模型及 MCP 现场连接由目标环境配置，会话、报告、日志和缓存留在实例运行目录。
+
+变体草稿使用 `business:<agent-id>/variants/<variant-id>`。登记后的运行来源追加 `@<40位Git提交>`，评测、实例和独立运行包按该来源读取同一份资产。变体名称、父版和已登记的资产提交由同目录下的 `variant.json` 记录。平台先固定资产提交，再写入登记文件。
 
 业务环境变量随 Harness 声明：公开参数的名称、默认值和填写说明统一放在 `dsh/workspace/deployment.env.example`，凭据只在 `harness.yaml` 的 `credential_environment_keys` 中声明名称。平台和独立包从同一份来源合同读取，新增、删除公开参数无需改平台变量清单。平台通过数据仓 `config/deployment.yaml` 的 `runtimeEnvironment` 覆盖，独立包通过 `config/deployment.env` 覆盖；显式空值保留。修改声明后重载平台实例，独立包重新导出；现场配置修改后执行 `./dsh-dev up --replace`。这些变更均复用标准 Runtime 镜像。
 

@@ -12,6 +12,7 @@ import yaml
 
 
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract" / "asset-contract.v1.schema.json"
+VARIANT_ID = re.compile(r"VAR-[A-Za-z0-9][A-Za-z0-9_-]{0,90}")
 
 
 @cache
@@ -27,7 +28,7 @@ def asset_validators():
     registry = Registry().with_resource(schema["$id"], Resource.from_contents(schema))
     return {
         name: Draft202012Validator({"$ref": f"{schema['$id']}#/$defs/{name}"}, registry=registry)
-        for name in ("harness", "manifest", "releaseManifest")
+        for name in ("harness", "manifest", "releaseManifest", "variantRegistration")
     }
 
 
@@ -72,6 +73,72 @@ def ephemeral_asset(path):
         return harness.get("agent", {}).get("retention") == "ephemeral"
     except (OSError, ValueError, yaml.YAMLError, AttributeError):
         return False
+
+
+def harness_files(candidate, excluded=()):
+    def walk(directory):
+        for path in sorted(directory.iterdir()):
+            if directory == candidate and path.name in excluded:
+                continue
+            if path.is_symlink():
+                raise ValueError(f"运行资产中不允许符号链接: {path.relative_to(candidate).as_posix()}")
+            # 与打包器相同，解释器生成缓存不属于 Harness 文件。
+            if path.name == "__pycache__":
+                continue
+            if path.name in {"node_modules", ".git"} or path.name.endswith((".sqlite", ".sqlite3")):
+                raise ValueError(f"运行资产含本地依赖或状态文件: {path.relative_to(candidate).as_posix()}")
+            if path.is_dir():
+                yield from walk(path)
+            elif path.is_file():
+                yield path
+
+    return walk(candidate)
+
+
+def validate_harness(candidate, aid, status, *, variant=False):
+    harness = yaml.safe_load(local_path(candidate, "harness.yaml").read_text(encoding="utf-8"))
+    require_asset_contract(harness, "harness", "harness.yaml")
+    if harness["agent"]["id"] != aid:
+        raise ValueError("Harness 与所属智能体身份不一致")
+    asset_status = harness["agent"].get("asset_status")
+    if asset_status is not None and asset_status != status:
+        raise ValueError("Harness asset_status 必须与 manifest.status 一致")
+    loading = harness["loadable_assets"]
+    for key in ("workspace", "preset_root", "managed_root"):
+        if not local_path(candidate, loading[key]).is_dir():
+            raise ValueError(f"装载目录不存在: {key}")
+    for key in ("profile_patch", "profile_manifest"):
+        if key in loading and not local_path(candidate, loading[key]).is_file():
+            raise ValueError(f"装载文件不存在: {key}")
+    preset = loading.get("preset_file", loading["preset_id"] + "/agent.cordis.yml")
+    if not local_path(local_path(candidate, loading["preset_root"]), preset).is_file():
+        raise ValueError("Preset 入口不存在")
+    if "guard" in loading and not local_path(local_path(candidate, loading["managed_root"]), loading["guard"]).is_file():
+        raise ValueError("Guard 入口不存在")
+    if not local_path(local_path(candidate, loading["workspace"]), "AGENTS.md").is_file():
+        raise ValueError("运行工作区缺少 AGENTS.md")
+    return sum(1 for _ in harness_files(candidate, ("variant.json",) if variant else ("variants",)))
+
+
+def validate_variant(candidate, aid, status):
+    if candidate.is_symlink() or not candidate.is_dir() or not VARIANT_ID.fullmatch(candidate.name):
+        raise ValueError("变体须使用 VAR- 编号和普通目录")
+    if (candidate / "variants").exists() or (candidate / "variants").is_symlink():
+        raise ValueError("变体资产根下不能再定义变体")
+    record_path = local_path(candidate, "variant.json")
+    if record_path.exists():
+        if not record_path.is_file():
+            raise ValueError("variant.json 须为普通文件")
+        record = json.loads(record_path.read_text(encoding="utf-8"))
+        require_asset_contract(record, "variantRegistration", record_path.name)
+        if record["agent_id"] != aid or record["id"] != candidate.name:
+            raise ValueError("variant.json 的所属智能体或变体编号与目录不一致")
+        if record["variant_name"].strip() != record["variant_name"]:
+            raise ValueError("variant.json 的变体名称首尾须无空白")
+        if record["parent_commit"] == record["source_commit"]:
+            raise ValueError("变体和父版须使用不同的 Git 提交")
+    # 登记文件在首次冻结提交之后保存。尚未登记的目录也须满足原生 Harness 合同。
+    return validate_harness(candidate, aid, status, variant=True)
 
 
 def validate(root, *, active_only=False):
@@ -130,41 +197,23 @@ def validate(root, *, active_only=False):
             except ValueError as exc:
                 errors.append(f"{aid}: evaluation_path 无效: {exc}")
         assets += 1
-        source = agent
         try:
-            candidate = local_path(root, source["path"])
-            harness = yaml.safe_load(local_path(candidate, "harness.yaml").read_text(encoding="utf-8"))
-            require_asset_contract(harness, "harness", "harness.yaml")
-            if harness["agent"]["id"] != aid:
-                raise ValueError("Harness 与目录的 Agent 身份不一致")
-            asset_status = harness["agent"].get("asset_status")
-            if asset_status is not None and asset_status != status:
-                raise ValueError("Harness asset_status 必须与 manifest.status 一致")
-            loading = harness["loadable_assets"]
-            for key in ["workspace", "preset_root", "managed_root"]:
-                if not local_path(candidate, loading[key]).is_dir():
-                    raise ValueError(f"装载目录不存在: {key}")
-            for key in ["profile_patch", "profile_manifest"]:
-                if key in loading and not local_path(candidate, loading[key]).is_file():
-                    raise ValueError(f"装载文件不存在: {key}")
-            preset = loading.get("preset_file", loading["preset_id"] + "/agent.cordis.yml")
-            if not local_path(local_path(candidate, loading["preset_root"]), preset).is_file():
-                raise ValueError("Preset 入口不存在")
-            if "guard" in loading and not local_path(local_path(candidate, loading["managed_root"]), loading["guard"]).is_file():
-                raise ValueError("Guard 入口不存在")
-            if not local_path(candidate, loading["workspace"]).joinpath("AGENTS.md").is_file():
-                raise ValueError("运行工作区缺少 AGENTS.md")
-            for path in candidate.rglob("*"):
-                if path.is_symlink():
-                    raise ValueError("运行资产中不允许符号链接")
-                # 与打包器相同，解释器生成缓存不属于 Harness 文件。
-                if "__pycache__" in path.relative_to(candidate).parts:
-                    continue
-                if path.name in {"node_modules", ".git"} or path.name.endswith((".sqlite", ".sqlite3")):
-                    raise ValueError(f"运行资产含本地依赖或状态文件: {path.relative_to(candidate).as_posix()}")
-                files += path.is_file()
+            candidate = local_path(root, agent["path"])
+            files += validate_harness(candidate, aid, status)
+            variants = local_path(candidate, "variants")
+            if not variants.exists():
+                continue
+            if not variants.is_dir():
+                raise ValueError("variants 须为普通目录")
         except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
-            errors.append(f"{aid} ({source.get('path')}): {exc}")
+            errors.append(f"{aid} ({agent['path']}): {exc}")
+            continue
+        for variant in sorted(variants.iterdir()):
+            assets += 1
+            try:
+                files += validate_variant(variant, aid, status)
+            except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
+                errors.append(f"{aid} ({variant.relative_to(root).as_posix()}): {exc}")
     discovered = {p.name for p in (root / "agents").iterdir() if p.is_dir() and not ephemeral_asset(p)}
     if discovered != ids:
         errors.append("manifest.yaml 未完整列出所有 Agent")

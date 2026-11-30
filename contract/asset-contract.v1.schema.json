@@ -1,11 +1,12 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.hep-lab.invalid/business/asset-contract/1.2.0/schema.json",
+  "$id": "https://schemas.hep-lab.invalid/business/asset-contract/1.3.0/schema.json",
   "title": "HEP 业务资产合同",
   "oneOf": [
     { "$ref": "#/$defs/harness" },
     { "$ref": "#/$defs/manifest" },
-    { "$ref": "#/$defs/releaseManifest" }
+    { "$ref": "#/$defs/releaseManifest" },
+    { "$ref": "#/$defs/variantRegistration" }
   ],
   "$defs": {
     "text": { "type": "string", "minLength": 1 },
@@ -64,6 +65,22 @@
       }
     },
     "sha256": { "type": "string", "pattern": "^[a-f0-9]{64}$(?![\\s\\S])" },
+    "gitCommit": { "type": "string", "pattern": "^[a-f0-9]{40}$(?![\\s\\S])" },
+    "variantId": { "type": "string", "pattern": "^VAR-[A-Za-z0-9][A-Za-z0-9_-]{0,90}$(?![\\s\\S])" },
+    "variantRegistration": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["schema_version", "id", "agent_id", "variant_name", "compute_tier", "parent_commit", "source_commit"],
+      "properties": {
+        "schema_version": { "const": 1 },
+        "id": { "$ref": "#/$defs/variantId" },
+        "agent_id": { "$ref": "#/$defs/id" },
+        "variant_name": { "type": "string", "minLength": 1, "maxLength": 120, "pattern": "^[^\\u0000-\\u001f\\u007f]*\\S[^\\u0000-\\u001f\\u007f]*$(?![\\s\\S])" },
+        "compute_tier": { "enum": ["low", "medium"] },
+        "parent_commit": { "$ref": "#/$defs/gitCommit" },
+        "source_commit": { "$ref": "#/$defs/gitCommit" }
+      }
+    },
     "managedEntry": {
       "$ref": "#/$defs/relativePath",
       "type": "string",

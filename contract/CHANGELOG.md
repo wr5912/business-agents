@@ -1,5 +1,9 @@
 # 业务资产合同变更记录
 
+## 1.3.0
+
+算力变体在 `agents/<agent-id>/variants/<variant-id>/` 使用独立的原生 Harness。可在资产提交固定后通过 [`variant.json` 样例](fixtures/variant-registration.json) 对照 `#/$defs/variantRegistration` 登记，文件版本为整数 `1`。原有文档合同保持兼容。
+
 ## 1.2.0
 
 `harness.yaml` 可声明 `asset_builds`。受控编译按 Managed 入口保存制品来源、工具链和摘要，供固定版本装载和审读核验。未使用受控编译的 Harness 可省略该字段。

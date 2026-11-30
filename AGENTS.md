@@ -2,6 +2,8 @@
 
 每个 `agents/<agent-id>/` 保存一个业务的设计、当前验收口径和主线运行资产，由根级 `manifest.yaml` 索引。`tools/check_agents.py` 核对 active Agent 的 `evaluation_path` 和 Harness 声明。运行行为指令位于各资产的 `dsh/workspace/AGENTS.md`。
 
+【判断】算力变体独立保存在 `agents/<agent-id>/variants/<variant-id>/`，该目录的 `harness.yaml` 与原生 `dsh/` 并列。主线资产范围排除根级 `variants/`。登记文件 `variant.json` 固定父版和变体资产提交，名称变更不改变运行来源。
+
 【判断】保持 `harness.yaml` 声明的相对装载路径完整。需求、定义、验收标准和主线 Harness 以文件维护。运行事实按域迁入 PostgreSQL，大对象保存在 artifacts。Run 必须保存本仓库提交与评测文件摘要，后续编辑只影响新 Run。DSH Session 和 HOME 保持原生，会话、日志、缓存和依赖目录仍按本地运行资产管理。参见程序仓 `harness-engineering-platform` 的 ADR-0001（`docs/adr/0001-data-ownership.md`）。
 
 测试智能体和临时数据不进 `main`。运行时创建的临时智能体统一使用 `zz-test-<runid>` 和 `ephemeral` 保留类。

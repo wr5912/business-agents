@@ -1,6 +1,8 @@
 import pytest
 import importlib.util
+import json
 from pathlib import Path
+import shutil
 import tempfile
 import hashlib
 
@@ -24,6 +26,7 @@ spec.loader.exec_module(checker)
     ("manifest-invalid-status.yaml", "manifest", "status"),
     ("release-manifest.yaml", "releaseManifest", None),
     ("release-manifest-invalid-path.yaml", "releaseManifest", "include"),
+    ("variant-registration.json", "variantRegistration", None),
 ])
 def test_asset_contract_fixtures(file, definition, invalid):
     fixture = checker.CONTRACT_PATH.parent / "fixtures" / file
@@ -51,6 +54,88 @@ def test_harness_asset_build_rejects_invalid_digest():
     value["asset_builds"]["dsh/managed/example.ts"]["esm_sha256"] = "invalid"
     with pytest.raises(ValueError, match="esm_sha256"):
         checker.require_asset_contract(value, "harness", fixture.name)
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("id", "../VAR-other"),
+    ("agent_id", "other/VAR-1"),
+    ("parent_commit", "main"),
+    ("source_commit", "b" * 40 + "\n"),
+    ("compute_tier", "large"),
+    ("variant_name", "   "),
+    ("asset_root", "agents/other"),
+])
+def test_variant_contract_rejects_invalid_registration(field, value):
+    fixture = checker.CONTRACT_PATH.parent / "fixtures/variant-registration.json"
+    record = json.loads(fixture.read_text(encoding="utf-8"))
+    record[field] = value
+    with pytest.raises(ValueError, match=field):
+        checker.require_asset_contract(record, "variantRegistration", "variant.json")
+
+
+@pytest.fixture
+def variant_assets(tmp_path):
+    root = tmp_path / "business"
+    parent = root / "agents/example"
+    for name in ("workspace", "managed", "presets/example"):
+        (parent / "dsh" / name).mkdir(parents=True)
+    for path in ("dsh/workspace/AGENTS.md", "dsh/managed/example.patch.yml",
+                 "dsh/presets/example/agent.cordis.yml", "evaluation.md"):
+        (parent / path).write_text("[]\n", encoding="utf-8")
+    (parent / "harness.yaml").write_text(yaml.safe_dump({
+        "schema_version": "1.0", "agent": {"id": "example"}, "loadable_assets": {
+            "workspace": "dsh/workspace", "managed_root": "dsh/managed", "preset_root": "dsh/presets",
+            "preset_id": "example", "profile_patch": "dsh/managed/example.patch.yml",
+        },
+    }), encoding="utf-8")
+    (root / "manifest.yaml").write_text(yaml.safe_dump({
+        "schema_version": 1, "agents": [{"agent_id": "example", "status": "active",
+                                        "path": "agents/example", "evaluation_path": "agents/example/evaluation.md"}],
+    }), encoding="utf-8")
+    variant = parent / "variants/VAR-example-low"
+    shutil.copytree(parent, variant, ignore=shutil.ignore_patterns("variants"))
+    fixture = checker.CONTRACT_PATH.parent / "fixtures/variant-registration.json"
+    return root, parent, variant, json.loads(fixture.read_text(encoding="utf-8"))
+
+
+def test_variant_validates_outside_parent_assets_and_accepts_frozen_draft(variant_assets):
+    root, parent, variant, record = variant_assets
+    draft = checker.validate(root)
+    assert draft["valid"], draft["errors"]
+    assert draft["asset_count"] == 2
+    assert draft["file_count"] == 2 * checker.validate_harness(parent, "example", "active")
+
+    (variant / "variant.json").write_text(json.dumps(record), encoding="utf-8")
+    assert checker.validate(root) == draft
+
+    (variant / "dsh/managed/example.patch.yml").unlink()
+    error = checker.validate(root)["errors"]
+    assert len(error) == 1
+    assert "variants/VAR-example-low" in error[0] and "profile_patch" in error[0]
+    assert checker.validate_harness(parent, "example", "active") > 0
+
+
+@pytest.mark.parametrize(("field", "value"), [
+    ("agent_id", "another"),
+    ("id", "VAR-another"),
+    ("variant_name", " 有多余空白 "),
+    ("source_commit", "a" * 40),
+])
+def test_variant_registration_belongs_to_its_parent_and_directory(variant_assets, field, value):
+    root, _, variant, record = variant_assets
+    record[field] = value
+    (variant / "variant.json").write_text(json.dumps(record), encoding="utf-8")
+    assert not checker.validate(root)["valid"]
+
+
+def test_variant_harness_and_links_have_separate_validation(variant_assets):
+    root, parent, variant, _ = variant_assets
+    (variant / "harness.yaml").write_text((parent / "harness.yaml").read_text().replace(
+        "id: example", "id: another", 1), encoding="utf-8")
+    assert "Harness 与所属智能体身份" in checker.validate(root)["errors"][0]
+    shutil.rmtree(variant)
+    variant.symlink_to(parent, target_is_directory=True)
+    assert "普通目录" in checker.validate(root)["errors"][0]
 
 
 def test_home_example_owner_must_be_active(tmp_path):
