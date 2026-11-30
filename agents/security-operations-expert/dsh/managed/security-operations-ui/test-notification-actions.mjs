@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { draftIncidentIds, notificationIncidentIds, notificationAction, investigationDraft, notificationList, investigationConclusion, incidentPresentation, notificationTone } from './notification-actions.ts'
+import { draftIncidentIds, notificationIncidentIds, notificationAction, investigationDraft, notificationList, investigationConclusion, incidentPresentation } from './notification-actions.ts'
 
 const activity = { type: 'INCIDENT_ACTIVITY', incidentId: ' INC-A ', incidentIds: ['INC-A', 'INC-B', '', null, {}], status: 'NEW' }
 const completed = { type: 'AI_INVESTIGATION_READY', incidentId: 'INC-A', isRead: true }
@@ -38,22 +38,24 @@ test('业务结论翻译为中文并区分风险，未知结论不冒充安全�
     ['NEW_UNRECOGNIZED_VALUE', '结论待确认', 'neutral'],
   ]) assert.deepEqual(investigationConclusion(verdict), { label, tone })
 })
-test('待复核使用结论文案和待复核底色，进行中的旧结果有明确标记', () => {
+test('待复核保留独立状态标签和结论文案，进行中的旧结果有明确标记', () => {
   const detail = { ...current('stale'), verdict: 'SUSPICIOUS' }
   assert.deepEqual(incidentPresentation('stale', detail), { tone: 'stale', conclusion: { label: '可疑', tone: 'warning', prefix: '结论' } })
   assert.equal(incidentPresentation('running', detail).conclusion.prefix, '上次结论')
   assert.equal(incidentPresentation('pending', detail).conclusion, undefined)
   assert.equal(incidentPresentation('completed', { ...detail, verdict: 'TRUE_POSITIVE' }).tone, 'danger')
 })
-test('批量通知不会因部分完成或误报而掩盖其他事件的状态', () => {
-  const tone = (a, b) => notificationTone(notificationAction(activity, { 'INC-A': a, 'INC-B': b }).states)
+test('批量事件各用自己的标签，误报不改变同条通知内其他事件的标签', () => {
   const safe = { ...current('completed'), verdict: 'FALSE_POSITIVE' }
-  assert.equal(tone(safe, current('running')), 'running')
-  assert.equal(tone(safe, current('pending', true)), 'pending')
-  assert.equal(tone(safe, current('failed')), 'failed')
-  assert.equal(tone(safe, current('stale')), 'stale')
-  assert.equal(tone(safe, undefined), 'neutral')
-  assert.equal(tone(safe, { ...current('completed'), verdict: 'TRUE_POSITIVE' }), 'danger')
+  for (const [other, expectedTone] of [
+    [current('running'), 'running'], [current('pending', true), 'pending'],
+    [current('failed'), 'failed'], [current('stale'), 'stale'], [undefined, 'neutral'],
+    [{ ...current('completed'), verdict: 'TRUE_POSITIVE' }, 'danger'],
+  ]) {
+    const { states } = notificationAction(activity, { 'INC-A': safe, 'INC-B': other })
+    assert.deepEqual(states.map(row => [row.id, incidentPresentation(row.state, row.detail).tone]),
+      [['INC-A', 'safe'], ['INC-B', expectedTone]])
+  }
 })
 test('自然文案不使用失败摘要，批量名称和描述各自对应', () => {
   const item = { type: 'INCIDENT', title: 'SOC 威胁通知', summary: '失败的旧摘要' }

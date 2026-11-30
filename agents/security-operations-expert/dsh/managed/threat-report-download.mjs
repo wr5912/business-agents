@@ -1,13 +1,13 @@
-import { constants, readFileSync } from 'node:fs'
+import { constants } from 'node:fs'
 import { open, realpath, writeFile, rename } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { join, resolve } from 'node:path'
 
+import { threatReportAction } from './threat-task-delivery.mjs'
+
 export const name = 'threat-report-download'
-export const inject = ['webServer', 'webStartup', 'tools', 'connection']
+export const inject = ['webServer', 'tools', 'connection']
 export const REPORT_ROUTE = '/api/threat-analysis/reports'
-// 平台生成的受信实例补丁；只读公开入口，不读取凭据。
-const BUSINESS_PATCH = '/opt/harness-business/business.patch.yml'
 const RUN = /^run-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const INCIDENT = /^INC-\d{8}-\d{6}$/
 const LIMIT = 1048576
@@ -57,40 +57,21 @@ async function saveArtifact(path, content) {
   await rename(temporary, path)
 }
 
-function publicUrlFromPatch() {
-  try {
-    const text = readFileSync(BUSINESS_PATCH, 'utf8')
-    const match = /^\s*publicUrl:\s*(\S+)\s*$/mu.exec(text)
-    return match?.[1]
-  } catch { return undefined }
-}
-
-// 会话链接只有在能解析出 http(s) 协议时才作为外链打开；站内绝对路径会被当作工作区文件。
-export function resolvePublicOrigin(read = publicUrlFromPatch) {
-  const value = (process.env.HARNESS_PUBLIC_ORIGIN || read() || '').trim()
-  if (!value) return undefined
-  try {
-    const parsed = new URL(value)
-    return ['http:', 'https:'].includes(parsed.protocol) ? parsed.origin : undefined
-  } catch { return undefined }
-}
-
-export async function publishReport(value, home, linkFor) {
+export async function publishReport(value, home) {
   if (value?.status !== 'completed' || value.delivery?.storage?.report?.storage !== 'local'
     || value.delivery.storage.report.status !== 'saved') return value
   const local = await readLocalReport(home, value.run_id)
   if (local.record.incident_id !== value.incident_id
     || local.record.delivery.storage.report.sha256 !== value.delivery.storage.report.sha256) throw new Error('ReportResultMismatch')
-  const internalPath = `${REPORT_ROUTE}/${value.run_id}/download`
-  const url = linkFor(internalPath)
-  if (typeof url !== 'string' || !/^(?:https?:\/\/|\/)/.test(url) || url.startsWith('//')
-    || /[\\\s#]/.test(url) || !url.endsWith(internalPath)) throw new Error('InvalidPublicReportPath')
   const next = structuredClone(value)
-  next.delivery.storage.report.download_url = url
-  const link = `**报告下载：** [下载 HTML 报告](<${url}>)`
-  next.delivery.markdown = next.delivery.markdown.replace(/^\*\*报告下载：\*\*[^\n]*$/m, link)
-  if (!next.delivery.markdown.includes(link)) next.delivery.markdown += `\n${link}\n`
-  // 只给本次工具执行的同一运行补交付地址，不改业务结论、报告字节或 SOC 请求。
+  const report = next.delivery.storage.report
+  delete report.download_url
+  report.download_ready = true
+  const action = threatReportAction(next)
+  if (!action) throw new Error('InvalidReportAction')
+  const summary = next.delivery.markdown.replace(/^\*\*报告下载：\*\*[^\n]*$/m, '').trimEnd()
+  next.delivery.markdown = summary.endsWith(action) ? `${summary}\n` : `${summary}\n\n${action}\n`
+  // 只更新本次运行的交付回执；不把部署地址写入摘要或运行记录。
   local.record.delivery = next.delivery
   await saveArtifact(join(local.directory, 'summary.md'), next.delivery.markdown)
   await saveArtifact(join(local.directory, 'result.json'), JSON.stringify(local.record, null, 2) + '\n')
@@ -128,14 +109,6 @@ export function createReportHandler(home, rejection = () => undefined) {
 export function apply(ctx) {
   const home = process.env.DSH_HOME
   if (!home) throw new Error('MissingReportHome')
-  const origin = resolvePublicOrigin(() => publicUrlFromPatch() || ctx.webStartup.publicUrl)
-  const publicPath = path => ctx.webServer.publicPath?.(path) ?? path
-  const linkFor = path => {
-    const mounted = publicPath(path)
-    if (typeof mounted !== 'string' || !mounted.startsWith('/') || mounted.startsWith('//')
-      || /[\\\s#]/.test(mounted)) throw new Error('InvalidPublicReportPath')
-    return origin ? origin + mounted : mounted
-  }
   ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: REPORT_ROUTE,
     handler: createReportHandler(home, request => ctx.connection.requestRejection(request)) }))
   const mounted = new WeakMap()
@@ -157,28 +130,30 @@ export function apply(ctx) {
         async execute(args, exec) {
           const value = await original.execute(args, exec)
           if (!batch) {
-            try { return await publishReport(value, home, linkFor) }
+            try { return await publishReport(value, home) }
             catch (error) {
-              if (value?.delivery?.markdown) value.delivery.markdown += `\n报告下载链接暂不可交付（${error?.constructor?.name ?? 'Error'}）；本地保存状态见上文。\n`
+              if (value?.delivery?.markdown) value.delivery.markdown += `\n报告下载暂不可交付（${error?.constructor?.name ?? 'Error'}）；本地保存状态见上文。\n`
               return value
             }
           }
           if (!Array.isArray(value?.results)) return value
           const next = structuredClone(value)
-          const links = []
+          const actions = []
           for (const item of next.results) {
             if (item.status !== 'completed' || !RUN.test(item.run_id ?? '')) continue
             try {
               const local = await readLocalReport(home, item.run_id)
               if (local.record.incident_id !== item.incident_id) continue
-              const published = await publishReport(local.record, home, linkFor)
-              item.download_url = published.delivery.storage.report.download_url
-              links.push(`- ${item.incident_id}：[下载 HTML 报告](<${item.download_url}>)`)
-            } catch { links.push(`- ${item.incident_id}：本次报告下载链接未核验，未重新研判。`) }
+              const published = await publishReport(local.record, home)
+              const action = threatReportAction(published)
+              if (!action) throw new Error('InvalidReportAction')
+              item.download_ready = true
+              actions.push(action)
+            } catch { actions.push(`- ${item.incident_id}：本次报告下载未核验，未重新研判。`) }
           }
-          if (links.length) {
+          if (actions.length) {
             const summary = original.output.render(args, value).filter(part => part.type === 'text').map(part => part.text).join('\n')
-            next.report_delivery_markdown = `${summary}\n\n报告下载：\n${links.join('\n')}`
+            next.report_delivery_markdown = `${summary}\n\n报告下载：\n\n${actions.join('\n\n')}`
           }
           return next
         },

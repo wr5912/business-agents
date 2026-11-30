@@ -2,9 +2,10 @@ import { buildInspectionCard, EXECUTION_BOUNDARY } from './model.mjs'
 import { buildAdvice } from './advice.mjs'
 import { createHash } from 'node:crypto'
 import { renderInspectionDocument } from './template.mjs'
+import { displayBusinessTime } from '../business-html.mjs'
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
-const plain = value => String(value ?? '').replace(/按\s*A[1-4]\s*[：:]?\s*/g,'').replace(/\bA[1-4][：:]\s*/g,'')
+const plain = value => displayBusinessTime(value).replace(/按\s*A[1-4]\s*[：:]?\s*/g,'').replace(/\bA[1-4][：:]\s*/g,'')
 
 /** 小体积只读聊天视图；设备逐行数据留在同 Run 明细和原 HTML。 */
 export function renderInspectionChat(result) {
@@ -29,7 +30,7 @@ body{margin:0;color:var(--dsw-alias-text-primary,#253345);background:var(--dsw-a
 <p>离线 ${counts.offline} 台；未采集状态 ${counts.socUnknown} 台；未绑定模板 ${counts.noTemplate} 台；未采集基线 ${counts.noData} 台；无适用规则 ${counts.noMatchRules} 条。</p><p>${vulnerabilityText}</p>
 ${groups.length ? '<h3>重点建议（尚未执行）</h3>'+groups.map(g=>`<p><strong>${escape(g.title)} ${g.count} 项：</strong>${escape(plain(g.advice))}</p>`).join('') : '<p>当前未取得需要处理的异常；完整结论及适用范围见报告。</p>'}
 <details><summary>查看验证标准与证据缺口</summary>${groups.map(g=>`<p><strong>${escape(g.title)}：</strong>${escape(plain(g.verification))}</p>`).join('')}<p>${escape(EXECUTION_BOUNDARY)}</p></details>
-<details><summary>查看范围与统计口径</summary><p>${result.scope?.requested?.all ? '全部纳管资产' : '本次冻结筛选范围'}，${counts.scopeCount ?? counts.devices} 台；冻结时间 ${escape(result.scope?.frozen_at ?? '未提供')}。</p><p>未绑定模板、未采集和完整无适用检查对是已取得的状态，不计正常或通过，也不计真实执行缺口。实际读取失败、未执行、主体冲突或必需证据缺失才计缺口。</p></details>
+<details><summary>查看范围与统计口径</summary><p>${result.scope?.requested?.all ? '全部纳管资产' : '本次冻结筛选范围'}，${counts.scopeCount ?? counts.devices} 台；冻结时间 ${escape(displayBusinessTime(result.scope?.frozen_at) || '未提供')}。</p><p>未绑定模板、未采集和完整无适用检查对是已取得的状态，不计正常或通过，也不计真实执行缺口。实际读取失败、未执行、主体冲突或必需证据缺失才计缺口。</p></details>
 <details><summary>查看报告来源</summary><p>运行：<code>${escape(model.runId)}</code></p><p>在当前对话继续查看设备、规则或证据明细；原 HTML 使用本条回答的原生文件入口预览或下载。打印位于原报告内，均沿用本次运行。</p></details>
 </main></body></html>`
 }

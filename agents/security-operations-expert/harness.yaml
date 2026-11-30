@@ -59,3 +59,66 @@ security:
   model_can_write_managed_plane: false
 provenance:
   archive_manifest: ../../../history/imports/security-operations-expert-2026-09-15/source-manifest.json
+asset_builds:
+  dsh/managed/asset-onboarding-runtime.ts:
+    schema_version: 1
+    entry_path: dsh/managed/asset-onboarding-runtime.ts
+    output_path: dsh/managed/asset-onboarding-runtime.mjs
+    compiler:
+      typescript: 5.9.3
+      esbuild: 0.25.12
+      platform_lock_sha256: e33feea5c3b85a441b3867f354d6247ac841a85cb7ee0609345ab12c22e3353c
+      standard_lock_sha256: 1d354daec354933570e3ea66bc0e6a017debeb05a822b7c543ffb4d79ff2afb0
+    dependencies_sha256: null
+    source_files:
+      - path: dsh/managed/asset-onboarding-presentation.d.mts
+        sha256: 3b1a1526c1c9ece2b6125da078c1416b3680740abc94d38e071ac081b962f117
+      - path: dsh/managed/asset-onboarding-presentation.mjs
+        sha256: 478efd3b7808b7e6ec822679fa142ec4913176bee5ad383761e5498082b0c8a8
+      - path: dsh/managed/asset-onboarding-runtime.ts
+        sha256: 5dc6bb078f9473bcf38ad8b7285445110b8b1e66bf648c1b8adb8a80c8f6ed40
+      - path: dsh/managed/asset-workbook.d.mts
+        sha256: c32d658aeb5d00f3dc0a2885b21da3f93973ae45ec9e1e53863008b5561c6ae8
+      - path: dsh/managed/asset-workbook.mjs
+        sha256: 05cc388d998832b80e6886dc435a4c7ba74fea9cc10d89ebc35e3ab632fc623b
+      - path: dsh/managed/attachment-reader/xlsx-extract.mjs
+        sha256: cc42b0995351cb64566f68a10b8dd517c08e0dd26a9f1e1f9740527f439db3c3
+      - path: dsh/managed/attachment-reader/xlsx-xml.mjs
+        sha256: 1ca7f90ec93e6bd0634cc8d03bc869fff9c077ea19311f25ff071ddf99bc5fb3
+      - path: dsh/managed/attachment-reader/zip-reader.mjs
+        sha256: f8142165ac9dfda80d052151a09de762156dc37178e982c8742439caf4218dff
+      - path: dsh/managed/business-html.d.mts
+        sha256: 9a63177666704154cc48c7f82a1050bbde13701706af6b7c404d60e436516a2a
+      - path: dsh/managed/business-html.mjs
+        sha256: 51935c11b396dce626cd39ac7b70e32bd4622a705391d0c9fa21a0c4bda5bb72
+      - path: dsh/managed/cross-module-evidence.d.mts
+        sha256: 358ea0b085623a210a3c29d6e5d5546ebc3ccbacb90f0df54ea6cc895f75c575
+      - path: dsh/managed/cross-module-evidence.mjs
+        sha256: 773d246dc0a83b011e8f570f564fb44047aa6c53cee9ceea488690583de27b6c
+      - path: dsh/managed/runtime-require.d.mts
+        sha256: 8be7c25b2f091a160eb1202d2c7aabb989e747c801069b07a8704a6ed2aca334
+      - path: dsh/managed/runtime-require.mjs
+        sha256: 32a1475016b9fa2abbba93ac326e02afcb94b95cda1a2f3852f92034a98d5665
+      - path: dsh/managed/security-report-source.mjs
+        sha256: 1b94eeb70a8fc31179146183d7f99d8b151890615e5b4ea8d1f825574a86e257
+      - path: dsh/managed/workspace-boundary.mjs
+        sha256: ffef3c91819d4687f7c1d99a120cd5e2ac18102f47a87e2e187feb796db235d7
+    source_sha256: 8d482549ccb906b1e805676c5079285774ec799fcf97d2345208a0f80db1fe80
+    platform_sources:
+      - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
+        sha256: d2f8306bb12a21d55097bd6774e26a343adbbae716d542f7f21a8fa75f0d1fcd
+    platform_sources_sha256: 84a13b47540e189e927aa4a158d52407462d71f5c2dfde416c762ce678473b36
+    source_inputs_version: 1
+    runtime_imports:
+      - node:crypto
+      - node:net
+      - node:fs/promises
+      - node:path
+      - node:timers/promises
+      - node:child_process
+      - node:url
+      - node:zlib
+      - node:fs
+      - node:module
+    build_digest: 406592d2aeaa541d285dea4df6615f3810ca76d28c83c4ce9c47fe866decc410
+    esm_sha256: b4678d59a0b3080aa9989f9512df4f6a0d84c10d3487e521c60a324b607f412d
