@@ -776,6 +776,19 @@ if(rows.length)applyFilter();
     };
     const resolvedAtoms = (ids) => (Array.isArray(ids) ? ids : []).map((id) => atomIndex.get(String(id))).filter((hit) => Boolean(hit) && atomUsable(hit));
     const fieldChecks = records(report.field_checks);
+    const liveReview = asObject(report.live_review);
+    const reviewEvent = asObject(liveReview.event);
+    const reviewOrigin = liveReview.origin === 'original' ? '原客户端' : '辅助探测';
+    const policyConfirmed = liveReview.state === 'confirmed' && liveReview.origin === 'original'
+      && present(reviewEvent.observer) && present(reviewEvent.rule);
+    const reviewText = ({
+      confirmed: policyConfirmed ? `${displayTime(reviewEvent.observed_at)}，防火墙 ${reviewEvent.observer} 的规则 ${reviewEvent.rule} 拒绝了原客户端建连。` : '',
+      no_match: `SOC 已回查${reviewOrigin}时段的防火墙日志，未查到匹配记录。`,
+      observed: `SOC 查到 ${liveReview.matches} 条${reviewOrigin}时段的匹配记录，原连接是否被阻断待核实。`,
+      partial: `SOC 防火墙日志仅返回部分结果，已返回记录未匹配${reviewOrigin}。`,
+      unverified: `SOC 未能核实${reviewOrigin}时段的防火墙日志覆盖情况。`,
+      failed: `SOC 防火墙日志回查失败。原因：${liveReview.reason}`,
+    })[liveReview.state] ?? '';
     const fieldFor = id => fieldChecks.filter(row => ({ 'source-abnormal': ['source-reachability', 'source-access', 'source-interface', 'endpoint-provider'],
       'target-offline': ['target-reachability', 'target-interface'],
       'service-not-listening': ['instance-tcp', 'target-listener', 'target-service'] })[id]?.includes(row.check));
@@ -821,6 +834,7 @@ if(rows.length)applyFilter();
     };
     const executedOf = (entry) => ["completed", "failed", "unavailable"].includes(String(entry?.item?.execution_status ?? ""));
     const coveredOf = (cause) => {
+      if (cause.id === 'policy-block' && reviewText) return true;
       const facts = factsFor(cause);
       if (cause.id === "soc-data-not-updated") return facts.some(executedOf);
       return fieldFor(cause.id).length > 0 || facts.some(executedOf) || resolvableFacts(cause.support?.evidence_ids).length > 0 || resolvableFacts(cause.refutation?.evidence_ids).length > 0 || resolvableFacts(cause.confirmation?.evidence_ids ?? cause.confirm?.evidence_ids).length > 0;
@@ -932,6 +946,7 @@ if(rows.length)applyFilter();
       const facts = factsFor(cause).filter(sameRun);
       if (id === "service-not-listening" && listeningUnrecorded(facts)) return status("端口状态待核查");
       if (id === "policy-block") {
+        if (policyConfirmed) return status('已确认是防火墙拒绝', 'danger');
         if (cause.status === "supported" || facts.some(entry => records(entry.item.policy_checks).some(check => check.status === "abnormal"))) return status("发现策略拒绝线索");
         if (hasPassOnly) return status("已查记录未发现策略阻断");
         if (flows.count === 0) return status("未查到匹配记录，策略影响待核查");
@@ -1106,10 +1121,13 @@ if(rows.length)applyFilter();
       const flows = cause.id === "policy-block" ? facts.filter((entry) => entry.item.check === "policyEvidence").map((entry) => `<p class="flow-fact">\u6D41\u91CF\u8BB0\u5F55\uFF1A${escapeReportText(observationSummary(entry))} ${cite(entry)}</p>`).join("") : "";
       const serviceRecords = cause.id === 'service-not-listening' && connectionRecords
         ? `<p class="flow-fact">${escapeReportText(connectionRecords)} ${cite(policyFlowItem)}</p>` : '';
-      const stateCode = refutedOf(cause) ? "refuted" : uncoveredItems.includes(String(cause.id)) ? "uncovered" : cause.status === "confirmed" ? "confirmed" : "pending";
+      const policyReview = cause.id === 'policy-block' && reviewText
+        ? `<p class="flow-fact">${escapeReportText(reviewText)}</p>` : '';
+      const stateCode = cause.id === 'policy-block' && policyConfirmed ? "confirmed"
+        : refutedOf(cause) ? "refuted" : uncoveredItems.includes(String(cause.id)) ? "uncovered" : cause.status === "confirmed" ? "confirmed" : "pending";
       const verdict = stateOf(cause);
       const sections = cause.id === "link-abnormal" ? candidateRows : "";
-      return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: verdict.tone, STATE_CODE: stateCode, STATE: verdict.label, FACTS: fragment(detail), OBJECTS: fragment(objectRows + sections + flows + serviceRecords + fieldFor(cause.id).map(fieldLine).join('')), REASON: reasonOf(cause) });
+      return faultFill("check", { INDEX: index + 1, LABEL: labelOf(cause), TONE: verdict.tone, STATE_CODE: stateCode, STATE: verdict.label, FACTS: fragment(detail), OBJECTS: fragment(policyReview + objectRows + sections + flows + serviceRecords + fieldFor(cause.id).map(fieldLine).join('')), REASON: cause.id === 'policy-block' && policyConfirmed ? '' : reasonOf(cause) });
     }).join("") || empty("\u672A\u4FDD\u5B58\u672C\u8F6E\u5019\u9009\u53CA\u9010\u9879\u68C0\u67E5\u3002");
     const pathLabels = pathNodes.map(node => node.name || node.id
       ? (node.name || node.id) + (node.ip ? "（"+node.ip+"）" : "") : node.ip);
@@ -1247,7 +1265,13 @@ if(rows.length)applyFilter();
     let judgementNext = nextSteps[0]?.title ?? (offline ? '核对设备的运行状态和接入接口。' : verifyBusiness);
     let showRootFacts = false;
     const endpointOutcome = asObject(report.endpoint_outcome);
-    if (rootStatus === "CONFIRMED") {
+    if (!offline && policyConfirmed) {
+      judgementTitle = '根因已确认 · 防火墙规则拒绝建连';
+      judgementTone = 'danger';
+      faultLocation = `防火墙 ${reviewEvent.observer}，规则 ${reviewEvent.rule}。`;
+      judgementNote = '';
+      judgementNext = '请核对该规则是否符合访问要求，处理后从原客户端复测。';
+    } else if (rootStatus === "CONFIRMED") {
       const hasTitle = typeof root.title === "string" && root.title.trim() && !/^undefine(d)?$/iu.test(root.title.trim());
       if (hasTitle && rootFacts.length) {
         judgementTitle = "根因已确认 · " + rootTitle;
@@ -1273,7 +1297,7 @@ if(rows.length)applyFilter();
         TCP_NOT_REPRODUCED: '原客户端已通过 TCP 建连。应用响应待核实。',
       })[endpointOutcome.code] ?? (field('source-access').outcome === 'no-route'
         ? '原客户端出站阶段。' : '原客户端 TCP 建连阶段，具体故障段待核实。');
-      judgementNote = fieldChecks.filter(row => row.tool === 'endpoint-observation').map(fieldText).filter(Boolean).join('');
+      judgementNote = fieldChecks.filter(row => row.tool === 'endpoint-observation').map(fieldText).filter(Boolean).slice(0, 2).join('');
       judgementNext = endpointOutcome.next;
     } else if (currentTargetOffline && (targetProbe.outcome === 'reply' || tcpOutcome === 'connected')) {
       faultLocation = '目标设备状态的观测结果不同，实际故障段待核实。';
@@ -1355,8 +1379,8 @@ if(rows.length)applyFilter();
         }
         if (matchesTargetPort && !conflictingEvidence) {
           faultLocation = tcpOutcome === 'refused'
-            ? '目标端口建连阶段（辅助探测）。优先核对目标监听及入站拒绝位置。原客户端故障段待核实。'
-            : '目标端口建连阶段（辅助探测）。需核实目标监听、路径转发和策略影响。原客户端故障段待核实。';
+            ? '目标端口建连被拒（辅助探测）。原客户端故障段待核实。'
+            : '目标端口建连超时（辅助探测）。原客户端故障段待核实。';
         }
         if (matchesTargetPort && !conflictingEvidence && listener.state === 'no_listener' && listener.stage === 'proc-net'
           && listener.target_ip === targetIp && listener.target_port === port && listener.protocol === 'tcp' && present(listener.observed_at)) {
@@ -1390,7 +1414,8 @@ if(rows.length)applyFilter();
         ? `SOC 记录的接口异常段为 ${abnormalPathSegments.map(check => check.object).join('、')}。原连接是否经过这些接口仍待核实。`
         : '原连接的故障段或阶段待核实。';
     }
-    const rootEvidence = auxiliaryProbe
+    const rootEvidence = policyConfirmed
+      ? `<p class="root-evidence"><strong>依据</strong>　${escapeReportText(reviewText)}</p>` : auxiliaryProbe
       ? `<p class="root-evidence"><strong>辅助探测</strong>　${escapeReportText(auxiliaryProbe)}</p>`
       : showRootFacts
         ? rootFacts.slice(0, 2).map((entry) => '<p class="root-evidence">' + faultFill("fact", {

@@ -22,6 +22,28 @@ function render(report, receipts = []) {
   return result.innerHTML
 }
 
+test('同次防火墙拒绝在聊天和下载中给出相同节点、规则和复测建议', () => {
+  const run_id = 'run-live-policy'
+  const report = { kind: 'business-access', run_id, field_checks: [], items: [],
+    causes: [{ id: 'policy-block', status: 'unknown' }],
+    input: { source: { ip: '192.0.2.17' }, target: { ip: '192.0.2.21' }, protocol: 'tcp', port: 443 } }
+  const artifacts = createFaultReportArtifacts(template, describeFaultReportTemplate(template, 'a'.repeat(40)))(report)
+  const review = { state: 'confirmed', origin: 'original', event: { observer: '192.0.2.99', rule: 'rule-42',
+    observed_at: '2026-11-30T08:00:00.500Z' } }
+  const delivered = mergeAccessChecks(artifacts.find(artifact => artifact.id === 'report').body,
+    { html: artifacts.find(artifact => artifact.id === 'chat').body }, run_id, [], { review })
+  for (const body of [delivered.html, delivered.chat.html]) {
+    const { report, receipts } = JSON.parse(body.match(/<script id="fault-presentation-data" type="application\/json">([\s\S]*?)<\/script>/u)[1])
+    const html = render(report, receipts)
+    const overview = html.match(/<section[^>]*id="overview-section">([\s\S]*?)<\/section>/u)[1]
+    assert.match(overview, /根因已确认 · 防火墙规则拒绝建连/u)
+    assert.match(overview, /防火墙 192\.0\.2\.99，规则 rule-42/u)
+    assert.match(overview, /2026-11-30 08:00:00/u)
+    assert.match(overview, /处理后从原客户端复测/u)
+    assert.match(html, /已确认是防火墙拒绝/u)
+  }
+})
+
 test('正式报告和聊天交付保留候选接入分段及接口，故障段保持待核实', () => {
   const run_id = 'run-candidate-sections'
   const step = (from, to, fromPort, toPort) => ({ from: { name: from }, to: { name: to }, fromPort, toPort, evidence: 'MAC_LEARNING' })
@@ -339,7 +361,7 @@ test('同一实例旁路对照区分两端有响应与源端无回复', () => {
   const refused = render(report)
   const overview = refused.match(/<div class="overall-verdict"[^>]*>.*?<\/div>/su)?.[0]
   assert.match(overview, /class="judgement-lead">目标地址可达，TCP\/8080 连接被拒绝<\/strong>/u)
-  assert.match(overview, /<strong>故障定位<\/strong>　目标端口建连阶段（辅助探测）。优先核对目标监听及入站拒绝位置。原客户端故障段待核实。/u)
+  assert.match(overview, /<strong>故障定位<\/strong>　目标端口建连被拒（辅助探测）。原客户端故障段待核实。/u)
   assert.match(overview, /<strong>辅助探测<\/strong>　从192\.0\.2\.30探测到源、目的地址均有响应，连接 192\.0\.2\.20:8080\/TCP 时被拒绝。<\/p>/u)
   assert.match(overview, /<strong>下一步<\/strong>　核对 192\.0\.2\.20 上的服务监听，并从 192\.0\.2\.10 复测这条连接。<\/p>/u)
   assert.match(refused, /从192\.0\.2\.30连接 192\.0\.2\.20:8080\/TCP，连接被拒绝。/u)

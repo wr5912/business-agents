@@ -104,7 +104,6 @@ export async function observeOriginalTcp(params, verification, user, invoke, sig
     || verified.provider !== 'SOC' || verified.action !== actionKey) return
   const unavailable = reason => ({ check: 'endpoint-provider', tool: 'endpoint-observation', observation: { reason } })
   const dataOf = value => value?.data ?? value?.result?.data ?? value?.result ?? value
-  const started = Date.now()
   const candidates = dataOf(await invoke('get_resp_actions_target_candidates', { actionKey }))
   if (!Array.isArray(candidates)) return unavailable('SOC 未返回可核对的原客户端探测候选。')
   const matches = candidates.filter(d => d.mode === 'device' && d.ip === params.sourceIp && typeof d.value === 'string' && d.value.trim())
@@ -112,6 +111,7 @@ export async function observeOriginalTcp(params, verification, user, invoke, sig
   const body = requestBody({ actionKey, params, target: { mode: 'device', value: matches[0].value } },
     { user, candidates: matches, originalPair: params, pairs: [] })
   const call = { arguments: JSON.stringify({ body }) }
+  const started = Date.now()
   let probe
   try {
     probe = receipt(call, { data: dataOf(await invoke('execute_resp_agent_actions', { body })) })
@@ -135,6 +135,8 @@ export async function observeOriginalTcp(params, verification, user, invoke, sig
   return { check: 'source-access', tool: 'endpoint-observation', observation: {
     device_ip: params.sourceIp, target_ip: params.targetIp, target_port: params.port, protocol: 'tcp',
     outcome, provider: 'SOC 源端 TCP 探测', observed_at: observed.observedAt, receipt_id: body.requestId,
+    started_at: new Date(Math.min(started, at)).toISOString(), execution_id: probe.data.executionId,
+    ...(portValid(observed.sourcePort) && { source_port: observed.sourcePort }),
   } }
 }
 

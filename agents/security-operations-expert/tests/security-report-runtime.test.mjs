@@ -63,11 +63,26 @@ async function fixture(t, kind = 'inspection', options = {}) {
       } : {}),
       ...(options.nativeGroup ? {
         currentGroup() { return { targetDigest } },
-        async listGroupTools() { return { _meta: { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: options.wrongDigest ? 'e'.repeat(64) : targetDigest } },
-          tools: ['get_composition_run', 'get_composition_artifact'].map(raw => ({ name: raw, inputSchema: { type: 'object' },
-            _meta: { 'io.deepseek.dsh/mcp-group-tool': { kind: 'tool', serverId: options.foreignOwner ? 'foreign-server' : 'platform-compositions', sourceName: raw } } })) } },
+        async listGroupTools(selected) {
+          const meta = { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: options.wrongDigest ? 'e'.repeat(64) : targetDigest } }
+          if (selected === 'soc-readonly' && options.logReview) return { _meta: meta, tools: [{
+            name: 'get_graph_path_evidence', inputSchema: { type: 'object',
+              properties: Object.fromEntries(['srcIp', 'dstIp', 'port', 'protocol', 'probeStartMs', 'probeEndMs'].map(key => [key, {}])) },
+            _meta: { 'io.deepseek.dsh/mcp-group-tool': { kind: 'tool', serverId: 'ai-soc-graph', sourceName: 'get_graph_path_evidence' } },
+          }] }
+          return { _meta: meta, tools: ['get_composition_run', 'get_composition_artifact'].map(raw => ({ name: raw, inputSchema: { type: 'object' },
+            _meta: { 'io.deepseek.dsh/mcp-group-tool': { kind: 'tool', serverId: options.foreignOwner ? 'foreign-server' : 'platform-compositions', sourceName: raw } } })) }
+        },
         async callGroupTool(selected, version, raw, args, meta, execution) {
           groupCalls.push({ selected, version, raw, args, meta, execution })
+          if (selected === 'soc-readonly' && raw === 'get_graph_path_evidence' && options.logReview) {
+            const { srcIp, dstIp, port, protocol, probeStartMs, probeEndMs } = args
+            return { structuredContent: { code: 200, data: {
+              sourceIp: srcIp, targetIp: dstIp, port, protocol, probeWindowRequested: true,
+              trafficEvidence: { status: 'AVAILABLE', scope: 'OPNSENSE_DECISIONS', windowStartMs: probeStartMs, windowEndMs: probeEndMs,
+                unassigned: [], hops: [], truncated: false },
+            } } }
+          }
           return nativeReads.get(raw)(args, execution)
         },
       } : {}),
@@ -485,7 +500,7 @@ test('受管排故保存含本机实测的统一报告，同轮不重复探测',
       { run_id: runId, check: 'portEvidence', execution_status: 'completed', status_detail: 'NO_RECORD' },
       { run_id: runId, check: 'endpointVerification', endpoint_verification: { source: { status: 'NO_REGISTERED_PROVIDER' } } },
     ] }
-  const f = await fixture(t, 'fault', { fieldReport: true, nativeGroup: true, chat: true, summaryDetail: detail,
+  const f = await fixture(t, 'fault', { fieldReport: true, nativeGroup: true, logReview: true, chat: true, summaryDetail: detail,
     request: `排查 ${ip} 访问 ${ip} 的 TCP/${port} 为什么不通` })
   const evidence = await collectAccessStage(f)
   const call = (await f.step(3)).find(chunk => chunk.block?.type === 'tool-call').block
@@ -500,8 +515,16 @@ test('受管排故保存含本机实测的统一报告，同轮不重复探测',
   assert.equal(f.readCalls.filter(read => read.args.artifactId === 'details').length, 1)
   assert.equal(result.value.sha256, result.value.source.delivered_sha256)
   assert.notEqual(result.value.sha256, result.value.source.original_sha256)
-  const checks = body => JSON.parse(body.match(/<script id="fault-presentation-data" type="application\/json">([\s\S]*?)<\/script>/u)[1]).report.field_checks
-  assert.deepEqual(checks(f.saved[0].data.toString()), checks(result.value.presentation.html))
+  const report = body => JSON.parse(body.match(/<script id="fault-presentation-data" type="application\/json">([\s\S]*?)<\/script>/u)[1]).report
+  const logCalls = f.groupCalls.filter(call => call.selected === 'soc-readonly')
+  assert.equal(logCalls.length, 1)
+  const tcp = evidence.value.field_checks.find(row => row.check === 'instance-tcp').observation
+  assert.equal(logCalls[0].args.probeStartMs, Date.parse(tcp.startedAt))
+  assert.equal(logCalls[0].args.probeEndMs, Date.parse(tcp.observedAt) + 1)
+  assert.equal(evidence.value.live_review.state, 'no_match')
+  assert.equal(evidence.value.live_review.origin, 'comparison')
+  assert.deepEqual(report(f.saved[0].data.toString()), report(result.value.presentation.html))
+  assert.deepEqual(report(result.value.presentation.html).live_review, evidence.value.live_review)
 })
 
 test('旧产物缺少明细时沿旧版明确授权的实例侧补证能力继续', async t => {
