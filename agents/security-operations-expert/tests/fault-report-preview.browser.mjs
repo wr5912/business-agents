@@ -75,7 +75,7 @@ const document = delivery.chat.html
   .replace('</head>', '<style>' + hostStyle + '</style>' + bridge + '</head>')
 const verdictColors = element => {
   const verdicts = [...element.querySelectorAll('.judgement-lead,.check-state')]
-  return Object.fromEntries(['地址可达', '端口可连接，业务状态待核查', '本次未检查应用登录'].map(label => [
+  return Object.fromEntries(['地址可达', '根因尚未确认，排查范围还无法缩小', '端口可连接，业务状态待核查', '本次未检查应用登录'].map(label => [
     label, verdicts.filter(row => row.textContent === label).map(row => getComputedStyle(row).color),
   ]))
 }
@@ -137,6 +137,7 @@ try {
       for (const surface of [frame.locator('main.fault-answer > .report-content'), preview.locator('.preview-content'),
         standalone.locator('main.fault-answer > .report-content')]) {
         const text = await surface.innerText()
+        assert.match(text, /根因尚未确认，排查范围还无法缩小[\s\S]*端口可连接，业务状态待核查/u)
         assert.match(text, /从192\.0\.2\.30探测到源、目的地址均有响应/u)
         assert.doesNotMatch(text, /安全运营实例/u)
         assert.match(text, /SOC 业务路径查询失败（get_graph_path_query）：HTTP 504，查询路径超时/u)
@@ -150,7 +151,7 @@ try {
         await page.emulateMedia({ colorScheme })
         await standalone.emulateMedia({ colorScheme })
         const colors = await frame.locator('main.fault-answer > .report-content').evaluate(verdictColors)
-        assert.deepEqual(Object.values(colors), [[expected[0], expected[0]], [expected[1], expected[1]], [expected[2]]])
+        assert.deepEqual(Object.values(colors), [[expected[0], expected[0]], [expected[1]], [expected[1]], [expected[2]]])
         assert.deepEqual(await preview.locator('.preview-content').evaluate(verdictColors), colors)
         assert.deepEqual(await standalone.locator('main.fault-answer > .report-content').evaluate(verdictColors), colors)
       }
