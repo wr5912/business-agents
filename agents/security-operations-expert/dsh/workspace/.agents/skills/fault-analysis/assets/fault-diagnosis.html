@@ -186,7 +186,10 @@ html body main.fault-answer[data-fault-business] .judgement-lead {
 .fault-answer [data-verdict-tone=danger] {--verdict-color:light-dark(#ae4036,#f0a299)}
 .fault-answer [data-verdict-tone=neutral] {--verdict-color:var(--muted)}
 .fault-answer .path-chain {font-weight:600}
-.fault-answer .path-alerts,.fault-answer .path-candidates {margin:4px 0 0;padding:0;list-style:none}
+.fault-answer .path-alerts {margin:4px 0 0;padding:0;list-style:none}
+.fault-answer .path-candidates {margin:4px 0 0;padding-inline-start:1.6em;list-style:decimal}
+.fault-answer .path-candidates > li + li {margin-top:3px}
+.fault-answer .path-candidate-group {margin-top:5px}
 .fault-answer .path-alert,.fault-answer .path-arrow[data-verdict-tone] {color:var(--verdict-color);font-weight:700}
 .fault-answer .path-arrow[data-verdict-tone] {padding-inline:.2em;border-radius:3px;background:color-mix(in srgb,var(--verdict-color) 15%,transparent)}
 html body main.fault-answer[data-fault-business] .check-state[data-verdict-tone] {color:var(--verdict-color,var(--ink));font-weight:600}
@@ -1113,7 +1116,7 @@ if(rows.length)applyFilter();
     const linkChecks = records(pathEntry?.item.link_checks);
     const verifiedLinks = linkChecks.filter(check => ["normal","abnormal"].includes(check.status)
       && typeof check.object === "string" && check.object.includes("→")).map(check => check.object);
-    let pathSummary;
+    let pathSummary = "";
     if (completePath) {
       const adjacent = pathLabels.slice(1).map((label, index) => `${pathLabels[index]} → ${label}`);
       const abnormal = adjacent.map(pair => {
@@ -1130,47 +1133,66 @@ if(rows.length)applyFilter();
       });
       pathSummary = `<span class="path-chain">${chain}</span><small>SOC 配置路径，实际转发待核实</small>`
         + (alerts.length ? `<ul class="path-alerts">${alerts.join("")}</ul>` : "");
-    } else if (candidateSections.length) {
+    }
+    if (candidateSections.length) {
       const shortLabel = node => text(node?.ip || node?.name || node?.id, "未知设备");
-      const macOnly = candidateSections.every(section => records(section.steps).every(step => step.evidence === "MAC_LEARNING"));
-      let hasCommonDevice = false;
-      const rows = candidateGroups.flatMap(sections => {
-        const singleMac = sections.flatMap(section => {
-          const steps = records(section.steps);
-          return steps.length === 1 && steps[0].evidence === "MAC_LEARNING" ? [{ section, step: steps[0] }] : [];
+      const isMac = step => step.evidence === "MAC_LEARNING";
+      const endpoints = new Set([sourceIp, targetIp].filter(Boolean));
+      const chains = candidateGroups.flatMap(sections => {
+        const segments = sections.map(section => records(section.steps));
+        const first = segments.map(steps => steps[0].from);
+        const last = segments.map(steps => steps.at(-1).to);
+        const headIds = first.map(node => node?.id);
+        const tailIds = last.map(node => node?.id);
+        const orderedMac = segments.map(steps => steps.every((step, i) => isMac(step) && step.from?.id && step.to?.id
+          && (i === 0 || steps[i - 1].to?.id === step.from.id)));
+        const next = tailIds.map((id, i) => {
+          const j = headIds.indexOf(id);
+          // 同组内只接续唯一的前后段，原连接的两端仍作为边界。
+          return id && orderedMac[i] && j >= 0 && j !== i && orderedMac[j]
+            && headIds.lastIndexOf(id) === j && tailIds.indexOf(id) === i && tailIds.lastIndexOf(id) === i
+            && !endpoints.has(last[i]?.ip) && !endpoints.has(first[j]?.ip) ? j : -1;
         });
-        // 只显示同一候选组内、按设备 ID 匹配到的两条接入关系。
-        const pairs = sourceIp && targetIp && sourceIp !== targetIp ? singleMac.flatMap(source => {
-          const middle = source.step.to?.id;
-          if (source.step.from?.ip !== sourceIp || !middle || middle === source.step.from?.id) return [];
-          return singleMac.filter(target => target.section !== source.section && target.step.from?.id === middle
-            && target.step.to?.ip === targetIp && target.step.to?.id !== middle).map(target => [source, target]);
-        }) : [];
-        const [incoming, outgoing] = pairs.length === 1 ? pairs[0] : [];
-        const groupRows = [];
-        if (incoming && outgoing) {
-          hasCommonDevice = true;
-          const device = shortLabel(incoming.step.to);
-          const relationship = [sourceIp, device, targetIp].join(" ┄ ");
-          const sharedPort = incoming.step.toPort && incoming.step.toPort === outgoing.step.fromPort ? incoming.step.toPort : "";
-          groupRows.push(`<li><span class="path-chain">${escapeReportText(relationship)}</span>`
-            + (sharedPort ? `<small>${escapeReportText(`${device}的两条记录均指向 ${sharedPort}`)}</small>` : "") + "</li>");
+        const hasPredecessor = new Set(next);
+        const used = new Set();
+        const rows = [];
+        for (const [index] of segments.entries()) {
+          if (hasPredecessor.has(index)) continue;
+          const steps = [];
+          for (let i = index; i >= 0 && !used.has(i); i = next[i]) {
+            steps.push(...segments[i]);
+            used.add(i);
+          }
+          rows.push({ steps, orderedMac: orderedMac[index] });
         }
-        for (const section of sections) {
-          if (section === incoming?.section || section === outgoing?.section) continue;
-          const steps = records(section.steps);
-          const branch = incoming && steps.length === 1 && steps[0].from?.ip === sourceIp;
-          const label = branch ? `源端另有关联 ${shortLabel(steps[0].to)}`
-            : steps.map(step => `${shortLabel(step.from)} → ${shortLabel(step.to)}`).join(" · ");
-          groupRows.push(`<li>${escapeReportText(label)}</li>`);
-        }
-        return groupRows;
+        // 无唯一首段的环状关系按原分段保留。
+        segments.forEach((steps, index) => {
+          if (!used.has(index)) rows.push({ steps, orderedMac: orderedMac[index] });
+        });
+        return rows;
       });
-      const title = hasCommonDevice ? "候选接入关系" : `已查到 ${candidateSections.length} 段候选链路`;
-      const note = hasCommonDevice ? "虚线表示 MAC 学习关系。" : "";
-      pathSummary = `<span>${title}（${macOnly ? "SOC 的 MAC 学习记录" : "SOC 路径查询"}）</span>`
-        + `<ul class="path-candidates">${rows.join("")}</ul><small>${note}原连接的首跳和中间三层转发仍待核实，故障段尚未确认。</small>`;
-    } else {
+      const rows = chains.flatMap(({ steps, orderedMac }) => {
+        if (orderedMac && steps.length > 1) {
+          const label = [steps[0].from, ...steps.map(step => step.to)].map(shortLabel).join(" ┄ ");
+          const sharedPorts = steps.slice(1).flatMap((step, index) =>
+            step.fromPort && steps[index].toPort === step.fromPort
+              ? [`${shortLabel(step.from)}的两条记录均指向 ${step.fromPort}`] : []);
+          return [`<li><span class="path-chain">${escapeReportText(label)}</span>`
+            + [...new Set(sharedPorts)].map(note => `<small>${escapeReportText(note)}</small>`).join("") + "</li>"];
+        }
+        return steps.map(step => {
+          const label = `${shortLabel(step.from)} ${isMac(step) ? "┄" : "→"} ${shortLabel(step.to)}`;
+          return `<li>${escapeReportText(label)}</li>`;
+        });
+      });
+      const steps = chains.flatMap(chain => chain.steps);
+      const title = chains.some(chain => chain.orderedMac && chain.steps.length > 1)
+        ? "候选接入关系" : `已查到 ${rows.length} 段候选链路`;
+      const note = steps.some(isMac) ? "虚线表示 MAC 学习关系。" : "";
+      const verification = completePath ? "候选关系的实际转发待核实。" : "原连接的首跳和中间三层转发仍待核实，故障段尚未确认。";
+      pathSummary += `<div class="path-candidate-group"><span>${title}（${steps.every(isMac) ? "SOC 的 MAC 学习记录" : "SOC 路径查询"}）</span>`
+        + `<ol class="path-candidates">${rows.join("")}</ol><small>${note}${verification}</small></div>`;
+    } else if (!completePath) {
       pathSummary = escapeReportText((verifiedLinks.length ? "已核对的相邻链路 "+[...new Set(verifiedLinks)].join("、")+"。" : "")
         + "尚未确认本次连接的完整路径。"
         + (routes.length ? "SOC 返回 "+routes.length+" 条候选路由。" : ""));

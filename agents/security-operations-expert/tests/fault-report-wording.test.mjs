@@ -40,10 +40,10 @@ test('正式报告和聊天交付保留候选接入分段及接口，故障段�
     const html = render(payload.report, payload.receipts)
     const overview = html.match(/<section[^>]*id="overview-section">([\s\S]*?)<\/section>/u)[1]
     assert.match(overview, /已查到 2 段候选链路/u)
-    assert.match(overview, /终端甲 → 交换机甲/u)
-    assert.match(overview, /交换机乙 → 终端乙/u)
+    assert.match(overview, /终端甲 ┄ 交换机甲/u)
+    assert.match(overview, /交换机乙 ┄ 终端乙/u)
     assert.match(overview, /MAC 学习记录/u)
-    assert.doesNotMatch(overview, /详见链路状态|终端甲 → 交换机甲 → 交换机乙/u)
+    assert.doesNotMatch(overview, /详见链路状态|终端甲 ┄ 交换机甲 ┄ 交换机乙/u)
     assert.match(html, /终端甲[^(<]*（Ethernet1）.*交换机甲（GE1\/0\/2）/u)
     assert.match(html, /交换机乙（GE1\/0\/7）.*终端乙/u)
     assert.match(html, /MAC 学习记录/u)
@@ -60,15 +60,19 @@ test('概览合并同组 MAC 学习关系的共同交换机，保留源端分支
   const sourceLink = section(source, common, 'Ethernet1', 'GE1/0/2')
   const targetLink = section(common, target, 'GE1/0/2', '')
   const branch = section(source, other, 'Ethernet0', 'GE1/0/8')
+  const isolated = section({ id: 'asset:5', name: '独立终端' }, { id: 'asset:6', name: '独立交换机' }, 'Ethernet2', 'GE1/0/9')
   const report = { kind: 'business-access', run_id, scope: { source, target, protocol: 'tcp', port: 443 },
     causes: [{ id: 'link-abnormal', status: 'unknown' }], items: [{
       id: 'mac-path', check: 'configuration-path', run_id, execution_status: 'completed',
-      business_path: { complete: false }, candidate_path: { candidates: [{ sections: [sourceLink, branch, targetLink] }] },
+      business_path: { complete: false }, candidate_path: { candidates: [{ sections: [sourceLink, branch, targetLink, isolated] }] },
     }] }
   const html = render(report)
   const overview = html.match(/<section[^>]*id="overview-section">([\s\S]*?)<\/section>/u)[1]
+  assert.match(overview, /<ol class="path-candidates">/u)
   assert.match(overview, /192\.0\.2\.10 ┄ 接入交换机 ┄ 198\.51\.100\.20/u)
-  assert.match(overview, /源端另有关联 另一交换机/u)
+  assert.match(overview, /<li>192\.0\.2\.10 ┄ 另一交换机<\/li>/u)
+  assert.match(overview, /<li>独立终端 ┄ 独立交换机<\/li>/u)
+  assert.doesNotMatch(overview, /源端另有关联/u)
   assert.match(overview, /虚线表示 MAC 学习关系/u)
   assert.match(overview, /接入交换机的两条记录均指向 GE1\/0\/2/u)
   assert.doesNotMatch(overview, /192\.0\.2\.10 → 接入交换机|接入交换机 → 198\.51\.100\.20|path-alert/u)
@@ -76,6 +80,39 @@ test('概览合并同组 MAC 学习关系的共同交换机，保留源端分支
   assert.match(html, /Ethernet0.*GE1\/0\/8/u)
   report.items[0].candidate_path.candidates = [{ sections: [sourceLink, branch] }, { sections: [targetLink] }]
   assert.doesNotMatch(render(report), /192\.0\.2\.10 ┄ 接入交换机 ┄ 198\.51\.100\.20/u)
+
+  const transit = { id: 'asset:7', name: '中间交换机' }
+  const middleLink = section(other, transit, '', '')
+  const transitTarget = section(transit, target, '', '')
+  report.items[0].candidate_path.candidates = [
+    { sections: [sourceLink, targetLink, isolated] },
+    { sections: [transitTarget, branch, middleLink] },
+  ]
+  const twoPaths = render(report)
+  assert.match(twoPaths, /192\.0\.2\.10 ┄ 接入交换机 ┄ 198\.51\.100\.20/u)
+  assert.match(twoPaths, /192\.0\.2\.10 ┄ 另一交换机 ┄ 中间交换机 ┄ 198\.51\.100\.20/u)
+  assert.match(twoPaths, /<li>独立终端 ┄ 独立交换机<\/li>/u)
+  report.items[0].business_path = { complete: true, nodes: [source, { id: 'router', name: '配置路由器' }, target] }
+  const withConfiguredPath = render(report)
+  assert.match(withConfiguredPath, /配置路由器.*SOC 配置路径，实际转发待核实/u)
+  assert.match(withConfiguredPath, /192\.0\.2\.10 ┄ 另一交换机 ┄ 中间交换机 ┄ 198\.51\.100\.20/u)
+  report.items[0].business_path = { complete: false }
+
+  const anotherTarget = { id: 'asset:8', name: '其他终端' }
+  report.items[0].candidate_path.candidates = [{ sections: [sourceLink, targetLink, section(common, anotherTarget, '', '')] }]
+  const branched = render(report)
+  assert.match(branched, /<li>192\.0\.2\.10 ┄ 接入交换机<\/li>/u)
+  assert.match(branched, /<li>接入交换机 ┄ 198\.51\.100\.20<\/li>/u)
+  assert.match(branched, /<li>接入交换机 ┄ 其他终端<\/li>/u)
+  assert.doesNotMatch(branched, /192\.0\.2\.10 ┄ 接入交换机 ┄ 198\.51\.100\.20/u)
+
+  report.items[0].candidate_path.candidates = [{
+    sections: [middleLink, section(transit, anotherTarget, '', ''), section(anotherTarget, other, '', '')],
+  }]
+  const loop = render(report)
+  assert.match(loop, /<li>另一交换机 ┄ 中间交换机<\/li>/u)
+  assert.match(loop, /<li>中间交换机 ┄ 其他终端<\/li>/u)
+  assert.match(loop, /<li>其他终端 ┄ 另一交换机<\/li>/u)
 })
 
 test('概览按设备顺序展示配置路径，只将同次有接口异常证据的相邻段标红', () => {
