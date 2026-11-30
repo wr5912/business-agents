@@ -17,6 +17,8 @@
 
 ## 侧边栏通知验收
 
+侧边栏没有消息卡片时，参阅[故障排查 FAQ](troubleshooting.md#threat-notification-cards-empty)。
+
 通知插件改动须通过以下接口回归与真实实例验收；这些检查不需要模型问答，不代表完成威胁研判或处置。
 
 1. `dsh/workspace/deployment.env.example` 的 `SECURITY_NOTIFICATIONS_USER_NAME` 经原生 Patch 传入 `anonymousUserName`，默认或留空使用 `admin`，自定义值去除首尾空格。独立实例或平台 `businessRuntime.requiresAuthentication()` 明确返回 `false` 时，按此配置选择通知接收人。免登录网关的共享身份不应导致已持久化的消息被全部过滤，也不能显示只发给其他接收人的通知。
