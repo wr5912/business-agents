@@ -34,6 +34,18 @@ test('literal connection variants start with the same frozen endpoints despite a
   assert.equal(resolution.literalAccessParameters('排查 172.16.138.197 访问 172.16.138.210 的 TCP/36000 为什么不通，取消排故'), undefined)
 })
 
+test('已确认设备名可以访问没有资产记录的用户明确指定 IP', () => {
+  const prompt = '只读排查服务器甲为什么不能访问192.0.2.20的TCP/36000服务，请交付排故报告。'
+  const selected = asset(10, '服务器甲', '192.0.2.10')
+  const targets = { source: { state: 'confirmed', query: selected.hostname, selected },
+    target: { state: 'not_found', query: '192.0.2.20' } }
+  const args = { source: { ip: selected.ip, assetId: selected.assetId }, target: { ip: '192.0.2.20' }, protocol: 'tcp', port: 36000 }
+  assert.equal(resolution.targetBindingProblem(prompt, args, targets, false), undefined)
+  assert.match(resolution.targetBindingProblem(prompt, { ...args, target: { ...args.target, assetId: 99 } }, targets, false), /目的/u)
+  assert.match(resolution.targetBindingProblem(prompt, { ...args, port: 443 }, targets, false), /端口/u)
+  assert.match(resolution.targetBindingProblem(prompt, args, { ...targets, target: { ...targets.target, state: 'denied' } }, false), /目的/u)
+})
+
 test('uses complete exact SOC identity and dynamically checks a single fuzzy match', async () => {
   const target = asset(17, '运维席位-17', '192.0.2.17')
   const queries = []

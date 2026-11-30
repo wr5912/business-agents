@@ -10,7 +10,9 @@ import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedIns
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs';
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs';
 import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener, readProbeNodeIp } from './fault-endpoint-probe.mjs';
-import { accessEvidenceScope, mergeAccessChecks, planAccessChecks, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs';
+import { accessEvidenceScope, faultContinuationIntent, faultSupplementSummary, mergeAccessChecks, planAccessChecks, planFaultSupplement, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs';
+import { socEndpointObservations } from './fault-endpoint-observations.mjs';
+import { observeOriginalTcp } from './source-tcp-runtime.mjs';
 import { accessRequestDirection, inspectionLookup, inventoryResolutionText, inventoryTargetForTurn, literalAccessParameters, namedAccessEndpoints, namedAccessProgress, registerInputTargetResolution, selectedAssetTargets, TARGET_RESOLUTION } from './input-target-resolution.mjs';
 export const name = 'security-report-runtime';
 export const inject = ['tools'];
@@ -41,7 +43,7 @@ async function readAccessDetails(run, read) {
         throw new Error('明细与原排故运行不一致');
     return { detail, digest };
 }
-function faultReadFailure(operation, result) {
+function faultToolErrorReason(result) {
     const raw = typeof result.error?.message === 'string' ? result.error.message
         : (result.content ?? []).filter((part) => part?.type === 'text').map((part) => part.text).join('\n');
     const reason = raw
@@ -49,7 +51,10 @@ function faultReadFailure(operation, result) {
         .replace(/\bBearer\s+[^\s"'<>]+/gi, 'Bearer [已隐藏]')
         .replace(/((?:password|passwd|access[_-]?token|refresh[_-]?token|token|api[_-]?key|secret|credential|cookie)\s*["']?\s*[:=]\s*)(?:"[^"\r\n]*"|'[^'\r\n]*'|[^\s,;&<>]+)/gi, '$1[已隐藏]')
         .slice(0, 800);
-    return new Error(`原故障组合读取失败（${operation}）：${reason || '原生工具未返回具体原因'}。未保存，也不会回退旧报告。`);
+    return reason || '原生工具未返回具体原因';
+}
+function faultReadFailure(operation, result) {
+    return new Error(`原故障组合读取失败（${operation}）：${faultToolErrorReason(result)}。未保存，也不会回退旧报告。`);
 }
 // 独立包的原生 MCP 挂载不经过旧 resolver 的注册计数；用当前受信组目录核对来源与真实可见工具。
 async function inspectionBindings(ctx, agent) {
@@ -149,8 +154,7 @@ async function faultBindings(ctx, agent) {
     }
     return { bound, readers, assertCurrent };
 }
-/** MCP 的公开 JSON 回执；工具错误、业务错误和无法解码均不成为报告。 */
-export function reportValue(value) {
+function toolPayload(value) {
     if (value?.isError === true)
         throw new Error('报告读取失败，未生成下载文件');
     if (record(value?.structuredContent))
@@ -164,6 +168,11 @@ export function reportValue(value) {
             throw new Error('报告服务未返回完整的结构化产物');
         }
     }
+    return value;
+}
+/** MCP 的公开 JSON 回执；工具错误、业务错误和无法解码均不成为报告。 */
+export function reportValue(value) {
+    value = toolPayload(value);
     if (record(value) && Object.hasOwn(value, 'code')) {
         if (String(value.code) !== '200')
             throw new Error('报告服务返回业务失败，未生成下载文件');
@@ -505,7 +514,8 @@ function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
         return { ...base, closingText: '本会话没有可核对的原业务访问排故，实例侧探测未执行。' };
     }
     const inspection = inspectionResultQuestion(prompt);
-    const fault = operatorFaultQuestion(prompt);
+    const continuation = faultContinuationIntent(prompt);
+    const fault = operatorFaultQuestion(prompt) ?? continuation;
     const report = operatorReportQuestion(prompt);
     if (!inspection && !fault && !report) {
         const literal = literalAccessParameters(prompt);
@@ -568,7 +578,7 @@ function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
         if (event.type !== 'user/message' || event.data?.source?.kind !== 'user')
             return false;
         const text = requestText(event).trim().replace(/[。！？?!]+$/gu, '');
-        return !(kind === 'inspection' ? inspectionResultQuestion(text) : operatorFaultQuestion(text)) && operatorReportQuestion(text) !== kind;
+        return !(kind === 'inspection' ? inspectionResultQuestion(text) : operatorFaultQuestion(text) || faultContinuationIntent(text)) && operatorReportQuestion(text) !== kind;
     });
     const priorText = previousUser ? requestText(previousUser) : '';
     const explicitInspection = operatorInspectionStart(priorText);
@@ -582,7 +592,7 @@ function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
         return;
     if (!report && !inspection && (explicitInspection || !explicitFault && (!previousTool || !faultStarts.has(previousTool))))
         return;
-    const base = { sourceId: user.data.id, kind, view: 'summary', intent: inspection ?? fault };
+    const base = { sourceId: user.data.id, kind, view: kind === 'fault' && continuation ? 'supplement' : 'summary', intent: inspection ?? fault };
     if ((kind === 'inspection' ? explicitInspection : explicitFault) && previousUser
         && !prior.some(event => event.seq > previousUser.seq && event.type === 'tool/call'
             && (kind === 'inspection' ? inspectionStarts : faultStarts).has(canonical(event.data.name)))) {
@@ -595,8 +605,12 @@ function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
     try {
         const selected = kind === 'inspection' ? selectInspectionRuns(prior, undefined, canonical, 'latest_completed')[0]
             : selectTroubleshootingRun(agent.id, prior, undefined, canonical);
-        if (selected)
+        if (selected) {
+            if (continuation === 'continue' && resumeFaultRequest.test(requestText(user))
+                && selectSavedSecurityReport(agent.id, prior, 'fault', undefined, canonical)?.value.source?.run_id !== selected.run_id)
+                return;
             return { ...base, runId: selected.run_id, workflow: selected.workflow };
+        }
     }
     catch { /* 没有可信的原运行时如实结束本轮。 */ }
     return { ...base, runId: '', workflow: '', closingText: kind === 'inspection'
@@ -701,6 +715,26 @@ function savedAccessEvidence(agentId, events, runId, requestSeq) {
             return receipt;
     }
 }
+function earlierFaultChecks(agentId, events, runId, requestSeq) {
+    const calls = new Set(events.filter(event => event.seq > requestSeq && event.type === 'tool/call'
+        && event.data.name === exportTool && event.data.callId?.startsWith('fault-report-')).map(event => event.data.callId));
+    const latest = new Map();
+    for (const event of events.slice().reverse()) {
+        const message = event.data?.message;
+        if (event.type !== 'tool/result' || event.seq <= requestSeq || message?.isError
+            || !calls.has(message?.toolCallId) || message.source?.callId !== message.toolCallId)
+            continue;
+        const receipt = event.data.meta ?? message.meta;
+        if (receipt?.schema === 'secops-fault-supplement/v1' && receipt.session_id === agentId
+            && receipt.run_id === runId && receipt.request_seq === requestSeq && Array.isArray(receipt.field_checks)) {
+            for (const row of receipt.field_checks)
+                if (!latest.has(row.check)) latest.set(row.check, row);
+        }
+    }
+    for (const row of savedAccessEvidence(agentId, events, runId, requestSeq)?.field_checks ?? [])
+        if (!latest.has(row.check)) latest.set(row.check, row);
+    return [...latest.values()];
+}
 /** 沿原运行读取报告；明确给出单一 IP 的离线排故使用已装载的只读诊断。 */
 export function apply(ctx) {
     const deliveries = new Map();
@@ -750,7 +784,7 @@ export function apply(ctx) {
                 return decision;
             }
             const report = receipt?.data.meta ?? receipt?.data.message.meta;
-            if (current.view === 'summary' || current.view === 'verification') {
+            if (current.view === 'summary' || current.view === 'verification' || current.view === 'supplement') {
                 const content = receipt?.data.message?.content?.find((part) => part.type === 'text')?.text;
                 let result = report;
                 if (!result && typeof content === 'string') {
@@ -878,9 +912,48 @@ export function apply(ctx) {
     };
     registerDeviceStatus(ctx, (name, args, callId, exec) => readTool(name, args, callId, exec, undefined, false));
     registerInputTargetResolution(ctx, (name, args, callId, exec) => readTool(name, args, callId, exec, undefined, false));
+    const collectCurrentAccess = async (detail, plan, scope, user, exec, assertCurrent) => {
+        const started = Date.now();
+        const nodeIp = plan.some(check => check.tool !== 'local-listener')
+            ? await readProbeNodeIp(ctx.get('businessRuntime')?.binding) : undefined;
+        assertCurrent();
+        const original = async () => {
+            const sourceIp = plan.find(check => check.check === 'source-reachability')?.target;
+            const tcp = plan.find(check => check.check === 'instance-tcp');
+            if (scope !== 'diagnostic' || !sourceIp || !tcp) return;
+            const manager = ctx.get('mcpSessionManager');
+            let step = 0;
+            const read = async (operation, args) => {
+                assertCurrent();
+                const tool = manager?.resolveTool?.('policy-response', operation) ?? manager?.resolveTool?.('ai-soc-response', operation);
+                if (!tool || !ctx.tools.get(tool, exec.agent)) throw new Error('当前实例未装载原客户端 SOC 探测入口。');
+                const result = await readTool(tool, args, `${exec.callId}:source:${++step}`, exec, undefined, false);
+                if (result.isError) throw new Error(`SOC 原客户端取证失败（${operation}）：${faultToolErrorReason(result)}`);
+                assertCurrent();
+                // 与同一原生工具在聊天中的回执一致，优先使用工具渲染后的 JSON 正文。
+                const payload = toolPayload(result.content?.some(part => part.type === 'text') ? { content: result.content } : result.value);
+                if (record(payload) && Object.hasOwn(payload, 'code') && String(payload.code) !== '200')
+                    throw new Error(`SOC ${operation} 返回业务失败：${faultToolErrorReason({ error: { message: payload.msg ?? payload.message } })}`);
+                return payload;
+            };
+            try {
+                return await observeOriginalTcp({ sourceIp, targetIp: tcp.target, port: tcp.port }, detail.endpoint_verification, user, read, exec.signal);
+            } catch (error) {
+                assertCurrent();
+                exec.signal?.throwIfAborted();
+                return { check: 'endpoint-provider', tool: 'endpoint-observation', observation: { reason: error.message } };
+            }
+        };
+        const [local, direct] = await Promise.all([runAccessChecks(plan, exec.signal, nodeIp), original()]);
+        assertCurrent();
+        const current = scope === 'diagnostic' ? socEndpointObservations(detail, started - 60_000, Date.now()) : [];
+        const listener = current.some(row => row.check === 'target-listener');
+        return [...local.filter(row => !listener || row.check !== 'target-listener' || row.observation.state !== 'target_unavailable'),
+            ...current, ...(direct ? [direct] : [])];
+    };
     ctx.tools.register({
         name: accessEvidenceTool,
-        timeoutMs: faultWaitMs + 15_000,
+        timeoutMs: faultWaitMs + 45_000,
         description: '受管业务排故在同次 SOC 运行完成后核对现场证据。仅接受程序签发的本轮调用。',
         parameters: { type: 'object', additionalProperties: false, required: ['run_id'], properties: { run_id: { type: 'string' } } },
         output: { schema: { type: 'object' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
@@ -924,9 +997,7 @@ export function apply(ctx) {
             currentRequest();
             binding.assertCurrent();
             const plan = planAccessChecks(detail, query);
-            const nodeIp = plan.some(check => check.tool !== 'local-listener')
-                ? await readProbeNodeIp(ctx.get('businessRuntime')?.binding) : undefined;
-            const checks = await runAccessChecks(plan, exec.signal, nodeIp);
+            const checks = await collectCurrentAccess(detail, plan, scope, user, exec, () => { currentRequest(); binding.assertCurrent(); });
             currentRequest();
             binding.assertCurrent();
             return { schema: 'secops-access-evidence/v1', session_id: exec.agent.id, run_id: run.run_id,
@@ -940,7 +1011,7 @@ export function apply(ctx) {
         parameters: { type: 'object', additionalProperties: false, required: ['kind'], properties: {
                 kind: { type: 'string', enum: ['inspection', 'fault'] },
                 run_id: { type: 'string', description: '可选：本会话真实启动回执的原运行编号；只核指定运行，失败、运行中或未知不得切换。inspection多run指代不清先询问；只有用户明确要求最近已完成时才传selection。fault仅允许本会话真实启动的troubleshooting故障运行，省略默认最新尝试。显式原Run不代表最新。' },
-                view: { type: 'string', enum: ['summary', 'verification'], description: '仅由受管运行时使用。summary 读取同次摘要。verification 核对原排故后按当前用户请求执行实例侧对照。' },
+                view: { type: 'string', enum: ['summary', 'verification', 'supplement'], description: '仅由受管运行时使用，按当前请求读取同次摘要、对照或补查。' },
                 selection: { type: 'string', enum: ['latest_completed'], description: '仅inspection：只有用户明确要求“最近已完成的巡检报告”时，由助手按语义填写；与run_id/attachment_id互斥。可跳过已核验的未完成/失败运行，须在交付说明所选run及被跳过状态，不称为最新巡检结果。其他含糊指代不得填写。' },
                 child_id: { type: 'string', description: '可选，仅无新故障组合来源时：明确导出本会话指定已完成子分析；不得与analysis/run_id混用。主助手已补证时应改用analysis。' },
                 analysis: { type: 'string', minLength: 1, maxLength: 65536, description: '仅无新故障组合来源时：主助手依据本会话实际SOC只读回执整理的完整可见报告正文，含事实、推断、证据缺口、未执行建议；不是HTML或隐藏reasoning。语义分析由模型负责，来源由入口核对。' },
@@ -1045,6 +1116,37 @@ export function apply(ctx) {
                     }
                     binding.assertCurrent();
                     requireDelivery();
+                    if (automatic.view === 'supplement') {
+                        const origin = select();
+                        const previous = events.find(event => event.type === 'user/message' && event.seq === origin?.request_seq);
+                        if (!previous || previous.data.source?.kind !== 'user')
+                            throw new Error('原始排故请求不可核实');
+                        const intent = automatic.intent;
+                        const query = requestText(inspectionRequest(events));
+                        const declaredPort = /^\s*(\d{1,5})\s*就是/u.exec(query)?.[1];
+                        if (declaredPort && Number(declaredPort) !== detail.input?.port)
+                            return reply('这次提到的端口和原排故不一致。请先确认要查哪条连接。');
+                        const earlier = earlierFaultChecks(agent.id, events, runId, previous.seq);
+                        const originalSummary = () => faultRunSummary(run, detail, 'progress');
+                        if (intent === 'policy')
+                            return reply(`**原排故的策略与路径证据**\n\n${originalSummary()}\n\n本轮复核了已保存的证据；故障发生在另一时段时，需要按实际发生时间查对应记录。`);
+                        if (intent === 'continue' && earlier.length) {
+                            const currentTcp = earlier.find(row => row.check === 'instance-tcp')?.observation?.outcome;
+                            const next = ['connected', 'refused', 'timeout'].includes(currentTcp) ? '' : `\n\n${faultRunSummary(run, detail, 'next')}`;
+                            return reply(faultSupplementSummary(earlier, [], '同次已取得的现场证据') + next);
+                        }
+                        const plan = planFaultSupplement(detail, intent === 'continue' ? 'retest' : intent, query, requestText(previous));
+                        if (!plan.length)
+                            return reply(`当前对象或查询范围未提供可用的补测条件。\n\n${originalSummary()}`);
+                        binding.assertCurrent();
+                        requireDelivery();
+                        const checks = await collectCurrentAccess(detail, plan, accessEvidenceScope(query, detail), inspectionRequest(events), exec,
+                            () => { binding.assertCurrent(); requireDelivery(); });
+                        binding.assertCurrent();
+                        requireDelivery();
+                        return { ...reply(faultSupplementSummary(checks, earlier)), schema: 'secops-fault-supplement/v1',
+                            request_seq: previous.seq, field_checks: checks };
+                    }
                     if (automatic.view === 'verification') {
                         const mode = automatic.intent;
                         if (mode !== 'tcp' && mode !== 'icmp')

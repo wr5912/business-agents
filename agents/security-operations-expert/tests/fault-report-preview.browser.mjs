@@ -20,7 +20,12 @@ const fixture = {
   causes: [{ id: 'source-abnormal', status: 'confirmed' }, { id: 'target-offline' }, { id: 'policy-block', title: '策略阻断' },
     { id: 'link-abnormal' }, { id: 'service-not-listening' }, { id: 'authentication' }],
   items: [evidence, {
-    id: 'path-check', run_id: runId, check: 'configuration-path', execution_status: 'failed',
+    id: 'path-check', run_id: runId, check: 'configuration-path', status: 'partial', execution_status: 'failed',
+    business_path: { complete: true, nodes: [...'ABCDE'].map(name => ({ id: `device-${name}`, name })) },
+    link_checks: [
+      { object: 'B → C', status: 'unknown' },
+      { object: 'C → D', status: 'abnormal', interface: 'GE1/0/7', message: 'SOC记录接口链路异常' },
+    ],
     request_attempts: [{ name: 'get_graph_path_query', status: 'failed', http_status: 504, error: '查询路径超时' }],
   }, {
     id: 'route-check', run_id: runId, check: 'routeEvidence', execution_status: 'failed',
@@ -75,7 +80,7 @@ const document = delivery.chat.html
   .replace('</head>', '<style>' + hostStyle + '</style>' + bridge + '</head>')
 const verdictColors = element => {
   const verdicts = [...element.querySelectorAll('.judgement-lead,.check-state')]
-  return Object.fromEntries(['地址可达', '根因尚未确认，排查范围还无法缩小', '端口可连接，业务状态待核查', '本次未检查应用登录'].map(label => [
+  return Object.fromEntries(['地址可达', '从当前节点未复现 TCP 建连失败', '端口可连接，业务状态待核查', '本次未检查应用登录'].map(label => [
     label, verdicts.filter(row => row.textContent === label).map(row => getComputedStyle(row).color),
   ]))
 }
@@ -137,12 +142,14 @@ try {
       for (const surface of [frame.locator('main.fault-answer > .report-content'), preview.locator('.preview-content'),
         standalone.locator('main.fault-answer > .report-content')]) {
         const text = await surface.innerText()
-        assert.match(text, /根因尚未确认，排查范围还无法缩小[\s\S]*端口可连接，业务状态待核查/u)
+        assert.match(text, /从当前节点未复现 TCP 建连失败[\s\S]*端口可连接，业务状态待核查/u)
         assert.match(text, /从192\.0\.2\.30探测到源、目的地址均有响应/u)
         assert.doesNotMatch(text, /安全运营实例/u)
         assert.match(text, /SOC 业务路径查询失败（get_graph_path_query）：HTTP 504，查询路径超时/u)
         assert.match(text, /SOC 候选路由查询失败（get_reachability_route_candidates）：HTTP 403，路由接口拒绝读取/u)
         assert.match(text, /SOC 策略流量查询成功，所查范围内无匹配记录/u)
+        assert.equal(await surface.locator('.overview-facts .path-chain').innerText(), 'A → B → C → D → E')
+        assert.match(await surface.locator('.overview-facts .path-alert').innerText(), /C → D（接口 GE1\/0\/7）.*接口链路异常/u)
       }
       for (const [colorScheme, expected] of [
         ['light', ['rgb(40, 107, 84)', 'rgb(136, 92, 30)', 'rgb(82, 97, 109)']],
@@ -154,6 +161,13 @@ try {
         assert.deepEqual(Object.values(colors), [[expected[0], expected[0]], [expected[1]], [expected[1]], [expected[2]]])
         assert.deepEqual(await preview.locator('.preview-content').evaluate(verdictColors), colors)
         assert.deepEqual(await standalone.locator('main.fault-answer > .report-content').evaluate(verdictColors), colors)
+        const danger = colorScheme === 'light' ? 'rgb(174, 64, 54)' : 'rgb(240, 162, 153)'
+        for (const surface of [frame.locator('main.fault-answer > .report-content'), preview.locator('.preview-content'),
+          standalone.locator('main.fault-answer > .report-content')]) {
+          const red = await surface.locator('.overview-facts :is(.path-arrow,.path-alert)')
+            .evaluateAll(elements => elements.map(element => getComputedStyle(element).color))
+          assert.deepEqual(red, [danger, danger])
+        }
       }
       await standalone.close()
       await page.emulateMedia({ colorScheme: 'light' })
@@ -190,6 +204,7 @@ try {
     await panel.getByRole('button', { name: '关闭', exact: true }).click()
     await preview.getByRole('button', { name: '下载', exact: true }).click()
     await preview.getByRole('button', { name: '打印', exact: true }).click()
+    await page.waitForFunction(() => window.fileActions.length >= 2)
     assert.deepEqual(await page.evaluate(() => window.fileActions.map(({ action, key }) => [action, key])),
       [['download', 'report'], ['print', 'report']])
 
