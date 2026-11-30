@@ -233,7 +233,7 @@ html body main.fault-answer[data-fault-business] .report-id {font-size:12px;over
     </header>
     <section class="answer-section" id="overview-section">
       <h2 class="reply-section-title"><span class="section-number">1</span><span>{{OVERVIEW_TITLE}}</span></h2>
-      <div class="overall-verdict" data-verdict-tone="{{ROOT_TONE}}"><strong class="judgement-lead">{{ROOT_TITLE}}</strong>{{ROOT_NOTE}}{{ROOT_EVIDENCE}}{{ROOT_NEXT}}</div>
+      <div class="overall-verdict" data-verdict-tone="{{ROOT_TONE}}"><strong class="judgement-lead">{{ROOT_TITLE}}</strong>{{ROOT_LOCATION}}{{ROOT_NOTE}}{{ROOT_EVIDENCE}}{{ROOT_NEXT}}</div>
       <dl class="overview-facts"><div><dt>{{OBJECT_LABEL}}</dt><dd>{{CONNECTION}}</dd></div>{{IMPACT}}{{LOG_WINDOW}}{{PATH}}{{RELATED}}<div><dt>排查进展</dt><dd class="progress-counts"><span>已排除 <b>{{EXCLUDED}}</b> 项</span><span>有检查结果、仍需判断 <b>{{REMAINING_COUNT}}</b> 项</span><span>本次未检查 <b>{{UNCOVERED}}</b> 项</span></dd></div></dl>
     </section>
     <section class="answer-section" id="checks-section"><h2 class="reply-section-title"><span class="section-number">2</span><span>{{CHECKS_TITLE}}</span></h2><div class="check-list">{{CHECKS}}</div></section>
@@ -1117,6 +1117,7 @@ if(rows.length)applyFilter();
     const verifiedLinks = linkChecks.filter(check => ["normal","abnormal"].includes(check.status)
       && typeof check.object === "string" && check.object.includes("→")).map(check => check.object);
     let pathSummary = "";
+    let abnormalPathSegments = [];
     if (completePath) {
       const adjacent = pathLabels.slice(1).map((label, index) => `${pathLabels[index]} → ${label}`);
       const abnormal = adjacent.map(pair => {
@@ -1127,7 +1128,8 @@ if(rows.length)applyFilter();
         const arrow = abnormal[index - 1] ? ' <strong class="path-arrow" data-verdict-tone="danger">→</strong> ' : ' → ';
         return (index ? arrow : "") + escapeReportText(label);
       }).join("");
-      const alerts = abnormal.filter(Boolean).map(check => {
+      abnormalPathSegments = abnormal.filter(Boolean);
+      const alerts = abnormalPathSegments.map(check => {
         const intf = check.interface ? `（接口 ${check.interface}）` : "";
         return `<li><strong class="path-alert" data-verdict-tone="danger">${escapeReportText(check.object + intf)} · 接口链路异常（SOC 记录）</strong></li>`;
       });
@@ -1225,6 +1227,7 @@ if(rows.length)applyFilter();
     let judgementTitle = unresolvedTitle;
     let judgementTone = 'warning';
     let auxiliaryProbe = '';
+    let faultLocation = '';
     const reachableEndpoints = excluded.filter(cause => ["source-abnormal", "target-offline"].includes(cause.id)
       && reachableProbe(endpointOf(cause) ?? {})).map(cause => cause.id === "source-abnormal" ? "源端" : "目标");
     const sourceProbe = field('source-reachability');
@@ -1258,6 +1261,11 @@ if(rows.length)applyFilter();
       if (hasTitle && rootFacts.length) {
         judgementTitle = "根因已确认 · " + rootTitle;
         judgementTone = 'danger';
+        faultLocation = ({
+          'source-abnormal': '源端设备及接入阶段。', 'target-offline': '目的设备及接入阶段。',
+          'service-not-listening': '目标服务监听阶段。', authentication: '应用认证阶段。',
+          'link-abnormal': '链路转发阶段。', 'policy-block': '策略处理阶段。',
+        })[matchedCause?.id] ?? '';
         judgementNote = '';
         judgementNext = nextSteps[0]?.title ?? '';
         showRootFacts = true;
@@ -1268,14 +1276,22 @@ if(rows.length)applyFilter();
       judgementTitle = endpointOutcome.title;
       judgementTone = ['SOURCE_ACCESS_DOWN', 'TARGET_ACCESS_DOWN', 'SERVICE_STOPPED'].includes(endpointOutcome.code) ? 'danger'
         : endpointOutcome.code === 'TCP_NOT_REPRODUCED' ? 'good' : 'warning';
+      faultLocation = ({
+        SOURCE_ACCESS_DOWN: '原客户端接入段。', TARGET_ACCESS_DOWN: '目标设备接入段。',
+        SERVICE_STOPPED: '目标服务监听阶段。', PORT_NOT_LISTENING: '目标服务监听阶段。已核实目标端口未监听。',
+        TCP_NOT_REPRODUCED: '原客户端已通过 TCP 建连。应用响应待核实。',
+      })[endpointOutcome.code] ?? (field('source-access').outcome === 'no-route'
+        ? '原客户端出站阶段。' : '原客户端 TCP 建连阶段，具体故障段待核实。');
       judgementNote = fieldChecks.filter(row => row.tool === 'endpoint-observation').map(fieldText).filter(Boolean).join('');
       judgementNext = endpointOutcome.next;
     } else if (currentTargetOffline && (targetProbe.outcome === 'reply' || tcpOutcome === 'connected')) {
+      faultLocation = '目标设备状态的观测结果不同，实际故障段待核实。';
       judgementNote = 'SOC 当前判定目的设备离线，旁路实测有可达证据。' + judgementNote;
       judgementNext = '核对两次观测是否对应同一设备，再从原客户端复测实际业务响应。';
     } else if (currentTargetOffline && sameAccess && !conflictingEvidence
       && sourceProbe.outcome === 'reply' && targetProbe.outcome === 'no_reply' && tcpOutcome === 'timeout') {
       judgementTitle = '根因尚未确认，已将排查范围缩小到目的设备及其接入链路。';
+      faultLocation = '目的设备及其接入链路。具体设备或接口待核实。';
       judgementNote = 'SOC 当前判定目的设备离线。';
       const auxiliaryOrigin = observerIp ? `从当前节点${observerIp}发起辅助探测` : '本次辅助探测';
       auxiliaryProbe = `${auxiliaryOrigin}到源地址有响应，目标地址未回应，连接 ${tcpEndpoint(tcpObservation)} 超时。`;
@@ -1283,18 +1299,21 @@ if(rows.length)applyFilter();
     } else if (currentSourceOffline && sameAccess && !conflictingEvidence
       && sourceProbe.outcome === 'no_reply' && targetProbe.outcome === 'reply' && tcpOutcome === 'connected') {
       judgementTitle = '根因尚未确认，已将排查范围缩小到源设备及其接入链路。';
+      faultLocation = '源设备及其接入链路。具体设备或接口待核实。';
       judgementNote = 'SOC 当前判定源设备离线。';
       auxiliaryProbe = `${probeOrigin(sourceProbe) || '本次'}发起辅助探测，源地址未回应，目标地址有响应，成功连接 ${tcpEndpoint(tcpObservation)}。`;
       judgementNext = `核对 ${sourceIp} 的运行状态及接入接口，再从原客户端复测实际访问。`;
     } else if (!offline && sameAccess && matchesTargetPort && !conflictingEvidence
       && sourceProbe.outcome === 'no_reply' && targetProbe.outcome === 'reply' && tcpOutcome === 'connected') {
       judgementTitle = '目标端口可连接，优先核对源端接入和原访问路径';
+      faultLocation = '辅助探测已通过目标端口建连。优先核对源端接入和原客户端实际路径。';
       judgementNote = '本次旁路探测未收到源地址回复。原客户端的实际访问待核实。';
       auxiliaryProbe = `${probeOrigin(tcpObservation) || '本次'}成功连接 ${tcpEndpoint(tcpObservation)}。`;
       judgementNext = `核对 ${sourceIp} 的网络接入，从原客户端复测，再查实际去回程和仅对该源生效的策略。`;
     } else if (!offline && sameAccess && matchesTargetPort && !conflictingEvidence
       && sourceProbe.outcome === 'reply' && targetProbe.outcome === 'no_reply' && tcpOutcome === 'timeout') {
       judgementTitle = '目标地址未响应且端口连接超时，优先核对目标设备和接入链路';
+      faultLocation = '优先核对目标设备及其接入链路。具体故障段待核实。';
       judgementNote = '本次旁路探测收到源地址回复。目标设备运行状态仍需核实。';
       auxiliaryProbe = `${probeOrigin(tcpObservation) || '本次'}连接 ${tcpEndpoint(tcpObservation)} 超时。`;
       judgementNext = `核对 ${targetIp} 的运行状态及接入链路。恢复地址可达性后，再复查监听及访问策略。`;
@@ -1318,7 +1337,10 @@ if(rows.length)applyFilter();
       const bothReplyNote = `${(sameProbeNode && probeOrigin(targetProbe)) || '本次旁路'}探测到源、目的地址均有响应`;
       if (tcpOutcome === 'connected') {
         const testedPort = matchesTargetPort && !conflictingEvidence;
-        if (testedPort) judgementTitle = '从当前节点未复现 TCP 建连失败';
+        if (testedPort) {
+          judgementTitle = '从当前节点未复现 TCP 建连失败';
+          faultLocation = '辅助探测已通过 TCP 建连。原客户端故障阶段和应用响应待核实。';
+        }
         judgementNote = `${serviceStatus.label}。` + (bothReplied ? bothReplyNote + '。'
           : targetReplied ? targetProbeNote + '。' : '')
           + `${probeOrigin(tcpObservation) || '本次'}成功连接 ${tcpEndpoint(tcpObservation)}。`
@@ -1340,9 +1362,15 @@ if(rows.length)applyFilter();
         if (matchesTargetPort && !conflictingEvidence && observedTargetReachable) {
           judgementTitle = `目标地址可达，TCP/${port} 连接${result}`;
         }
+        if (matchesTargetPort && !conflictingEvidence) {
+          faultLocation = tcpOutcome === 'refused'
+            ? '目标端口建连阶段（辅助探测）。优先核对目标监听及入站拒绝位置。原客户端故障段待核实。'
+            : '目标端口建连阶段（辅助探测）。需核实目标监听、路径转发和策略影响。原客户端故障段待核实。';
+        }
         if (matchesTargetPort && !conflictingEvidence && listener.state === 'no_listener' && listener.stage === 'proc-net'
           && listener.target_ip === targetIp && listener.target_port === port && listener.protocol === 'tcp' && present(listener.observed_at)) {
           judgementTitle = `${observedTargetReachable ? '目标地址可达，' : ''}TCP/${port} 当前未监听`;
+          faultLocation = `目标服务监听阶段。已核实 TCP/${port} 未监听，原客户端故障段待核实。`;
           judgementNote = `${displayTime(listener.observed_at)} 已在实际目标核对，TCP/${port} 当前未监听。`;
           judgementNext = `核对${listenerHost}服务进程状态，并从${originalClient}复测这条连接。`;
         } else {
@@ -1365,6 +1393,11 @@ if(rows.length)applyFilter();
       && !conflictingEvidence && rootFacts.length) {
       judgementNote += `目前的排查线索是${rootTitle}，还需核实。`;
       showRootFacts = true;
+    }
+    if (!offline && !faultLocation && !(rootStatus === 'CONFIRMED' && showRootFacts)) {
+      faultLocation = !conflictingEvidence && abnormalPathSegments.length
+        ? `SOC 记录的接口异常段为 ${abnormalPathSegments.map(check => check.object).join('、')}。原连接是否经过这些接口仍待核实。`
+        : '原连接的故障段或阶段待核实。';
     }
     const rootEvidence = auxiliaryProbe
       ? `<p class="root-evidence"><strong>辅助探测</strong>　${escapeReportText(auxiliaryProbe)}</p>`
@@ -1427,10 +1460,14 @@ if(rows.length)applyFilter();
       && present(onlineValue(entry.item))) : undefined;
     const offlineStatus = offlineState ? " · SOC 设备状态 " + onlineEvidence(offlineState.item) : "";
     const businessImpact = scope.confirmedImpact === true ? "已核实有业务影响" : "待评估，尚未核实设备离线是否影响业务";
+    const didProbe = matchesTargetPort && ['connected', 'timeout', 'refused'].includes(tcpOutcome)
+      || [[sourceProbe, sourceIp], [targetProbe, targetIp]].some(([probe, ip]) =>
+        present(ip) && probe.target === ip && ['reply', 'no_reply'].includes(probe.outcome))
+      || Boolean(field('source-access').observed_at);
     return faultFill("main", {
       RUN_ID: text(report.run_id),
       TITLE: title,
-      SUBTITLE: offline ? "\u8BBE\u5907\u5728\u7EBF\u5F02\u5E38 \xB7 \u53EA\u8BFB\u8BB0\u5F55" : `\u4E1A\u52A1\u8BBF\u95EE\u6392\u67E5 \xB7 ${protocol}/${text(port, "?")} \xB7 \u53EA\u8BFB\u8BB0\u5F55`,
+      SUBTITLE: offline ? "\u8BBE\u5907\u5728\u7EBF\u5F02\u5E38 \xB7 \u53EA\u8BFB\u8BB0\u5F55" : `业务访问排查 · ${protocol}/${text(port, "?")}${didProbe ? " · 已补测" : ""}`,
       OBJECT_LABEL: offline ? "\u5F02\u5E38\u5BF9\u8C61" : "\u8BBF\u95EE\u5BF9\u8C61",
       CONNECTION: offline ? `设备 ${text(objects.asset ?? asset.ip, "未核")}${offlineStatus}` : `${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")} \xB7 ${protocol}/${text(port, "?")}`,
       IMPACT: fragment(offline ? "<div><dt>业务影响</dt><dd>" + escapeHtml(businessImpact) + "</dd></div>" : ""),
@@ -1444,6 +1481,7 @@ if(rows.length)applyFilter();
       CHECKS: fragment(checks),
       ROOT_TITLE: judgementTitle,
       ROOT_TONE: judgementTone,
+      ROOT_LOCATION: fragment(!offline && faultLocation ? `<p class="reading-note"><strong>故障定位</strong>　${escapeReportText(faultLocation)}</p>` : ''),
       ROOT_NOTE: fragment(judgementNote ? `<p class="reading-note">${escapeReportText(judgementNote)}</p>` : ''),
       ROOT_EVIDENCE: fragment(rootEvidence),
       ROOT_NEXT: fragment(judgementNext ? `<p class="reading-note"><strong>下一步</strong>　${escapeReportText(judgementNext)}</p>` : ''),

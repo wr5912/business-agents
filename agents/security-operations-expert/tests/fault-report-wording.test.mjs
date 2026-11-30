@@ -137,6 +137,7 @@ test('概览按设备顺序展示配置路径，只将同次有接口异常证�
     assert.match(overview, /data-verdict-tone="danger"[^>]*>C → D（接口 GE1\/0\/7）/u)
     assert.equal((overview.match(/class="path-alert"/gu) ?? []).length, 1)
     assert.match(overview, /SOC 配置路径，实际转发待核实/u)
+    assert.match(overview, /<strong>故障定位<\/strong>　SOC 记录的接口异常段为 C → D/u)
     assert.doesNotMatch(overview, /根因已确认/u)
   }
 })
@@ -239,6 +240,7 @@ test('已确认根因优先交付并引用同次证据，未覆盖项继续如�
     ],
   })
   assert.ok(html.includes(`<strong class="judgement-lead">根因已确认 · ${title}</strong>`))
+  assert.match(html, /<strong>故障定位<\/strong>　策略处理阶段/u)
   assert.match(html, /class="root-evidence"><span>同次连接日志记录防火墙 A 命中测试规则并拒绝连接。[^]*?\[F1\]/u)
   assert.match(html, /本次未检查/u)
 })
@@ -337,9 +339,12 @@ test('同一实例旁路对照区分两端有响应与源端无回复', () => {
   const refused = render(report)
   const overview = refused.match(/<div class="overall-verdict"[^>]*>.*?<\/div>/su)?.[0]
   assert.match(overview, /class="judgement-lead">目标地址可达，TCP\/8080 连接被拒绝<\/strong>/u)
+  assert.match(overview, /<strong>故障定位<\/strong>　目标端口建连阶段（辅助探测）。优先核对目标监听及入站拒绝位置。原客户端故障段待核实。/u)
   assert.match(overview, /<strong>辅助探测<\/strong>　从192\.0\.2\.30探测到源、目的地址均有响应，连接 192\.0\.2\.20:8080\/TCP 时被拒绝。<\/p>/u)
   assert.match(overview, /<strong>下一步<\/strong>　核对 192\.0\.2\.20 上的服务监听，并从 192\.0\.2\.10 复测这条连接。<\/p>/u)
   assert.match(refused, /从192\.0\.2\.30连接 192\.0\.2\.20:8080\/TCP，连接被拒绝。/u)
+  assert.match(refused, /业务访问排查 · TCP\/8080 · 已补测/u)
+  assert.doesNotMatch(refused, /业务访问排查 · TCP\/8080 · 只读记录/u)
   assert.doesNotMatch(refused, /192\.0\.2\.99/u)
   report.field_checks[2].observation.observer = { address: observer.address }
   const unknownHost = render(report)
@@ -549,6 +554,7 @@ test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t
     const actual = overview(sample({ outcome: 'refused', listener: 'no_listener' }))
     assert.match(actual, /class="judgement-lead">目标地址可达，TCP\/36000 当前未监听<\/strong>/u)
     assert.match(actual, /已在实际目标核对，TCP\/36000 当前未监听/u)
+    assert.match(actual, /<strong>故障定位<\/strong>　目标服务监听阶段。已核实 TCP\/36000 未监听/u)
     assert.match(actual, /核对 172\.16\.138\.210 上的服务进程状态/u)
     assert.doesNotMatch(actual, /根因已确认|服务没启动/u)
   })
@@ -563,6 +569,7 @@ test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t
     differentPort.field_checks[2].observation.port = 8080
     differentPort.field_checks[3].observation.target_port = 8080
     assert.doesNotMatch(overview(differentPort), /class="judgement-lead">[^<]*(连接被拒绝|未监听)/u)
+    assert.doesNotMatch(overview(differentPort), /<strong>故障定位<\/strong>　目标端口建连阶段/u)
   })
 })
 
