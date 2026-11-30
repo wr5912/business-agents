@@ -771,23 +771,24 @@ if(rows.length)applyFilter();
     const fieldFor = id => fieldChecks.filter(row => ({ 'source-abnormal': ['source-reachability'],
       'target-offline': ['target-reachability'], 'service-not-listening': ['instance-tcp', 'target-listener'] })[id]?.includes(row.check));
     const field = name => fieldChecks.find(row => row.check === name)?.observation ?? {};
-    const probeInstance = item => item.observer?.nodeIp ? `安全运营实例（${item.observer.nodeIp}）` : '';
-    const probeLocation = item => probeInstance(item) || '本次';
+    const probeOrigin = item => item.observer?.nodeIp ? `从${item.observer.nodeIp}` : '';
     const tcpEndpoint = item => `${item.target ?? targetIp}:${item.port ?? port}/TCP`;
     const fieldLine = row => {
       const item = asObject(row.observation);
+      const origin = probeOrigin(item);
+      const location = origin || '本次';
       const time = displayTime(item.observedAt ?? item.observed_at);
       const when = time ? time + ' ' : '';
       const checkedAt = time ? `${time}，` : '';
       const connection = row.tool === 'instance-tcp'
-        ? `${when}${probeLocation(item)}连接 ${tcpEndpoint(item)}` : '';
+        ? `${when}${location}连接 ${tcpEndpoint(item)}` : '';
       const message = ({
-        reply: `${when}${probeLocation(item)}主动探测 ${item.target}，收到 ICMP 回复。`,
-        no_reply: `${when}${probeLocation(item)}主动探测 ${item.target}，未收到回复。`,
+        reply: `${when}${location}主动探测 ${item.target}，收到 ICMP 回复。`,
+        no_reply: `${when}${location}主动探测 ${item.target}，未收到回复。`,
         connected: `${connection}，TCP 建连成功。`,
         refused: `${connection}，连接被拒绝。`,
         timeout: `${connection}，TCP 建连超时。`,
-        execution_failed: `${probeLocation(item)}未能完成${row.tool === 'instance-icmp' ? '在线探测' : '端口测试'}。`,
+        execution_failed: `${origin ? `${origin}发起的` : '本次'}${row.tool === 'instance-icmp' ? '在线探测' : '端口测试'}未完成。`,
         listening: `${checkedAt}已在目标主机确认端口 ${item.target_port} 正在监听。${item.bindings?.length ? `绑定地址为 ${item.bindings.join('、')}。` : ''}`,
         no_listener: `${checkedAt}已核对目标主机，端口 ${item.target_port} 当前没有监听。`,
         bound_elsewhere: `${checkedAt}目标主机的端口 ${item.target_port} 仅在其他地址上监听。`,
@@ -915,12 +916,13 @@ if(rows.length)applyFilter();
         return "本次未核实设备状态是否及时同步到 SOC。";
       }
       const side = endpointSide(id);
-      if (side && field(`${side}-reachability`).outcome === 'reply') {
+      const reachability = side && field(`${side}-reachability`);
+      if (reachability?.outcome === 'reply') {
         return "故障时原客户端的访问情况仍需核查。";
       }
-      if (side && field(`${side}-reachability`).outcome === 'no_reply' && socReportsOnline(endpointOf(cause))
+      if (reachability?.outcome === 'no_reply' && socReportsOnline(endpointOf(cause))
         && !['confirmed', 'conflict'].includes(cause.status)) {
-        return 'SOC 最近记录为在线。实例探测未收到回复，仍需核对从实例到该地址的可达性。';
+        return `SOC 最近记录为在线。${probeOrigin(reachability) || '本次旁路'}探测未收到回复，仍需核对该探测点到此地址的可达性。`;
       }
       if (side && notInInventory(side)) {
         return "需进一步核查该地址对应设备的状态。";
@@ -1092,7 +1094,7 @@ if(rows.length)applyFilter();
     const reachableEndpoints = excluded.filter(cause => ["source-abnormal", "target-offline"].includes(cause.id)
       && reachableProbe(endpointOf(cause) ?? {})).map(cause => cause.id === "source-abnormal" ? "源端" : "目标");
     const targetProbe = field('target-reachability');
-    const targetProbeNote = `${probeInstance(targetProbe) || '本次旁路'}探测到目标地址有响应`;
+    const targetProbeNote = `${probeOrigin(targetProbe) || '本次旁路'}探测到目标地址有响应`;
     const observations = offline ? [] : [
       reachableEndpoints.length ? `已排除本轮${reachableEndpoints.join("、")}设备离线假设` : "",
       connectionStatus,
@@ -1129,22 +1131,22 @@ if(rows.length)applyFilter();
       const targetReplied = targetProbe.outcome === 'reply';
       const bothReplied = sourceReachability === 'reply' && targetReplied;
       const sameProbeNode = sourceProbe.observer?.nodeIp === targetProbe.observer?.nodeIp;
-      const bothReplyNote = `${(sameProbeNode && probeInstance(targetProbe)) || '本次旁路'}探测到源、目的地址均有响应`;
+      const bothReplyNote = `${(sameProbeNode && probeOrigin(targetProbe)) || '本次旁路'}探测到源、目的地址均有响应`;
       if (tcpOutcome === 'connected') {
         judgementTitle = serviceStatus.label;
         judgementTone = serviceStatus.tone;
         judgementNote = (bothReplied ? bothReplyNote + '。'
           : targetReplied ? targetProbeNote + '。' : '')
-          + `${probeLocation(tcpObservation)}成功连接 ${tcpEndpoint(tcpObservation)}。`
-          + (sourceReachability === 'no_reply' ? '实例探测源地址未收到回复。' : '') + sourceStop + verifyBusiness
+          + `${probeOrigin(tcpObservation) || '本次'}成功连接 ${tcpEndpoint(tcpObservation)}。`
+          + (sourceReachability === 'no_reply' ? `${probeOrigin(sourceProbe) || '本次旁路'}探测源地址未收到回复。` : '') + sourceStop + verifyBusiness
           + (bothReplied ? '若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。' : '');
       } else if (tcpOutcome === 'timeout' || tcpOutcome === 'refused') {
         const result = tcpOutcome === 'timeout' ? '超时' : '被拒绝';
-        const tcpProbe = probeInstance(tcpObservation);
+        const tcpProbe = probeOrigin(tcpObservation);
         const connection = `连接 ${tcpEndpoint(tcpObservation)} 时${result}。`;
         judgementTitle = `目标 TCP/${tcpObservation.port ?? port} 连接${result}，原客户端待复测`;
         judgementTone = serviceStatus.tone;
-        auxiliaryProbe = bothReplied && sameProbeNode && probeInstance(targetProbe) === tcpProbe
+        auxiliaryProbe = bothReplied && sameProbeNode && probeOrigin(targetProbe) === tcpProbe
           ? bothReplyNote + '，' + connection
           : (bothReplied ? bothReplyNote + '。' : '') + (tcpProbe || '本次旁路探测') + connection;
         const listenerHost = targetIp ? ` ${targetIp} 上的` : '目标主机的';

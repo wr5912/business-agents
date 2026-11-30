@@ -172,10 +172,10 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
       observation: { state: 'target_unavailable', target_ip: '172.16.138.210', target_port: 36000, observed_at: '2026-11-26T00:05:00Z', observed_on: '40bd4bd93584' } }],
   })
   assert.doesNotMatch(html, /SOC 未覆盖/u)
-  assert.match(html, /<span class="check-state"[^>]*>地址可达<\/span>[\s\S]*?SOC 台账未找到目标地址 172\.16\.138\.210，没有对应的设备状态或采集信息[\s\S]*?安全运营实例（192\.0\.2\.1）主动探测 172\.16\.138\.210，收到 ICMP 回复/u)
+  assert.match(html, /<span class="check-state"[^>]*>地址可达<\/span>[\s\S]*?SOC 台账未找到目标地址 172\.16\.138\.210，没有对应的设备状态或采集信息[\s\S]*?从192\.0\.2\.1主动探测 172\.16\.138\.210，收到 ICMP 回复/u)
   const overview = html.match(/<div class="overall-verdict"[^>]*>.*?<\/div>/su)?.[0]
   assert.match(overview, /class="judgement-lead">端口可连接，业务状态待核查</u)
-  assert.match(overview, /安全运营实例（192\.0\.2\.1）探测到目标地址有响应。安全运营实例（192\.0\.2\.1）成功连接 172\.16\.138\.210:36000\/TCP/u)
+  assert.match(overview, /从192\.0\.2\.1探测到目标地址有响应。从192\.0\.2\.1成功连接 172\.16\.138\.210:36000\/TCP/u)
   assert.match(overview, /从原客户端访问实际业务地址，核对响应是否符合预期/u)
   assert.match(html, /SOC 在所查时段内未查到原客户端访问该端口的连接记录/u)
   assert.match(html, /本次进行了 TCP 建连测试。应用访问日志尚未核查/u)
@@ -183,7 +183,7 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
   assert.doesNotMatch(html, /目标地址在线（|实例侧可建连/u)
   assert.match(html, /缺少目标主机的采集入口，未读取监听状态/u)
   assert.doesNotMatch(html, /40bd4bd93584|触发依据|远端目标没有本机采集绑定|本机监听采集 ·/u)
-  assert.match(html, /安全运营实例（192\.0\.2\.1）/u)
+  assert.doesNotMatch(html, /安全运营实例/u)
   assert.doesNotMatch(html, /192\.0\.2\.99/u)
   assert.match(html, /2026-11-26 00:05:00/u)
   assert.doesNotMatch(html, /2026-11-26T00:05:00/u)
@@ -207,25 +207,25 @@ test('同一实例旁路对照区分两端有响应与源端无回复', () => {
     ],
   }
   const html = render(report)
-  assert.match(html, /安全运营实例（192\.0\.2\.30）探测到源、目的地址均有响应。安全运营实例（192\.0\.2\.30）成功连接 192\.0\.2\.20:8080\/TCP。/u)
+  assert.match(html, /从192\.0\.2\.30探测到源、目的地址均有响应。从192\.0\.2\.30成功连接 192\.0\.2\.20:8080\/TCP。/u)
   assert.match(html, /若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。/u)
   report.field_checks[2].observation.outcome = 'refused'
   const refused = render(report)
   const overview = refused.match(/<div class="overall-verdict"[^>]*>.*?<\/div>/su)?.[0]
   assert.match(overview, /class="judgement-lead">目标 TCP\/8080 连接被拒绝，原客户端待复测<\/strong>/u)
-  assert.match(overview, /<strong>辅助探测<\/strong>　安全运营实例（192\.0\.2\.30）探测到源、目的地址均有响应，连接 192\.0\.2\.20:8080\/TCP 时被拒绝。<\/p>/u)
+  assert.match(overview, /<strong>辅助探测<\/strong>　从192\.0\.2\.30探测到源、目的地址均有响应，连接 192\.0\.2\.20:8080\/TCP 时被拒绝。<\/p>/u)
   assert.match(overview, /class="reading-note">下一步　核对 192\.0\.2\.20 上的服务监听，并从 192\.0\.2\.10 复测这条连接。<\/p>/u)
-  assert.match(refused, /安全运营实例（192\.0\.2\.30）连接 192\.0\.2\.20:8080\/TCP，连接被拒绝。/u)
+  assert.match(refused, /从192\.0\.2\.30连接 192\.0\.2\.20:8080\/TCP，连接被拒绝。/u)
   assert.doesNotMatch(refused, /192\.0\.2\.99/u)
   report.field_checks[2].observation.observer = { address: observer.address }
   const unknownHost = render(report)
-  assert.match(unknownHost, /安全运营实例（192\.0\.2\.30）探测到源、目的地址均有响应。本次旁路探测连接 192\.0\.2\.20:8080\/TCP 时被拒绝/u)
+  assert.match(unknownHost, /从192\.0\.2\.30探测到源、目的地址均有响应。本次旁路探测连接 192\.0\.2\.20:8080\/TCP 时被拒绝/u)
   assert.doesNotMatch(unknownHost, /192\.0\.2\.99/u)
   report.field_checks[2].observation.observer = observer
   report.field_checks[2].observation.outcome = 'connected'
   report.field_checks[0].observation.outcome = 'no_reply'
   const sourceNoReply = render(report)
-  assert.match(sourceNoReply, /SOC 最近记录为在线。实例探测未收到回复，仍需核对从实例到该地址的可达性。/u)
+  assert.match(sourceNoReply, /SOC 最近记录为在线。从192\.0\.2\.30探测未收到回复，仍需核对该探测点到此地址的可达性。/u)
   assert.doesNotMatch(sourceNoReply, /源、目的地址均有响应/u)
 })
 
