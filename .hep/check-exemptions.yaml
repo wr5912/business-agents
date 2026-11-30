@@ -1,1 +1,4 @@
-[]
+- id: C-SSOT-06
+  path: agents/security-operations-expert/dsh/managed/dsh-ui-html/lib/client.js
+  reason: 业务 Harness 按 Profile 直接装载的固定第三方 DSH 客户端，本仓无生成源码。保留主线对报告与资产预览的修复，期限内按来源记录复查。
+  expires: '2026-12-14'

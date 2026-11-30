@@ -3,6 +3,9 @@ const delegate = 'delegate_threat_analysis'
 const text = content => typeof content === 'string' ? content : (content ?? []).filter(part => part.type === 'text').map(part => part.text).join('')
 const quote = value => String(value ?? '').replace(/[&<>`*_[\]\\|]/g, char => `&#${char.charCodeAt(0)};`).replace(/\r?\n/g, '<br>')
 export const incidentIds = value => [...new Set(String(value ?? '').match(/\bINC-\d{8}-\d{6}\b/g) ?? [])]
+// 原生委派把原提示作为第一个文本块；随后附加的上下文不能扩大事件范围。
+const promptText = content => typeof content === 'string' ? content
+  : Array.isArray(content) && content[0]?.type === 'text' ? content[0].text : undefined
 const ownEvents = events => events.slice(events.findLastIndex(event => event.type === 'session/end-seed' && event.data.inherited === true) + 1)
 
 function pairs(events, name) {
@@ -28,11 +31,23 @@ export function threatTaskGroups(input) {
     if (receipt.data.message.isError || receipt.data.error || typeof args.prompt !== 'string') continue
     const content = receipt.data.message.content
     if (!Array.isArray(content) || content.length !== 1 || content[0].type !== 'text') continue
-    const childId = /^started subagent (\S+)$/.exec(content[0].text)?.[1]
-    const catalogs = events.filter(event => event.type === 'subagent/catalog' && event.data.childId === childId)
+    const started = /^started subagent (\S+)$/.exec(content[0].text)?.[1]
+    if (!started) continue
+    const activation = receipt.data.meta
+    // 新版工具回执是受信的 activation/name；历史目录记录仍按 childId 匹配。
+    const catalogs = events.filter(event => {
+      if (event.type !== 'subagent/catalog' || !(call.seq < event.seq && event.seq < receipt.seq)) return false
+      const { version, name, childId } = event.data
+      return version === 3 ? activation?.kind === 'activation' && activation.name === started && name === activation.name
+        : (version === 0 || version === 1) && childId === started
+    })
     const catalog = catalogs[0]
-    if (!childId || catalogs.length !== 1 || catalog.data.version !== 0 || catalog.data.mode !== 'continuable'
-      || !Number.isSafeInteger(catalog.data.childCreatedAt) || !(call.seq < catalog.seq && catalog.seq < receipt.seq)) continue
+    const childId = catalog?.data.childId
+    if (catalogs.length !== 1 || typeof childId !== 'string' || !childId || catalog.data.mode !== 'continuable'
+      || !Number.isSafeInteger(catalog.data.childCreatedAt) || catalog.data.childCreatedAt < 0) continue
+    // 父级目录中的名称和会话 ID 都应唯一；不能用时序邻近来猜子会话。
+    if (events.some(event => event !== catalog && event.type === 'subagent/catalog'
+      && (event.data.childId === childId || catalog.data.version === 3 && event.data.version === 3 && event.data.name === started))) continue
     const source = events.findLast(event => event.seq < call.seq && event.type === 'user/message'
       && event.data.role === 'user' && event.data.source?.kind === 'user')
     const request = text(source?.data.content), ids = incidentIds(args.prompt)
@@ -66,15 +81,12 @@ function resultsFor(events, ids, turn) {
   })
 }
 
-function reportLink(value) {
-  const url = value?.delivery?.storage?.report?.download_url
-  if (typeof url !== 'string' || /[\s<>"'()\\]/.test(url)) return undefined
-  try {
-    const parsed = new URL(url, 'http://same-origin.invalid')
-    if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password
-      || parsed.search || parsed.hash || !parsed.pathname.endsWith(`/threat-analysis/reports/${value.run_id}/download`)) return undefined
-    return url
-  } catch { return undefined }
+export function threatReportAction(value) {
+  const report = value?.delivery?.storage?.report
+  if (value?.status !== 'completed' || report?.download_ready !== true || report.id !== value.run_id
+    || !/^INC-\d{8}-\d{6}$/.test(value.incident_id ?? '')
+    || !/^run-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value.run_id ?? '')) return undefined
+  return ['```soc-threat-report', `${value.incident_id} ${value.run_id}`, '```'].join('\n')
 }
 
 function renderResults(rows) {
@@ -88,14 +100,16 @@ function renderResults(rows) {
     return `${counts}\n\n事件：${row.id} · ${row.status}\n\n${row.value?.delivery.markdown ?? '未取得可核验的研判结果，请查看任务详情；不据此判断事件性质。'}`
   }
   const table = ['| 事件 ID | 执行状态 | 研判结论 | 置信度 | 报告 |', '| --- | --- | --- | --- | --- |']
+  const actions = []
   for (const row of rows) {
     const result = row.status === '完成' ? row.value?.result : undefined
     const confidence = result?.confidence_score
-    const link = reportLink(row.value)
-    table.push(`| ${row.id} | ${row.status} | ${quote(result?.verdict ?? '—')} | ${Number.isFinite(confidence) && confidence >= 0 && confidence <= 1 ? confidence : '—'} | ${link ? `[下载 HTML 报告](${link})` : '暂无可用报告'} |`)
+    const action = threatReportAction(row.value)
+    if (action) actions.push(action)
+    table.push(`| ${row.id} | ${row.status} | ${quote(result?.verdict ?? '—')} | ${Number.isFinite(confidence) && confidence >= 0 && confidence <= 1 ? confidence : '—'} | ${action ? '可下载' : '暂无可用报告'} |`)
   }
   const failures = rows.filter(row => row.status !== '完成').map(row => `**${row.id} · ${row.status}**\n\n${row.value?.delivery.markdown ?? '未取得可核验的研判结果，请查看任务详情。'}`)
-  return `${counts}\n\n${table.join('\n')}\n\n置信度表示结论可信程度，非恶意概率。逐事件证据、推理与运行信息见各自报告；无报告的事件请查看任务详情。${failures.length ? `\n\n${failures.join('\n\n')}` : ''}`
+  return `${counts}\n\n${table.join('\n')}${actions.length ? `\n\n报告下载：\n\n${actions.join('\n\n')}` : ''}\n\n置信度表示结论可信程度，非恶意概率。逐事件证据、推理与运行信息见各自报告；无报告的事件请查看任务详情。${failures.length ? `\n\n${failures.join('\n\n')}` : ''}`
 }
 
 export function startedThreatMarkdown(events, turn) {
@@ -114,7 +128,7 @@ export function manualThreatDelivery(events, turn, header) {
   if (last?.type !== 'tool/result' || last.data.turn !== turn) return undefined
   const start = events.findLast(event => event.type === 'turn/start' && event.data.turn === turn)
   const request = events.findLast(event => event.type === 'user/message' && event.seq > (start?.seq ?? -1) && event.data.source?.kind === 'user')
-  const ids = incidentIds(text(request?.data.content))
+  const ids = incidentIds(promptText(request?.data.content))
   const attempts = pairs(events, tool).filter(pair => pair.call.data.turn === turn)
   if (!ids.length || !attempts.some(pair => pair.receipt === last)) return undefined
   const nextId = ids.find(id => !attempts.some(pair => pair.args.incident_id === id))
@@ -141,9 +155,11 @@ export async function settledThreatMarkdown(parentId, input, messages, readSessi
           || header.agentPreset !== 'security-operations-threat-analysis' || snapshot.inheritedEventCount !== 0) throw new Error('unbound child')
         const childEvents = snapshot.events
         const start = childEvents.find(event => event.type === 'turn/start')
-        const prompt = childEvents.find(event => event.type === 'user/message' && event.data.source?.kind === 'user')
-        if (!start || text(prompt?.data.content) !== child.args.prompt) throw new Error('unbound request')
-        const end = childEvents.findLast(event => event.type === 'turn/end' && event.data.turn === start?.data.turn)
+        if (!start) throw new Error('unbound request')
+        const end = childEvents.findLast(event => event.type === 'turn/end' && event.data.turn === start.data.turn)
+        const prompt = childEvents.find(event => event.seq > start.seq && (!end || event.seq < end.seq)
+          && event.type === 'user/message' && event.data.role === 'user' && event.data.source?.kind === 'user')
+        if (promptText(prompt?.data.content) !== child.args.prompt) throw new Error('unbound request')
         if (!end) {
           if (notices.some(notice => notice.source.senderSessionId === child.childId)) {
             rows.push(...child.ids.map(id => ({ id, status: '结果待核验' })))

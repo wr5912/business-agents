@@ -359,6 +359,10 @@ html[data-dsh-business] ::-webkit-scrollbar{width:8px;height:8px}
 html[data-dsh-business] ::-webkit-scrollbar-thumb{background:var(--line);border-radius:4px}
 html[data-dsh-business] ::-webkit-scrollbar-thumb:hover{background:var(--muted)}
 html[data-dsh-business="asset"] body{font-size:13px}
+html[data-dsh-business="asset"] .simple-list{max-height:none}
+html[data-dsh-business="asset"] .managed-scroll{max-height:320px}
+html[data-dsh-business="asset"] .table-wrap{max-height:440px;flex-shrink:0}
+html[data-dsh-business="asset"] :is(.managed-scroll,.table-wrap){overscroll-behavior:auto}
 html[data-dsh-business="inspection"],html[data-dsh-business="fault"],html[data-dsh-business="inspection"] body,html[data-dsh-business="fault"] body{height:auto;min-height:0;max-height:none;overflow:visible;scrollbar-gutter:auto}
 html[data-dsh-business="inspection"] body,html[data-dsh-business="fault"] body{display:flow-root}
 `
@@ -406,14 +410,23 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       'function applyTheme(next){if(!next)return;theme=next;var vars=next.vars||{};',
       'for(var key in vars){try{document.documentElement.style.setProperty(key,vars[key])}catch(e){}}',
       'try{if(typeof window.dsh.onTheme==="function")window.dsh.onTheme(next)}catch(e){}}',
-      'function applyLayout(next){if(!next||!Number.isFinite(next.maxHeight)||next.maxHeight<140||next.maxHeight>900)return;layout={maxHeight:next.maxHeight,width:next.width};document.documentElement.style.setProperty("--dsh-ui-max-height",next.maxHeight+"px");try{window.dispatchEvent(new CustomEvent("dsh:layout",{detail:layout}))}catch(e){}reportSize()}',
+      'function applyLayout(next){if(!next||!Number.isFinite(next.maxHeight)||next.maxHeight<140||next.maxHeight>900)return;',
+      'var top=next.visibleTop,bottom=next.visibleBottom;',
+      'if(!Number.isFinite(top)||!Number.isFinite(bottom)||top<0||bottom<top){top=undefined;bottom=undefined}',
+      'if(layout.maxHeight===next.maxHeight&&layout.width===next.width&&layout.visibleTop===top&&layout.visibleBottom===bottom)return;',
+      'var heightChanged=layout.maxHeight!==next.maxHeight,sizeChanged=heightChanged||layout.width!==next.width;',
+      'layout={maxHeight:next.maxHeight,width:next.width};',
+      'if(top!==undefined){layout.visibleTop=top;layout.visibleBottom=bottom}',
+      'if(heightChanged)document.documentElement.style.setProperty("--dsh-ui-max-height",next.maxHeight+"px");',
+      'try{window.dispatchEvent(new CustomEvent("dsh:layout",{detail:layout}))}catch(e){}if(sizeChanged)reportSize()}',
       'var resourcePending=new Map();function requestResource(action,key){return new Promise(function(resolve,reject){if(["preview","download","print"].indexOf(action)<0||typeof key!=="string")return reject(new Error("文件操作无效"));var id=++seq;var timer=setTimeout(function(){resourcePending.delete(id);reject(new Error("文件读取超时，请使用原生文件入口。"))},30000);resourcePending.set(id,{resolve:resolve,reject:reject,timer:timer});parent.postMessage({__dshUiResource:1,v:1,id:id,action:action,key:key},"*")})}',
       'window.dsh={version:1,emit:emit,submit:emit,requestResource:requestResource,setDraft:function(value){if(!settled){draft=safe(value);publishDraft()}},resize:reportSize,get ready(){return ready&&!settled&&!sending},get theme(){return theme},get layout(){return layout},onTheme:null};',
       'window.addEventListener("message",function(event){',
       'if(event.source!==parent)return;var data=event.data;',
       'if(data&&data.__dshUiResourceReply===1){var pending=resourcePending.get(data.id);if(pending){clearTimeout(pending.timer);resourcePending.delete(data.id);data.ok?pending.resolve():pending.reject(new Error(data.message||"文件操作失败"))}return}',
       'if(!data||data.__dshUiHost!==1||data.v!==1)return;',
-      'if(data.theme)applyTheme(data.theme);if(data.layout)applyLayout(data.layout);state(data);if(data.requestDraft)publishDraft(data.requestDraft)});',
+      'if(data.theme)applyTheme(data.theme);if(data.layout)applyLayout(data.layout);',
+      'if(data.theme||"ready" in data||"sending" in data||"settled" in data||"error" in data)state(data);if(data.requestDraft)publishDraft(data.requestDraft)});',
       'window.addEventListener("load",reportSize);',
       'window.addEventListener("resize",reportSize);',
       'if(typeof ResizeObserver!=="undefined"){try{new ResizeObserver(reportSize).observe(document.documentElement)}catch(e){}}',
@@ -462,32 +475,79 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       )
     }
 
-    function useFrameLayout(frameRef, enabled) {
-      const [layout, setLayout] = React.useState({ maxHeight: MAX_HEIGHT, width: 0 })
+    function useFrameLayout(frameRef, enabled, frameVersion) {
+      const [maxHeight, setMaxHeight] = React.useState(MAX_HEIGHT)
+      const layout = React.useRef({ maxHeight: MAX_HEIGHT, width: 0 })
       React.useEffect(() => {
         const frame = frameRef.current
         if (!enabled || !frame) return undefined
-        let scroller = frame.parentElement
-        while (scroller && !/auto|scroll/.test(window.getComputedStyle(scroller).overflowY)) scroller = scroller.parentElement
+        const chat = frame.closest('[data-conversation-scroll]')
+        const composer = chat?.querySelector(':scope > [data-composer-seat]')
+        const clips = []
+        let scroller
+        for (let node = frame.parentElement; node && node !== document.body; node = node.parentElement) {
+          const overflow = window.getComputedStyle(node).overflowY
+          if (/^(auto|scroll|hidden|clip)$/.test(overflow)) clips.push(node)
+          if (!scroller && /^(auto|scroll)$/.test(overflow)) scroller = node
+        }
+        const visualViewport = window.visualViewport
+        const toFrame = (y, frameRect) => Math.max(0, Math.min(frameRect.height, y - frameRect.top))
+        let pending = null
         const measure = () => {
-          // Use the external viewport, never iframe innerHeight (which would feed back into its own height).
-          const viewport = window.visualViewport?.height || window.innerHeight || MAX_HEIGHT
+          pending = null
+          // Keep the existing height budget independent of the iframe's own height.
+          const viewport = visualViewport?.height || window.innerHeight || MAX_HEIGHT
           const available = scroller?.clientHeight > 0 ? Math.min(viewport, scroller.clientHeight) : viewport
-          const width = Math.round(frame.getBoundingClientRect().width)
-          // On narrow screens wrapped controls need more room; the outer chat can still scroll.
+          const rect = frame.getBoundingClientRect()
+          const width = Math.round(rect.width)
           const minimum = width > 0 && width < 600 ? 400 : 260
           const maxHeight = Math.max(minimum, Math.min(MAX_HEIGHT, Math.floor(Math.min(available, viewport * .8))))
-          setLayout(old => old.maxHeight === maxHeight && old.width === width ? old : { maxHeight, width })
+          let top = visualViewport?.offsetTop ?? 0
+          let bottom = top + viewport
+          for (const node of clips) {
+            const clipTop = node.getBoundingClientRect().top + node.clientTop
+            top = Math.max(top, clipTop)
+            bottom = Math.min(bottom, clipTop + node.clientHeight)
+          }
+          if (composer) {
+            const style = window.getComputedStyle(composer)
+            const input = composer.getBoundingClientRect()
+            if (/^(sticky|fixed|absolute)$/.test(style.position) && style.visibility === 'visible'
+              && input.bottom > top && input.top < bottom && input.height > 0
+              && input.right > rect.left && input.left < rect.right) bottom = input.top
+          }
+          // Report coordinates are relative to the borderless iframe, not the
+          // host viewport. An empty intersection has equal endpoints.
+          const visibleTop = toFrame(top, rect)
+          const visibleBottom = Math.max(visibleTop, toFrame(bottom, rect))
+          const old = layout.current
+          if (old.maxHeight === maxHeight && old.width === width
+            && old.visibleTop === visibleTop && old.visibleBottom === visibleBottom) return
+          layout.current = { maxHeight, width, visibleTop, visibleBottom }
+          if (old.maxHeight !== maxHeight) setMaxHeight(maxHeight)
+          // Geometry updates must not rebind interaction/resource handlers or
+          // resend theme/state on each outer scroll. Load/ready also push a snapshot.
+          frame.contentWindow?.postMessage({ __dshUiHost: 1, v: 1, layout: layout.current }, '*')
         }
+        const schedule = () => { if (pending === null) pending = window.requestAnimationFrame(measure) }
         measure()
-        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(measure) : null
-        observer?.observe(frame)
-        if (scroller) observer?.observe(scroller)
-        window.addEventListener('resize', measure)
-        window.visualViewport?.addEventListener('resize', measure)
-        return () => { observer?.disconnect(); window.removeEventListener('resize', measure); window.visualViewport?.removeEventListener('resize', measure) }
-      }, [enabled, frameRef])
-      return enabled ? layout : undefined
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(schedule) : null
+        for (const node of new Set([frame, frame.closest('[data-chat-flow]'), ...clips, composer])) {
+          if (node) observer?.observe(node)
+        }
+        const scrollTargets = [...clips, window, visualViewport].filter(Boolean)
+        for (const target of scrollTargets) target.addEventListener('scroll', schedule, { passive: true })
+        window.addEventListener('resize', schedule)
+        visualViewport?.addEventListener('resize', schedule)
+        return () => {
+          observer?.disconnect()
+          if (pending !== null) window.cancelAnimationFrame(pending)
+          for (const target of scrollTargets) target.removeEventListener('scroll', schedule)
+          window.removeEventListener('resize', schedule)
+          visualViewport?.removeEventListener('resize', schedule)
+        }
+      }, [enabled, frameRef, frameVersion])
+      return { maxHeight, layout }
     }
 
     function UiHtmlRow(props) {
@@ -538,7 +598,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
 
       const html = typeof args.html === 'string' ? args.html : ''
       const embedded = embeddedPresentation(html)
-      const layout = useFrameLayout(frameRef, embedded)
+      const { maxHeight, layout } = useFrameLayout(frameRef, embedded)
       const title = typeof args.title === 'string' && args.title.trim() !== '' ? args.title.trim() : ''
       const description = typeof args.description === 'string' ? args.description.trim() : ''
       const hint = typeof args.interaction_hint === 'string' ? args.interaction_hint.trim() : ''
@@ -558,11 +618,11 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
         if (frame === null || frame.contentWindow === null) return
         const theme = readTheme()
         try {
-          frame.contentWindow.postMessage({ __dshUiHost: 1, v: 1, theme, layout, ready: bridgeEnabled && !settled && submitted === null && !bridgeClosed, sending, error, settled: settled || submitted !== null || bridgeClosed }, '*')
+          frame.contentWindow.postMessage({ __dshUiHost: 1, v: 1, theme, layout: embedded ? layout.current : undefined, ready: bridgeEnabled && !settled && submitted === null && !bridgeClosed, sending, error, settled: settled || submitted !== null || bridgeClosed }, '*')
         } catch {
           /* the frame may have been torn down */
         }
-      }, [settled, submitted, bridgeEnabled, bridgeClosed, sending, error, layout])
+      }, [settled, submitted, bridgeEnabled, bridgeClosed, sending, error, embedded, layout])
 
       React.useEffect(() => {
         pushTheme()
@@ -696,7 +756,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       }
       if (settled && typeof meta?.note === 'string' && meta.note !== '') fallbackLines.push(meta.note)
 
-      const frameHeight = embedded ? `${Math.min(height, layout.maxHeight)}px` : expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
+      const frameHeight = embedded ? `${Math.min(height, maxHeight)}px` : expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
 
       return h(
         'div',
@@ -955,11 +1015,11 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
     function cardsBefore(turn, seq) {
       const state = turn?.data?.get?.(TURN_CARDS_KEY)
       const cards = state?.cards ?? []
-      // The status result is complete before the final one-line reply. Mount
-      // its large iframe once in the settled tail, avoiding a move on closure.
+      // Asset previews and fault reports can finish the turn with their card.
       return (Array.isArray(cards) ? cards : []).filter((card) =>
-        (card.seq < seq || state.ended === true && card.meta?.kind === 'fault'
-          && card.meta.presentation?.schema === 'fault-chat/v1' && card.meta.status === 'static')
+        (card.seq < seq || state.ended === true && (
+          card.meta?.presentation?.schema === 'asset-preview/v1' && card.meta.status === 'presented'
+          || card.meta?.kind === 'fault' && card.meta.presentation?.schema === 'fault-chat/v1' && card.meta.status === 'static'))
         && (!card.meta?.deviceStatus && !card.meta?.deferUntilTurnEnd || state.ended === true))
     }
 
@@ -1026,25 +1086,25 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       const html = typeof meta?.html === 'string' ? meta.html : ''
       const embedded = embeddedPresentation(html)
       const business = embedded ? businessKind(meta) : ''
-      const flowingReport = readonly && (business === 'inspection' || business === 'fault')
-      const layout = useFrameLayout(frameRef, embedded)
+      const flowWithChat = business === 'asset' || readonly && (business === 'inspection' || business === 'fault')
+      const { maxHeight, layout } = useFrameLayout(frameRef, embedded, frameVersion)
       const csp =
         typeof bridge?.info?.csp === 'string'
           ? bridge.info.csp
           : "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
       const doc = React.useMemo(() => buildDocument(html, csp, business), [html, csp, business])
-      const frameHeight = flowingReport ? `${height}px` : embedded ? `${Math.min(height, layout.maxHeight)}px` : expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
+      const frameHeight = flowWithChat ? `${height}px` : embedded ? `${Math.min(height, maxHeight)}px` : expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
 
       const pushTheme = React.useCallback(() => {
         const frame = frameRef.current
         if (frame === null || frame.contentWindow === null) return
         const theme = readTheme()
         try {
-          frame.contentWindow.postMessage({ __dshUiHost: 1, v: 1, theme, layout, ready: bridge?.info?.bridgeEnabled === true && live, sending, error, settled: !live }, '*')
+          frame.contentWindow.postMessage({ __dshUiHost: 1, v: 1, theme, layout: embedded ? layout.current : undefined, ready: bridge?.info?.bridgeEnabled === true && live, sending, error, settled: !live }, '*')
         } catch {
           /* the frame may have been torn down */
         }
-      }, [live, bridge, sending, error, layout])
+      }, [live, bridge, sending, error, embedded, layout])
 
       /** Forward one validated widget event to the host bridge. */
       const sendToHost = React.useCallback(
@@ -1167,7 +1227,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
             }
             const next = Number(data.height)
             if (Number.isFinite(next) && next > 0) {
-              setHeight(flowingReport ? Math.max(MIN_HEIGHT, Math.ceil(next)) : Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.ceil(next))))
+              setHeight(flowWithChat ? Math.max(MIN_HEIGHT, Math.ceil(next)) : Math.min(MAX_HEIGHT, Math.max(MIN_HEIGHT, Math.ceil(next))))
             }
             return
           }
@@ -1182,7 +1242,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
         }
         window.addEventListener('message', onMessage)
         return () => { disposed = true; controller.abort(); window.removeEventListener('message', onMessage) }
-      }, [pushTheme, sendToHost, live, submitted, bridge, sending, props.resourceSessionId, props.readResource, props.openFile, meta?.resources, frameVersion])
+      }, [pushTheme, sendToHost, live, submitted, bridge, sending, props.resourceSessionId, props.readResource, props.openFile, meta?.resources, frameVersion, flowWithChat])
 
       const status = readonly ? 'static' : live ? 'running' : 'settled'
       const summary = readonly ? t('row.static') : live ? t('row.running') : submitted !== null ? t('row.submitted') : t('row.settled')

@@ -83,7 +83,10 @@ function aclDevice(change) {
 
 function compositionFailure({ args, receipt, isError }) {
   const { result } = receipt
-  const changes = Array.isArray(args.changes) ? args.changes : []
+  if (args.aclAdd !== undefined && (args.changes !== undefined || args.taskId !== undefined)) return undefined
+  const changes = args.aclAdd && typeof args.aclAdd === 'object' && !Array.isArray(args.aclAdd)
+    ? [{ deviceId: args.aclAdd.deviceId, configKind: 'ACL', operation: 'ADD' }]
+    : Array.isArray(args.changes) ? args.changes : []
   if (!['preview', 'draft', 'apply'].includes(args.stop)) return undefined
   if (!isError && receipt.ok === true && args.stop === 'apply' && result?.stop === args.stop
     && ['observed', 'execute-unknown'].includes(result.stage) && result.taskId != null
@@ -171,10 +174,11 @@ function executionFailure(detail, taskId, tracking) {
     const code = evidence.match(/\bHTTP(?:\/\d\.\d)?\s*[:=]?\s*([45]\d\d)\b/)?.[1]
     const operation = evidence.match(/\b(?:addRule|apply)\b|回读/)?.[0]
     if (!code || !operation) continue
+    const stage = { addRule: '写入规则', apply: '应用配置', 回读: '规则回读' }[operation]
     return report({
       title: '设备执行失败', deviceId,
       status: 'ACL 原任务已失败，设备写入结果待确认。',
-      reason: `设备执行记录显示 ${operation} 返回 HTTP ${code}`,
+      reason: `${stage}失败`,
       tracking: identifiers,
     })
   }

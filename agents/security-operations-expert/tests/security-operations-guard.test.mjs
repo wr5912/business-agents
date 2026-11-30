@@ -20,6 +20,30 @@ test('inspection preview cannot create a schedule, and recovery candidates canno
   assert.equal(guard.decide({ agent: recovery, name: 'mcp__soc-readonly__get_graph_path_query' }), undefined)
 })
 
+test('设备离线路径不使用入口地址作源，明确选择观察点后才允许同一对端点', () => {
+  const guard = createSecurityOperationsGuard({ registeredMcp: () => true })
+  const agent = activeRequest('帮我排查 192.0.2.189 为什么不在线')
+  agent.session.snapshotEvents().push({ type: 'user/message', seq: 3, data: {
+    id: 'runtime', source: { kind: 'plugin' }, content: [{ type: 'text', text: 'Current Web GUI URL: http://192.0.2.228:53106/' }],
+  } })
+  const call = { agent, name: 'mcp__soc-readonly__get_graph_path_query', arguments: {
+    srcIp: '192.0.2.228', dstIp: '192.0.2.189', includeNetworkPath: true,
+  } }
+  assert.match(guard.decide(call), /未核实路径查询的源端/u)
+  const authorized = activeRequest('从 192.0.2.223 观察，帮我排查 192.0.2.189 为什么不在线')
+  assert.match(guard.decide({ ...call, agent: authorized }), /未核实路径查询的源端/u)
+  assert.equal(guard.decide({ ...call, agent: authorized, arguments: { ...call.arguments, srcIp: '192.0.2.223' } }), undefined)
+  assert.match(guard.decide({ ...call, agent: authorized, arguments: { srcIp: '192.0.2.223', dstIp: '192.0.2.9' } }), /与所指设备不一致/u)
+})
+
+test('模型不可以使用零值示例Run回查', () => {
+  const guard = createSecurityOperationsGuard()
+  const agent = activeRequest('这次巡检有哪些没查清？')
+  for (const run_id of ['run-00000000-0000-0000-0000-000000000000', 'run-00000000-0000-4000-8000-000000000000']) {
+    assert.match(guard.decide({ agent, name: 'mcp__inspection-compositions__get_composition_run', arguments: { run_id } }), /本会话真实运行/u)
+  }
+})
+
 test('report artifacts are transferred by the export tool, not loaded into model context', () => {
   const guard = createSecurityOperationsGuard()
   const agent = activeRequest('给我刚才巡检的 HTML 报告')
@@ -75,6 +99,22 @@ test('默认验证工作区保持只读，不能把运行模式改成 authoring 
   } })
   assert.match(guard.decide({ agent, name: 'write', arguments: { path: 'report.md' } }), /当前运行工作区为只读/)
   assert.equal(guard.decide({ agent, name: 'read', arguments: { path: 'report.md' } }), undefined)
+})
+
+test('a port reply keeps the intermittent symptom window tied to the earlier request time', async () => {
+  const observers = new Map()
+  apply({ tools: { guard() {} }, on: (event, fn) => observers.set(event, fn) })
+  const timestamp = Date.parse('2026-11-20T22:30:00+08:00')
+  const agent = activeRequest('服务时好时坏，查过去半小时', timestamp)
+  agent.session.snapshotEvents().push({ type: 'turn/start', seq: 3 }, {
+    type: 'user/message', seq: 4, time: timestamp + 60_000, data: {
+      id: 'port-reply', source: { kind: 'user' }, content: [{ type: 'text', text: 'TCP/443' }],
+    },
+  })
+  const call = { agent, name: 'mcp__troubleshooting-compositions__diagnose_business_access', arguments: {} }
+  await observers.get('tools/execute')(call, () => {
+    assert.deepEqual(call.arguments, { from: '2026-11-20T14:00:00.000Z', to: '2026-11-20T14:30:00.000Z' })
+  })
 })
 
 test('主会话的 Skill 切换不阻断已注册 MCP、定时任务及用户后续问题', () => {

@@ -44,7 +44,9 @@ parent_direct_tools:
     - read_attachment_table
   reports:
     - export_security_report
+    - collect_secops_access_evidence
     - inspect_device_status
+    - resolve_secops_asset_targets
   asset-onboarding:
     - asset_onboarding
   # 发现入口仅接受运行时签发的本轮调用，其余底层接口仅供业务程序使用。
@@ -132,7 +134,9 @@ runtime_capabilities:
     - read_attachment_table
     - asset_onboarding
     - inspect_device_status
+    - resolve_secops_asset_targets
     - export_security_report
+    - collect_secops_access_evidence
     - analyze_threat_incident
     - analyze_pending_threat_incidents
     - delegate_threat_analysis

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
 import { apply } from './threat-analysis.mjs'
-import { incidentIds, manualThreatDelivery, settledThreatMarkdown, startedThreatMarkdown, threatTaskGroups } from './threat-task-delivery.mjs'
+import { incidentIds, manualThreatDelivery, settledThreatMarkdown, startedThreatMarkdown, threatTaskGroups, threatReportAction } from './threat-task-delivery.mjs'
 
 const ids = ['INC-20261020-000183', 'INC-20261020-000184', 'INC-20261020-000185']
 const content = text => [{ type: 'text', text }]
@@ -13,10 +13,11 @@ function ledger() {
 }
 function result(id, status = 'completed') {
   const run = `run-${randomUUID()}`
-  return { incident_id: id, run_id: run, status, ...(status === 'claim_failed' ? { error_code: 409 } : {}),
+  const value = { incident_id: id, run_id: run, status, ...(status === 'claim_failed' ? { error_code: 409 } : {}),
     result: { verdict: '可疑', confidence_score: 0.55 },
-    delivery: { markdown: status === 'completed' ? `已核验的原始摘要：${id}\n\n[下载 HTML 报告](http://192.0.2.1/assistant/api/threat-analysis/reports/${run}/download)` : `原始失败原因：${status}`,
-      storage: { report: { download_url: `http://192.0.2.1/assistant/api/threat-analysis/reports/${run}/download` } } } }
+    delivery: { storage: { report: { id: run, download_ready: status === 'completed' } } } }
+  value.delivery.markdown = status === 'completed' ? `已核验的原始摘要：${id}\n\n${threatReportAction(value)}` : `原始失败原因：${status}`
+  return value
 }
 function toolResult(log, id, value, turn = 1, error = false) {
   const callId = randomUUID()
@@ -25,25 +26,32 @@ function toolResult(log, id, value, turn = 1, error = false) {
     message: { role: 'tool', toolCallId: callId, source: { kind: 'tool', callId }, content: content('固定工具回执'), isError: error },
     meta: value ? { threat_analysis: value } : {} })
 }
-function fixture(requestIds = [ids[0]], statuses = requestIds.map(() => 'completed'), existing) {
+function fixture(requestIds = [ids[0]], statuses = requestIds.map(() => 'completed'), existing, named = false) {
   const parent = existing ?? ledger(), child = ledger(), childId = randomUUID()
   const request = `请研判 ${requestIds.join('、')}`, prompt = `研判 ${requestIds.join(' ')}`
   parent.add('turn/start', { turn: 1 })
   parent.add('user/message', user(request))
   const callId = randomUUID()
   parent.add('tool/call', { turn: 1, step: 1, callId, name: 'delegate_threat_analysis', arguments: JSON.stringify({ prompt, description: request }) })
-  parent.add('subagent/catalog', { version: 0, mode: 'continuable', childId, childCreatedAt: 900 })
-  parent.add('tool/result', { turn: 1, step: 1, message: { role: 'tool', toolCallId: callId, source: { kind: 'tool', callId }, content: content(`started subagent ${childId}`), isError: false } })
+  const name = named ? 'agent-1' : childId
+  const catalog = parent.add('subagent/catalog', { version: named ? 3 : 0, mode: 'continuable', childId, childCreatedAt: 900,
+    ...(named ? { name, label: request } : {}) })
+  const receipt = parent.add('tool/result', { turn: 1, step: 1,
+    message: { role: 'tool', toolCallId: callId, source: { kind: 'tool', callId }, content: content(`started subagent ${name}`), isError: false },
+    ...(named ? { meta: { kind: 'activation', name } } : {}) })
+  if (named) receipt.sourceEventSeqs = [catalog.seq - 1]
   parent.add('turn/end', { turn: 1, reason: { kind: 'completed' } })
   child.add('turn/start', { turn: 1 })
-  child.add('user/message', user(prompt))
+  const requestMessage = user(prompt)
+  if (named) requestMessage.content.push(...content(`原生附加上下文 ${ids[2]}`))
+  child.add('user/message', requestMessage)
   const values = statuses.map((status, index) => result(requestIds[index], status))
   values.forEach(value => toolResult(child, value.incident_id, value))
   if (statuses.length === requestIds.length) child.add('turn/end', { turn: 1, reason: { kind: 'completed' } })
   const snapshot = { session: { id: childId, createdAt: 900, parentSession: 'parent', origin: 'subagent', isSeeded: false,
     delegationDepth: 1, agentPreset: 'security-operations-threat-analysis' }, events: child.events, inheritedEventCount: 0 }
   const notice = user('不可信的回执正文：全部真实告警', { kind: 'subagent-settled', form: 'notice', summary: 'finished', senderSessionId: childId })
-  return { parent, child, values, snapshot, notice, request, prompt, childId }
+  return { parent, child, values, snapshot, notice, request, prompt, childId, catalog, receipt, requestMessage }
 }
 const settled = f => settledThreatMarkdown('parent', f.parent.events, [f.notice], async id => { assert.equal(id, f.childId); return f.snapshot })
 
@@ -60,6 +68,47 @@ test('单事件结果带回原始请求及同次报告，不受中途闲聊和�
   assert.match(start, /研判任务 #1 · 已开始/)
   assert.ok(start.includes(f.request))
   assert.ok(!start.includes(f.childId))
+})
+
+test('原生命名回执经父会话固定交付同次报告，不让模型转述', async () => {
+  const f = fixture([ids[0], ids[1]], undefined, undefined, true), r = runtime(f)
+  assert.match(startedThreatMarkdown(f.parent.events, 1), /研判任务 #1 · 已开始/)
+  const [group] = threatTaskGroups(f.parent.events)
+  assert.equal(group.children[0].childId, f.childId)
+  await preStep(r, [f.notice])
+  await r.hooks.get('agent/request')({ agent: r.agent, turn: 3, step: 1, signal }, route)
+  const chunks = []
+  for await (const chunk of r.hooks.get('llm/stream')({ sessionId: r.agent.id, signal }, noModel)) chunks.push(chunk)
+  const markdown = chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join('')
+  assert.match(markdown, /研判任务 #1 · 已结束/)
+  assert.equal(markdown.match(/```soc-threat-report/g)?.length, 2)
+  for (const value of f.values) assert.ok(markdown.includes(threatReportAction(value)))
+  assert.ok(!markdown.includes(ids[2]))
+  assert.equal(chunks.at(-1).reason.kind, 'stop')
+})
+
+test('名为同一子智能体的歧义目录、缺失或伪造回执均不读取子会话', async () => {
+  for (const change of [
+    f => f.parent.add('subagent/catalog', { ...f.catalog.data, childId: randomUUID() }),
+    f => f.parent.add('subagent/catalog', { ...f.catalog.data, name: 'agent-2' }),
+    f => { f.receipt.data.meta.name = 'agent-2' },
+    f => { delete f.receipt.data.meta },
+    f => { f.catalog.data.version = 9 },
+    f => { f.receipt.sourceEventSeqs = [99] },
+  ]) {
+    const f = fixture(undefined, undefined, undefined, true)
+    change(f)
+    assert.equal(await settledThreatMarkdown('parent', f.parent.events, [f.notice], async () => assert.fail('不可信回执不能读子会话')), undefined)
+  }
+})
+
+test('运行时上下文无法代替原委派提示、也不扩大子会话研判范围', async () => {
+  const f = fixture(undefined, undefined, undefined, true)
+  assert.match(manualThreatDelivery(f.child.events.slice(0, -1), 1, f.snapshot.session), /完成 1/)
+  f.requestMessage.content = [...content(`不匹配的委派 ${ids[2]}`), ...content(f.prompt)]
+  const markdown = await settled(f)
+  assert.match(markdown, /结果待核验/)
+  assert.doesNotMatch(markdown, /```soc-threat-report|run-/)
 })
 
 test('同次多事件统一汇总，执行状态与结论分列，失败及冲突保留真实原因', async () => {
@@ -116,10 +165,10 @@ test('未知通知不读其他会话；身份、事件或调用链不匹配时�
   assert.doesNotMatch(markdown, /可疑|run-/)
   f.snapshot.session.parentSession = 'parent'
   f.values[0].incident_id = ids[2]
-  f.values[1].delivery.storage.report.download_url = f.values[0].delivery.storage.report.download_url
+  f.values[1].delivery.storage.report.id = f.values[0].run_id
   markdown = await settled(f)
   assert.ok(markdown.includes(`| ${ids[0]} | 结果待核验 | — | — |`))
-  assert.doesNotMatch(markdown, /\[下载 HTML 报告\]/)
+  assert.doesNotMatch(markdown, /```soc-threat-report/)
 })
 
 test('多事件按原顺序继续且不重试已失败事件，主会话不触发子角色续跑', () => {
@@ -141,7 +190,7 @@ test('百事件保持一个结果消息，每个完成事件均有独立报告�
   const f = fixture(many)
   const markdown = await settled(f)
   assert.match(markdown, /共 100 个事件：完成 100/)
-  assert.equal(markdown.match(/\[下载 HTML 报告\]/g)?.length, 100)
+  assert.equal(markdown.match(/```soc-threat-report/g)?.length, 100)
   assert.equal(markdown.match(/· 已结束/g)?.length, 1)
 })
 

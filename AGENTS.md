@@ -11,6 +11,7 @@
 凭据可随所属配置纳入 Git。同一份凭据只能有一个所有者，平台内部密钥（数据库口令、网关共享 Token）不注入业务实例。
 
 提交前运行 `python3 tools/check_agents.py`、相关构建与测试；业务行为变化还须通过平台实际评测。
+用户授权推送时，完成验证后推送到约定远端和分支，再核对远端提交。
 
 原生 MCP 声明随所属业务 Harness 的 DSH 文件保存。MCP 框架属于 harness-engineering-platform，组合编排由 harness-engineering-platform-data 保存，服务运行登记和凭据由 PostgreSQL 管理，配置与开发方法属于 platform-manager-dsh-home。保持现有原生装载结构，不增加 `agent/` 包装层或逐智能体的研发 AGENTS.md、README.md、source.yaml。
 

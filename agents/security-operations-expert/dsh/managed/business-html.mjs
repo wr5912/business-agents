@@ -3,6 +3,11 @@ import { dirname, isAbsolute, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { DEFAULT_WORKSPACE } from './workspace-boundary.mjs'
 
+/** Normalize visible timestamps while preserving the source clock reading. */
+export function displayBusinessTime(value) {
+  return String(value ?? '').replace(/\b(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}|\s+UTC)?(?!\d)/gu, '$1 $2')
+}
+
 /** 模板是只读 Harness 资产，调用方传入自身固定的相对路径。 */
 export function readBusinessTemplate(relative) {
   if (typeof relative !== 'string' || !relative || isAbsolute(relative) || relative.split(sep).includes('..')) {

@@ -53,6 +53,7 @@ export function selectInspectionRuns(
   selection?: 'latest_completed',
   parentId?: string,
   beforeSeq?: number,
+  allowMissing?: boolean,
 ): readonly InspectionReportBinding[]
 
 export function safeResourceId(value: unknown): value is string
@@ -183,4 +184,5 @@ export function selectSavedSecurityReport(
   kind: 'inspection' | 'fault',
   attachmentId?: string,
   canonicalName?: (name: string) => string | undefined,
+  inspectionRunId?: string,
 ): SavedSecurityReport | undefined

@@ -153,6 +153,21 @@ test('工作台保留原生入口、委派展示、通知交互和图标回退',
   }
   apply(context)
   assert.doesNotMatch(styleTexts[0], /选择工作区|Choose workspace|添加工作区|Add workspace/)
+  const notificationCardRule = styleTexts[0].match(/\.soc-notification\{([^}]+)\}/)?.[1] ?? ''
+  assert.match(notificationCardRule, /background:var\(--dsw-alias-bg-layer-1\)/, '所有通知用宿主表面色')
+  assert.doesNotMatch(notificationCardRule, /border-left|data-tone|color-mix/, '卡面不继承彩签颜色')
+  assert.match(styleTexts[0], /\.soc-notification__state\[data-tone="pending"\]\{background:var\(--soc-action\)/)
+  assert.match(styleTexts[0], /\.soc-notification--unread \.soc-notification__title strong\{font-weight:700\}/)
+  const notificationPanelRule = styleTexts[0].match(/\.soc-status--threat\{([^}]+)\}/)?.[1] ?? ''
+  const notificationBodyRule = styleTexts[0].match(/\.soc-notifications\{([^}]+)\}/)?.[1] ?? ''
+  const notificationListRule = styleTexts[0].match(/\.soc-notifications__list\{([^}]+)\}/)?.[1] ?? ''
+  assert.match(notificationPanelRule, /flex-direction:column;flex:1;box-sizing:border-box;min-height:0;/)
+  assert.match(styleTexts[0], /\.soc-status header\.soc-notifications__header\{flex:none;/, '顶部标题和筛选不随列表滚动')
+  assert.match(notificationBodyRule, /flex:1;flex-direction:column;min-height:0;/, '通知正文使用侧栏剩余高度')
+  assert.match(notificationListRule, /flex:1;min-height:0;/, '列表使用通知正文的剩余高度')
+  assert.match(notificationListRule, /grid-auto-rows:max-content;align-content:start;/, '卡片不随列表可用高度拉伸或压缩')
+  assert.match(notificationListRule, /overflow-y:auto/)
+  assert.doesNotMatch(notificationListRule, /max-height/, '不再提前截断高窗口中的列表')
   assert.deepEqual(groupModes, ['flat'])
   assert.deepEqual(selectedLocales, [])
   localeSnapshot = { mode: 'host', status: 'ready', value: { preference: 'en' } }
@@ -371,11 +386,20 @@ test('工作台保留原生入口、委派展示、通知交互和图标回退',
     await new Promise(resolve => setImmediate(resolve))
     threatTree = renderThreat()
   }
+  const withinNotification = (className, key) => nodes(notificationToggle(key), node => node.props?.className === className)
+  const pendingBadge = () => withinNotification('soc-notification__state')[0]
   assert.equal(nodes(threatTree, node => node.props?.className === 'soc-notification__investigate').length, 0)
   assert.equal(notificationToggle().props['aria-expanded'], false)
+  assert.equal(pendingBadge().props['data-tone'], 'pending')
+  assert.equal(textContent(pendingBadge()), '待研判')
+  assert.equal(withinNotification('soc-notification__unread-dot')[0].props['aria-hidden'], 'true')
+  assert.equal(textContent(withinNotification('soc-notification__unread-label')[0]), '未读')
+  assert.equal(nodes(threatTree, node => node.type === 'article')[0].props['data-tone'], undefined, '状态只给标签着色')
   await clickNotification()
   assert.equal(notificationToggle().props['aria-expanded'], true)
-  assert.match(textContent(threatTree), /待研判/)
+  assert.equal(withinNotification('soc-notification__unread-dot').length, 0)
+  assert.equal(withinNotification('soc-notification__unread-label').length, 0)
+  assert.equal(textContent(pendingBadge()), '待研判', '读过不消除待办标记')
   assert.match(textContent(threatTree), /事件名称：异常登录/)
   assert.equal(draftRequests.length, 1)
   assert.equal(nativeInput.draft, '已有草稿\n请研判以下威胁事件：INC-QUICK-001（异常登录）\n事件描述：同一账号在异地频繁登录。')
@@ -417,8 +441,9 @@ test('工作台保留原生入口、委派展示、通知交互和图标回退',
   assert.match(textContent(threatTree), /55%/)
   assert.match(textContent(threatTree), /研判结论：正常行为/)
   assert.doesNotMatch(textContent(threatTree), /BENIGN/)
-  assert.equal(nodes(threatTree, node => node.props?.['data-event-key'] === pendingEvent.eventKey)[0].props['data-tone'], 'safe')
-  assert.equal(textContent(notificationToggle()).startsWith('研判结论：正常行为'), true, '已完成卡片优先展示中文结论')
+  assert.equal(withinNotification('soc-notification__conclusion')[0].props['data-tone'], 'safe')
+  assert.equal(textContent(withinNotification('soc-notification__state-note')[0]), '已研判')
+  assert.match(textContent(notificationToggle()), /^正常行为已研判/, '已完成卡片优先展示中文结论')
   assert.equal(draftRequests.length, 2)
 
   await clickNotification()
@@ -426,7 +451,8 @@ test('工作台保留原生入口、委派展示、通知交互和图标回退',
   await clickNotification()
   assert.match(textContent(notificationToggle()), /待复核结论：可疑/)
   assert.doesNotMatch(textContent(notificationToggle()), /上次结论|研判结论|SUSPICIOUS/)
-  assert.equal(nodes(threatTree, node => node.props?.['data-event-key'] === pendingEvent.eventKey)[0].props['data-tone'], 'stale')
+  assert.equal(withinNotification('soc-notification__state')[0].props['data-tone'], 'stale')
+  assert.equal(withinNotification('soc-notification__conclusion')[0].props['data-tone'], 'warning')
   assert.equal(nativeInput.draft, '保留用户草稿')
   assert.equal(draftRequests.length, 2)
 
@@ -604,7 +630,9 @@ test('工作台保留原生入口、委派展示、通知交互和图标回退',
   threatTree = renderThreat()
   assert.deepEqual(keys(), [targetKey, otherKey])
   assert.equal(notificationToggle(targetKey).props['aria-expanded'], true, '更新前移后保持原卡片展开')
-  assert.match(textContent(notificationToggle(targetKey)), /^研判结论：攻击/)
+  assert.match(textContent(notificationToggle(targetKey)), /^攻击已研判/)
+  assert.equal(withinNotification('soc-notification__conclusion', targetKey)[0].props['data-tone'], 'danger')
+  assert.equal(withinNotification('soc-notification__unread-dot', targetKey).length, 1, '真实告警的红签与蓝色未读提醒并存')
   assert.match(textContent(threatTree), /已确认攻击。/)
   releaseRead()
   await new Promise(resolve => setImmediate(resolve))

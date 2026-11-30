@@ -122,7 +122,7 @@ export const businessAccessCandidateRules = [
   { id: 'source-abnormal', title: '源端异常', support: [{ predicate: 'source-online', value: false }], refute: [{ predicate: 'source-online', value: true }] },
   { id: 'target-offline', title: '目标离线', support: [{ predicate: 'target-online', value: false }], refute: [{ predicate: 'target-online', value: true }] },
   { id: 'service-not-listening', title: '服务未监听', support: [{ predicate: 'listener-state', value: 'not-listening' }], refute: [{ predicate: 'listener-state', value: 'listening' }] },
-  { id: 'policy-block', title: '策略阻挡', support: [{ predicate: 'path-verdict', value: 'BLOCKED' }, { predicate: 'path-verdict', value: 'DENY' }], refute: [{ predicate: 'path-verdict', value: 'ALLOW' }, { predicate: 'path-verdict', value: 'REACHABLE' }] },
+  { id: 'policy-block', title: '策略阻挡', support: [{ predicate: 'path-verdict', value: 'BLOCKED' }, { predicate: 'path-verdict', value: 'DENY' }, { predicate: 'verified-path-event', value: 'DENY' }], refute: [{ predicate: 'path-verdict', value: 'ALLOW' }, { predicate: 'path-verdict', value: 'REACHABLE' }] },
   { id: 'link-abnormal', title: '链路异常', support: [{ predicate: 'path-verdict', value: 'UNREACHABLE' }], refute: [{ predicate: 'path-verdict', value: 'REACHABLE' }] },
   { id: 'authentication', title: '认证问题', support: [{ predicate: 'business-auth', value: 'failed' }], refute: [{ predicate: 'business-auth', value: 'passed' }] },
   { id: 'insufficient-evidence', title: '证据不足', support: [], refute: [] },
