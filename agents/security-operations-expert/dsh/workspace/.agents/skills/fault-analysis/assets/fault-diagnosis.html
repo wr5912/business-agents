@@ -1122,6 +1122,8 @@ if(rows.length)applyFilter();
       .every(probe => (probe.observer?.nodeIp || probe.observer?.address) === observer);
     const sameAccess = sameNode && sourceProbe.target === sourceIp && targetProbe.target === targetIp
       && tcpObservation.target === targetIp && Number(tcpObservation.port) === Number(port);
+    const matchesTargetPort = protocol === 'TCP' && present(targetIp) && present(port)
+      && tcpObservation.target === targetIp && Number(tcpObservation.port) === Number(port);
     const currentSourceOffline = !offline && socReportsCurrentOffline('source', endpointOf({ id: 'source-abnormal' }));
     const currentTargetOffline = !offline && socReportsCurrentOffline('target', endpointOf({ id: 'target-offline' }));
     const deviceOfflineObservation = offline && offlineObservation(endpointOf({ id: 'device-offline' }));
@@ -1180,13 +1182,16 @@ if(rows.length)applyFilter();
       const targetReplied = targetProbe.outcome === 'reply';
       const bothReplied = sourceReachability === 'reply' && targetReplied;
       const sameProbeNode = sourceProbe.observer?.nodeIp === targetProbe.observer?.nodeIp;
+      const observedTargetReachable = targetReplied && targetProbe.target === targetIp;
       const bothReplyNote = `${(sameProbeNode && probeOrigin(targetProbe)) || '本次旁路'}探测到源、目的地址均有响应`;
       if (tcpOutcome === 'connected') {
+        const testedPort = matchesTargetPort && !conflictingEvidence;
+        if (testedPort) judgementTitle = '从当前节点未复现 TCP 建连失败';
         judgementNote = `${serviceStatus.label}。` + (bothReplied ? bothReplyNote + '。'
           : targetReplied ? targetProbeNote + '。' : '')
           + `${probeOrigin(tcpObservation) || '本次'}成功连接 ${tcpEndpoint(tcpObservation)}。`
           + (sourceReachability === 'no_reply' ? `${probeOrigin(sourceProbe) || '本次旁路'}探测源地址未收到回复。` : '')
-          + '从当前节点未复现 TCP 建连失败，原客户端的实际访问待核实。' + sourceStop;
+          + (testedPort ? '原客户端的实际访问待核实。' : '从当前节点未复现 TCP 建连失败，原客户端的实际访问待核实。') + sourceStop;
         judgementNext = verifyBusiness
           + (bothReplied ? '若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。' : '');
       } else if (tcpOutcome === 'timeout' || tcpOutcome === 'refused') {
@@ -1200,8 +1205,12 @@ if(rows.length)applyFilter();
         const listenerHost = targetIp ? ` ${targetIp} 上的` : '目标主机的';
         const originalClient = sourceIp ? ` ${sourceIp} ` : '原客户端';
         const listener = field('target-listener');
-        if (!conflictingEvidence && listener.state === 'no_listener' && listener.stage === 'proc-net'
+        if (matchesTargetPort && !conflictingEvidence && observedTargetReachable) {
+          judgementTitle = `目标地址可达，TCP/${port} 连接${result}`;
+        }
+        if (matchesTargetPort && !conflictingEvidence && listener.state === 'no_listener' && listener.stage === 'proc-net'
           && listener.target_ip === targetIp && listener.target_port === port && listener.protocol === 'tcp' && present(listener.observed_at)) {
+          judgementTitle = `${observedTargetReachable ? '目标地址可达，' : ''}TCP/${port} 当前未监听`;
           judgementNote = `${displayTime(listener.observed_at)} 已在实际目标核对，TCP/${port} 当前未监听。`;
           judgementNext = `核对${listenerHost}服务进程状态，并从${originalClient}复测这条连接。`;
         } else {

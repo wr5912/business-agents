@@ -111,6 +111,41 @@ test('only a matching real execution receipt renders a successful result', () =>
   assert.doesNotMatch(rendered, /回执/)
 })
 
+test('设备终端控制字符不遮蔽同源同目的的实际结果行', () => {
+  const request = requestBody(body, state)
+  const call = { arguments: JSON.stringify({ body: request }) }
+  const evidence = { ...body.params, scope: 'SOURCE_TO_TARGET', status: 'EXECUTED', reason: 'OPEN' }
+  const transcript = '\x1b[?2004l\rSOC_TCP_RESULT ' + JSON.stringify(evidence) + '\r\nSOC_TCP_DONE'
+  const data = { actionKey: body.actionKey, requestId: request.requestId, finished: true, executionId: 'exec-1' }
+  assert.equal(receipt(call, { data: { ...data, resultJson: JSON.stringify({ transcript }) } })?.observation?.reason, 'OPEN')
+  assert.equal(receipt(call, { data: { ...data, resultJson: JSON.stringify({ rendered_command: transcript }) } })?.observation, undefined)
+})
+
+test('首次调用超时后展示原请求回查的有效终态', async () => {
+  const request = requestBody(body, state)
+  const execute = { turn: 1, callId: 'dispatch', name: 'execute_resp_agent_actions', arguments: JSON.stringify({ body: request }) }
+  const query = { turn: 1, callId: 'read-back', name: 'get_resp_agent_actions_executions', arguments: JSON.stringify({ requestId: request.requestId }) }
+  const evidence = { ...body.params, scope: 'SOURCE_TO_TARGET', status: 'EXECUTED', reason: 'OPEN' }
+  const result = { data: { actionKey: body.actionKey, requestId: request.requestId, executionId: 'exec-1', finished: true,
+    resultJson: JSON.stringify({ transcript: 'SOC_TCP_RESULT ' + JSON.stringify(evidence) }) } }
+  const events = [
+    { type: 'turn/start', data: { turn: 1 } },
+    { type: 'tool/call', data: execute },
+    { type: 'tool/result', data: { message: { toolCallId: execute.callId, isError: true, content: [{ type: 'text', text: 'timeout' }] } } },
+    { type: 'tool/call', data: query },
+    { type: 'tool/result', data: { message: { toolCallId: query.callId, content: [{ type: 'text', text: JSON.stringify(result) }] } } },
+  ].map((event, index) => ({ ...event, seq: index + 1 }))
+  const hooks = {}
+  apply({ mcpSessionManager: { resolveTool: (_group, operation) => operation }, on: (name, handler) => { hooks[name] = handler } })
+  const agent = { session: { id: 'read-backed-source-probe', snapshotEvents: () => events } }
+  await hooks['agent/pre-step']({ agent }, () => {})
+  const stream = hooks['llm/stream']({ sessionId: agent.session.id, tools: [] }, () => assert.fail('同一请求的有效终态应直接交付'))
+  const blocks = []
+  for await (const chunk of stream) if (chunk.type === 'block-end') blocks.push(chunk.block)
+  assert.deepEqual(blocks.map(block => block.type), ['text'])
+  assert.match(blocks[0].text, /连接成功（OPEN）/)
+})
+
 test('a confirmed SSH failure reports the stop and tracking information without querying other candidates', async () => {
   const request = requestBody(body, state)
   const call = { turn: 1, callId: 'call-1', name: 'execute_resp_agent_actions', arguments: JSON.stringify({ body: request }) }

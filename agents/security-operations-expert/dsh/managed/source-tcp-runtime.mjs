@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isIPv4 } from 'node:net'
+import { stripVTControlCharacters } from 'node:util'
 import { selectTroubleshootingRun } from './security-report-source.mjs'
 
 export const name = 'source-tcp-runtime'
@@ -82,11 +83,21 @@ export function receipt(call, result) {
   if (!body || !data || data.actionKey !== actionKey || data.requestId !== body.requestId) return undefined
   const output = json(data.resultJson)
   // 只解析设备实际输出行，不能在 rendered_command 或命令回显中寻找证据。
-  const transcript = output?.transcript?.replaceAll('\\r', '\r').replaceAll('\\n', '\n') ?? ''
-  const observations = transcript.split(/\r?\n/).filter(line => line.startsWith('SOC_TCP_RESULT '))
+  const transcript = typeof output?.transcript === 'string'
+    ? stripVTControlCharacters(output.transcript.replaceAll('\\r', '\r').replaceAll('\\n', '\n')) : ''
+  const observations = transcript.split(/\r?\n/).map(line => line.replace(/^\r+/u, ''))
+    .filter(line => line.startsWith('SOC_TCP_RESULT '))
     .map(line => json(line.slice('SOC_TCP_RESULT '.length)))
     .filter(p => data.finished === true && !!data.executionId && p?.scope === 'SOURCE_TO_TARGET' && p.status === 'EXECUTED' && same(p, body.params))
   return { body, data, output, observation: observations.at(-1) }
+}
+
+function executionReceipt(call, state, queryName) {
+  const requestId = bodyOf(call).requestId
+  const query = state.calls.findLast(item => item.name === queryName && item.seq > call.seq
+    && json(item.arguments)?.requestId === requestId)
+  const readBack = receipt(call, resultOf(state.results.get(query?.callId)))
+  return readBack?.data.finished ? readBack : receipt(call, resultOf(state.results.get(call.callId))) ?? readBack
 }
 
 export function render(receipts, candidates = []) {
@@ -213,7 +224,7 @@ export function apply(ctx) {
           } catch (error) { yield* blocksStream([textBlock(error.message)]); return }
         }
       }
-      const receipts = state.current.map(call => receipt(call, resultOf(state.results.get(call.callId)))).filter(Boolean)
+      const receipts = state.current.map(call => executionReceipt(call, state, names.query)).filter(Boolean)
       if (receipts.some(sessionFailure)) {
         yield* blocksStream([textBlock(render(receipts, Array.isArray(state.candidates) ? state.candidates : []))]); return
       }

@@ -176,7 +176,7 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
   assert.doesNotMatch(html, /SOC 未覆盖/u)
   assert.match(html, /<span class="check-state"[^>]*>地址可达<\/span>[\s\S]*?SOC 台账未找到目标地址 172\.16\.138\.210，没有对应的设备状态或采集信息[\s\S]*?从192\.0\.2\.1主动探测 172\.16\.138\.210，收到 ICMP 回复/u)
   const overview = html.match(/<div class="overall-verdict"[^>]*>.*?<\/div>/su)?.[0]
-  assert.match(overview, /class="judgement-lead">根因尚未确认，排查范围还无法缩小</u)
+  assert.match(overview, /class="judgement-lead">从当前节点未复现 TCP 建连失败</u)
   assert.match(overview, /端口可连接，业务状态待核查/u)
   assert.match(overview, /从192\.0\.2\.1探测到目标地址有响应。从192\.0\.2\.1成功连接 172\.16\.138\.210:36000\/TCP/u)
   assert.match(overview, /从原客户端访问实际业务地址，核对响应是否符合预期/u)
@@ -215,7 +215,7 @@ test('同一实例旁路对照区分两端有响应与源端无回复', () => {
   report.field_checks[2].observation.outcome = 'refused'
   const refused = render(report)
   const overview = refused.match(/<div class="overall-verdict"[^>]*>.*?<\/div>/su)?.[0]
-  assert.match(overview, /class="judgement-lead">根因尚未确认，排查范围还无法缩小<\/strong>/u)
+  assert.match(overview, /class="judgement-lead">目标地址可达，TCP\/8080 连接被拒绝<\/strong>/u)
   assert.match(overview, /<strong>辅助探测<\/strong>　从192\.0\.2\.30探测到源、目的地址均有响应，连接 192\.0\.2\.20:8080\/TCP 时被拒绝。<\/p>/u)
   assert.match(overview, /<strong>下一步<\/strong>　核对 192\.0\.2\.20 上的服务监听，并从 192\.0\.2\.10 复测这条连接。<\/p>/u)
   assert.match(refused, /从192\.0\.2\.30连接 192\.0\.2\.20:8080\/TCP，连接被拒绝。/u)
@@ -399,7 +399,8 @@ test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t
 
   await t.test('1 旁路正常，原客户端仍需核实', () => {
     const html = overview(sample())
-    assert.match(html, /从当前节点未复现 TCP 建连失败，原客户端的实际访问待核实/u)
+    assert.match(html, /class="judgement-lead">从当前节点未复现 TCP 建连失败<\/strong>/u)
+    assert.match(html, /原客户端的实际访问待核实/u)
     assert.match(html, /近期日志初查.*2026-11-30 15:20:00 至 2026-11-30 15:30:00/u)
     assert.doesNotMatch(html, /用户误报|根因已确认/u)
   })
@@ -419,7 +420,9 @@ test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t
       assert.match(overview(sample({ outcome })), /核对 172\.16\.138\.210 上的服务监听/u)
       assert.doesNotMatch(overview(sample({ outcome })), /服务没启动|当前未监听|根因已确认/u)
     }
+    assert.match(overview(sample({ outcome: 'refused' })), /class="judgement-lead">目标地址可达，TCP\/36000 连接被拒绝<\/strong>/u)
     const actual = overview(sample({ outcome: 'refused', listener: 'no_listener' }))
+    assert.match(actual, /class="judgement-lead">目标地址可达，TCP\/36000 当前未监听<\/strong>/u)
     assert.match(actual, /已在实际目标核对，TCP\/36000 当前未监听/u)
     assert.match(actual, /核对 172\.16\.138\.210 上的服务进程状态/u)
     assert.doesNotMatch(actual, /根因已确认|服务没启动/u)
@@ -428,6 +431,13 @@ test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t
     const html = overview(sample())
     assert.match(html, /若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中/u)
     assert.doesNotMatch(html, /根因已确认|已确认策略阻断|已确认链路故障/u)
+  })
+
+  await t.test('其他端口的探测与监听结果不会成为本连接概况', () => {
+    const differentPort = sample({ outcome: 'refused', listener: 'no_listener' })
+    differentPort.field_checks[2].observation.port = 8080
+    differentPort.field_checks[3].observation.target_port = 8080
+    assert.doesNotMatch(overview(differentPort), /class="judgement-lead">[^<]*(连接被拒绝|未监听)/u)
   })
 })
 
