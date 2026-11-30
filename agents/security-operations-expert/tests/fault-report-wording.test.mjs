@@ -81,6 +81,23 @@ test('无效 SOC 状态、无记录、未知和有效离线分别显示', () => 
   }
 })
 
+test('SOC 观测摘要直接显示来源钟面时间', () => {
+  const run_id = 'run-source-clock-display'
+  for (const [observed_at, source_timezone] of [
+    ['2026-11-27T18:05:20.118321', 'unknown'],
+    ['2026-11-27T18:05:20.118321+08:00', 'Asia/Shanghai'],
+    ['2026-11-27T18:05:20.118321Z', 'UTC'],
+  ]) {
+    const html = render({
+      kind: 'device-offline', run_id,
+      items: [{ check: 'soc-state', run_id, execution_status: 'completed', online: 'offline', observed_at, source_timezone }],
+      causes: [{ id: 'device-offline', status: 'unknown' }],
+    })
+    assert.match(html, /观测时间 2026-11-27 18:05:20/u)
+    assert.doesNotMatch(html, /时区|Asia\/Shanghai|\bUTC\b/u)
+  }
+})
+
 test('已确认根因优先交付并引用同次证据，未覆盖项继续如实列出', () => {
   const runId = 'run-root-fixture'
   const title = '防火墙 A 的测试规则拒绝了本次连接'
