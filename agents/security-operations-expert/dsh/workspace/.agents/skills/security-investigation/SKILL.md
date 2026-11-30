@@ -1,6 +1,6 @@
 ---
 name: security-investigation
-description: "依据用户材料开展防御性安全调查；先发现真实告警与资产候选，深入故障取证时转入故障排查，只形成结论、缺口和未执行建议。"
+description: "依据用户材料和现场证据开展防御性安全调查；先发现真实告警与资产候选，深入故障取证时转入故障排查，只形成结论、缺口和未执行建议。"
 ---
 
 # 通用安全调查
@@ -10,6 +10,6 @@ description: "依据用户材料开展防御性安全调查；先发现真实告
 3. 初步发现由主 Agent 使用当前 `policy-response` 只读工具完成。需要进一步路径、覆盖或可达性取证时，走 `fault-analysis` 的 SOC 只读取证分支并调用 `delegate_fault_analysis`；该分支不代替告警发现。用户明确要求平台诊断运行或同次报告时转 `fault-analysis` 的受控主路线，普通调查不自动启动。
 4. 分开输出事实、推断、置信度、缺口和未执行建议。
 
-当前没有知识库检索服务。相关能力不可用时直接说明，不用文件、网络、策略或巡检工具代替。真实处置、规则变更和响应执行均不在本 Skill 范围内。
+需要知识依据或文档出处时，由主 Agent 使用 [security-knowledge](../security-knowledge/SKILL.md)，交接知识问题和适用范围。取得的资料用于说明建议，不替代本 Skill 的现场证据；调查过程不自动检索无关知识。真实处置、规则变更和响应执行均不在本 Skill 范围内。
 
 明确 SOC 事件 ID 的威胁研判使用 `threat-analysis` Skill 和 `delegate_threat_analysis`，不归入故障分析。
