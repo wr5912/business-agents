@@ -204,7 +204,7 @@ const currentUser = agent => userMessages(agent).at(-1)
 const messageText = message => message?.content?.filter?.(part => part.type === 'text').map(part => part.text).join('\n') ?? ''
 
 const stopAccess = /^(?:请\s*)?(?:取消|停止)(?:本次|这次|当前)?(?:排故|排查|诊断)?[。！!\s]*$|^(?:先不查了?|不用查了?|先别排查|暂不排查)[。！!\s]*$/u
-const transportField = /^(?:(?:访问)?协议(?:是|为|[:：])?\s*)?(TCP|UDP)(?:\s*(?:[/／:：]\s*|\s+)(\d{1,5}))?$/iu
+const transportField = /^(?:(?:访问)?协议(?:是|为|[:：])?\s*)?(TCP|UDP)(?:\s*[/／:：]?\s*(\d{1,5}))?$/iu
 const addressField = /^(?:(?:实际)?(?:访问地址|目的(?:端)?(?:地址|IP)|目标(?:地址|IP)|入口(?:地址)?|地址)(?:是|为|[：:])?\s*)(\S+)$/iu
 const portField = /^(?:(?:目的|目标|服务)?端口(?:号)?(?:是|为|[:：])?\s*)?(\d{1,5})$/u
 const accessMissing = { ip: '实际访问地址', protocol: '协议', port: '端口' }
@@ -224,7 +224,7 @@ function connectionAnswer(request) {
   const value = request.trim().replace(/[。！!]+$/gu, '').trim()
   if (!value || value.length > 200) return
   const fields = {}
-  for (let part of value.replace(/([\d.]+)\s+(?=(?:TCP|UDP)\b)/iu, '$1，').split(/[，,；;\n]/u)) {
+  for (let part of value.replace(/([\d.]+)\s+(?=(?:TCP|UDP)(?:\b|\d))/iu, '$1，').split(/[，,；;\n]/u)) {
     part = part.trim()
     const address = part.match(addressField)?.[1] ?? part
     const transport = part.match(transportField)
@@ -247,12 +247,12 @@ function parseAccessEndpoints(text) {
     .replace(/\s*(?:为什么|为何)\s*(?:不能|无法)\s*((?:访问|连接)(?:到)?.+?)[。！!？?\s]*$/u, ' $1 为什么不通')
     .replace(/\b(TCP|UDP)\s*端口\s*[：:]?\s*(\d{1,5})\b/giu, '$1/$2')
     .replace(/\b(\d{1,5})\s*[/／]\s*(TCP|UDP)\b/giu, '$2/$1')
-    .replace(/(\b(?:TCP|UDP)(?:\s*[/／:：]\s*|\s+)\d+)\s*服务(?=\s*(?:为什么|为何|[。！？!?]|$))/iu, '$1')
   const match = /^(?:(?:请\s*)?(?:帮我\s*)?(?:只读\s*)?(?:排查|诊断|查一下|查下|查查)\s*)?(?:从\s*)?([^，。！；？!?;\n]{1,80}?)\s*(?:访问到|连接到|访问|连接|到|→|->)\s*([^，。！；？!?;\n]{1,80}?)\s*(?:为什么|为何|为啥)?\s*(?:不通|连不上|访问失败|连接失败|时通时断)[。！!？?\s]*$/u.exec(normalized)
   if (!match) return
   const source = accessName(match[1])
   const destination = match[2].trim()
-  const details = /^(.*?)\s*(?:的\s*)?(\b(?:TCP|UDP)\s*(?:[/／:：]\s*|\s+)\d{1,5})$/iu.exec(destination)
+  const details = /^(.*?)\s*(?:的\s*)?(\b(?:TCP|UDP)\s*(?:[/／:：]\s*|\s+)\d{1,5})(?:\s*服务)?$/iu.exec(destination)
+    ?? /^(.*?)(?:\s*的\s*|\s+)((?:TCP|UDP)\d+)(?:\s*服务)?$/iu.exec(destination)
     ?? /^(.*?)\s*(?:的\s*)?((?:目的|目标|服务)?端口(?:号)?\s*[：:]?\s*\d{1,5})$/u.exec(destination)
   const target = accessName((details?.[1] ?? match[2]).trim().replace(/的$/u, ''))
   if (!source || !target || /[\/／]|端口|协议|\b(?:TCP|UDP)\b/iu.test(target) || target.includes(':') && !isIP(target)) return
@@ -274,7 +274,7 @@ export function literalAccessParameters(request) {
     .replace(/((?:访问|连接)(?:到)?\s*)(?:目的|目标)(?:端)?(?:地址|IP)\s*/iu, '$1')
   const value = parseAccessEndpoints(normalized)
   if (isIP(value?.source ?? '') && isIP(value?.target ?? '') && value.parameters?.protocol && value.parameters?.port) {
-    const mentioned = qualifiers.join(' ').matchAll(/\b(TCP|UDP)\s*[/／:：]\s*(\d{1,5})(?!\d)/giu)
+    const mentioned = qualifiers.join(' ').matchAll(/\b(TCP|UDP)\s*[/／:：]?\s*(\d{1,5})\b/giu)
     if ([...mentioned].some(([, protocol, port]) => protocol.toUpperCase() !== value.parameters.protocol || Number(port) !== value.parameters.port)) return
     return { source: { ip: value.source }, target: { ip: value.target }, protocol: value.parameters.protocol.toLowerCase(), port: value.parameters.port }
   }

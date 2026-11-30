@@ -328,13 +328,12 @@ test('uses a natively admitted read-only definition when the first step has no V
   assert.equal(calls.length, 1)
 })
 
-function accessFixture(initial, nativeResponse) {
+function accessFixture(initial, nativeResponse, source = asset(51, '前台终端', '192.0.2.51'), target) {
   let resolver
   const events = []
   const user = (id, text) => events.push({ type: 'user/message', data: { id, source: { kind: 'user' }, content: [{ type: 'text', text }] } })
   user('original', initial)
   const queries = []
-  const source = asset(51, '前台终端', '192.0.2.51')
   const definition = { parameters: { properties: { hostname: {}, pageNum: {}, pageSize: {} } } }
   const tool = 'mcp__soc-readonly__list_soc_asset'
   const agent = { session: { id: 'continued-fault', snapshotEvents: () => events } }
@@ -347,12 +346,43 @@ function accessFixture(initial, nativeResponse) {
       return { answers: [{ id: questions[0].id, selected: [], custom: nativeResponse }] }
     } },
   }
-  resolution.registerInputTargetResolution(ctx, () => ({ value: issue([source]) }))
-  return { agent, source, queries, user, resolve: () => resolver.execute({ source: source.hostname }, { agent, callId: 'opening-tool' }) }
+  resolution.registerInputTargetResolution(ctx, (_name, args) => ({ value: issue([source, target].filter(row => row?.hostname === args.hostname)) }))
+  const targets = { source: source.hostname, ...(target && { target: target.hostname }) }
+  return { agent, source, queries, user, resolve: () => resolver.execute(targets, { agent, callId: 'opening-tool' }) }
 }
 
+test('compact TCP service text resolves both device names before starting the same connection', async () => {
+  const request = 'Linux-主机-138-197 为什么不能访问Web-服务器-138-167 的TCP80服务'
+  const source = asset(3617655, 'Linux-主机-138-197', '172.16.138.197')
+  const target = asset(3617633, 'Web-服务器-138-167', '172.16.138.167')
+  assert.deepEqual(resolution.namedAccessEndpoints(request), {
+    source: source.hostname, target: target.hostname, parameters: { protocol: 'TCP', port: 80 },
+  })
+  const f = accessFixture(request, undefined, source, target)
+  const result = await f.resolve()
+  assert.equal(result.targets.source.state, 'confirmed')
+  assert.equal(result.targets.target.state, 'confirmed')
+  const args = { source: { ip: source.ip, assetId: source.assetId }, target: { ip: target.ip, assetId: target.assetId }, protocol: 'TCP', port: 80 }
+  assert.equal(result.access.state, 'ready')
+  assert.deepEqual(result.access.args, args)
+  assert.equal(resolution.targetBindingProblem(request, args, resolution.selectedAssetTargets(f.agent), false), undefined)
+  assert.match(resolution.targetBindingProblem(request, { ...args, port: 8080 }, resolution.selectedAssetTargets(f.agent), false), /访问参数不一致/u)
+})
+
+test('compact ports work with literal addresses and keep port-like device names intact', () => {
+  const request = '只读排查192.0.2.51访问192.0.2.52的UDP53服务为什么不通'
+  assert.deepEqual(resolution.literalAccessParameters(request), {
+    source: { ip: '192.0.2.51' }, target: { ip: '192.0.2.52' }, protocol: 'udp', port: 53,
+  })
+  assert.equal(resolution.literalAccessParameters(request + '，并给出本次排故报告 TCP80'), undefined)
+  assert.equal(resolution.literalAccessParameters(request.replace('UDP53', 'UDP65536')), undefined)
+  assert.deepEqual(resolution.namedAccessEndpoints('值班终端访问服务点-TCP80为什么不通'), {
+    source: '值班终端', target: '服务点-TCP80',
+  })
+})
+
 test('free-text native supplement requests only missing fields and preserves the original diagnostic', async () => {
-  const f = accessFixture('前台终端到192.0.2.52不通', 'TCP/8080')
+  const f = accessFixture('前台终端到192.0.2.52不通', 'TCP8080')
   await f.resolve()
   assert.equal(f.queries.length, 1)
   const [question] = f.queries[0]
