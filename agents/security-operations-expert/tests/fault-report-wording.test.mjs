@@ -2,6 +2,8 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { runInNewContext } from 'node:vm'
 import test from 'node:test'
+import { createFaultReportArtifacts, describeFaultReportTemplate } from '../dsh/managed/fault-report-artifacts.mjs'
+import { mergeAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
 
 const template = await readFile(new URL('../dsh/workspace/.agents/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
 
@@ -20,22 +22,29 @@ function render(report, receipts = []) {
   return result.innerHTML
 }
 
-test('候选接入分段按回执分组展示接口和证据，故障段保持待核实', () => {
+test('正式报告和聊天交付保留候选接入分段及接口，故障段保持待核实', () => {
   const run_id = 'run-candidate-sections'
   const step = (from, to, fromPort, toPort) => ({ from: { name: from }, to: { name: to }, fromPort, toPort, evidence: 'MAC_LEARNING' })
-  const html = render({ kind: 'business-access', run_id, causes: [{ id: 'link-abnormal', status: 'unknown' }], items: [{
+  const report = { kind: 'business-access', run_id, causes: [{ id: 'link-abnormal', status: 'unknown' }], items: [{
     id: 'graph-candidates', run_id, check: 'configuration-path', execution_status: 'completed',
     business_path: { complete: false, nodes: [] }, candidate_path: { candidates: [{ complete: false, sections: [
       { steps: [step('终端甲', '交换机甲', 'Ethernet1', 'GE1/0/2')] },
       { steps: [step('交换机乙', '终端乙', 'GE1/0/7', '')] },
     ] }], gaps: ['缺少可核实的三层转发链'] },
-  }] })
-  assert.match(html, /已查到 2 段候选链路/u)
-  assert.match(html, /终端甲[^(<]*（Ethernet1）.*交换机甲（GE1\/0\/2）/u)
-  assert.match(html, /交换机乙（GE1\/0\/7）.*终端乙/u)
-  assert.match(html, /MAC 学习记录/u)
-  assert.match(html, /故障段尚未确认/u)
-  assert.doesNotMatch(html, /终端甲（Ethernet1） → 交换机甲（GE1\/0\/2） → 交换机乙|根因已确认/u)
+  }] }
+  const artifacts = createFaultReportArtifacts(template, describeFaultReportTemplate(template, 'a'.repeat(40)))(report)
+  const delivered = mergeAccessChecks(artifacts.find(artifact => artifact.id === 'report').body,
+    { html: artifacts.find(artifact => artifact.id === 'chat').body }, run_id, [], { scope: 'records' })
+  for (const document of [delivered.html, delivered.chat.html]) {
+    const payload = JSON.parse(document.match(/<script id="fault-presentation-data" type="application\/json">([\s\S]*?)<\/script>/u)[1])
+    const html = render(payload.report, payload.receipts)
+    assert.match(html, /已查到 2 段候选链路/u)
+    assert.match(html, /终端甲[^(<]*（Ethernet1）.*交换机甲（GE1\/0\/2）/u)
+    assert.match(html, /交换机乙（GE1\/0\/7）.*终端乙/u)
+    assert.match(html, /MAC 学习记录/u)
+    assert.match(html, /故障段尚未确认/u)
+    assert.doesNotMatch(html, /终端甲（Ethernet1） → 交换机甲（GE1\/0\/2） → 交换机乙|根因已确认/u)
+  }
 })
 
 test('排故结论用中文，SOC 证据原值保留大小写并附中文说明', () => {
