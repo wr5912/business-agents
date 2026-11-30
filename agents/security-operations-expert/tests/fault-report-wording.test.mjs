@@ -319,7 +319,9 @@ test('目的端有效离线与旁路失败一致时收窄范围，可达反证�
       atoms: [{ id: 'target-current-probe', object_id: 'asset:20', predicate: 'target-online', value: false,
         provenance_verified: true, result: 'observed', applicability: 'applicable', observation_mode: 'SOC_LATEST' }],
       stateEvidence: { signals: [{ source: 'PROBE_OR_COLLECTION_CONFIRMATION', outcome: 'unreachable', validity: 'CURRENT',
-        supportsOnline: false, observedAt: '2026-11-30T14:30:18' }] } }],
+        supportsOnline: false, observedAt: '2026-11-30T14:30:18' }] } },
+    { id: 'target-review', run_id, check: 'fixed-availability', execution_status: 'completed', status: 'unknown',
+      message: '已完成目标设备复核，未取得管理侧状态。' }],
     field_checks: [
       { check: 'source-reachability', tool: 'instance-icmp', observation: { outcome: 'reply', target: source.ip, observer } },
       { check: 'target-reachability', tool: 'instance-icmp', observation: { outcome: 'no_reply', target: target.ip, observer } },
@@ -329,13 +331,29 @@ test('目的端有效离线与旁路失败一致时收窄范围，可达反证�
   const html = render(report)
   assert.match(html, /class="judgement-lead">目标侧不可达，先查目的设备及其接入链路/u)
   assert.match(html, /class="check-state"[^>]*>设备离线（SOC 当前判定）/u)
-  assert.match(html, /目标地址未回应，连接 192\.0\.2\.20:80\/TCP 超时/u)
+  assert.match(html, /从当前节点192\.0\.2\.30发起辅助探测到源地址有响应，目标地址未回应，连接 192\.0\.2\.20:80\/TCP 超时/u)
   assert.match(html, /核对.*192\.0\.2\.20.*运行状态及接入接口/u)
+  assert.match(html, /设备可用性复核/u)
+  assert.doesNotMatch(html, /fixed-availability/u)
   assert.doesNotMatch(html, /已确认根因/u)
   report.field_checks[2].observation.outcome = 'connected'
   const conflict = render(report)
   assert.match(conflict, /SOC 判定离线，实测可达/u)
   assert.doesNotMatch(conflict, /目标侧不可达，先查目的设备及其接入链路/u)
+})
+
+test('独立设备离线报告的概况明确 SOC 判定及待定位的离线原因', () => {
+  const run_id = 'run-device-offline-current'
+  const report = { kind: 'device-offline', run_id, causes: [{ id: 'device-offline', status: 'unknown' }],
+    unified_conclusion: { rootCause: { statusCode: 'UNKNOWN' } },
+    items: [{ id: 'current-state', run_id, check: 'soc-state', execution_status: 'completed', reported_state: 'offline',
+      stateEvidence: { signals: [{ source: 'PROBE_OR_COLLECTION_CONFIRMATION', validity: 'CURRENT',
+        outcome: 'unreachable', supportsOnline: false, observedAt: '2026-11-30T14:56:16' }] } }] }
+  const current = render(report)
+  assert.match(current, /class="judgement-lead">设备离线（SOC 当前判定）/u)
+  assert.match(current, /离线原因待定位/u)
+  report.items[0].stateEvidence.signals[0].validity = 'EXPIRED'
+  assert.doesNotMatch(render(report), /设备离线（SOC 当前判定）/u)
 })
 
 test('证据目录保留同次 Run 脱敏回执，并提供统一的浮窗操作', () => {

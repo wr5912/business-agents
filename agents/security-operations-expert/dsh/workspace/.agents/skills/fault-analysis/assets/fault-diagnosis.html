@@ -443,6 +443,7 @@ if(rows.length)applyFilter();
     "source-soc-state": "\u6E90\u7AEF\u72B6\u6001\u8BB0\u5F55",
     "target-soc-state": "\u76EE\u6807\u72B6\u6001\u8BB0\u5F55",
     "soc-state": "SOC \u72B6\u6001\u8BB0\u5F55",
+    "fixed-availability": "设备可用性复核",
     "source-alerts": "\u6E90\u5173\u8054\u544A\u8B66",
     "target-alerts": "\u76EE\u6807\u5173\u8054\u544A\u8B66",
     alerts: "\u5173\u8054\u544A\u8B66",
@@ -815,6 +816,9 @@ if(rows.length)applyFilter();
     const socReportsCurrentOffline = (side, endpoint) => !window && endpoint?.observation_mode === 'SOC_LATEST'
       && latestOnline(onlineValue(endpoint)) === '离线'
       && resolvedAtoms([`${side}-current-probe`]).some(({ entry, atom }) => entry.item === endpoint && atom.value === false);
+    const offlineObservation = endpoint => !window && endpoint && latestOnline(onlineValue(endpoint)) === '离线'
+      && endpointSignals(endpoint).find(signal => signal.source === 'PROBE_OR_COLLECTION_CONFIRMATION'
+        && signal.validity === 'CURRENT' && validSignal(signal) && signal.outcome === 'unreachable' && signal.supportsOnline === false);
     const listeningUnrecorded = facts => facts.some(entry => sameRun(entry) && entry.item.execution_status === "completed"
       && entry.item.check === "portEvidence" && ["NO_RECORD", "NOT_OBSERVED"].includes(String(entry.item.evidence?.status).toUpperCase()));
     const policyFlowItem = byCheck.get("policyEvidence");
@@ -858,6 +862,9 @@ if(rows.length)applyFilter();
       const id = String(cause.id);
       const side = endpointSide(id);
       const endpoint = endpointOf(cause);
+      if (offline && id === 'device-offline' && cause.status !== 'conflict' && offlineObservation(endpoint)) {
+        return status('设备离线（SOC 当前判定）', 'danger');
+      }
       if (side) {
         const reachability = field(`${side}-reachability`).outcome;
         if (socReportsCurrentOffline(side, endpoint)) {
@@ -1109,6 +1116,7 @@ if(rows.length)applyFilter();
     const sourceProbe = field('source-reachability');
     const targetProbe = field('target-reachability');
     const currentTargetOffline = !offline && socReportsCurrentOffline('target', endpointOf({ id: 'target-offline' }));
+    const deviceOfflineObservation = offline && offlineObservation(endpointOf({ id: 'device-offline' }));
     const targetProbeNote = `${probeOrigin(targetProbe) || '本次旁路'}探测到目标地址有响应`;
     const observations = offline ? [] : [
       reachableEndpoints.length ? `已排除本轮${reachableEndpoints.join("、")}设备离线假设` : "",
@@ -1137,8 +1145,14 @@ if(rows.length)applyFilter();
       && !causeRows.some(cause => cause.status === 'conflict')
       && sourceProbe.outcome === 'reply' && targetProbe.outcome === 'no_reply' && tcpOutcome === 'timeout') {
       judgementTitle = '目标侧不可达，先查目的设备及其接入链路';
-      auxiliaryProbe = `${probeOrigin(targetProbe) || '本次旁路'}探测到源地址有响应，目标地址未回应，连接 ${tcpEndpoint(tcpObservation)} 超时。`;
+      const observerIp = targetProbe.observer?.nodeIp;
+      const auxiliaryOrigin = observerIp ? `从当前节点${observerIp}发起辅助探测` : '本次辅助探测';
+      auxiliaryProbe = `${auxiliaryOrigin}到源地址有响应，目标地址未回应，连接 ${tcpEndpoint(tcpObservation)} 超时。`;
       judgementNote = `下一步　核对 ${targetIp} 的运行状态及接入接口，区分设备自身故障和接入链路故障。原客户端的实际访问仍需复测。`;
+    } else if (deviceOfflineObservation && ['UNKNOWN', 'INSUFFICIENT_CAPABILITY', 'SUPPORTED'].includes(rootStatus)) {
+      judgementTitle = '设备离线（SOC 当前判定）';
+      judgementTone = 'danger';
+      judgementNote = `SOC 在 ${displayTime(deviceOfflineObservation.observedAt)} 探测设备不可达。离线原因待定位，先核对设备运行状态和接入接口。`;
     } else if (rootStatus === "SUPPORTED" && present(root.title)) {
       judgementTitle = "待核实原因 · " + rootTitle;
     } else if (offline && ['UNKNOWN', 'INSUFFICIENT_CAPABILITY'].includes(rootStatus)) {
