@@ -408,12 +408,16 @@ test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t
     const html = overview(sample({ sourceDown: true, sourceReply: 'no_reply' }))
     assert.match(html, /已将排查范围缩小到源设备及其接入链路/u)
     assert.match(html, /SOC 当前判定源设备离线/u)
-    assert.doesNotMatch(overview(sample({ sourceReply: 'no_reply' })), /已将排查范围缩小到源设备/u)
+    const withoutSoc = overview(sample({ sourceReply: 'no_reply' }))
+    assert.match(withoutSoc, /class="judgement-lead">目标端口可连接，优先核对源端接入和原访问路径/u)
+    assert.doesNotMatch(withoutSoc, /SOC 当前判定|根因已确认/u)
   })
   await t.test('3 目标可信离线证据与对照一致时收窄到目标侧', () => {
     const html = overview(sample({ targetDown: true, targetReply: 'no_reply', outcome: 'timeout' }))
     assert.match(html, /已将排查范围缩小到目的设备及其接入链路/u)
-    assert.doesNotMatch(overview(sample({ targetReply: 'no_reply', outcome: 'timeout' })), /已将排查范围缩小到目的设备/u)
+    const withoutSoc = overview(sample({ targetReply: 'no_reply', outcome: 'timeout' }))
+    assert.match(withoutSoc, /class="judgement-lead">目标地址未响应且端口连接超时，优先核对目标设备和接入链路/u)
+    assert.doesNotMatch(withoutSoc, /SOC 当前判定|根因已确认|优先核对目标端口监听/u)
   })
   await t.test('4 两端有回应而端口失败，监听必须单独取证', () => {
     for (const outcome of ['refused', 'timeout']) {

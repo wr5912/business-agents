@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { apply, comparisonSummary, render, requestBody, receipt } from './source-tcp-runtime.mjs'
+import { apply, comparisonSummary, observeOriginalTcp, render, requestBody, receipt } from './source-tcp-runtime.mjs'
 
 const body = {
   actionKey: 'diagnose-source-tcp',
@@ -24,6 +24,32 @@ test('排故接续只使用原冻结的源、目的和端口', () => {
   const followup = { ...state, originalPair: body.params, pairs: [] }
   assert.deepEqual(requestBody(body, followup).params, body.params)
   assert.throws(() => requestBody({ ...body, params: { ...body.params, port: 443 } }, followup), /原排故连接/)
+})
+
+test('原客户端首轮使用现有 SOC 候选和同一请求的终态', async () => {
+  const seen = []
+  const verification = { source: { ip: body.params.sourceIp, status: 'AUTHORIZATION_REQUIRED',
+    provider: 'SOC', action: 'diagnose-source-tcp' } }
+  const observation = await observeOriginalTcp(body.params, verification, state.user, async (operation, params) => {
+    seen.push([operation, params])
+    if (operation === 'get_resp_actions_target_candidates') return { data: state.candidates }
+    if (operation === 'execute_resp_agent_actions') {
+      assert.deepEqual(params.body.params, body.params)
+      return { data: { actionKey: body.actionKey, requestId: params.body.requestId, executionId: 'execution-1', finished: false } }
+    }
+    assert.deepEqual(params, { requestId: seen[1][1].body.requestId })
+    return { data: { actionKey: body.actionKey, requestId: params.requestId, executionId: 'execution-1', finished: true,
+      resultJson: JSON.stringify({ transcript: 'SOC_TCP_RESULT ' + JSON.stringify({ ...body.params, scope: 'SOURCE_TO_TARGET',
+        status: 'EXECUTED', reason: 'OPEN', observedAt: new Date().toISOString() }) }),
+    } }
+  })
+  assert.equal(observation.observation.outcome, 'connected')
+  assert.equal(seen.length, 3)
+  const missing = await observeOriginalTcp(body.params, verification, state.user, async operation => {
+    assert.equal(operation, 'get_resp_actions_target_candidates')
+    return { data: [{ ...state.candidates[0], ip: '192.0.2.1' }] }
+  })
+  assert.equal(missing.check, 'endpoint-provider')
 })
 
 test('明确要求原连接实测时先查同轮候选，再发一次同范围动作', async () => {

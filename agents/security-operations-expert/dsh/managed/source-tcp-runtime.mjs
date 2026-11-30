@@ -98,6 +98,45 @@ export function receipt(call, result) {
   return { body, data, output, observation: observations.at(-1) }
 }
 
+export async function observeOriginalTcp(params, verification, user, invoke, signal) {
+  const verified = verification?.source
+  if (verified?.ip !== params.sourceIp || verified.status !== 'AUTHORIZATION_REQUIRED'
+    || verified.provider !== 'SOC' || verified.action !== actionKey) return
+  const unavailable = reason => ({ check: 'endpoint-provider', tool: 'endpoint-observation', observation: { reason } })
+  const started = Date.now()
+  const candidates = (await invoke('get_resp_actions_target_candidates', { actionKey }))?.data
+  if (!Array.isArray(candidates)) return unavailable('SOC 未返回可核对的原客户端探测候选。')
+  const matches = candidates.filter(d => d.mode === 'device' && d.ip === params.sourceIp && typeof d.value === 'string' && d.value.trim())
+  if (matches.length !== 1) return unavailable(matches.length ? '原客户端对应多个 SOC 探测候选。' : 'SOC 当前探测候选中缺少原客户端。')
+  const body = requestBody({ actionKey, params, target: { mode: 'device', value: matches[0].value } },
+    { user, candidates: matches, originalPair: params, pairs: [] })
+  const call = { arguments: JSON.stringify({ body }) }
+  let probe
+  try {
+    probe = receipt(call, await invoke('execute_resp_agent_actions', { body }))
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (!/超时|timeout|timed out/iu.test(error?.message ?? '')) throw error
+  }
+  // 有界查询原请求；延迟或缺终态时不重新下发。
+  for (let i = 0; i < 5 && !probe?.data.finished; i += 1) {
+    if (i) await delay(1_500 * i, undefined, { signal })
+    const readBack = receipt(call, await invoke('get_resp_agent_actions_executions', { requestId: body.requestId }))
+    if (!readBack) break
+    probe = readBack
+  }
+  const observed = probe?.observation
+  const outcome = { OPEN: 'connected', CONNECTION_REFUSED: 'refused', TIMEOUT: 'timeout', NO_ROUTE: 'no-route' }[observed?.reason]
+  const at = typeof observed?.observedAt === 'string' ? Date.parse(observed.observedAt) : NaN
+  if (!outcome || !(at >= started - 3_000 && at <= Date.now() + 3_000))
+    return unavailable(probe?.data.finished === true ? 'SOC 原客户端执行结束，未取得可核对的本次 TCP 结果。'
+      : 'SOC 原客户端探测未返回终态，沿用原请求查询。')
+  return { check: 'source-access', tool: 'endpoint-observation', observation: {
+    device_ip: params.sourceIp, target_ip: params.targetIp, target_port: params.port, protocol: 'tcp',
+    outcome, provider: 'SOC 源端 TCP 探测', observed_at: observed.observedAt, receipt_id: body.requestId,
+  } }
+}
+
 function executionReceipt(call, state, queryName) {
   const requestId = bodyOf(call).requestId
   const query = state.calls.findLast(item => item.name === queryName && item.seq > call.seq

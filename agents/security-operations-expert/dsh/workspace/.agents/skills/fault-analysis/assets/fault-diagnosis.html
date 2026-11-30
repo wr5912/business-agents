@@ -769,21 +769,31 @@ if(rows.length)applyFilter();
     };
     const resolvedAtoms = (ids) => (Array.isArray(ids) ? ids : []).map((id) => atomIndex.get(String(id))).filter((hit) => Boolean(hit) && atomUsable(hit));
     const fieldChecks = records(report.field_checks);
-    const fieldFor = id => fieldChecks.filter(row => ({ 'source-abnormal': ['source-reachability'],
-      'target-offline': ['target-reachability'], 'service-not-listening': ['instance-tcp', 'target-listener'] })[id]?.includes(row.check));
-    const field = name => fieldChecks.find(row => row.check === name)?.observation ?? {};
+    const fieldFor = id => fieldChecks.filter(row => ({ 'source-abnormal': ['source-reachability', 'source-access', 'source-interface', 'endpoint-provider'],
+      'target-offline': ['target-reachability', 'target-interface'],
+      'service-not-listening': ['instance-tcp', 'target-listener', 'target-service'] })[id]?.includes(row.check));
+    const field = name => fieldChecks.findLast(row => row.check === name)?.observation ?? {};
     const probeOrigin = item => item.observer?.nodeIp ? `从${item.observer.nodeIp}` : '';
     const tcpEndpoint = item => `${item.target ?? targetIp}:${item.port ?? port}/TCP`;
-    const fieldLine = row => {
+    const fieldText = row => {
       const item = asObject(row.observation);
+      if (row.check === 'endpoint-provider') return item.reason;
       const origin = probeOrigin(item);
       const location = origin || '本次';
       const time = displayTime(item.observedAt ?? item.observed_at);
       const when = time ? time + ' ' : '';
       const checkedAt = time ? `${time}，` : '';
+      if (row.tool === 'endpoint-observation') {
+        const fact = row.check === 'source-access' ? { connected: 'TCP 建连成功', refused: 'TCP 连接被拒绝',
+          timeout: 'TCP 连接超时', 'no-route': '没有可用出站路径' }[item.outcome]
+          : row.check.endsWith('-interface') ? `访问接口${item.state === 'up' ? '已连接' : '已断开'}`
+          : row.check === 'target-service' ? `TCP/${item.target_port} 对应的服务${item.state === 'running' ? '正在运行' : '已停止'}`
+          : { listening: `TCP/${item.target_port} 正在监听`, no_listener: `TCP/${item.target_port} 当前未监听` }[item.state];
+        return fact ? `${when}${item.provider}在 ${item.device_ip} 取得结果：${fact}。` : '';
+      }
       const connection = row.tool === 'instance-tcp'
         ? `${when}${location}连接 ${tcpEndpoint(item)}` : '';
-      const message = ({
+      return ({
         reply: `${when}${location}主动探测 ${item.target}，收到 ICMP 回复。`,
         no_reply: `${when}${location}主动探测 ${item.target}，未收到回复。`,
         connected: `${connection}，TCP 建连成功。`,
@@ -797,6 +807,9 @@ if(rows.length)applyFilter();
         target_unavailable: '缺少目标主机的采集入口，未读取监听状态。',
         query_failed: '目标主机监听状态读取失败。',
       })[item.outcome ?? item.state];
+    };
+    const fieldLine = row => {
+      const message = fieldText(row);
       return message ? `<p class="flow-fact">${escapeHtml(message)}</p>` : '';
     };
     const executedOf = (entry) => ["completed", "failed", "unavailable"].includes(String(entry?.item?.execution_status ?? ""));
@@ -1139,6 +1152,7 @@ if(rows.length)applyFilter();
     let judgementNote = observations.length ? observations.join('。') + '。' : '';
     let judgementNext = nextSteps[0]?.title ?? (offline ? '核对设备的运行状态和接入接口。' : verifyBusiness);
     let showRootFacts = false;
+    const endpointOutcome = asObject(report.endpoint_outcome);
     if (rootStatus === "CONFIRMED") {
       const hasTitle = typeof root.title === "string" && root.title.trim() && !/^undefine(d)?$/iu.test(root.title.trim());
       if (hasTitle && rootFacts.length) {
@@ -1150,6 +1164,12 @@ if(rows.length)applyFilter();
       } else {
         judgementNote = hasTitle ? '缺少本次排查中可以核实该原因的证据。' : '本次记录未给出具体原因。';
       }
+    } else if (!offline && !conflictingEvidence && endpointOutcome.title && field('source-access').observed_at) {
+      judgementTitle = endpointOutcome.title;
+      judgementTone = ['SOURCE_ACCESS_DOWN', 'TARGET_ACCESS_DOWN', 'SERVICE_STOPPED'].includes(endpointOutcome.code) ? 'danger'
+        : endpointOutcome.code === 'TCP_NOT_REPRODUCED' ? 'good' : 'warning';
+      judgementNote = fieldChecks.filter(row => row.tool === 'endpoint-observation').map(fieldText).filter(Boolean).join('');
+      judgementNext = endpointOutcome.next;
     } else if (currentTargetOffline && (targetProbe.outcome === 'reply' || tcpOutcome === 'connected')) {
       judgementNote = 'SOC 当前判定目的设备离线，旁路实测有可达证据。' + judgementNote;
       judgementNext = '核对两次观测是否对应同一设备，再从原客户端复测实际业务响应。';
@@ -1166,6 +1186,18 @@ if(rows.length)applyFilter();
       judgementNote = 'SOC 当前判定源设备离线。';
       auxiliaryProbe = `${probeOrigin(sourceProbe) || '本次'}发起辅助探测，源地址未回应，目标地址有响应，成功连接 ${tcpEndpoint(tcpObservation)}。`;
       judgementNext = `核对 ${sourceIp} 的运行状态及接入接口，再从原客户端复测实际访问。`;
+    } else if (!offline && sameAccess && matchesTargetPort && !conflictingEvidence
+      && sourceProbe.outcome === 'no_reply' && targetProbe.outcome === 'reply' && tcpOutcome === 'connected') {
+      judgementTitle = '目标端口可连接，优先核对源端接入和原访问路径';
+      judgementNote = '本次旁路探测未收到源地址回复。原客户端的实际访问待核实。';
+      auxiliaryProbe = `${probeOrigin(tcpObservation) || '本次'}成功连接 ${tcpEndpoint(tcpObservation)}。`;
+      judgementNext = `核对 ${sourceIp} 的网络接入，从原客户端复测，再查实际去回程和仅对该源生效的策略。`;
+    } else if (!offline && sameAccess && matchesTargetPort && !conflictingEvidence
+      && sourceProbe.outcome === 'reply' && targetProbe.outcome === 'no_reply' && tcpOutcome === 'timeout') {
+      judgementTitle = '目标地址未响应且端口连接超时，优先核对目标设备和接入链路';
+      judgementNote = '本次旁路探测收到源地址回复。目标设备运行状态仍需核实。';
+      auxiliaryProbe = `${probeOrigin(tcpObservation) || '本次'}连接 ${tcpEndpoint(tcpObservation)} 超时。`;
+      judgementNext = `核对 ${targetIp} 的运行状态及接入链路。恢复地址可达性后，再复查监听及访问策略。`;
     } else if (deviceOfflineObservation) {
       judgementNote = `设备离线（SOC 当前判定）。SOC 在 ${displayTime(deviceOfflineObservation.observedAt)} 探测设备不可达。`;
     } else if (offline) {

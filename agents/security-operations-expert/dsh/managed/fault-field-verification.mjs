@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { isIPv4 } from 'node:net'
 import { displayBusinessTime, injectJsonData } from './business-html.mjs'
 import { observeInstanceEndpoint, observeInstanceListener } from './fault-endpoint-probe.mjs'
+import { accessOutcome, endpointEvidenceLine } from './fault-endpoint-observations.mjs'
 
 const island = /(<script id="fault-presentation-data" type="application\/json">)([\s\S]*?)(<\/script>)/u
 const sha256 = value => createHash('sha256').update(value).digest('hex')
@@ -64,7 +65,10 @@ export function faultSupplementSummary(checks, prior = [], heading = '本次补�
   const icmp = { reply: '收到地址响应', no_reply: '未收到地址响应', execution_failed: '探测执行失败' }
   const listener = { listening: '有该地址的监听', no_listener: '当前未监听', bound_elsewhere: '仅绑定其他地址',
     binding_unknown: '监听绑定待核实', target_unavailable: '缺少目标机采集入口，本次未读取监听', query_failed: '监听读取失败' }
-  const lines = checks.map(({ tool, observation }) => {
+  const port = checks.find(row => row.check === 'instance-tcp')?.observation?.port
+  const lines = checks.map(row => {
+    const { tool, observation } = row
+    if (tool === 'endpoint-observation') return endpointEvidenceLine(row, port)
     const time = displayBusinessTime(observation.observedAt ?? observation.observed_at)
     const prefix = time ? `${time} ` : ''
     const observer = observation.observer?.nodeIp ?? observation.observer?.address
@@ -75,13 +79,15 @@ export function faultSupplementSummary(checks, prior = [], heading = '本次补�
   })
   const before = prior.find(row => row.check === 'instance-tcp')?.observation
   const current = checks.find(row => row.check === 'instance-tcp')?.observation
+  const verdict = accessOutcome(checks)
   if (before && current && before.target === current.target && before.port === current.port
       && before.observer?.nodeIp && before.observer.nodeIp === current.observer?.nodeIp
       && [before.outcome, current.outcome].every(outcome => outcome in tcp && outcome !== 'execution_failed')) {
     lines.push(`同一观察点的 TCP 结果，上次${tcp[before.outcome]}，本次${tcp[current.outcome]}。`)
   }
-  if (current) {
-    lines.push('以上结果适用于当前观察点。原客户端的实际业务访问仍需按原业务条件核实。')
+  if (current && !verdict) {
+    if (!checks.some(row => row.check === 'source-access'))
+      lines.push('旁路探测结果适用于当前观察点。原客户端的实际业务访问仍需按原业务条件核实。')
     const source = checks.find(row => row.check === 'source-reachability')?.observation
     const target = checks.find(row => row.check === 'target-reachability')?.observation
     const nodeIp = current.observer?.nodeIp
@@ -97,6 +103,7 @@ export function faultSupplementSummary(checks, prior = [], heading = '本次补�
     }
   }
   if (checks.some(row => row.check === 'device-reachability')) lines.push('地址响应记录用于判断当前可达性。设备运行状态与离线原因仍按同设备的管理或现场证据判断。')
+  if (verdict) return [`**${heading}**`, verdict.title, ...lines, verdict.next].filter(Boolean).join('\n\n')
   return [`**${heading}**`, ...lines].join('\n\n')
 }
 
@@ -172,6 +179,8 @@ export function mergeAccessChecks(html, chat, runId, fieldChecks, { scope = 'dia
       throw new Error('现场实测与原排故运行不一致')
     }
     model.report.field_checks = fieldChecks
+    const verdict = accessOutcome(fieldChecks)
+    if (verdict) model.report.endpoint_outcome = verdict
     if (scope === 'records') model.report.access_read_only = true
     if (scope === 'passive') model.report.access_no_probe = true
     const document = original.replace(match[0], () => `${match[1]}__ACCESS_EVIDENCE__${match[3]}`)
