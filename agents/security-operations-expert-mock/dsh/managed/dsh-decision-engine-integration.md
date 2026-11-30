@@ -49,7 +49,7 @@ filesystem_code: unknown
 
 当前基线为 [上游固定提交](https://github.com/zuosus/dsh-decision-engine/tree/146453d1427e2cf27d02cc786f3baff78bf87c6c) 对应 1.1.0，有明确本地差异，非官方完整发行包。首启和 HOME 重载的托管约束、显式匿名、固定目的地和关闭对外统计已写入源码，但未执行验证。
 
-[客户端纯策略](dsh-decision-engine/lib/managed-client-policy.js)已保存、回读、语法检查及 AI 静态审查：未知状态/托管配置禁写，同 Provider 显式匿名、剔除空凭据字段、真实 telemetryLevel、同源文档相对 URL。它尚未被完整 Client 引用或构建，不能当 UI 或 Host 安全边界。
+历史稿中的客户端纯策略经过回读、语法检查及 AI 静态审查，涉及未知状态或托管配置禁写、同 Provider 显式匿名、剔除空凭据字段、真实 telemetryLevel 和同源文档相对 URL。它尚未被完整 Client 引用或构建，不能当 UI 或 Host 安全边界。[文件摘要](dsh-decision-engine/PROVENANCE.md)
 
 独立 AI Session `3b81b304-4a06-48c1-85a3-57f27da0d30f` 核对 DSH 官方固定提交 `b830ec950faba0a46dda564be3e2d854afed94f1`，没有执行源码、测试或实例操作：
 
