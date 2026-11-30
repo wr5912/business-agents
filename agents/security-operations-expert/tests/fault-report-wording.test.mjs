@@ -306,6 +306,38 @@ test('精简章节随实际内容生成目录，报告操作集中在预览', ()
   for (const text of ['目标可管理时', '目标主机运维', '取得监听记录', '核对同端口']) assert.ok(next.includes(text))
 })
 
+test('目的端有效离线与旁路失败一致时收窄范围，可达反证保留冲突', () => {
+  const run_id = 'run-target-side-narrowing'
+  const source = { ip: '192.0.2.10', assetId: 10 }, target = { ip: '192.0.2.20', assetId: 20 }, port = 80
+  const observer = { nodeIp: '192.0.2.30' }
+  const report = {
+    run_id, kind: 'business-access', scope: { source, target, protocol: 'tcp', port },
+    causes: [{ id: 'source-abnormal', status: 'unknown' }, { id: 'target-offline', status: 'supported' }, { id: 'service-not-listening', status: 'unknown' }],
+    unified_conclusion: { rootCause: { statusCode: 'SUPPORTED', title: '目标离线' } },
+    items: [{ id: 'target-status', run_id, check: 'target-soc-state', execution_status: 'completed',
+      observation_mode: 'SOC_LATEST', ip: target.ip, assetId: target.assetId, online: 'offline',
+      atoms: [{ id: 'target-current-probe', object_id: 'asset:20', predicate: 'target-online', value: false,
+        provenance_verified: true, result: 'observed', applicability: 'applicable', observation_mode: 'SOC_LATEST' }],
+      stateEvidence: { signals: [{ source: 'PROBE_OR_COLLECTION_CONFIRMATION', outcome: 'unreachable', validity: 'CURRENT',
+        supportsOnline: false, observedAt: '2026-11-30T14:30:18' }] } }],
+    field_checks: [
+      { check: 'source-reachability', tool: 'instance-icmp', observation: { outcome: 'reply', target: source.ip, observer } },
+      { check: 'target-reachability', tool: 'instance-icmp', observation: { outcome: 'no_reply', target: target.ip, observer } },
+      { check: 'instance-tcp', tool: 'instance-tcp', observation: { outcome: 'timeout', target: target.ip, port, observer } },
+    ],
+  }
+  const html = render(report)
+  assert.match(html, /class="judgement-lead">目标侧不可达，先查目的设备及其接入链路/u)
+  assert.match(html, /class="check-state"[^>]*>设备离线（SOC 当前判定）/u)
+  assert.match(html, /目标地址未回应，连接 192\.0\.2\.20:80\/TCP 超时/u)
+  assert.match(html, /核对.*192\.0\.2\.20.*运行状态及接入接口/u)
+  assert.doesNotMatch(html, /已确认根因/u)
+  report.field_checks[2].observation.outcome = 'connected'
+  const conflict = render(report)
+  assert.match(conflict, /SOC 判定离线，实测可达/u)
+  assert.doesNotMatch(conflict, /目标侧不可达，先查目的设备及其接入链路/u)
+})
+
 test('证据目录保留同次 Run 脱敏回执，并提供统一的浮窗操作', () => {
   const runId = 'run-evidence-panel'
   const html = render({
