@@ -136,14 +136,17 @@ export function createFaultLogReader(manager, exec, assertCurrent) {
     if (!Object.hasOwn(sources, operation) || !manager?.listGroupTools || !manager?.callGroupTool)
       throw new Error('当前实例未装载 SOC 日志回查入口')
     directory ??= (async () => {
-      const digest = current()
+      const local = current()
       const catalog = await manager.listGroupTools(group, 2, exec.signal)
-      if (!/^[a-f0-9]{64}$/u.test(digest ?? '') || catalog?._meta?.[targetKey]?.version !== 2
-        || catalog._meta[targetKey].digest !== digest || !Array.isArray(catalog.tools) || catalog.nextCursor)
+      const target = catalog?._meta?.[targetKey]
+      const digest = target?.digest
+      // 远端挂载没有本地分组登记。V2 调用携带目录摘要，由绑定的服务端验证。
+      if (!/^[a-f0-9]{64}$/u.test(digest ?? '') || target.version !== 2
+        || local !== undefined && local !== digest || !Array.isArray(catalog.tools) || catalog.nextCursor)
         throw new Error('SOC 日志来源目录无法核对')
-      return { digest, tools: catalog.tools }
+      return { digest, local, tools: catalog.tools }
     })()
-    const { digest, tools } = await directory
+    const { digest, local, tools } = await directory
     const matches = tools.filter(tool => {
       const owner = tool?._meta?.[ownerKey]
       return owner?.serverId === sources[operation] && owner.sourceName === operation
@@ -156,7 +159,7 @@ export function createFaultLogReader(manager, exec, assertCurrent) {
       throw new Error('当前实例未找到可核对的 SOC 日志只读入口')
     const bound = () => {
       assertCurrent()
-      if (current() !== digest) throw new Error('SOC 日志来源已变化')
+      if (current() !== local) throw new Error('SOC 日志来源已变化')
     }
     bound()
     const result = await manager.callGroupTool(group, 2, tool.name, args, { [targetKey]: { version: 2, digest } }, exec)

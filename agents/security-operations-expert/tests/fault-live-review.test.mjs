@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { reviewLiveAccess } from '../dsh/managed/fault-live-review.mjs'
+import { createFaultLogReader, reviewLiveAccess } from '../dsh/managed/fault-live-review.mjs'
 
 const sourceIp = '192.0.2.17', targetIp = '192.0.2.21', port = 443, sourcePort = 41180
 const end = Date.parse('2026-11-30T08:00:01.000Z')
@@ -81,4 +81,23 @@ test('读失败保留原因，成功无记录和能力未覆盖各自显示', as
   assert.doesNotMatch(failed.reason, /secret/)
   assert.equal((await reviewLiveAccess(detail, [direct], async () => ({ code: 0, data: {} }))).state, 'unverified')
   assert.equal(await reviewLiveAccess(detail, [], async () => assert.fail('无实测不调用')), undefined)
+})
+
+test('原生远端 V2 分组使用目录摘要派发，拒绝本地登记不匹配的目录', async () => {
+  const operation = 'get_graph_path_evidence', digest = 'a'.repeat(64)
+  const targetKey = 'io.deepseek.dsh/mcp-group-target'
+  const exec = { signal: new AbortController().signal }
+  const calls = []
+  const manager = {
+    currentGroup: () => undefined,
+    listGroupTools: async () => ({ _meta: { [targetKey]: { version: 2, digest } },
+      tools: [{ name: operation, inputSchema: { type: 'object', properties: { srcIp: { type: 'string' } } },
+        _meta: { 'io.deepseek.dsh/mcp-group-tool': { kind: 'tool', serverId: 'ai-soc-graph', sourceName: operation } } }] }),
+    callGroupTool: async (...args) => { calls.push(args); return { structuredContent: { code: 200, data: [] } } },
+  }
+  assert.deepEqual(await createFaultLogReader(manager, exec, () => {})(operation, { srcIp: sourceIp }), { code: 200, data: [] })
+  assert.deepEqual(calls[0][4], { [targetKey]: { version: 2, digest } })
+  manager.currentGroup = () => ({ targetDigest: 'b'.repeat(64) })
+  await assert.rejects(createFaultLogReader(manager, exec, () => {})(operation, { srcIp: sourceIp }), /来源目录无法核对/)
+  assert.equal(calls.length, 1)
 })
