@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { isIPv4 } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
 import { stripVTControlCharacters } from 'node:util'
+import { displayBusinessTime } from './business-html.mjs'
 import { selectTroubleshootingRun } from './security-report-source.mjs'
 
 export const name = 'source-tcp-runtime'
@@ -114,7 +115,7 @@ export function render(receipts, candidates = []) {
     const device = candidates.find(d => d.value === r.body.target.value && d.ip === p.sourceIp)
     const rows = [ ['探测结果', valid ? labels[o.reason] : '未完成有效探测，目的端口状态未知'],
       ['源设备', device?.label?.split(' · ')[0] ?? r.body.target.value], ['源 IP', p.sourceIp], ['目的 IP', p.targetIp], ['目的 TCP 端口', p.port] ]
-    if (valid && o.observedAt) rows.push(['探测时间', o.observedAt])
+    if (valid && o.observedAt) rows.push(['探测时间', displayBusinessTime(o.observedAt)])
     const error = r.output?.error
     if (!valid && typeof error === 'string' && error) rows.push(['失败原因', error])
     const sessionError = sessionFailure(r)
@@ -136,12 +137,12 @@ export function render(receipts, candidates = []) {
 export function comparisonSummary(primary, comparison) {
   if (!comparison) return '指定旁路终端未取得有效 TCP 实测。'
   if (comparison.reason !== 'OPEN') return '本次取得指定旁路终端的独立 TCP 结果。'
-  if (!primary) return '旁路 TCP 建连成功，原客户端报障尚未复现。'
+  if (!primary) return '旁路 TCP 建连成功，原客户端尚无直接建连结果。'
   const status = primary.reason === 'OPEN' ? '原客户端此前也已建连成功'
     : ['CONNECTION_REFUSED', 'TIMEOUT', 'NO_ROUTE', 'CONNECT_FAILED'].includes(primary.reason)
       ? '原客户端此前实测建连失败' : '原客户端此前未取得可确认的建连结果'
   const time = typeof primary.observedAt === 'string' && Number.isFinite(Date.parse(primary.observedAt))
-    ? `（${new Date(primary.observedAt).toISOString()}）` : ''
+    ? `（${displayBusinessTime(primary.observedAt)}）` : ''
   return `旁路 TCP 建连成功。${status}${time}。对照结果适用于各自观察时点，核对同期访问条件后再定位影响范围。`
 }
 

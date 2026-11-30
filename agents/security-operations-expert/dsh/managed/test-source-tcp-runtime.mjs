@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { apply, render, requestBody, receipt } from './source-tcp-runtime.mjs'
+import { apply, comparisonSummary, render, requestBody, receipt } from './source-tcp-runtime.mjs'
 
 const body = {
   actionKey: 'diagnose-source-tcp',
@@ -122,15 +122,26 @@ test('only a matching real execution receipt renders a successful result', () =>
   const call = { arguments: JSON.stringify({ body: request }) }
   const result = { data: {
     actionKey: 'diagnose-source-tcp', requestId: request.requestId, finished: true, executionId: 'exec-1',
-    resultJson: JSON.stringify({ transcript: 'SOC_TCP_RESULT {"scope":"SOURCE_TO_TARGET","status":"EXECUTED","sourceIp":"172.16.138.223","targetIp":"172.16.138.228","port":18120,"reason":"OPEN"}' }),
+    resultJson: JSON.stringify({ transcript: 'SOC_TCP_RESULT ' + JSON.stringify({ ...body.params,
+      scope: 'SOURCE_TO_TARGET', status: 'EXECUTED', reason: 'OPEN', observedAt: '2026-11-30T11:37:29.096400+08:00',
+    }) }),
   } }
   const observed = receipt(call, result)
   assert.equal(observed.observation.reason, 'OPEN')
   const rendered = render([observed], state.candidates)
   assert.match(rendered, /✅ 连接成功（OPEN）/)
   assert.match(rendered, /\*\*探测结果\*\*/)
+  assert.match(rendered, /\*\*探测时间\*\* \| 2026-11-30 11:37:29 \|/u)
   assert.match(rendered, /本次结果仅反映该源端在探测时刻到目标端口的 TCP 连通性。/)
   assert.doesNotMatch(rendered, /回执/)
+})
+
+test('旁路建连结果区分原客户端未取得结果和已直接复测', () => {
+  const comparison = { reason: 'OPEN' }
+  assert.match(comparisonSummary(undefined, comparison), /原客户端尚无直接建连结果/u)
+  assert.doesNotMatch(comparisonSummary(undefined, comparison), /报障尚未复现/u)
+  assert.match(comparisonSummary({ reason: 'TIMEOUT', observedAt: '2026-11-30T11:35:01.112+08:00' }, comparison),
+    /原客户端此前实测建连失败（2026-11-30 11:35:01）/u)
 })
 
 test('设备终端控制字符不遮蔽同源同目的的实际结果行', () => {
