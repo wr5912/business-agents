@@ -1,17 +1,17 @@
-// agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
+// ../business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
 import { createHash as createHash4, randomUUID } from "node:crypto";
 import { isIP as isIP3 } from "node:net";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-// agents/security-operations-expert/dsh/managed/asset-workbook.mjs
+// ../business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 
-// agents/security-operations-expert/dsh/managed/attachment-reader/zip-reader.mjs
+// ../business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/zip-reader.mjs
 import { inflateRawSync } from "node:zlib";
 var LIMITS = Object.freeze({
   maxBytes: 5 * 1024 * 1024,
@@ -137,7 +137,7 @@ function stripMarkup(text3) {
   return stripTags(text3);
 }
 
-// agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-xml.mjs
+// ../business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-xml.mjs
 function columnToIndex(letters) {
   let value = 0;
   for (const char of letters) {
@@ -190,7 +190,7 @@ function parseSharedStrings(buffer, byName, limits) {
   return strings;
 }
 
-// agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-extract.mjs
+// ../business-agents/agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-extract.mjs
 function parseSheet(buffer, entry, sharedStrings, limits, issues, sheetName) {
   const xml = readEntry(buffer, entry, limits).toString("utf8");
   const rows = [];
@@ -288,7 +288,7 @@ function extractWorkbook(buffer, options = {}) {
   return { sheets, issues, features };
 }
 
-// agents/security-operations-expert/dsh/managed/asset-workbook.mjs
+// ../business-agents/agents/security-operations-expert/dsh/managed/asset-workbook.mjs
 var ASSET_WORKBOOK_LIMITS = Object.freeze({
   ...LIMITS,
   maxOutputRows: 200,
@@ -1168,11 +1168,11 @@ async function readAssetWorkbooks(ctx, exec, attachmentIds, options) {
   }
 }
 
-// agents/security-operations-expert/dsh/managed/cross-module-evidence.mjs
+// ../business-agents/agents/security-operations-expert/dsh/managed/cross-module-evidence.mjs
 import { createHash as createHash3 } from "node:crypto";
 import { isIP as isIP2 } from "node:net";
 
-// agents/security-operations-expert/dsh/managed/security-report-source.mjs
+// ../business-agents/agents/security-operations-expert/dsh/managed/security-report-source.mjs
 import { createHash as createHash2 } from "node:crypto";
 var inspectionTools = new Map(["status", "baseline", "vulnerabilities", "reachability", "routine", "deep"].map((kind) => [`mcp__inspection-compositions__inspection_${kind}`, `inspection-${kind}`]));
 var troubleshootingTools = /* @__PURE__ */ new Map([
@@ -1210,7 +1210,7 @@ var savedIdentityFields = [
 ];
 var savedPublicFields = [...savedIdentityFields, "generated_at", "message"];
 
-// agents/security-operations-expert/dsh/managed/cross-module-evidence.mjs
+// ../business-agents/agents/security-operations-expert/dsh/managed/cross-module-evidence.mjs
 var ASSET_LIST = "list_soc_asset";
 var THREAT_INVENTORY_TARGET = "threat-inventory-target";
 var object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -1476,10 +1476,13 @@ function inventoryGapHandoff(events, resolveTool) {
   return { state: candidates.length > 1 ? "ambiguous" : "unknown" };
 }
 
-// agents/security-operations-expert/dsh/managed/business-html.mjs
+// ../business-agents/agents/security-operations-expert/dsh/managed/business-html.mjs
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
+function displayBusinessTime(value) {
+  return String(value ?? "").replace(/\b(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}|\s+UTC)?(?!\d)/gu, "$1 $2");
+}
 function readBusinessTemplate(relative) {
   const root = process.env.STANDALONE_ROOT;
   const local = import.meta.url.startsWith("file:") ? dirname(fileURLToPath2(import.meta.url)) : null;
@@ -1511,7 +1514,7 @@ function injectJsonData(template, placeholder, data) {
   return template.replace(island, (_match, opening, closing) => opening + json + closing);
 }
 
-// agents/security-operations-expert/dsh/managed/asset-onboarding-presentation.mjs
+// ../business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-presentation.mjs
 function renderAssetPreview(preview, overview) {
   if (!/^[a-f0-9]{64}$/.test(preview?.preview_digest) || !preview.session_id || !Array.isArray(preview.table?.columns) || !Array.isArray(preview.table?.rows)) {
     throw new Error("\u7F3A\u5C11\u5F53\u524D\u4F1A\u8BDD\u5B8C\u6574\u7684\u51BB\u7ED3\u8D44\u4EA7\u6E05\u5355");
@@ -1526,7 +1529,7 @@ function assetPreviewData(preview, overview) {
   return { preview_digest, session_id, source_file, table, summary, overview, managed, review, blocked: preview.blocked === true, requires_deploy_form: preview.route !== "manual" };
 }
 
-// agents/security-operations-expert/dsh/managed/runtime-require.mjs
+// ../business-agents/agents/security-operations-expert/dsh/managed/runtime-require.mjs
 import { createRequire } from "node:module";
 function runtimeRequire() {
   if (process.env.DSH_MCP_CLIENT_ANCHOR) return createRequire(process.env.DSH_MCP_CLIENT_ANCHOR);
@@ -1540,7 +1543,7 @@ function runtimeRequire() {
   }
 }
 
-// agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
+// ../business-agents/agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts
 var name = "asset-onboarding-runtime";
 var inject = ["tools", "mcpSessionManager"];
 var TOOL_NAME = "asset_onboarding";
@@ -3207,17 +3210,17 @@ function displayMarkdown(value) {
       value.ready_count === 0 ? "\u672C\u6B21\u56DE\u6267\u65E0\u53EF\u7EB3\u7BA1\u5019\u9009\uFF0C\u4E0D\u4EE3\u8868\u6CA1\u6709\u9057\u6F0F\u3002" : null,
       value.ready_for_preview ? "\u53EF\u56DE\u590D\u201C\u67E5\u770B\u5F85\u7EB3\u7BA1\u6E05\u5355\u201D\u8FDB\u5165\u9884\u89C8\u3002" : null,
       "\u672C\u8F6E\u67E5\u8BE2\u672A\u767B\u8BB0\u8D44\u4EA7\u3002"
-    ].filter(Boolean).join("\n\n");
+    ].filter(Boolean).map(displayBusinessTime).join("\n\n");
   }
   const empty = noPreviewCandidates(value);
   const previewStop = value.kind === "preview" ? previewOutcome(value) : null;
   const terminal = value.kind === "receipt" || value.kind === "cancelled" || value.cancelled || ["failed", "not_submitted"].includes(value.state) || empty || Boolean(previewStop);
   const result = value.kind === "receipt" ? receiptSummary(value) : value.kind === "cancelled" || value.cancelled ? "\u5DF2\u53D6\u6D88\u672C\u6B21\u7EB3\u7BA1\uFF0C\u672A\u63D0\u4EA4\u672C\u6279\u6B21\u3002" : value.state === "failed" ? "\u672C\u6B21\u626B\u63CF\u5931\u8D25\uFF0C\u672A\u8FDB\u884C\u8D44\u4EA7\u767B\u8BB0\uFF1B\u4FDD\u7559\u539F\u4EFB\u52A1\u4F9B\u6838\u5BF9\u3002" : previewStop ?? value.user_message ?? (empty ? "\u672C\u6B21\u56DE\u6267\u65E0\u53EF\u7EB3\u7BA1\u5019\u9009\uFF0C\u4E0D\u4EE3\u8868\u6CA1\u6709\u9057\u6F0F\u3002" : "");
-  return `${scanOverviewMarkdown(value)}
+  return displayBusinessTime(`${scanOverviewMarkdown(value)}
 
 ## 2 ${terminal ? "\u7EB3\u7BA1\u7ED3\u679C" : "\u5F85\u7EB3\u7BA1\u6E05\u5355"}${result ? `
 
-${result}` : ""}`;
+${result}` : ""}`);
 }
 var bareContinuation = (value) => /^(?:继续|继续查询)[。！!]?$/u.test((typeof value === "string" ? value : text2(value)).trim());
 var selectedTaskId = (value) => /^(?:查询(?:原)?任务(?:号|\s*ID)?\s*[：:]?\s*)?([1-9][0-9]*)[。！!]?$/iu.exec(text2(value).trim())?.[1];

@@ -480,9 +480,11 @@ test('受管排故保存含本机实测的统一报告，同轮不重复探测',
   t.after(() => server.close())
   const port = server.address().port
   const detail = { kind: 'business-access', run_id: runId,
-    input: { source: { ip }, target: { ip }, protocol: 'tcp', port }, items: ['source', 'target'].map(side => ({
-      run_id: runId, check: `${side}-soc-state`, execution_status: 'completed', online: 'online',
-    })) }
+    input: { source: { ip }, target: { ip }, protocol: 'tcp', port }, items: [
+      ...['source', 'target'].map(side => ({ run_id: runId, check: `${side}-soc-state`, execution_status: 'completed', online: 'online' })),
+      { run_id: runId, check: 'portEvidence', execution_status: 'completed', status_detail: 'NO_RECORD' },
+      { run_id: runId, check: 'endpointVerification', endpoint_verification: { source: { status: 'NO_REGISTERED_PROVIDER' } } },
+    ] }
   const f = await fixture(t, 'fault', { fieldReport: true, nativeGroup: true, chat: true, summaryDetail: detail,
     request: `排查 ${ip} 访问 ${ip} 的 TCP/${port} 为什么不通` })
   const evidence = await collectAccessStage(f)
@@ -943,4 +945,22 @@ test('明确指定一个 IP 排查离线时直接进入只读诊断，不补猜�
   assert.equal(call.name, 'mcp__troubleshooting-compositions__diagnose_device_offline')
   assert.deepEqual(JSON.parse(call.arguments), { asset: { ip: '192.0.2.189' } })
   assert.deepEqual(f.readCalls, [])
+})
+
+test('原生访问 Run 已核实后，即使输入不是固定排故句式也进入同次现场补证', async t => {
+  const f = await fixture(t, 'fault', { request: '从刚选定的终端访问那个地址连不上，看看原因' })
+  const call = (await f.step(2)).find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.equal(call?.name, 'collect_secops_access_evidence')
+  assert.deepEqual(JSON.parse(call.arguments), { run_id: runId })
+})
+
+test('原 Run 状态网络瞬断时继续读取同一 Run，保留只查记录边界', async t => {
+  const request = '只读排查 192.0.2.3 访问 192.0.2.44 的 TCP/8080 为什么不通，只查已有记录'
+  const detail = { kind: 'business-access', run_id: runId,
+    input: { source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port: 8080 } }
+  const f = await fixture(t, 'fault', { nativeGroup: true, fieldReport: true, summaryDetail: detail, request,
+    states: [new Error('fetch failed'), 'completed'] })
+  const result = await collectAccessStage(f)
+  assert.deepEqual(result.value.field_checks, [])
+  assert.deepEqual(f.readCalls.filter(call => call.raw === 'get_composition_run').map(call => call.args.run_id), [runId, runId])
 })

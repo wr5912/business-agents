@@ -6,6 +6,7 @@ import { setTimeout as delay } from 'node:timers/promises'
 import { assetMarkdownTableIndex, collectAssetFileAttachments, parseAssetMarkdown, readAssetWorkbook, readAssetWorkbooks, requireAssetRootAgent } from './asset-workbook.mjs'
 import { assetPreviewDigest as previewHash, inventoryGapHandoff, threatInventoryPlan } from './cross-module-evidence.mjs'
 import { assetPreviewData, renderAssetPreview } from './asset-onboarding-presentation.mjs'
+import { displayBusinessTime } from './business-html.mjs'
 import { runtimeRequire } from './runtime-require.mjs'
 
 type Value = Record<string, any>
@@ -1643,14 +1644,14 @@ function displayMarkdown(value: any) {
       value.ready_count === 0 ? '本次回执无可纳管候选，不代表没有遗漏。' : null,
       value.ready_for_preview ? '可回复“查看待纳管清单”进入预览。' : null,
       '本轮查询未登记资产。',
-    ].filter(Boolean).join('\n\n')
+    ].filter(Boolean).map(displayBusinessTime).join('\n\n')
   }
   const empty = noPreviewCandidates(value)
   const previewStop = value.kind === 'preview' ? previewOutcome(value) : null
   const terminal = value.kind === 'receipt' || value.kind === 'cancelled' || value.cancelled || ['failed', 'not_submitted'].includes(value.state) || empty || Boolean(previewStop)
   const result = value.kind === 'receipt' ? receiptSummary(value) : value.kind === 'cancelled' || value.cancelled ? '已取消本次纳管，未提交本批次。'
     : value.state === 'failed' ? '本次扫描失败，未进行资产登记；保留原任务供核对。' : previewStop ?? value.user_message ?? (empty ? '本次回执无可纳管候选，不代表没有遗漏。' : '')
-  return `${scanOverviewMarkdown(value)}\n\n## 2 ${terminal ? '纳管结果' : '待纳管清单'}${result ? `\n\n${result}` : ''}`
+  return displayBusinessTime(`${scanOverviewMarkdown(value)}\n\n## 2 ${terminal ? '纳管结果' : '待纳管清单'}${result ? `\n\n${result}` : ''}`)
 }
 
 const bareContinuation = (value: any) => /^(?:继续|继续查询)[。！!]?$/u.test((typeof value === 'string' ? value : text(value)).trim())

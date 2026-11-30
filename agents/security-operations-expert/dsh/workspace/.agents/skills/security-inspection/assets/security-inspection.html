@@ -510,7 +510,7 @@ html body main.answer[data-report-layout] .print-table th,.inspection-results-di
   let current;
   const answer = document.getElementById('answer');
   const nameOf = function (r) { return r.hostname || r.name || '未命名设备'; };
-  const displayTime = value => String(value).replace(/\b(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?!\d)/gu, '$1 $2');
+  const displayTime = value => String(value).replace(/\b(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}|\s+UTC)?(?!\d)/gu, '$1 $2');
   const el = function (tag, cls, text) {
     const node = document.createElement(tag);
     if (cls) node.className = cls;
@@ -690,7 +690,7 @@ html body main.answer[data-report-layout] .print-table th,.inspection-results-di
     });
     const checked = Array.from(states.values()).filter(function (state) { return state !== 'conflict'; }).length;
     const pending = Number.isSafeInteger(scope.count) && scope.count >= checked ? scope.count - checked : null;
-    const frozen = scope.frozen_at ? String(scope.frozen_at).replace('T',' ').replace(/Z$/, ' UTC') : '未返回';
+    const frozen = scope.frozen_at ? displayTime(scope.frozen_at) : '未返回';
     return '本次范围 '+(scope.count ?? '未返回')+' 台设备 · 已核实在线状态 '+checked+' 台'
       +(pending === null ? '' : '，'+pending+' 台待核实')+' · 范围冻结时间 '+frozen;
   }

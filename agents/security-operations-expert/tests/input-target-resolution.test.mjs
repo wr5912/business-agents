@@ -402,3 +402,17 @@ test('rejecting inventory candidates stays unresolved and a supplied address bec
   assert.equal(resolution.namedInventoryTarget(original), '前台')
   assert.equal(resolution.namedInventoryTarget('192.0.2.51 纳管了吗'), '192.0.2.51')
 })
+
+test('two confirmed devices and a quoted TCP service keep their original identities and port', () => {
+  const prompt = '只读排查从「接入终端甲」访问「应用节点乙」的 TCP 端口 8081 为什么不通，不主动探测'
+  const expected = { source: '接入终端甲', target: '应用节点乙', parameters: { protocol: 'TCP', port: 8081 } }
+  assert.deepEqual(resolution.namedAccessEndpoints(prompt), expected)
+  const source = asset(9204, expected.source, '192.0.2.13')
+  const target = asset(9202, expected.target, '192.0.2.12')
+  const targets = { source: { state: 'confirmed', query: source.hostname, selected: source },
+    target: { state: 'confirmed', query: target.hostname, selected: target } }
+  const args = { source, target, protocol: 'tcp', port: 8081 }
+  assert.equal(resolution.targetBindingProblem(prompt, args, targets, false), undefined)
+  assert.match(resolution.targetBindingProblem(prompt, { ...args, port: 8082 }, targets, false), /端口/u)
+  assert.equal(resolution.namedAccessEndpoints(prompt + '，取消排故'), undefined)
+})

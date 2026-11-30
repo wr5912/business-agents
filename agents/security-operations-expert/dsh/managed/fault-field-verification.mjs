@@ -20,8 +20,8 @@ function verifiedAddress(detail, side) {
 
 export function accessEvidenceScope(request, detail) {
   if (detail?.scope?.time?.query_window || detail?.input?.from || detail?.input?.to
-    || /(?:只|仅)(?:查询|查看|读取|查|看)\s*(?:(?:(?:已有|现有|历史)的?)?记录|SOC\b)|只读查历史/u.test(request)) return 'records'
-  if (/(?:不要|别|禁止|暂不|无需|先不)\s*(?:发起|发)?\s*(?:主动)?\s*(?:探测|Ping\b)|不(?:发起|发)?\s*(?:主动)?\s*探测/iu.test(request)) return 'passive'
+    || /(?:只|仅)(?:查询|查看|读取|使用|依据|分析|核对|查|看)\s*(?:(?:(?:已有|现有|历史)的?)?(?:记录|日志|证据)|SOC\b)|只读查历史/u.test(request)) return 'records'
+  if (/(?:不要|别|禁止|暂不|无需|先不|不)\s*(?:发起|发|做|进行|执行|开展)?\s*(?:任何)?\s*(?:主动)?\s*(?:单点)?\s*(?:探测|Ping\b|TCP\s*建连测试)/iu.test(request)) return 'passive'
   return 'diagnostic'
 }
 
