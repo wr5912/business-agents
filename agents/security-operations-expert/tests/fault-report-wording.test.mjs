@@ -508,3 +508,22 @@ test('有同次探测反证时报告排除本轮目标离线，目标监听仍�
   assert.match(html, /SOC 标记代理心跳已过期，最后心跳时间 2026-11-10 08:57:59。/u)
   assert.match(html, /端口状态待核查/u)
 })
+
+test('同一报告分别展示 SOC 路径查询的真实错误和成功查询流量零匹配', () => {
+  const run = 'run-soc-path-timeout'
+  const html = render({
+    run_id: run, kind: 'business-access',
+    input: { source: { ip: '192.0.2.13' }, target: { ip: '192.0.2.12' }, protocol: 'tcp', port: 8081 },
+    items: [
+      { id: 'path', run_id: run, check: 'configuration-path', execution_status: 'failed', message: '请求 HTTP 504，查询路径超时' },
+      { id: 'route', run_id: run, check: 'routeEvidence', execution_status: 'failed',
+        request_attempts: [{ name: 'get_reachability_route_candidates', status: 'failed', error: '读取路由候选超时' }] },
+      { id: 'flows', run_id: run, check: 'policyEvidence', execution_status: 'completed', flow_summary: { count: 0, passed_count: 0, failed_count: 0 } },
+    ],
+    causes: [{ id: 'link-abnormal', status: 'unknown' }, { id: 'policy-block', status: 'unknown' }],
+  })
+  assert.match(html, /SOC 业务路径查询失败.*HTTP 504/u)
+  assert.match(html, /SOC 候选路由查询失败.*读取路由候选超时/u)
+  assert.match(html, /SOC.*记录.*没有.*匹配/u)
+  assert.doesNotMatch(html, /业务认证异常/u)
+})

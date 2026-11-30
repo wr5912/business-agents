@@ -452,6 +452,7 @@ if(rows.length)applyFilter();
     pathEvidence: "\u76F8\u5173\u8BBE\u5907\u7B56\u7565",
     routeEvidence: "\u8DEF\u7531\u8BB0\u5F55",
     collectionCapability: "\u91C7\u96C6\u80FD\u529B\u8BB0\u5F55",
+    endpointVerification: "现场取证能力",
     "current-source-tcp": "\u5F53\u524D\u6E90\u7AEF TCP",
     "application-response": "\u5E94\u7528\u54CD\u5E94",
     "target-current-listener": "\u76EE\u6807\u5F53\u524D\u76D1\u542C",
@@ -558,10 +559,29 @@ if(rows.length)applyFilter();
     return gaps.map(gap => typeof gap === "string" ? gap : gap?.reason)
       .filter(reason => typeof reason === "string" && reason.trim());
   }
+  const lookupNames = {
+    'configuration-path': '业务路径', pathEvidence: '历史路径流量', routeEvidence: '候选路由',
+    policyEvidence: '策略流量', portEvidence: '目标端口', 'source-soc-state': '源端设备状态',
+    'target-soc-state': '目的端设备状态', 'soc-state': '设备状态', endpointVerification: '探测能力目录',
+  };
+  function failedObservations(item) {
+    const attempts = records(item.request_attempts).filter(attempt => attempt.status === 'failed');
+    if (item.execution_status !== 'failed' && !attempts.length) return [];
+    const title = lookupNames[item.check] || checkName(item);
+    const fallback = [item.error, item.message].find(value => typeof value === 'string' && value.trim());
+    const rows = attempts.length ? attempts : [{}];
+    return [...new Set(rows.map(attempt => {
+      const status = Number.isInteger(attempt.http_status) ? 'HTTP ' + attempt.http_status : '';
+      const error = typeof attempt.error === 'string' && attempt.error.trim() ? attempt.error : fallback || '上游未返回具体错误信息';
+      const api = typeof attempt.name === 'string' && attempt.name ? '（' + attempt.name + '）' : '';
+      return 'SOC ' + title + '查询失败' + api + '：'
+        + displayTime([status && !error.includes(status) ? status : '', error].filter(Boolean).join('，')).slice(0, 500);
+    }))];
+  }
   function observationSummary(entry, includeGaps = true) {
     const item = entry?.item ?? {}, ev = item.evidence ?? {}, check = String(item.check ?? "");
     const action = String(item.execution_status ?? "unknown");
-    if (action === "failed") return `\u8BFB\u53D6\u5931\u8D25${item.error ? `\uFF08${text(item.error).slice(0, 60)}\uFF09` : ""}`;
+    if (action === "failed") return failedObservations(item).join('；');
     if (action === "not_executed") return typeof item.message === "string" && item.message.trim()
       ? "本轮未执行。 " + socStateInEvidence(item.message) : "本轮未执行";
     if (action === "unavailable") return "\u80FD\u529B\u4E0D\u53EF\u7528\uFF0C\u672A\u53D6\u5F97\u7ED3\u679C";
@@ -573,7 +593,12 @@ if(rows.length)applyFilter();
     if (check === "portEvidence") return String(ev.status).toUpperCase() === "NO_RECORD"
       ? "还没查到这个端口的监听记录，先核对目标主机上的服务"
       : "待核实目标服务的监听状态";
-    if (check === "policyEvidence") return "\u5DF2\u4FDD\u5B58\u4E1A\u52A1\u6D41\u91CF\u8BB0\u5F55\uFF1B\u7B56\u7565\u68C0\u67E5\u6309\u5177\u4F53\u8BBE\u5907\u53E6\u5217";
+    if (check === "policyEvidence") {
+      const count = item.flow_summary?.count;
+      if (count === 0) return 'SOC 策略流量查询成功，所查范围内无匹配记录。';
+      if (Number.isSafeInteger(count) && count > 0) return 'SOC 查到 ' + count + ' 条匹配的流量记录。';
+      return item.message || 'SOC 策略流量查询未取得完整结果。';
+    }
     if (check === "routeEvidence") {
       if (!Array.isArray(ev.candidates)) return "SOC 没有返回路由数据";
       if (String(ev.status).toUpperCase() === "CANDIDATES" && ev.candidates.length) {
@@ -646,7 +671,7 @@ if(rows.length)applyFilter();
     const origin = item.check === 'state-synchronization' ? '设备状态同步记录'
       : /soc-state|endpoints|portEvidence|collectionCapability/.test(item.check) ? 'SOC 资产记录' : 'SOC 路径与策略';
     const base = [['数据来源', `${origin} · ${sameRun ? '本次排查已保存' : '仍需核对记录归属'}`]];
-    if (!sameRun || item.execution_status !== "completed") return [...base, ["\u68C0\u67E5\u72B6\u6001", statusLabel(item.execution_status)], ["\u5F52\u6863\u8BF4\u660E", observationSummary({ item })]];
+    if (!sameRun || item.execution_status !== "completed") return [...base, ["查询连接", tuple], ["\u68C0\u67E5\u72B6\u6001", statusLabel(item.execution_status)], ["\u5F52\u6863\u8BF4\u660E", observationSummary({ item })]];
     switch (item.check) {
       case "unique-endpoints":
         return [...base, ["\u6E90\u7AEF", `${text(source)} \xB7 \u8D44\u4EA7 ${text(scope.source?.assetId)}`], ["\u76EE\u6807", `${text(target)} \xB7 \u4E3B\u673A\u8D44\u4EA7 ${text(scope.target?.assetId)}`], ["\u5BF9\u8C61\u6838\u5BF9", item.message]];
@@ -693,7 +718,7 @@ if(rows.length)applyFilter();
   }
   function displayTime(value) {
     if (typeof value !== 'string') return '';
-    return value.replace(/\b(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?!\d)/gu, '$1 $2');
+    return value.replace(/\b(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}|\s+UTC)?(?!\d)/gu, '$1 $2');
   }
   function escapeReportText(value) {
     return escapeHtml(displayTime(value));
@@ -803,8 +828,11 @@ if(rows.length)applyFilter();
     const completePath = path.complete === true && pathNodes.length > 1;
     const verificationFact = byCheck.get("endpointVerification");
     const verification = verificationFact && sameRun(verificationFact) ? asObject(verificationFact.item.endpoint_verification) : {};
-    const sourceStop = verification.source?.status === 'NO_ELIGIBLE_DEVICE'
-      ? '原客户端暂无已登记的测试入口。' : '';
+    const sourceStop = ({
+      NO_ELIGIBLE_DEVICE: '原客户端暂无已登记的测试入口。',
+      NO_REGISTERED_PROVIDER: 'SOC 没有可用的原客户端 TCP 探测动作。',
+      DISCOVERY_FAILED: 'SOC 原客户端探测能力目录读取失败。',
+    })[verification.source?.status] || '';
     const identityFact = byCheck.get("unique-endpoints");
     const notInInventory = side => sameRun(identityFact) && identityFact.item.execution_status === "completed"
       && identityFact.item.endpoint_identities?.[side]?.status === "not_found";
@@ -879,7 +907,7 @@ if(rows.length)applyFilter();
       if (!offline && id === "service-not-listening") return `目标服务（${text(targetIp, "\u76EE\u6807")}:${text(port, "\u7AEF\u53E3")}/${protocol}\uFF09`;
       if (!offline && id === "link-abnormal") return `链路状态（${text(sourceIp, "\u6E90\u7AEF")} \u2192 ${text(targetIp, "\u76EE\u6807")}\uFF09`;
       if (!offline && id === 'policy-block') return '策略阻断';
-      if (id === "authentication") return "\u4E1A\u52A1\u8BA4\u8BC1\u5F02\u5E38";
+      if (id === "authentication") return "应用认证";
       return text(cause.title, cause.id);
     };
     const reasonOf = (cause) => {
@@ -941,7 +969,12 @@ if(rows.length)applyFilter();
           return observed + (completePath ? "仍需关联故障时的实际连接。"
             : "原客户端这次访问的实际路径尚未核实，策略影响仍待核查。");
         }
-        if (flows.count === 0) return "SOC 已查策略流量，查询窗内没有匹配记录。原客户端实际路径和策略影响仍待核查。";
+        if (flows.count === 0) return "SOC 已查策略流量，查询窗内没有匹配记录。"
+          + (facts.some(entry => entry.item.check !== 'policyEvidence' && failedObservations(entry.item).length)
+            ? '路径或策略查询有失败项，原客户端实际路径和策略影响仍待核查。'
+            : '原客户端实际路径和策略影响仍待核查。');
+        if (sameRun(policyFlowItem) && failedObservations(policyFlowItem.item).length)
+          return 'SOC 策略流量查询失败，无法确认本次连接的策略影响。';
         if (checks2.length) return "\u9010\u53F0\u68C0\u67E5\u7ED3\u679C\u89C1\u4E0A\uFF1B\u5F85\u6838\u67E5\u7684\u8BBE\u5907\u7EE7\u7EED\u4FDD\u7559\u3002";
         return "\u4ECD\u9700\u786E\u8BA4\u8DEF\u5F84\u5B9E\u9645\u7ECF\u8FC7\u7684\u8BBE\u5907\uFF0C\u5E76\u8865\u9F50\u672A\u80FD\u89E3\u6790\u7684\u7B56\u7565\u8BB0\u5F55\u3002";
       }
@@ -965,7 +998,8 @@ if(rows.length)applyFilter();
         const portStatus = sameRun(entry) && item.execution_status === 'completed' && item.check === 'portEvidence'
           ? ({ NO_RECORD: 'SOC 未查到该端口的记录。', NOT_OBSERVED: 'SOC 未观测到该端口监听。' })[item.evidence?.status] : undefined;
         const lines = sameRun(entry) && item.execution_status === "completed" && /(?:^|-)soc-state$/u.test(item.check)
-          ? endpointObservationLines(item) : [portStatus ?? pathGaps(entry)[0] ?? observationSummary(entry)];
+          ? endpointObservationLines(item) : sameRun(entry) && failedObservations(item).length ? failedObservations(item)
+            : [portStatus ?? pathGaps(entry)[0] ?? observationSummary(entry)];
         return lines.map((line,index) => faultFill("fact", {
           REFERENCE: fragment(index === 0 ? cite(entry) : ""), SUMMARY: line
         }));

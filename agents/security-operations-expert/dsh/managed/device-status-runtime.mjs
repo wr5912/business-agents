@@ -1,5 +1,6 @@
 import {createHash} from 'node:crypto'
 import {BlockList, isIP} from 'node:net'
+import {displayBusinessTime} from './business-html.mjs'
 
 const escape=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))
 const json=v=>JSON.stringify(v,null,2)
@@ -7,7 +8,7 @@ const sha=v=>createHash('sha256').update(JSON.stringify(v)).digest('hex')
 const state=row=>['online','offline','unknown'].includes(row.online)?row.online:'missing'
 const label={online:'在线',offline:'离线',unknown:'SOC未采集到状态数据',missing:'未返回状态',failed:'读取失败'}
 const observed=row=>row.stateEvaluatedAt??row.stateEvidence?.evaluatedAt??null
-const displayTime=value=>String(value??'未记录').replace(/\b(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?!\d)/gu,'$1 $2')
+const displayTime=value=>displayBusinessTime(value??'未记录')
 function facts(row){
  const keys=['assetId','hostAssetId','hostname','ip','online','onlineBasis','stateEvaluatedAt','lastSeenAt','lastProbeAt','probeState','source','stateEvidence']
  return Object.fromEntries(keys.filter(k=>Object.hasOwn(row,k)).map(k=>[k,row[k]]))

@@ -209,6 +209,16 @@ const addressField = /^(?:(?:实际)?(?:访问地址|目的(?:端)?(?:地址|IP)
 const portField = /^(?:(?:目的|目标|服务)?端口(?:号)?(?:是|为|[:：])?\s*)?(\d{1,5})$/u
 const accessMissing = { ip: '实际访问地址', protocol: '协议', port: '端口' }
 const accessFieldList = new Intl.ListFormat('zh-CN')
+const accessQualifier = /^\s*(?:并?(?:交付|生成|给出)本次(?:排故|排查)报告|(?:不|不要|别|禁止)(?:发起|发)?(?:主动)?探测|(?:只|仅)(?:看|查|查询|读取)\s*(?:(?:已有|现有)?记录|SOC\b)|SOC.{0,16}(?:无记录|证据不足)|请按这两个\s*IP\s*继续|允许(?:安全运营|从)?实例)/u
+const historicalQualifier = /^\s*(?:回看|查询历史|查看日志|时间窗口|最近|过去)/u
+const accessName = value => value.trim().replace(/^(?:「(.+)」|『(.+)』|“(.+)”|【(.+)】)$/u, (_all, ...groups) => groups.slice(0, 4).find(Boolean))
+
+function primaryAccessClause(request, allowHistorical) {
+  const [primary, ...qualifiers] = request.trim().split(/[，,；;]/u)
+  if (qualifiers.some(clause => !(accessQualifier.test(clause) || allowHistorical && historicalQualifier.test(clause))
+    || /\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:取消|停止|不要|不再)\s*(?:排查|排故|诊断)|(?:改为|换成)/u.test(clause))) return
+  return primary
+}
 
 function connectionAnswer(request) {
   const value = request.trim().replace(/[。！!]+$/gu, '').trim()
@@ -235,25 +245,30 @@ function parseAccessEndpoints(text) {
   if (/^(?:请\s*)?(?:帮我\s*)?(?:不要|别|先别|取消|暂不|如何|怎么|什么是|能否|只看)/u.test(text)) return
   const normalized = text
     .replace(/\s*(?:为什么|为何)\s*(?:不能|无法)\s*((?:访问|连接)(?:到)?.+?)[。！!？?\s]*$/u, ' $1 为什么不通')
+    .replace(/\b(TCP|UDP)\s*端口\s*[：:]?\s*(\d{1,5})\b/giu, '$1/$2')
+    .replace(/\b(\d{1,5})\s*[/／]\s*(TCP|UDP)\b/giu, '$2/$1')
     .replace(/(\b(?:TCP|UDP)(?:\s*[/／:：]\s*|\s+)\d+)\s*服务(?=\s*(?:为什么|为何|[。！？!?]|$))/iu, '$1')
-  const match = /^(?:(?:请\s*)?(?:帮我\s*)?(?:只读\s*)?(?:排查|诊断|查一下|查下|查查)\s*)?(?:从\s*)?([^，。！；？!?;\n]{1,80}?)\s*(?:访问到|连接到|访问|连接|到)\s*([^，。！；？!?;\n]{1,80}?)\s*(?:为什么|为何)?\s*(?:不通|连不上|访问失败|连接失败|时通时断)[。！!？?\s]*$/u.exec(normalized)
+  const match = /^(?:(?:请\s*)?(?:帮我\s*)?(?:只读\s*)?(?:排查|诊断|查一下|查下|查查)\s*)?(?:从\s*)?([^，。！；？!?;\n]{1,80}?)\s*(?:访问到|连接到|访问|连接|到|→|->)\s*([^，。！；？!?;\n]{1,80}?)\s*(?:为什么|为何|为啥)?\s*(?:不通|连不上|访问失败|连接失败|时通时断)[。！!？?\s]*$/u.exec(normalized)
   if (!match) return
-  const source = match[1].trim()
-  const details = /^(.*?)\s*(?:的\s*)?(\b(?:TCP|UDP)\s*(?:[/／:：]\s*|\s+)\d{1,5})$/iu.exec(match[2].trim())
-  const target = (details?.[1] ?? match[2]).trim().replace(/的$/u, '').trim()
+  const source = accessName(match[1])
+  const destination = match[2].trim()
+  const details = /^(.*?)\s*(?:的\s*)?(\b(?:TCP|UDP)\s*(?:[/／:：]\s*|\s+)\d{1,5})$/iu.exec(destination)
+    ?? /^(.*?)\s*(?:的\s*)?((?:目的|目标|服务)?端口(?:号)?\s*[：:]?\s*\d{1,5})$/u.exec(destination)
+  const target = accessName((details?.[1] ?? match[2]).trim().replace(/的$/u, ''))
   if (!source || !target || /[\/／]|端口|协议|\b(?:TCP|UDP)\b/iu.test(target) || target.includes(':') && !isIP(target)) return
   return { source, target, ...(details && { parameters: connectionAnswer(details[2]) }) }
 }
 
 export function namedAccessEndpoints(request) {
-  const endpoints = parseAccessEndpoints(request.trim())
+  const endpoints = accessRequestDirection(request)
   return endpoints && !(isIP(endpoints.source) && isIP(endpoints.target)) ? endpoints : undefined
 }
 
 export function literalAccessParameters(request) {
-  const [primary, ...qualifiers] = request.trim().split(/[，,；;]/u)
-  if (qualifiers.some(clause => !/^\s*(?:并?(?:交付|生成|给出)本次(?:排故|排查)报告|(?:不|不要|别|禁止)(?:发起|发)?(?:主动)?探测|(?:只|仅)(?:看|查|查询|读取)\s*(?:(?:已有|现有)?记录|SOC\b)|SOC.{0,16}(?:无记录|证据不足)|请按这两个\s*IP\s*继续|允许(?:安全运营|从)?实例)/u.test(clause)
-    || /\b(?:\d{1,3}\.){3}\d{1,3}\b|(?:取消|停止|不要)\s*(?:排查|排故|诊断)|(?:改为|换成)|(?:最近|过去|历史窗口)\s*\d/u.test(clause))) return
+  const primary = primaryAccessClause(request, false)
+  if (!primary) return
+  const qualifiers = request.trim().split(/[，,；;]/u).slice(1)
+  if (qualifiers.some(clause => /(?:最近|过去|历史窗口)\s*\d/u.test(clause))) return
   const normalized = primary
     .replace(/^((?:(?:请|帮我|只读|排查|诊断|查一下|查下|查查|从)\s*)*)源(?:端)?(?:地址|IP)\s*/iu, '$1')
     .replace(/((?:访问|连接)(?:到)?\s*)(?:目的|目标)(?:端)?(?:地址|IP)\s*/iu, '$1')
@@ -268,8 +283,8 @@ export function literalAccessParameters(request) {
 export function accessRequestDirection(request) {
   const text = request.trim()
   if (/(?:不要|先别|暂不|取消|停止)\s*(?:排查|排故|诊断|启动|执行)/u.test(text)) return
-  const clause = text.replace(/[，,；;]\s*(?:回看|查询历史|查看日志|时间窗口|最近|过去).+$/su, '')
-  return parseAccessEndpoints(clause)
+  const clause = primaryAccessClause(text, true)
+  return clause ? parseAccessEndpoints(clause) : undefined
 }
 
 export function inspectionLookup(request) {
@@ -438,6 +453,7 @@ export function targetBindingProblem(request, args, targets, offline) {
     const transport = direction.parameters ?? target
     if (transport.conflict || transport.protocol && transport.protocol !== String(args?.protocol).toUpperCase()
       || transport.port !== undefined && transport.port !== args?.port) return '协议或端口与本次指定的访问参数不一致。'
+    if (!transport.protocol || transport.port === undefined) return '本次排故仍需补充实际协议或端口。'
     return
   }
   if (named && !isIP(named.source) && targets?.source?.query !== named.source) {
@@ -449,6 +465,12 @@ export function targetBindingProblem(request, args, targets, offline) {
     if (targets?.[role] && (targets[role].state !== 'confirmed' || !sameEndpoint(targets[role].selected, args?.[role]))) {
       return `请先确认本次${labels[role]}，再沿所选设备继续排查。`
     }
+  }
+  if (named && (isIP(named.target) || targets?.target?.query === named.target) && named.parameters) {
+    if (!named.parameters.protocol || named.parameters.port === undefined) return '本次排故仍需补充实际协议或端口。'
+    if (named.parameters.conflict || named.parameters.protocol !== String(args?.protocol).toUpperCase()
+      || named.parameters.port !== args?.port) return '协议或端口与本次指定的访问参数不一致。'
+    return
   }
   const service = targets?.service
   if (named && !isIP(named.target) && service?.query !== named.target) {
@@ -587,13 +609,14 @@ export function registerInputTargetResolution(ctx, readTool) {
         }
       }
       const named = namedAccessEndpoints(request)
-      const fallback = named && lookup.some(([role]) => role === 'service')
-        && ['not_found', 'unavailable'].includes(targets.service?.state) && !targets.target
-      if (fallback) targets.target = await resolve('target', named.target)
+      const fallbackRole = named && (lookup.some(([role]) => role === 'service')
+        && ['not_found', 'unavailable'].includes(targets.service?.state) && !targets.target ? 'target'
+        : lookup.some(([role]) => role === 'target') && targets.target?.state === 'not_found' && !targets.service ? 'service' : undefined)
+      if (fallbackRole) targets[fallbackRole] = await resolve(fallbackRole, named.target)
       signal?.throwIfAborted()
       const active = record?.userId === current.id ? { ...record, targets } : { userId: current.id, targets }
       activeTargets.set(agent, active)
-      const pending = Object.fromEntries([...lookup.map(([role]) => [role, targets[role]]), ...(fallback ? [['target', targets.target]] : [])])
+      const pending = Object.fromEntries([...lookup.map(([role]) => [role, targets[role]]), ...(fallbackRole ? [[fallbackRole, targets[fallbackRole]]] : [])])
       const questions = targetQuestions(`${agent.session.id}:${current.id}`, pending)
       let resolved = targets
       if (questions.length) {

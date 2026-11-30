@@ -5,6 +5,7 @@ import { endianness, hostname, networkInterfaces } from 'node:os'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { fileURLToPath } from 'node:url'
+import { displayBusinessTime } from './business-html.mjs'
 
 const run = promisify(execFile)
 const portValid = port => Number.isSafeInteger(port) && port > 0 && port <= 65535
@@ -206,7 +207,7 @@ export function instanceProbeSummary(observation, detail, listener) {
     ? 'SOC 台账未匹配该目标地址，本次未取得目标设备状态或采集信息。'
     : '本次没有可引用的 SOC 查询结果。')
   const location = observer?.nodeIp ? `安全运营实例（${observer.nodeIp}）` : '本次'
-  const time = observedAt?.replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})?$/u, '$1 $2')
+  const time = displayBusinessTime(observedAt)
   const endpoint = mode === 'tcp' ? `${target}:${port}/TCP` : target
   const conclusion = ({
     connected: '端口可连接，业务状态待核查。本次进行了 TCP 建连测试。应用访问日志尚未核查。从原客户端访问实际业务地址，核对响应是否符合预期。',

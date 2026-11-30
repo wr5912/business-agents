@@ -529,7 +529,7 @@ function operatorResultSource(ctx, agent, turn, step, canonical, inbound) {
             const direct = !access ? accessRequestDirection(prompt) : undefined;
             const args = access ? {
                 ...(!isIP(access.source) && { source: access.source }),
-                ...(!isIP(access.target) && { service: access.target }),
+                ...(!isIP(access.target) && (access.parameters ? { target: access.target } : { service: access.target })),
             } : direct?.parameters && !(isIP(direct.source) && isIP(direct.target)) ? {
                 ...(!isIP(direct.source) && { source: direct.source }),
                 ...(!isIP(direct.target) && { target: direct.target }),
@@ -657,16 +657,26 @@ async function waitInspectionState(delivery, read, signal) {
 }
 async function waitFaultRun(runId, workflow, read, signal, wait) {
     const deadline = Date.now() + faultWaitMs;
-    let polls = 1;
-    let run = await read(polls);
-    while (wait && run.run_id === runId && run.composition_id === workflow && run.workflow === workflow && runningStatuses.has(run.status)) {
+    let polls = 0, transientFailures = 0;
+    while (true) {
+        signal.throwIfAborted();
+        try {
+            const run = await read(++polls);
+            transientFailures = 0;
+            if (!wait || run.run_id !== runId || run.composition_id !== workflow || run.workflow !== workflow
+                || !runningStatuses.has(run.status))
+                return run;
+        }
+        catch (error) {
+            if (!wait || ++transientFailures > 2 || !/(?:^|：)(?:TypeError:\s*)?fetch failed(?:[:。\n]|$)/iu.test(error?.message ?? '')
+                || Date.now() >= deadline)
+                throw error;
+        }
         const remaining = deadline - Date.now();
         if (remaining <= 0)
             throw new Error('排故仍在执行，可回复“继续排故”查询原运行。');
         await delay(Math.min(500 * 2 ** Math.min(polls, 4), remaining), undefined, { signal });
-        run = await read(++polls);
     }
-    return run;
 }
 function savedAccessEvidence(agentId, events, runId, requestSeq) {
     const calls = new Set(events.filter(event => event.seq > requestSeq && event.type === 'tool/call'
@@ -734,7 +744,7 @@ export function apply(ctx) {
                 const text = receipt?.data.message?.content?.find((part) => part.type === 'text')?.text;
                 const failed = !receipt || receipt.data.message.isError === true && !/原排故明细未就绪/u.test(text ?? '');
                 const delivery = { ...current, turn, step, callId: `fault-report-${randomUUID()}`, collectAccess: false, emitted: false, claimed: false,
-                    ...(failed && { closingText: `现场取证未完成，已保留原排故运行。${typeof text === 'string' ? '\n\n' + text.slice(0, 850) : ''}` }) };
+                    ...(failed && { fieldFailure: `现场取证未完成。${typeof text === 'string' ? ' ' + text.slice(0, 850) : ''}` }) };
                 deliveries.set(agent.id, delivery);
                 ready.set(agent.id, delivery);
                 return decision;
@@ -768,7 +778,7 @@ export function apply(ctx) {
             const user = inspectionRequest(agent.session.snapshotEvents());
             const fallback = saved && !report.access_checks_integrated && current.workflow === 'troubleshooting-business-access' && user?.data.id === current.sourceId
                 ? instanceFallbackMode(requestText(user)) : undefined;
-            if (fallback) {
+            if (fallback && !current.fieldFailure) {
                 const delivery = { kind: 'fault', turn, step, runId: current.runId, workflow: current.workflow, sourceId: current.sourceId,
                     callId: `fault-verification-${randomUUID()}`, view: 'verification', intent: fallback, fallback: true, originalLink: link };
                 deliveries.set(agent.id, delivery);
@@ -778,6 +788,8 @@ export function apply(ctx) {
             current.closingText = saved
                 ? current.kind === 'fault' ? link : `${shown ? '巡检结果已展示，可查看完整明细和原始报告。' : '可查看本次巡检的原始报告。'}\n\n${link}`
                 : `${current.failure ?? `原${noun}报告交付未成功，已保留原运行。`}\n\n运行标识：${current.runId}`;
+            if (current.fieldFailure)
+                current.closingText += '\n\n' + current.fieldFailure;
             ready.set(agent.id, current);
         }
         else {
@@ -797,10 +809,8 @@ export function apply(ctx) {
                 catch { /* 无连续可靠来源时不接续。 */ }
             }
             if (source && (!inbound.length || inbound[0].id === source.sourceId)) {
-                const query = requestText(inspectionRequest(agent.session.snapshotEvents()));
                 const collectAccess = !followUp && kind === 'fault' && source.workflow === 'troubleshooting-business-access'
-                    && !('resumed' in source && source.resumed)
-                    && !!(literalAccessParameters(query) || businessAccessRequest(query) || namedAccessEndpoints(query));
+                    && !!source.runId && !('resumed' in source && source.resumed);
                 const delivery = { ...source, kind, turn, step, collectAccess,
                     callId: `${collectAccess ? 'access-evidence' : kind + '-report'}-${randomUUID()}` };
                 deliveries.set(agent.id, delivery);
@@ -1401,7 +1411,7 @@ export function apply(ctx) {
             }
             const continueVerification = !accessChecksIntegrated && autoFault?.workflow === 'troubleshooting-business-access' && request
                 && instanceFallbackMode(requestText(request));
-            if (faultPresentation && !continueVerification)
+            if (faultPresentation && !continueVerification && !autoFault?.fieldFailure)
                 exec.concludeTurn();
             return { schema_version: 'security-report/v1', kind: args.kind, session_id: agent.id,
                 file_path: path, filename: attachment.name, content_type: 'text/html; charset=utf-8', bytes: attachment.bytes,

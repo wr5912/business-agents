@@ -170,7 +170,7 @@
   let embedded = null;
   try { const node = document.getElementById('asset-preview-data'); if (node && node.textContent.trim() && node.textContent.trim() !== '__ASSET_PREVIEW_DATA__') embedded = JSON.parse(node.textContent); } catch { embedded = null; }
   const data = window.__ASSET_PREVIEW__ || embedded || (window.dsh && window.dsh.data) || {};
-  const displayTime = value => String(value ?? '').replace(/\b(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2})?(?!\d)/gu, '$1 $2');
+  const displayTime = value => String(value ?? '').replace(/\b(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2}:\d{2})(?:\.\d+)?(?:Z|[+-]\d{2}:?\d{2}|\s+UTC)?(?!\d)/gu, '$1 $2');
   // 冻结机器列保持 IP/名称；仅展示层改为 IP 地址/资产名称。
   const columns = ['序号', 'IP', '名称', '设备类型', '操作系统', '部署形态', '状态'];
   const displayLabels = ['序号', 'IP 地址', '资产名称', '设备类型', '操作系统', '部署形态', '状态'];
