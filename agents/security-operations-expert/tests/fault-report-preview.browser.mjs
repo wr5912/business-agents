@@ -59,7 +59,7 @@ function fixture(type) {
 
 // Mount the real client and resource handler with a minimal React test double.
 async function mount(page, delivery, { mismatch = false } = {}) {
-  await page.setContent('<iframe style="display:block;width:100%;border:0" sandbox="allow-scripts"></iframe>')
+  await page.setContent('<div class="dsh-ui-html-frame"><iframe class="dsh-ui-html-iframe" sandbox="allow-scripts"></iframe></div>')
   await page.evaluate(({ client, delivery, mismatch }) => {
     const callbacks = []
     const React = {
@@ -88,8 +88,11 @@ async function mount(page, delivery, { mismatch = false } = {}) {
       openFile: () => { throw Error('Expected complete report view') },
     })
     const findFrame = node => node?.type === 'iframe' ? node : node?.children?.map(findFrame).find(Boolean)
-    const frame = document.querySelector('iframe')
+    const frame = document.querySelector('.dsh-ui-html-iframe')
     const { props } = findFrame(card)
+    const css = document.createElement('style')
+    css.textContent = card.children.find(node => node?.type === 'style').children[0]
+    document.head.append(css)
     props.ref.current = frame
     callbacks.find(run => run.toString().includes('const resourceAction'))()
     addEventListener('message', event => {
@@ -98,7 +101,7 @@ async function mount(page, delivery, { mismatch = false } = {}) {
     })
     frame.srcdoc = props.srcDoc
   }, { client, delivery, mismatch })
-  return page.frameLocator('iframe')
+  return page.frameLocator('.dsh-ui-html-iframe')
 }
 
 const browser = await chromium.launch({ executablePath: '/opt/google/chrome/chrome', headless: true, args: ['--no-sandbox'] })
@@ -136,12 +139,15 @@ try {
       assert.equal(await chat.locator('#' + id).isVisible(), false)
       await chat.getByRole('button', { name: '展开', exact: true }).click()
       assert.equal(await chat.locator('#advice-panel .advice-list li').count(), 1)
-      const popupEvent = page.context().waitForEvent('page')
+      const chatUrl = page.url()
       await preview.click()
-      const popup = await popupEvent
-      popup.on('pageerror', error => errors.push(error.message))
-      const report = popup.frameLocator('iframe')
+      const dialog = page.getByRole('dialog', { name: '报告预览', exact: true })
+      await dialog.waitFor({ timeout: 4000 })
+      assert.equal(context.pages().length, 1)
+      assert.equal(page.url(), chatUrl)
+      const report = dialog.frameLocator('iframe')
       await report.getByRole('heading', { name: '故障排查报告' }).waitFor()
+      assert.equal(await report.locator('body').evaluate(el => el.scrollWidth <= innerWidth), true)
       assert.equal(await report.locator('.report-finding').textContent(), finding)
       assert.deepEqual(await report.locator('main h2').allTextContents(), chapters)
       assert.match(await report.locator('main').innerText(), /2026-12-01 14:36:19/u)
@@ -150,7 +156,7 @@ try {
       assert.match(await report.locator('.raw-evidence').first().innerText(), /浏览器夹具原始流量回执/u)
       assert.doesNotMatch(await report.locator('.raw-evidence').first().innerText(), /test-secret/u)
       if (width === 1280) {
-        const download = popup.waitForEvent('download')
+        const download = page.waitForEvent('download')
         await report.getByRole('button', { name: '下载', exact: true }).click()
         const saved = await download
         const bytes = await readFile(await saved.path())
@@ -159,19 +165,26 @@ try {
         const offline = await page.context().newPage()
         await offline.setContent(bytes.toString('utf8'))
         assert.equal(await offline.locator('main').innerText(), await report.locator('main').innerText())
-        await popup.emulateMedia({ media: 'print' })
+        await offline.close()
+        await page.emulateMedia({ media: 'print' })
         assert.equal(await report.locator('.report-preview-bar').isVisible(), false)
         assert.equal(await report.locator('.raw-evidence').first().isVisible(), true)
         assert.equal(await report.locator('.report-recommendation').isVisible(), true)
-        const frame = popup.frames().find(frame => frame.parentFrame())
-        await frame.evaluate(() => { window.print = () => { document.documentElement.dataset.printed = 'yes' } })
-        await popup.emulateMedia({ media: 'screen' })
+        await report.locator('html').evaluate(() => { window.print = () => { document.documentElement.dataset.printed = 'yes' } })
+        await page.emulateMedia({ media: 'screen' })
         await report.getByRole('button', { name: '打印', exact: true }).click()
         assert.equal(await report.locator('html').getAttribute('data-printed'), 'yes')
       }
-      const closed = popup.waitForEvent('close')
-      await report.getByRole('button', { name: '返回排故结果', exact: true }).click()
-      await closed
+      if (width === 360 && type === 'confirmed') {
+        await report.getByRole('button', { name: '打印', exact: true }).focus()
+        await page.keyboard.press('Escape')
+      } else {
+        await report.getByRole('button', { name: '返回排故结果', exact: true }).click()
+      }
+      await dialog.waitFor({ state: 'detached', timeout: 4000 })
+      assert.equal(context.pages().length, 1)
+      assert.equal(await chat.locator('#advice-panel').isVisible(), true)
+      await chat.locator('[data-report-preview]:focus').waitFor({ timeout: 4000 })
       assert.deepEqual(errors, [])
       await page.context().close()
     }
@@ -182,7 +195,8 @@ try {
   await chat.getByRole('status').waitFor()
   assert.match(await chat.getByRole('status').textContent(), /SHA-256不一致/u)
   assert.equal(page.context().pages().length, 1)
-  console.log('Four fault cases at three viewport widths, same-run preview, original-byte download, print, and digest rejection passed.')
+  assert.equal(await page.getByRole('dialog', { name: '报告预览', exact: true }).count(), 0)
+  console.log('Four fault cases at three viewport widths, in-chat preview, original-byte download, print, and digest rejection passed.')
 } finally {
   await browser.close()
 }

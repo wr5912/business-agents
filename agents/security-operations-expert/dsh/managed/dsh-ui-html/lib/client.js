@@ -423,6 +423,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       'window.dsh={version:1,emit:emit,submit:emit,requestResource:requestResource,setDraft:function(value){if(!settled){draft=safe(value);publishDraft()}},resize:reportSize,get ready(){return ready&&!settled&&!sending},get theme(){return theme},get layout(){return layout},onTheme:null};',
       'window.addEventListener("message",function(event){',
       'if(event.source!==parent)return;var data=event.data;',
+      'if(data&&data.__dshFaultPreviewClosed===1){var trigger=document.querySelector("[data-report-preview]");if(trigger)trigger.focus({preventScroll:true});return}',
       'if(data&&data.__dshUiResourceReply===1){var pending=resourcePending.get(data.id);if(pending){clearTimeout(pending.timer);resourcePending.delete(data.id);data.ok?pending.resolve():pending.reject(new Error(data.message||"文件操作失败"))}return}',
       'if(!data||data.__dshUiHost!==1||data.v!==1)return;',
       'if(data.theme)applyTheme(data.theme);if(data.layout)applyLayout(data.layout);',
@@ -866,6 +867,11 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       '.dsh-ui-html-hint{font-size:12px;color:var(--dsw-alias-brand-primary)}',
       '.dsh-ui-html-frame{position:relative;overflow:hidden;border-radius:6px;background:var(--dsw-alias-bg-base);min-height:0}',
       '.dsh-ui-html-iframe{width:100%;height:100%;border:0;display:block;background:transparent}',
+      '.dsh-fault-report-preview{box-sizing:border-box;width:min(760px,calc(100vw - 24px));height:min(625px,80vh);',
+      'max-width:none;max-height:none;padding:0;overflow:hidden;border-radius:8px;',
+      'border:1px solid var(--dsw-alias-border-l1,#dfe6dc);background:var(--dsw-alias-bg-base,#fff)}',
+      '.dsh-fault-report-preview::backdrop{background:#172d2259}',
+      '.dsh-fault-report-preview>iframe{display:block;width:100%;height:100%;border:0}',
       '.dsh-ui-html-fallback,.dsh-ui-html-error,.dsh-ui-html-note{font-size:12px;white-space:pre-wrap;',
       'color:var(--dsw-alias-label-secondary);border:1px dashed var(--dsw-alias-border-l2);border-radius:6px;padding:8px}',
       '.dsh-ui-html-error{color:var(--dsw-alias-state-error-primary);border-style:solid}',
@@ -947,26 +953,59 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       setTimeout(() => URL.revokeObjectURL(url), 60000)
     }
 
-    function showFaultReportPreview(popup, bytes, filename) {
+    const faultPreviewKeyboard = 'document.addEventListener("keydown",event=>{if(event.key==="Escape")parent.postMessage({__dshFaultPreview:1,action:"back"},"*")})'
+    const faultPreviewKeyboardHash = 'sha256-wmhYa/ciwcKtPglyPtItzJbZH0jimFRV9KWLTNmtGs4='
+
+    function showFaultReportPreview(anchor, bytes, filename, onClose) {
       const html = new TextDecoder().decode(bytes)
       if (!html.includes(faultReportLayout) || !html.includes('data-fault-view="report"')) {
         throw Error('当前报告与排故结果的预览版本不一致。')
       }
-      const document = popup.document
-      document.title = '故障排查报告'
-      document.body.style.margin = '0'
+      const document = anchor.ownerDocument
+      const dialog = document.createElement('dialog')
+      dialog.className = 'dsh-fault-report-preview'
+      dialog.setAttribute('aria-label', '报告预览')
       const preview = document.createElement('iframe')
       preview.setAttribute('sandbox', 'allow-scripts allow-modals')
-      preview.title = document.title
-      preview.style.cssText = 'display:block;border:0;width:100%;height:100vh'
-      // Keep the original standalone CSP and renderer bytes.
+      preview.referrerPolicy = 'no-referrer'
+      preview.title = '故障排查报告'
+      // Escape in the sandboxed frame has to reach the dialog in the chat document.
+      const scriptPolicy = /(<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src )/u
+      if (!scriptPolicy.test(html)) throw Error('当前报告缺少预览所需的安全策略。')
       preview.srcdoc = html.replace(/<html\b/i, '<html data-dsh-file-action="preview"')
-      popup.addEventListener('message', event => {
-        if (event.source !== preview.contentWindow || event.data?.__dshFaultPreview !== 1) return
-        if (event.data.action === 'back') popup.close()
+        .replace(scriptPolicy, `$1'${faultPreviewKeyboardHash}' `)
+        .replace('</body>', `<script>${faultPreviewKeyboard}<\/script></body>`)
+
+      const host = document.defaultView
+      const onMessage = event => {
+        if (!dialog.open || event.source !== preview.contentWindow || event.data?.__dshFaultPreview !== 1) return
+        if (event.data.action === 'back') dialog.close()
         if (event.data.action === 'download') downloadResource(document, bytes, filename)
-      })
-      document.body.replaceChildren(preview)
+      }
+      const detach = () => {
+        host.removeEventListener('message', onMessage)
+        dialog.remove()
+        onClose()
+      }
+      const closed = () => {
+        detach()
+        anchor.contentWindow?.postMessage({ __dshFaultPreviewClosed: 1 }, '*')
+      }
+      dialog.addEventListener('close', closed, { once: true })
+      dialog.append(preview)
+      anchor.after(dialog)
+      try {
+        dialog.showModal()
+        host.addEventListener('message', onMessage)
+      } catch (error) {
+        detach()
+        throw error
+      }
+      return () => {
+        dialog.removeEventListener('close', closed)
+        dialog.close()
+        detach()
+      }
     }
 
     /** Required Client services: shared rendering and native file resources. */
@@ -1097,6 +1136,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       const [error, setError] = React.useState(null)
       const [bridgeClosed, setBridgeClosed] = React.useState(false)
       const frameRef = React.useRef(null)
+      const closeFaultPreview = React.useRef(null)
       const recoveredFrame = React.useRef(false)
       // React 状态更新前也必须拒绝同一 iframe 的重复投递。
       const deliveryRef = React.useRef(false)
@@ -1131,6 +1171,9 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
           : "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
       const doc = React.useMemo(() => buildDocument(html, csp, faultPreview ? '' : business), [html, csp, business, faultPreview])
       const frameHeight = flowWithChat ? `${height}px` : embedded ? `${Math.min(height, maxHeight)}px` : expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
+
+      React.useEffect(() => () => closeFaultPreview.current?.(),
+        [cardUiId, props.resourceSessionId, meta?.resources?.report?.sha256, frameVersion])
 
       const pushTheme = React.useCallback(() => {
         const frame = frameRef.current
@@ -1218,18 +1261,21 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
           let popup
           try {
             const openFaultPreview = data.action === 'preview' && faultPreview && data.key === 'report'
-            if (data.action === 'print' || openFaultPreview) {
+            if (data.action === 'print') {
               popup = window.open('', '_blank')
-              if (!popup) throw Error(`${openFaultPreview ? '报告' : '打印'}预览被浏览器阻止，请允许此页面打开窗口。`)
+              if (!popup) throw Error('打印预览被浏览器阻止，请允许此页面打开窗口。')
               popup.opener = null
-              popup.document.title = openFaultPreview ? '故障排查报告' : '全量打印预览'
+              popup.document.title = '全量打印预览'
               popup.document.body.textContent = '正在核对报告文件…'
             }
             const resource = meta.resources[data.key]
             const bytes = await readVerifiedResource(props.readResource, props.resourceSessionId, resource, controller.signal)
             if (disposed) { popup?.close(); return }
             if (openFaultPreview) {
-              showFaultReportPreview(popup, bytes, resource.filename)
+              closeFaultPreview.current?.()
+              closeFaultPreview.current = showFaultReportPreview(frame, bytes, resource.filename, () => {
+                closeFaultPreview.current = null
+              })
             } else if (data.action === 'preview') {
               if (typeof props.openFile !== 'function') throw Error('当前无法打开原生文件预览。')
               props.openFile(resource.file_path)
