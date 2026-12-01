@@ -147,6 +147,9 @@ try {
       assert.equal(page.url(), chatUrl)
       const report = dialog.frameLocator('iframe')
       await report.getByRole('heading', { name: '故障排查报告' }).waitFor()
+      assert.deepEqual(await report.locator('.report-tools button:visible').allTextContents(), ['下载', '打印', '关闭预览'])
+      assert.equal(await report.getByRole('heading', { name: '报告预览', exact: true }).count(), 1)
+      assert.equal(await report.getByRole('button', { name: '返回排故结果', exact: true }).count(), 0)
       assert.equal(await report.locator('body').evaluate(el => el.scrollWidth <= innerWidth), true)
       assert.equal(await report.locator('.report-finding').textContent(), finding)
       assert.deepEqual(await report.locator('main h2').allTextContents(), chapters)
@@ -179,7 +182,7 @@ try {
         await report.getByRole('button', { name: '打印', exact: true }).focus()
         await page.keyboard.press('Escape')
       } else {
-        await report.getByRole('button', { name: '返回排故结果', exact: true }).click()
+        await report.getByRole('button', { name: '关闭预览', exact: true }).click()
       }
       await dialog.waitFor({ state: 'detached', timeout: 4000 })
       assert.equal(context.pages().length, 1)

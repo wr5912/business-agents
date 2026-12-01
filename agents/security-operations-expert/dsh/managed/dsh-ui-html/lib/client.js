@@ -953,8 +953,31 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       setTimeout(() => URL.revokeObjectURL(url), 60000)
     }
 
-    const faultPreviewKeyboard = 'document.addEventListener("keydown",event=>{if(event.key==="Escape")parent.postMessage({__dshFaultPreview:1,action:"back"},"*")})'
-    const faultPreviewKeyboardHash = 'sha256-wmhYa/ciwcKtPglyPtItzJbZH0jimFRV9KWLTNmtGs4='
+    // Apply the established preview toolbar to saved reports without changing their bytes.
+    const faultPreviewScript = `(() => {
+  const toolbar = document.querySelector(".report-preview-bar .toolbar-inner")
+  const title = document.createElement("h2")
+  title.textContent = "报告预览"
+  toolbar.prepend(title)
+  const tools = toolbar.querySelector(".report-tools")
+  const close = toolbar.querySelector("[data-preview-back]")
+  close.textContent = "关闭预览"
+  close.className = "report-action"
+  tools.append(close)
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") parent.postMessage({ __dshFaultPreview: 1, action: "back" }, "*")
+  })
+})()`
+    const faultPreviewScriptHash = 'sha256-c6AvjXwK89CbRRXltNRlbeSDd3rafd/mCehbIOGwYPQ='
+
+    const faultPreviewStyles = [
+      '.report-preview-bar .toolbar-inner{min-height:0;padding:8px 11px;flex-wrap:wrap;gap:6px 9px}',
+      '.report-preview-bar h2{margin:0;font-size:14px}',
+      '.report-preview-bar .report-tools{flex-wrap:wrap;gap:5px}',
+      '.report-preview-bar .report-tools button{min-height:36px;padding:4px 10px;border:1px solid var(--line);',
+      'border-radius:6px;background:var(--paper);color:var(--ink);font-size:12px;font-weight:500;white-space:nowrap}',
+      '.report-preview-bar .report-tools button:hover{background:var(--page)}',
+    ].join('')
 
     function showFaultReportPreview(anchor, bytes, filename, onClose) {
       const html = new TextDecoder().decode(bytes)
@@ -969,12 +992,13 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       preview.setAttribute('sandbox', 'allow-scripts allow-modals')
       preview.referrerPolicy = 'no-referrer'
       preview.title = '故障排查报告'
-      // Escape in the sandboxed frame has to reach the dialog in the chat document.
+      // Allow only the preview toolbar and keyboard script in addition to the saved renderer.
       const scriptPolicy = /(<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src )/u
       if (!scriptPolicy.test(html)) throw Error('当前报告缺少预览所需的安全策略。')
       preview.srcdoc = html.replace(/<html\b/i, '<html data-dsh-file-action="preview"')
-        .replace(scriptPolicy, `$1'${faultPreviewKeyboardHash}' `)
-        .replace('</body>', `<script>${faultPreviewKeyboard}<\/script></body>`)
+        .replace(scriptPolicy, `$1'${faultPreviewScriptHash}' `)
+        .replace('</head>', `<style>${faultPreviewStyles}</style></head>`)
+        .replace('</body>', `<script>${faultPreviewScript}<\/script></body>`)
 
       const host = document.defaultView
       const onMessage = event => {
