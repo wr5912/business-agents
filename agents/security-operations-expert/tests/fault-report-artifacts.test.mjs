@@ -60,6 +60,10 @@ test('发布接线可从同一业务快照取得两个排故组合的规范模�
   const render = createFaultReportArtifacts(template, described)
   for (const kind of ['business-access', 'device-offline']) {
     const [report, details, chat] = render(fixture(kind))
+    assert.match(report.body, /<html data-fault-view="report"/u)
+    assert.doesNotMatch(chat.body, /<html data-fault-view/u)
+    assert.match(report.body, /<meta name="fault-report-layout" content="2026-12-01">/u)
+    assert.match(chat.body, /<meta name="fault-report-layout" content="2026-12-01">/u)
     assert.deepEqual(JSON.parse(details.body).report_template, described)
     for (const html of [report.body, chat.body]) {
       assert.ok(html.includes(`name="report-template-source" content="${described.source}@${described.commit}"`))
@@ -116,4 +120,15 @@ test('聊天只摘录长回执，原始报告保留全文和相同的诊断结�
   assert.equal(chatModel.report.unified_conclusion.incidentSummary, result.unified_conclusion.incidentSummary)
   assert.deepEqual(chatModel.report, reportModel.report)
   assert.ok(Buffer.byteLength(chat.body) <= 256 * 1024)
+
+  const rawReceipt = { note: '同期拒绝日志'.repeat(30_000) }
+  const review = { origin: 'original', state: 'confirmed',
+    event: { observer: '192.0.2.10', rule: 'rule-2' }, rawReceipt }
+  const delivered = mergeAccessChecks(report.body, { html: chat.body }, runId, [], { review })
+  const { receipt: reportReceipt, ...reportReview } = presentation(delivered.html).report.live_review
+  const { receipt: chatReceipt, ...chatReview } = presentation(delivered.chat.html).report.live_review
+  assert.deepEqual(reportReceipt.content, rawReceipt)
+  assert.equal(chatReceipt.truncated, true)
+  assert.deepEqual(reportReview, chatReview)
+  assert.ok(delivered.chat.bytes <= 256 * 1024)
 })

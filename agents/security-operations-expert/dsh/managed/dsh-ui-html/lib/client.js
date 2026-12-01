@@ -933,6 +933,42 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       return file.data
     }
 
+    const faultReportLayout = '<meta name="fault-report-layout" content="2026-12-01">'
+
+    function downloadResource(document, bytes, filename) {
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'text/html; charset=utf-8' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      link.hidden = true
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 60000)
+    }
+
+    function showFaultReportPreview(popup, bytes, filename) {
+      const html = new TextDecoder().decode(bytes)
+      if (!html.includes(faultReportLayout) || !html.includes('data-fault-view="report"')) {
+        throw Error('当前报告与排故结果的预览版本不一致。')
+      }
+      const document = popup.document
+      document.title = '故障排查报告'
+      document.body.style.margin = '0'
+      const preview = document.createElement('iframe')
+      preview.setAttribute('sandbox', 'allow-scripts allow-modals')
+      preview.title = document.title
+      preview.style.cssText = 'display:block;border:0;width:100%;height:100vh'
+      // Keep the original standalone CSP and renderer bytes.
+      preview.srcdoc = html.replace(/<html\b/i, '<html data-dsh-file-action="preview"')
+      popup.addEventListener('message', event => {
+        if (event.source !== preview.contentWindow || event.data?.__dshFaultPreview !== 1) return
+        if (event.data.action === 'back') popup.close()
+        if (event.data.action === 'download') downloadResource(document, bytes, filename)
+      })
+      document.body.replaceChildren(preview)
+    }
+
     /** Required Client services: shared rendering and native file resources. */
     const inject = ['slots', 'locale', 'remote', 'remote.workspaceFiles']
 
@@ -1086,13 +1122,14 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       const html = typeof meta?.html === 'string' ? meta.html : ''
       const embedded = embeddedPresentation(html)
       const business = embedded ? businessKind(meta) : ''
+      const faultPreview = business === 'fault' && html.includes(faultReportLayout)
       const flowWithChat = business === 'asset' || readonly && (business === 'inspection' || business === 'fault')
       const { maxHeight, layout } = useFrameLayout(frameRef, embedded, frameVersion)
       const csp =
         typeof bridge?.info?.csp === 'string'
           ? bridge.info.csp
           : "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
-      const doc = React.useMemo(() => buildDocument(html, csp, business), [html, csp, business])
+      const doc = React.useMemo(() => buildDocument(html, csp, faultPreview ? '' : business), [html, csp, business, faultPreview])
       const frameHeight = flowWithChat ? `${height}px` : embedded ? `${Math.min(height, maxHeight)}px` : expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
 
       const pushTheme = React.useCallback(() => {
@@ -1180,21 +1217,24 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
           resourceBusy = true
           let popup
           try {
-            if (data.action === 'print') {
+            const openFaultPreview = data.action === 'preview' && faultPreview && data.key === 'report'
+            if (data.action === 'print' || openFaultPreview) {
               popup = window.open('', '_blank')
-              if (!popup) throw Error('打印预览被浏览器阻止，请允许此页面打开窗口。')
-              popup.opener = null; popup.document.title = '全量打印预览'; popup.document.body.textContent = '正在核对报告文件…'
+              if (!popup) throw Error(`${openFaultPreview ? '报告' : '打印'}预览被浏览器阻止，请允许此页面打开窗口。`)
+              popup.opener = null
+              popup.document.title = openFaultPreview ? '故障排查报告' : '全量打印预览'
+              popup.document.body.textContent = '正在核对报告文件…'
             }
             const resource = meta.resources[data.key]
             const bytes = await readVerifiedResource(props.readResource, props.resourceSessionId, resource, controller.signal)
             if (disposed) { popup?.close(); return }
-            if (data.action === 'preview') {
+            if (openFaultPreview) {
+              showFaultReportPreview(popup, bytes, resource.filename)
+            } else if (data.action === 'preview') {
               if (typeof props.openFile !== 'function') throw Error('当前无法打开原生文件预览。')
               props.openFile(resource.file_path)
             } else if (data.action === 'download') {
-              const url = URL.createObjectURL(new Blob([bytes], { type: 'text/html; charset=utf-8' }))
-              const link = document.createElement('a'); link.href = url; link.download = resource.filename; link.hidden = true
-              document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000)
+              downloadResource(document, bytes, resource.filename)
             } else {
               popup.document.body.replaceChildren(); popup.document.body.style.margin = '0'
               const preview = popup.document.createElement('iframe')
@@ -1242,7 +1282,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
         }
         window.addEventListener('message', onMessage)
         return () => { disposed = true; controller.abort(); window.removeEventListener('message', onMessage) }
-      }, [pushTheme, sendToHost, live, submitted, bridge, sending, props.resourceSessionId, props.readResource, props.openFile, meta?.resources, frameVersion, flowWithChat])
+      }, [pushTheme, sendToHost, live, submitted, bridge, sending, props.resourceSessionId, props.readResource, props.openFile, meta?.resources, frameVersion, flowWithChat, faultPreview])
 
       const status = readonly ? 'static' : live ? 'running' : 'settled'
       const summary = readonly ? t('row.static') : live ? t('row.running') : submitted !== null ? t('row.submitted') : t('row.settled')
