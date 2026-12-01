@@ -179,7 +179,10 @@ export function mergeAccessChecks(html, chat, runId, fieldChecks, { scope = 'dia
       throw new Error('现场实测与原排故运行不一致')
     }
     model.report.field_checks = fieldChecks
-    if (scope === 'diagnostic' && review) model.report.live_review = review
+    if (scope === 'diagnostic' && review) {
+      const { rawReceipt, ...summary } = review
+      model.report.live_review = { ...summary, ...(rawReceipt && { receipt: { content: rawReceipt } }) }
+    }
     const verdict = accessOutcome(fieldChecks)
     if (verdict) model.report.endpoint_outcome = verdict
     if (scope === 'records') model.report.access_read_only = true
@@ -189,6 +192,7 @@ export function mergeAccessChecks(html, chat, runId, fieldChecks, { scope = 'dia
     let merged = render()
     if (Buffer.byteLength(merged) > limit) {
       model.receipts = model.receipts.map(receipt => ({ id: receipt.id, text: '', truncated: true }))
+      if (model.report.live_review?.receipt) model.report.live_review.receipt = { text: '', truncated: true }
       merged = render()
       if (Buffer.byteLength(merged) > limit) throw new Error('现场实测结果超出聊天报告限额')
     }

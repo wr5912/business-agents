@@ -1,4 +1,5 @@
 import { isIPv4 } from 'node:net'
+import { scrubFaultReceipt } from './fault-report-artifacts.mjs'
 
 const pathOperation = 'get_graph_path_evidence'
 const eventOperation = 'get_event_by_id'
@@ -109,7 +110,7 @@ export async function reviewLiveAccess(detail, checks, invoke, signal) {
     signal?.throwIfAborted()
     if (!verifiesDenial(raw, event)) return verdict
     return { ...verdict, state: 'confirmed', event: { index, id, observer: event.observerIp, rule: event.ruleId,
-      observed_at: new Date(event.eventTimeMs).toISOString() } }
+      observed_at: new Date(event.eventTimeMs).toISOString() }, rawReceipt: scrubFaultReceipt(raw.source) }
   } catch (error) {
     signal?.throwIfAborted()
     return { ...context, state: 'failed', reason: cleanError(error.message) }

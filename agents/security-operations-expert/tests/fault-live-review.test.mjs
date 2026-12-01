@@ -41,10 +41,14 @@ function provider({ rows = [log], change, calls = [] } = {}) {
 
 test('同一次原客户端失败和确切拒绝原文才能确认规则', async () => {
   const calls = []
-  const result = await reviewLiveAccess(detail, [direct, instance], provider({ calls }))
+  const result = await reviewLiveAccess(detail, [direct, instance], provider({ calls,
+    change: event => { event.source.api_token = 'fixture-sensitive' },
+  }))
   assert.equal(result.state, 'confirmed')
   assert.equal(result.event.rule, 'rule-42')
   assert.equal(result.event.observer, '192.0.2.99')
+  assert.equal(result.rawReceipt.ocsf.firewall_rule.uid, 'rule-42')
+  assert.doesNotMatch(JSON.stringify(result.rawReceipt), /fixture-sensitive/u)
   assert.deepEqual(calls.map(([operation]) => operation), ['get_graph_path_evidence', 'get_event_by_id'])
   assert.equal(calls[0][1].srcIp, sourceIp)
   assert.equal(calls[0][1].probeStartMs, start)
