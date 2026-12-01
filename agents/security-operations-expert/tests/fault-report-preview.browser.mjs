@@ -44,7 +44,7 @@ function fixture(type) {
     kind: 'business-access', run_id: runId, generated_at: observed,
     scope: { source, target, protocol: 'tcp', port: 443 },
     items: [record, flow, ...(type === 'not-reproduced' ? [businessOK] : [])],
-    raw_receipts: [{ id: 'flow', raw: { count: 0, observed_at: observed, response: '浏览器夹具原始流量回执', token: 'test-secret' } }],
+    raw_receipts: [{ id: 'flow', raw: { count: 0, observed_at: observed, response: '浏览器夹具原始流量回执', records: Array.from({ length: 100 }, (_, index) => `回执行 ${index}`), token: 'test-secret' } }],
     unified_conclusion: {
       rootCause: { statusCode: type === 'conflict' ? 'CONFLICT' : 'UNKNOWN' },
       primaryRecommendation: { title: '核对受影响接口的配置及运行状态。', owner: '网络维护方' },
@@ -120,6 +120,18 @@ try {
       assert.equal(await chat.locator('dialog').count(), 0)
       assert.equal(await chat.locator('.evidence-panel:visible').count(), 0)
       assert.equal(await chat.locator('body').evaluate(el => el.scrollWidth <= innerWidth), true)
+      assert.deepEqual(await chat.locator('.graph .device-icon .glyph').evaluateAll(
+        icons => icons.map(icon => [icon.className, getComputedStyle(icon, '::before').content])
+      ), [['glyph screen', '""'], ['glyph node', '""'], [type === 'confirmed' ? 'glyph wall' : 'glyph node', '""'], ['glyph server', '""']])
+      const rawStep = chat.locator('.step').filter({ has: chat.locator('.raw-evidence .log') }).first()
+      await rawStep.locator('button.evidence-link').click()
+      const packet = rawStep.locator('.raw-evidence .log').first()
+      const dimensions = await packet.evaluate(el => ({ height: el.clientHeight, full: el.scrollHeight, overflow: getComputedStyle(el).overflowY }))
+      assert.equal(dimensions.overflow, 'auto')
+      assert.ok(dimensions.height <= 18 * 16 && dimensions.height < dimensions.full)
+      await packet.focus()
+      assert.equal(await packet.evaluate(el => el === document.activeElement), true)
+      await rawStep.locator('button.evidence-link').click()
       const preview = chat.getByRole('button', { name: '预览报告', exact: true })
       const section = await chat.locator('#overview-title').boundingBox()
       assert.ok(Math.abs(section.y - (await preview.boundingBox()).y) < 8)
@@ -143,6 +155,10 @@ try {
       await preview.click()
       const dialog = page.getByRole('dialog', { name: '报告预览', exact: true })
       await dialog.waitFor({ timeout: 4000 })
+      assert.deepEqual(await dialog.evaluate(el => {
+        const bounds = el.getBoundingClientRect()
+        return [bounds.x, bounds.y, bounds.width, bounds.height, innerWidth, innerHeight]
+      }), [0, 0, width, 950, width, 950])
       assert.equal(context.pages().length, 1)
       assert.equal(page.url(), chatUrl)
       const report = dialog.frameLocator('iframe')
@@ -151,6 +167,7 @@ try {
       assert.equal(await report.getByRole('heading', { name: '报告预览', exact: true }).count(), 1)
       assert.equal(await report.getByRole('button', { name: '返回排故结果', exact: true }).count(), 0)
       assert.equal(await report.locator('body').evaluate(el => el.scrollWidth <= innerWidth), true)
+      assert.equal(await report.locator('main').evaluate(el => el.clientWidth === document.documentElement.clientWidth), true)
       assert.equal(await report.locator('.report-finding').textContent(), finding)
       assert.deepEqual(await report.locator('main h2').allTextContents(), chapters)
       assert.match(await report.locator('main').innerText(), /2026-12-01 14:36:19/u)
@@ -169,14 +186,33 @@ try {
         await offline.setContent(bytes.toString('utf8'))
         assert.equal(await offline.locator('main').innerText(), await report.locator('main').innerText())
         await offline.close()
-        await page.emulateMedia({ media: 'print' })
-        assert.equal(await report.locator('.report-preview-bar').isVisible(), false)
-        assert.equal(await report.locator('.raw-evidence').first().isVisible(), true)
-        assert.equal(await report.locator('.report-recommendation').isVisible(), true)
-        await report.locator('html').evaluate(() => { window.print = () => { document.documentElement.dataset.printed = 'yes' } })
-        await page.emulateMedia({ media: 'screen' })
+        const popup = page.waitForEvent('popup', { timeout: 4000 })
         await report.getByRole('button', { name: '打印', exact: true }).click()
-        assert.equal(await report.locator('html').getAttribute('data-printed'), 'yes')
+        const tab = await popup
+        const print = tab.frameLocator('iframe')
+        const checkbox = print.getByRole('checkbox', { name: '含原始证据' })
+        const printButton = print.getByRole('button', { name: '打印', exact: true })
+        await checkbox.waitFor()
+        assert.equal(await checkbox.isChecked(), false)
+        assert.equal(await print.locator('.raw-evidence:visible').count(), 0)
+        assert.ok(await print.locator('.evidence-panel:visible').count() > 0)
+        await checkbox.check()
+        assert.ok(await print.locator('.raw-evidence:visible').count() > 0)
+        const printPacket = print.locator('.log').filter({ hasText: '回执行 99' }).first()
+        assert.match(await printPacket.innerText(), /回执行 99/u)
+        await tab.emulateMedia({ media: 'print' })
+        assert.equal(await checkbox.isVisible(), false)
+        assert.equal(await printButton.isVisible(), false)
+        assert.equal(await printPacket.evaluate(el => getComputedStyle(el).maxBlockSize), 'none')
+        assert.equal(await print.locator('.report-recommendation').isVisible(), true)
+        await tab.emulateMedia({ media: 'screen' })
+        await checkbox.uncheck()
+        assert.equal(await print.locator('.raw-evidence:visible').count(), 0)
+        await print.locator('html').evaluate(() => { window.print = () => { document.documentElement.dataset.printed = 'yes' } })
+        await printButton.click()
+        assert.equal(await print.locator('html').getAttribute('data-printed'), 'yes')
+        await tab.close()
+        assert.equal(await dialog.isVisible(), true)
       }
       if (width === 360 && type === 'confirmed') {
         await report.getByRole('button', { name: '打印', exact: true }).focus()

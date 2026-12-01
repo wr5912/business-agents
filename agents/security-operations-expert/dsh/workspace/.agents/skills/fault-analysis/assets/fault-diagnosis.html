@@ -112,8 +112,9 @@ button.device:hover .device-icon { background: #3a6355; translate: 0 -2px; }
 .device.target { color: #c7d8cf; }
 .device.target .device-icon { border-color: #a4c1b34a; background: #2c413c; color: #a4c1b3; }
 .glyph { position: relative; display: block; width: 24px; height: 24px; }
-.glyph.screen::before, .glyph.screen::after, .glyph.switch::before, .glyph.switch::after,
+.glyph.node::before, .glyph.screen::before, .glyph.screen::after, .glyph.switch::before, .glyph.switch::after,
 .glyph.wall::before, .glyph.wall::after, .glyph.server::before, .glyph.server::after { content: ""; position: absolute; }
+.glyph.node::before { inset: 5px; border: 2px solid; border-radius: 50%; }
 .glyph.screen::before { width: 21px; height: 14px; top: 1px; left: 1px; border: 2px solid; border-radius: 3px; }
 .glyph.screen::after { width: 13px; height: 2px; bottom: 2px; left: 5px; background: currentColor; border-radius: 2px; }
 .glyph.switch::before { inset: 5px 0; border: 2px solid; border-radius: 3px; }
@@ -393,6 +394,9 @@ button.device.offline:hover .device-icon { background: #415052; }
   margin: 0; padding: 9px 11px; min-width: 0; border: 1px solid #29443b; border-radius: 6px;
   color: #e5f0ea; background: #142723; font: 12px/1.6 var(--mono);
   white-space: pre-wrap; overflow-wrap: anywhere;
+}
+@media screen {
+  .evidence-panel .raw-evidence .log { max-block-size: 18rem; overflow-y: auto; scrollbar-gutter: stable; }
 }
 .headline-word { white-space: nowrap; }
 .json-key { color: #a9e2e7; }
@@ -1087,7 +1091,7 @@ body:has(.result-card) { background: transparent; }
         return `<span class="json-${type}">${escapeHtml(token)}</span>`;
       }).join('') : escapeHtml(raw);
     const excerpt = receipt.truncated ? '\n…（聊天中仅展示节选，完整内容见预览报告）' : '';
-    return `<figure class="raw-evidence"><figcaption class="raw-label">原始证据</figcaption><pre class="log">${content}${excerpt}</pre></figure>`;
+    return `<figure class="raw-evidence"><figcaption class="raw-label">原始证据</figcaption><pre class="log" tabindex="0">${content}${excerpt}</pre></figure>`;
   }
 
   function group({ name, fields = [], support, raw = [], objects = [] }) {
@@ -1119,7 +1123,7 @@ body:has(.result-card) { background: transparent; }
         const name = node.name || node.hostname || node.assetName || node.asset_name || node.ip || node.id;
         const status = step?.result ?? '待核实';
         const state = ({ positive: '', fault: 'root', conflict: 'conflict', offline: 'offline' })[step?.tone] ?? 'target';
-        const caption = `<span class="device-icon" aria-hidden="true"></span><strong>${escapeReportText(name)}</strong>`
+        const caption = `<span class="device-icon" aria-hidden="true"><span class="glyph ${node.glyph ?? 'node'}"></span></span><strong>${escapeReportText(name)}</strong>`
           + (node.ip && node.ip !== name ? `<span class="endpoint">${escapeHtml(node.ip)}</span>` : '')
           + `<span class="endpoint device-status">${escapeReportText(status)}</span>`;
         if (!index) return control(`device ${state}`, step, caption, `${name}，${status}`);
@@ -1843,7 +1847,12 @@ body:has(.result-card) { background: transparent; }
       const endpoint = nodeScope(node);
       const name = node.name === '源端' || node.name === '目标'
         ? endpoint.name ?? endpoint.hostname ?? endpoint.assetName ?? endpoint.asset_name : node.name;
-      return { ...endpoint, ...node, name, step: itemStepForNode(node) };
+      const step = itemStepForNode(node);
+      const type = String(node.assetType ?? endpoint.assetType ?? '').trim().toLowerCase();
+      const isFirewall = (step !== undefined && step === reviewStep) || /^(?:firewall|防火墙)$/u.test(type);
+      const glyph = node.ip && node.ip === sourceIp ? 'screen' : node.ip && node.ip === targetIp ? 'server'
+        : isFirewall ? 'wall' : /^(?:switch|交换机)$/u.test(type) ? 'switch' : 'node';
+      return { ...endpoint, ...node, name, step, glyph };
     };
     if (offline) {
       if (deviceEndpoint.ip || deviceEndpoint.name || deviceEndpoint.hostname) graph.push({
@@ -1873,9 +1882,12 @@ body:has(.result-card) { background: transparent; }
       });
     } else if (sourceIp && targetIp && !candidateSections.length) {
       const edges = [{ step: fieldSteps.get('source-access') ?? pathStep ?? fieldSteps.get('instance-tcp'), label: '路径待核实' }];
-      const nodes = [fallbackNode(sourceEndpoint, sourceStep), fallbackNode(targetEndpoint, targetLocation)];
+      const nodes = [
+        { ...fallbackNode(sourceEndpoint, sourceStep), glyph: 'screen' },
+        { ...fallbackNode(targetEndpoint, targetLocation), glyph: 'server' },
+      ];
       if (policyConfirmed && ![sourceIp, targetIp].includes(reviewEvent.observer)) {
-        const firewall = { ip: reviewEvent.observer, step: reviewStep };
+        const firewall = { ip: reviewEvent.observer, step: reviewStep, glyph: 'wall' };
         nodes.splice(1, 0, firewall);
         edges.push({ step: reviewStep, label: '路径待核实' });
       }
