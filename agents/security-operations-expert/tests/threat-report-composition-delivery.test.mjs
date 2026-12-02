@@ -21,8 +21,9 @@ const { LocalAttachmentStore } = require('@deepseek-ai/dsh-attachment-local')
 
 const group = 'threat-compositions'
 const start = 'analyze_threat_incident', batch = 'analyze_pending_threat_incidents', history = 'get_threat_judgement_report'
+const submit = 'submit_threat_judgement'
 const state = 'get_composition_run', details = 'get_composition_details', artifact = 'get_composition_artifact'
-const rawNames = [start, history, state, details, artifact]
+const rawNames = [start, submit, history, state, details, artifact]
 // 模型可见名故意不等于约定前缀，只有固定组的 resolver 可以将它和操作绑定。
 const named = raw => raw === batch ? raw : `mcp__verified_report_binding__${raw}`
 const platformRun = 'run-3d0d49a6-89ea-4b00-bf9b-40715c4f6236'
@@ -92,6 +93,7 @@ async function fixture(t, options = {}) {
     const response = (raw, args, exec) => {
       calls.push({ raw, args, exec })
       if (raw === start) return options.accepted ?? { ...engine, status: 'accepted', input: args, nodes: {}, artifacts: [] }
+      if (raw === submit) return { ...analysis, prepare_run_id: caseRun }
       if (raw === state) return options.status?.(exec, calls) ?? summary
       if (raw === details) return options.details ?? detailPage
       if (raw === history) return options.history ?? historical
@@ -104,7 +106,9 @@ async function fixture(t, options = {}) {
       assert.fail('意外派发只读范围外的工具')
     }
     for (const raw of rawNames) inner.tools.register(createMcpToolDefinition(inner, {
-      name: named(raw), rawName: raw, description: raw, inputSchema: { type: 'object' },
+      name: named(raw), rawName: raw, description: raw,
+      inputSchema: raw === submit ? { type: 'object', required: ['run_id', 'outcome'],
+        properties: { run_id: { type: 'string' }, outcome: { type: 'object' } } } : { type: 'object' },
       async call(args, exec) {
         const error = options.mcpError?.(raw)
         if (error) {
@@ -186,6 +190,27 @@ async function assertPresented(f, filename = descriptor.filename, original = bod
 }
 
 const args = { incident_id: incident }
+
+for (const [message, expected] of [
+  ['组合输入无效：/outcome must be object', /尚未启动提交编排/],
+  ['未收到 SOC 回执', /未取得可核对的提交回执/],
+]) test(`原生提交区分参数拒绝和回执未知（${message}）`, async t => {
+  const f = await fixture(t, { mcpError: raw => raw === submit ? message : undefined })
+  const result = await f.execute(submit, { run_id: caseRun, outcome: '{"kind":"fast"}' })
+  assert.equal(result.isError, true)
+  assert.match(result.content[0].text, expected)
+  assert.deepEqual(f.calls.map(call => call.raw), [submit])
+  assert.deepEqual(f.presented, [])
+})
+
+test('原生提交从同一次运行交付完整报告', async t => {
+  const f = await fixture(t)
+  const result = await f.execute(submit, { run_id: caseRun, outcome: { kind: 'fast' } })
+  assert.equal(result.isError, false)
+  assert.match(result.content[0].text, /原件已核验/)
+  assert.deepEqual(f.calls.map(call => call.raw), [submit, artifact])
+  await assertPresented(f)
+})
 
 test('会话文件下载仅发送本会话记录的原始附件', async t => {
   const f = await fixture(t)

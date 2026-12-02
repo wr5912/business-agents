@@ -25,7 +25,7 @@ description: "用于 SOC 威胁研判咨询、事件候选查询、单件或批�
 1. **确定事件。** 用户明确要求研判且已给出有效的 `INC-YYYYMMDD-NNNNNN` 时，原样使用，不先查候选。未给事件 ID 时，按用户提供的条件查候选，展示事件身份、时间、筛选或排序依据及实际分页范围；未指定时间，不自行补设。已明确要求研判且只有一个可核实的匹配事件时，直接继续。
 2. **按用户选择取证。** “刚才第一个”或“前三个”只对应已展示的同一批合格候选及其顺序。查不到、查询失败、结果缺页或数量不足时分别说明。去重后按选择顺序逐案调用 `prepare_threat_evidence({incident_id})`，每批最多 10 件。不同请求不合并。只读、仅预览或已取消的请求不认领。
 3. **按原运行的路径研判。** `status=full` 时，按 本 Skill 的「五源研判输入与输出」 使用当前会话模型和该次返回的 `evidence` 形成结构化基础结果。证据只来自本次冻结快照。若基础结果置信度严格低于 `low_confidence_threshold`，再按规范评估最多两条自然语言规则优化建议。名单快判 `status=fast` 直接使用冻结名单结论，跳过模型研判和规则建议。`status=failure` 表示已认领但证据不足。`rejected` 或 `unknown` 停在认领或取证回执，查询原运行。
-4. **用同一会话提交。** 每次使用原取证 `run_id` 调用 `submit_threat_judgement`。五源结果的 `outcome` 为 `{kind:"result", evidence_sha256, judgement, suggestions?}`，其中指纹原样复制。名单快判提交 `{kind:"fast"}`。已认领但无法完成时，提交 `{kind:"failure", reason:"EvidenceUnavailable"}`，或按实际原因用 `ModelUnavailable`、`NoValidJudgement`。校验失败且尚未写回时可按原快照修正，回执未知时只查原运行。规则建议不修改 SOC 规则或名单。
+4. **用同一会话提交。** 每次使用原取证 `run_id` 调用 `submit_threat_judgement`，把 `outcome` 作为 JSON 对象传入。五源结果的 `outcome` 为 `{kind:"result", evidence_sha256, judgement, suggestions?}`，其中指纹原样复制。名单快判提交 `{kind:"fast"}`。已认领但无法完成时，提交 `{kind:"failure", reason:"EvidenceUnavailable"}`，或按实际原因用 `ModelUnavailable`、`NoValidJudgement`。校验失败且尚未写回时可按原快照修正，回执未知时只查原运行。规则建议不修改 SOC 规则或名单。
 
 ## 定时研判
 
