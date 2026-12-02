@@ -127,14 +127,14 @@ button.device:hover .device-icon { background: #3a6355; translate: 0 -2px; }
 .glyph.server::after { width: 3px; height: 3px; top: 6px; left: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 8px; }
 
 .wire {
-  --wire-end: -30%;
+  --wire-start: -40%; --wire-end: -30%;
   position: relative; align-self: start; min-height: 57px; display: grid; align-content: start;
   justify-items: center; padding: 1px 0 0; color: var(--map-green); background: none; border: none;
 }
 button.wire { cursor: pointer; border-radius: 6px; }
 button.wire:hover .wire-label { color: white; background: #356c54; }
 .wire::before {
-  position: absolute; content: ""; left: -40%; right: var(--wire-end); top: 29px;
+  position: absolute; content: ""; left: var(--wire-start); right: var(--wire-end); top: 29px;
   border-top: 2px solid; color: inherit;
 }
 .wire::after {
@@ -142,6 +142,7 @@ button.wire:hover .wire-label { color: white; background: #356c54; }
   border-right: 2px solid; border-top: 2px solid; transform: rotate(45deg);
   right: calc(var(--wire-end) + 1px); top: 26px;
 }
+.wire.reversed::after { left: calc(var(--wire-start) + 1px); right: auto; transform: rotate(-135deg); }
 .wire-label { position: relative; z-index: 1; border-radius: 4px; padding: 1px 6px; background: #1f4336; font-size: 11px; white-space: nowrap; }
 .wire.pending { color: #9bb4a7; }
 .wire.pending::before { border-top-style: dashed; }
@@ -204,8 +205,7 @@ button.wire:hover .wire-label { color: white; background: #356c54; }
   .graph { padding-inline: 15px; }
   .map { grid-template-columns: minmax(90px, 1.1fr) minmax(30px, .6fr) minmax(90px, 1fr)
     minmax(30px, .6fr) minmax(94px, 1.15fr) minmax(30px, .6fr) minmax(99px, 1.15fr); }
-  .wire { --wire-end: -38%; }
-  .wire::before { left: -38%; }
+  .wire { --wire-start: -38%; --wire-end: -38%; }
   .device .endpoint { font-size: 11px; }
 }
 @media (max-width: 620px) {
@@ -230,6 +230,7 @@ button.wire:hover .wire-label { color: white; background: #356c54; }
   .wire::before { left: 18px; right: auto; top: -5px; bottom: -5px; border-top: 0; border-left: 2px solid; }
   .wire.pending::before { border-left-style: dashed; }
   .wire::after { right: auto; left: 15px; top: auto; bottom: 2px; width: 6px; height: 6px; transform: rotate(135deg); }
+  .wire.reversed::after { left: 15px; top: 2px; bottom: auto; transform: rotate(-45deg); }
   .step { gap: 6px; grid-template-columns: 22px minmax(0, 1fr) auto; padding-inline: 0; }
   .step-index { width: 20px; height: 20px; font-size: 11px; }
   .step p, .step p strong { font-size: 12.5px; }
@@ -1112,7 +1113,7 @@ body:has(.result-card) { background: transparent; }
       + (reason ? `<p class="evidence-note">${escapeReportText(reason)}</p>` : '') + groups.map(group).join('') + limit + '</div>';
   }
 
-  function graphView({ graph, steps, standalone, state }) {
+  function graphView({ graph, steps, standalone, state, auxiliaryNormal }) {
     const control = (className, step, body, label) => {
       if (standalone || !step) return `<div class="${className}" aria-label="${escapeHtml(label)}">${body}</div>`;
       return `<button type="button" class="${className}" data-evidence="${step.key}" aria-expanded="false" aria-controls="evidence-${step.key}" aria-label="${escapeHtml(label)}，查看依据">${body}</button>`;
@@ -1121,19 +1122,20 @@ body:has(.result-card) { background: transparent; }
       const parts = nodes.map((node, index) => {
         const step = steps[node.step];
         const name = node.name || node.hostname || node.assetName || node.asset_name || node.ip || node.id;
-        const status = step?.result ?? '待核实';
-        const state = ({ positive: '', fault: 'root', conflict: 'conflict', offline: 'offline' })[step?.tone] ?? 'target';
+        const status = node.probePoint ? '' : step?.result ?? '待核实';
+        const state = node.probePoint ? '' : ({ positive: '', fault: 'root', conflict: 'conflict', offline: 'offline' })[step?.tone] ?? 'target';
         const caption = `<span class="device-icon" aria-hidden="true"><span class="glyph ${node.glyph ?? 'node'}"></span></span><strong>${escapeReportText(name)}</strong>`
           + (node.ip && node.ip !== name ? `<span class="endpoint">${escapeHtml(node.ip)}</span>` : '')
-          + `<span class="endpoint device-status">${escapeReportText(status)}</span>`;
-        if (!index) return control(`device ${state}`, step, caption, `${name}，${status}`);
+          + (status ? `<span class="endpoint device-status">${escapeReportText(status)}</span>` : '');
+        const device = control(`device ${state}`, step, caption, status ? `${name}，${status}` : name);
+        if (!index) return device;
         const edge = edges[index - 1];
         const link = steps[edge?.step];
         const wireState = edge?.tone ?? 'pending';
         const wireLabel = edge?.label ?? '路径待核实';
         const wire = `<span class="wire-label">${wireState === 'clear' ? '✓ ' : ''}${escapeReportText(wireLabel)}</span>`
           + (wireState === 'fault' ? '<span class="wire-cross" aria-hidden="true">×</span>' : '');
-        return control(`wire ${wireState}`, link, wire, wireLabel) + control(`device ${state}`, step, caption, `${name}，${status}`);
+        return control(`wire ${wireState}${edge?.reverse ? ' reversed' : ''}`, link, wire, wireLabel) + device;
       });
       return (label ? `<p class="map-caption">${escapeReportText(label)}</p>` : '')
         + `<div class="map" data-nodes="${nodes.length}" data-wrap="${nodes.length > 4}">${parts.join('')}</div>`;
@@ -1141,7 +1143,7 @@ body:has(.result-card) { background: transparent; }
     if (!maps) return '';
     const help = !standalone && graph.some(path => path.nodes.some(node => node.step !== undefined) || path.edges.some(edge => edge.step !== undefined));
     return `<section class="graph${standalone ? ' report-section report-graph' : ''}" aria-labelledby="graph-title"><div class="graph-title">`
-      + `<h3 class="graph-heading" id="graph-title">${state === 'not-reproduced' ? '本次访问' : '故障位置'}</h3>`
+      + `<h3 class="graph-heading" id="graph-title">${state === 'not-reproduced' || auxiliaryNormal ? '本次访问' : '故障位置'}</h3>`
       + (help ? '<p id="graph-tip">点击节点或链路查看依据</p>' : '') + '</div>' + maps + '</section>';
   }
 
@@ -1332,7 +1334,7 @@ body:has(.result-card) { background: transparent; }
     const verificationFact = byCheck.get("endpointVerification");
     const verification = verificationFact && sameRun(verificationFact) ? asObject(verificationFact.item.endpoint_verification) : {};
     const sourceStop = ({
-      NO_ELIGIBLE_DEVICE: '原客户端暂无已登记的测试入口。',
+      NO_ELIGIBLE_DEVICE: 'SOC 没有可从该源设备发起建连测试的入口。',
       NO_REGISTERED_PROVIDER: 'SOC 没有可用的原客户端 TCP 探测动作。',
       DISCOVERY_FAILED: 'SOC 原客户端探测能力目录读取失败。',
     })[verification.source?.status] || '';
@@ -1502,6 +1504,7 @@ body:has(.result-card) { background: transparent; }
     let judgementNote = observations.length ? observations.join('。') + '。' : '';
     let judgementNext = nextSteps[0]?.title ?? (offline ? '核对设备的运行状态和接入接口。' : verifyBusiness);
     let showRootFacts = false;
+    let auxiliaryNormal = false;
     const endpointOutcome = asObject(report.endpoint_outcome);
     if (!offline && policyConfirmed) {
       judgementTitle = '根因已确认 · 防火墙规则拒绝建连';
@@ -1588,7 +1591,8 @@ body:has(.result-card) { background: transparent; }
       if (tcpOutcome === 'connected') {
         const testedPort = matchesTargetPort && !conflictingEvidence;
         if (testedPort) {
-          judgementTitle = '从当前节点未复现 TCP 建连失败';
+          auxiliaryNormal = sameAccess && bothReplied && !currentSourceOffline && !currentTargetOffline;
+          judgementTitle = auxiliaryNormal ? '辅助探测未发现连通异常，请从源设备核实访问' : '从当前节点未复现 TCP 建连失败';
           faultLocation = '辅助探测已通过 TCP 建连。原客户端故障阶段和应用响应待核实。';
         }
         judgementNote = `${serviceStatus.label}。` + (bothReplied ? bothReplyNote + '。'
@@ -1702,7 +1706,8 @@ body:has(.result-card) { background: transparent; }
         && item.response_verified === true;
       const facts = check === 'portEvidence' && item.execution_status === 'completed'
         ? ({ NO_RECORD: 'SOC 查询成功，所查范围内无匹配记录。', NOT_OBSERVED: 'SOC 未观测到该端口监听。' })[item.evidence?.status] : '';
-      const support = facts || (failedObservations(item).join(' ') || (isEndpoint && item.execution_status === 'completed'
+      const sourceUnavailable = check === 'endpointVerification' && sourceStop && present(sourceIp);
+      const support = sourceUnavailable ? `本次无法从 ${sourceIp} 发起原访问测试。${sourceStop}` : facts || (failedObservations(item).join(' ') || (isEndpoint && item.execution_status === 'completed'
         ? endpointObservation(item) : observationSummary(entry, false)));
       const origin = isEndpoint ? '设备状态' : /alerts/u.test(check) ? '告警'
         : check === 'policyEvidence' ? '流量' : /log/u.test(check) ? '日志'
@@ -1745,8 +1750,9 @@ body:has(.result-card) { background: transparent; }
         limits.push(['状态同步', '本次未核实设备状态是否及时同步到 SOC。']);
       if (check === 'endpointVerification' && sourceStop) limits.push(['源端请求', sourceStop]);
       factSteps.set(entry, addStep({
-        title: authPassed ? '收到符合预期的业务响应' : check === 'state-synchronization' ? '核对设备状态同步' : checkName(item), summary: ' ' + support,
-        category, result: authPassed ? '业务正常' : confirmedFact ? '已核实' : result, tone: confirmedFact ? 'fault' : authPassed ? 'positive' : tone,
+        title: authPassed ? '收到符合预期的业务响应' : sourceUnavailable ? '核对能否从源设备发起访问'
+          : check === 'state-synchronization' ? '核对设备状态同步' : checkName(item), summary: ' ' + support,
+        category, result: authPassed ? '业务正常' : confirmedFact ? '已核实' : sourceUnavailable ? '源设备未实测' : result, tone: confirmedFact ? 'fault' : authPassed ? 'positive' : tone,
         reason: `核对${category.replace(/核查$/u, '')}。`, groups, limits,
       }));
     }
@@ -1799,15 +1805,20 @@ body:has(.result-card) { background: transparent; }
       if (row.check === 'source-access' && obs.outcome === 'connected')
         limits.push(['业务响应', 'TCP 建连成功，应用响应待核实。']);
       if (obs.outcome === 'no_reply') limits.push(['设备状态', '仅凭本次未收到回复，无法确定设备是否离线。']);
+      const probeProtocol = ({ 'instance-icmp': 'ICMP', 'instance-tcp': 'TCP' })[row.tool];
       const groups = [{
-        name: row.tool === 'instance-icmp' || row.tool === 'instance-tcp' ? '探测记录' : '现场记录',
-        fields: [['观察点', observationPoint], ['来源', obs.provider], ['观测时间', displayTime(obs.observedAt ?? obs.observed_at)], ['检查结果', result]],
+        name: probeProtocol ? `探测记录 · ${probeProtocol}` : '现场记录',
+        fields: [[probeProtocol ? '探测发起点' : '观察点', observationPoint], ['来源', obs.provider],
+          ['探测目标', probeProtocol === 'TCP' ? tcpEndpoint(obs) : obs.target],
+          ['观测时间', displayTime(obs.observedAt ?? obs.observed_at)], ['检查结果', result]],
         support: summary, raw: [{ content: scrubReceipt(obs) }],
       }];
       fieldSteps.set(row.check, addStep({
         title: replay ? '复查源设备的 TCP 连接' : category, summary: ' ' + summary,
         category, tone, result, groups, limits, replay,
-        reason: reason ? text(reason).replace(/同一实例|实例观察点/gu, '当前节点') : undefined,
+        reason: probeProtocol && sourceStop && !completePath
+          ? `SOC 缺少实际访问路径，本轮无法从源设备发起测试。从当前节点核对${probeProtocol === 'TCP' ? '目标端口能否连接' : '设备地址是否有响应'}。`
+          : reason ? text(reason).replace(/同一实例|实例观察点/gu, '当前节点') : undefined,
       }));
     }
 
@@ -1891,7 +1902,7 @@ body:has(.result-card) { background: transparent; }
         nodes.splice(1, 0, firewall);
         edges.push({ step: reviewStep, label: '路径待核实' });
       }
-      graph.push({ nodes, edges });
+      graph.push({ label: '实际访问路径待核实', nodes, edges });
     }
     for (const [index, chain] of candidateChains.entries()) {
       const { steps: segments, orderedMac } = chain;
@@ -1900,6 +1911,49 @@ body:has(.result-card) { background: transparent; }
         const label = `候选链路 ${index + 1}${paths.length > 1 ? '.' + (offset + 1) : ''}（实际转发待核实）`;
         graph.push({ label, nodes: [path[0].from, ...path.map(segment => segment.to)].map(graphNode),
           edges: path.map(segment => ({ step: factSteps.get(candidateEntry), label: segment.evidence === 'MAC_LEARNING' ? 'MAC 学习记录' : '转发待核实' })) });
+      }
+    }
+
+    if (!offline && !completePath) {
+      const byObserver = new Map();
+      for (const [key, endpoint, glyph] of [
+        ['source-reachability', sourceEndpoint, 'screen'],
+        ['target-reachability', targetEndpoint, 'server'],
+        ['instance-tcp', targetEndpoint, 'server'],
+      ]) {
+        const observation = field(key);
+        const point = observation.observer?.nodeIp;
+        const step = fieldSteps.get(key);
+        if (!present(point) || step === undefined || observation.target !== endpoint.ip || point === endpoint.ip
+          || key === 'instance-tcp' && !matchesTargetPort) continue;
+        const probes = byObserver.get(point) ?? {};
+        const label = ({
+          reply: 'ICMP 有响应', no_reply: 'ICMP 未收到响应',
+          connected: `TCP/${port} 可连接`, refused: `TCP/${port} 建连被拒绝`, timeout: `TCP/${port} 建连超时`,
+          execution_failed: key === 'instance-tcp' ? 'TCP 探测未完成' : 'ICMP 探测未完成',
+        })[observation.outcome];
+        if (!label) continue;
+        probes[key] = { node: { ...endpoint, glyph, step },
+          edge: { step, label, tone: linkWires[steps[step].tone] ?? 'pending' } };
+        byObserver.set(point, probes);
+      }
+      for (const [ip, probes] of byObserver) {
+        const source = probes['source-reachability'];
+        const targetAddress = probes['target-reachability'];
+        const targetConnection = probes['instance-tcp'];
+        const target = targetConnection ?? targetAddress;
+        const point = { name: '探测点', ip, probePoint: true, glyph: 'node', step: source?.edge.step ?? target.edge.step };
+        const nodes = [point];
+        const edges = [];
+        if (source) {
+          nodes.unshift(source.node);
+          edges.push({ ...source.edge, reverse: true });
+        }
+        if (target) {
+          nodes.push((targetAddress ?? target).node);
+          edges.push(target.edge);
+        }
+        graph.push({ label: '辅助探测', nodes, edges });
       }
     }
 
@@ -1924,10 +1978,14 @@ body:has(.result-card) { background: transparent; }
       ? 'SOC 有设备离线记录，离线原因待查' : reportTitle;
     const advice = policyConfirmed ? [{ title: `核对防火墙规则 ${reviewEvent.rule} 的匹配范围是否符合现行防护要求。`,
       owner: '防火墙维护方', verificationMethod: '完成处置后，从源设备访问该业务确认恢复。' }, ...nextSteps.slice(1)]
-      : nextSteps.length ? nextSteps : judgementNext ? [{ title: judgementNext }] : [];
+      : auxiliaryNormal && !conflict && !applicationPassed ? [
+        { title: `请在 ${sourceIp} 上重新访问 ${targetIp}:${port}，确认实际业务是否仍失败。` },
+        { title: '如果仍失败，请记录报错和发生时间，以便核对这次访问的去程、回程和策略。' },
+      ] : nextSteps.length ? nextSteps : judgementNext ? [{ title: judgementNext }] : [];
 
     // Keep observations which limit the main conclusion in their corresponding step.
-    const contextStep = steps[reviewStep ?? fieldSteps.get('instance-tcp') ?? pathStep ?? sourceStep ?? targetStep ?? 0];
+    const tcpStep = fieldSteps.get('instance-tcp');
+    const contextStep = steps[(auxiliaryNormal ? tcpStep : reviewStep) ?? tcpStep ?? pathStep ?? sourceStep ?? targetStep ?? 0];
     if (!offline && scope.objects && !applicationPassed && contextStep && !byCheck.has('business-auth')) {
       contextStep.limits = [...(contextStep.limits ?? []), ['业务响应', '本次未检查应用响应。']];
     }
@@ -1938,6 +1996,7 @@ body:has(.result-card) { background: transparent; }
     }
     return renderView({
       run: report.run_id, standalone, title: moreContext, status: statusText, state, graph, steps, advice,
+      auxiliaryNormal: auxiliaryNormal && !conflict,
       symptom: c.incidentSummary || (offline ? '用户反馈设备不在线。' : '用户反馈无法访问目标服务。'),
       scope: offline ? [deviceEndpoint] : [sourceEndpoint, { ...targetEndpoint, ip: present(port) ? `${targetIp ?? '目标'}:${port}/${protocol}` : targetIp }],
       meta: [['报障时间', displayTime(report.input?.reported_at)], ['排查时间', displayTime(report.generated_at)]],

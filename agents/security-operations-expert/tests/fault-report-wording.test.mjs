@@ -353,7 +353,7 @@ test('同一实例旁路对照区分两端有响应与源端无回复', () => {
   }
   const html = render(report)
   assert.match(html, /从当前节点 192\.0\.2\.30.*发起辅助探测/u)
-  assert.match(html, /若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中。/u)
+  assert.match(html, /如果仍失败，请记录报错和发生时间，以便核对这次访问的去程、回程和策略。/u)
   report.field_checks[2].observation.outcome = 'refused'
   const refused = render(report)
   assert.equal(heading(refused), '目标地址可达，TCP/8080 连接被拒绝')
@@ -525,13 +525,35 @@ test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t
   })
   const overview = render
 
-  await t.test('1 旁路正常，原客户端仍需核实', () => {
-    const html = overview(sample())
-    assert.match(html, /class="finding-title" id="finding-title">从当前节点未复现 TCP 建连失败<\/h3>/u)
-    assert.match(html, /原客户端的实际访问待核实/u)
-    assert.match(html, /2026-11-30 15:20:00 至 2026-11-30 15:30:00/u)
-    assert.doesNotMatch(html, /用户误报|根因已确认/u)
+  await t.test('1 旁路正常，图上分别显示实测方向，先请用户从源设备核实', () => {
+    const report = sample()
+    report.unified_conclusion.primaryRecommendation = { title: '核查目标主机的监听进程。' }
+    report.items.push({ run_id, check: 'endpointVerification', execution_status: 'completed',
+      endpoint_verification: { source: { status: 'NO_ELIGIBLE_DEVICE' } } })
+    for (const standalone of [false, true]) {
+      const html = render(report, [], standalone)
+      assert.equal(heading(html), '辅助探测未发现连通异常，请从源设备核实访问')
+      assert.match(overviewOf(html), /实际访问路径待核实[\s\S]*辅助探测[\s\S]*探测点[\s\S]*172\.16\.138\.228/u)
+      assert.match(overviewOf(html), /class="wire clear reversed"[^>]*>[^<]*<span class="wire-label">✓ ICMP 有响应/u)
+      assert.match(overviewOf(html), /class="wire clear"[^>]*>[^<]*<span class="wire-label">✓ TCP\/36000 可连接/u)
+      assert.match(html, /请在 172\.16\.138\.197 上重新访问 172\.16\.138\.210:36000，确认实际业务是否仍失败/u)
+      assert.doesNotMatch(html, /核查目标主机的监听进程|用户误报|根因已确认/u)
+      assert.match(html, /原客户端的实际访问待核实/u)
+      assert.match(html, /本次无法从 172\.16\.138\.197 发起原访问测试。SOC 没有可从该源设备发起建连测试的入口。/u)
+      assert.match(html, /探测记录 · TCP[\s\S]*探测发起点[\s\S]*探测目标/u)
+      assert.match(html, /2026-11-30 15:20:00 至 2026-11-30 15:30:00/u)
+    }
   })
+
+  await t.test('探测点不一致时分别显示观察结果，不判定同一次旁路正常', () => {
+    const report = sample()
+    report.field_checks[2].observation.observer = { nodeIp: '192.0.2.30' }
+    const html = overview(report)
+    assert.notEqual(heading(html), '辅助探测未发现连通异常，请从源设备核实访问')
+    assert.match(overviewOf(html), /辅助探测[\s\S]*172\.16\.138\.228[\s\S]*辅助探测[\s\S]*192\.0\.2\.30/u)
+    assert.equal((overviewOf(html).match(/<span class="wire-label">✓ TCP\/36000 可连接<\/span>/gu) ?? []).length, 1)
+  })
+
   await t.test('2 源端可信离线证据与对照一致时收窄到源侧', () => {
     const html = overview(sample({ sourceDown: true, sourceReply: 'no_reply' }))
     assert.match(html, /优先核查源设备及其接入链路/u)
@@ -562,7 +584,7 @@ test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t
   })
   await t.test('5 旁路可达仍按原客户端实际路径和规则核查', () => {
     const html = overview(sample())
-    assert.match(html, /若原客户端复测仍失败，再核对原连接的去程、回程和实际策略命中/u)
+    assert.match(html, /如果仍失败，请记录报错和发生时间，以便核对这次访问的去程、回程和策略/u)
     assert.doesNotMatch(html, /根因已确认|已确认策略阻断|已确认链路故障/u)
   })
 
