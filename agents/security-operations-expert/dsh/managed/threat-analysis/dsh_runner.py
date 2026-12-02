@@ -143,7 +143,7 @@ def _new_rule_run(result, output):
     return False
 
 
-def _attach_rule_stage(result, output, config):
+def _attach_rule_stage(result, output, config, *, transport=None):
     if result.get('route') == 'fast_classification':
         try:
             settings, source, gate = _rule_gate_inputs(result, output)
@@ -164,7 +164,7 @@ def _attach_rule_stage(result, output, config):
             _write_private(output / 'rules' / 'run-contract.json',
                            {'schema_version': RULE_STAGE_SCHEMA, 'run_id': result['run_id'],
                             'incident_id': result['incident_id']})
-            return _attach_rule_stage_locked(result, output, config)
+            return _attach_rule_stage_locked(result, output, config, transport=transport)
     except Exception as error:
         if _terminal_started(output):
             _reuse_terminal_result(result, output)
@@ -181,7 +181,7 @@ def _attach_rule_stage(result, output, config):
         return runtime
 
 
-def _attach_rule_stage_locked(result, output, config):
+def _attach_rule_stage_locked(result, output, config, *, transport=None):
     base_run = copy.deepcopy({k: v for k, v in result.items() if k != 'delivery'})
     base = copy.deepcopy(base_run.get('result'))
     has_base, private_only = isinstance(base, dict), not isinstance(base, dict)
@@ -224,7 +224,8 @@ def _attach_rule_stage_locked(result, output, config):
                 fusion_dir=output / 'fusion', output_dir=output / 'rules',
                 model_config=model_config, api_key=os.environ.get(model_config.get('apiKeyEnv', '')) or None,
                 base_validation=validation_reference, gate_settings=settings,
-                expected_input_sha256=result.get('input_sha256'))
+                expected_input_sha256=result.get('input_sha256'),
+                **({'transport': transport} if transport is not None else {}))
         _check_suggestions(suggestions)
         if not isinstance(runtime, dict):
             raise ValueError('rule runtime must remain a private object')
@@ -485,6 +486,49 @@ def _finish_completed(result, output, client, gateway, *, _terminal_locked=False
                               'markdown': '研判已完成，但阅读内容生成失败。\n\n运行 ID：' + result['run_id']}
 
 
+def infer_complete(result, output, config, *, transport=None):
+    """以同次冻结输入沿现有模型及输出校验合同完成基础研判。"""
+    frozen = output / 'fusion' / 'five-source-output.json'
+    result['input_sha256'] = hashlib.sha256(frozen.read_bytes()).hexdigest()
+    try:
+        model_config = config['analysisModel']
+        model_base_url = model_config['baseURL']
+        model_name = model_config['model']
+        if not model_base_url or not model_name:
+            raise ValueError('missing analysis model configuration')
+        result['llm_invoked'] = True
+        result['model'] = model_name
+        verdict = run_inference(
+            five_source=read_json(frozen),
+            system_prompt=(ROOT / 'prompts/threat-analysis-system.txt').read_text(encoding='utf-8'),
+            base_url=model_base_url, model=model_name,
+            api_key=os.environ.get(model_config.get('apiKeyEnv', '')) or None,
+            output_dir=output / 'model', timeout=300, temperature=0.1,
+            **({'transport': transport} if transport is not None else {}),
+        )
+        result.update(status='completed', result=verdict)
+    except Exception as error:
+        result.update(status='model_failed', error_type=type(error).__name__)
+    metadata_path = output / 'model/request-metadata.json'
+    if metadata_path.exists():
+        metadata = read_json(metadata_path)
+        result['model'] = metadata.get('response_model') or metadata.get('model')
+    validation_path = output / 'model/validation.json'
+    if validation_path.exists():
+        validation = read_json(validation_path)
+        result['validation'] = {k: validation[k] for k in ('status', 'warnings', 'error_type') if k in validation}
+        if validation['status'] == 'failed':
+            result['status'] = 'contract_failed'
+            result['validation']['error'] = validation.get('error')
+            parsed_path = output / 'model/model-analysis-output.json'
+            if parsed_path.exists():
+                # completed 不代表原校验通过；可解析对象仍按合同交付。
+                parsed = read_json(parsed_path)
+                if isinstance(parsed, dict):
+                    result.update(status='completed', result=parsed)
+                    result.pop('error_type', None)
+
+
 def _analyze(incident_id, output_root, config, cancel_analysis_deadline=None, run_id=None):
     if not re.fullmatch(r'INC-\d{8}-\d{6}', incident_id):
         raise ValueError('invalid incident ID')
@@ -521,44 +565,7 @@ def _analyze(incident_id, output_root, config, cancel_analysis_deadline=None, ru
             result.update(status='completed', validation={'status': 'not_applicable_fast_classification'},
                           result=read_json(fusion / 'fast-classification-output.json'))
         else:
-            frozen = fusion / 'five-source-output.json'
-            result['input_sha256'] = hashlib.sha256(frozen.read_bytes()).hexdigest()
-            try:
-                model_config = config['analysisModel']
-                model_base_url = model_config['baseURL']
-                model_name = model_config['model']
-                if not model_base_url or not model_name:
-                    raise ValueError('missing analysis model configuration')
-                result['llm_invoked'] = True
-                result['model'] = model_name
-                verdict = run_inference(
-                    five_source=read_json(frozen),
-                    system_prompt=(ROOT / 'prompts/threat-analysis-system.txt').read_text(encoding='utf-8'),
-                    base_url=model_base_url, model=model_name,
-                    api_key=os.environ.get(model_config.get('apiKeyEnv', '')) or None,
-                    output_dir=output / 'model', timeout=300, temperature=0.1,
-                )
-                result.update(status='completed', result=verdict)
-            except Exception as error:
-                result.update(status='model_failed', error_type=type(error).__name__)
-            metadata_path = output / 'model/request-metadata.json'
-            if metadata_path.exists():
-                metadata = read_json(metadata_path)
-                result['model'] = metadata.get('response_model') or metadata.get('model')
-            validation_path = output / 'model/validation.json'
-            if validation_path.exists():
-                validation = read_json(validation_path)
-                result['validation'] = {k: validation[k] for k in ('status', 'warnings', 'error_type') if k in validation}
-                if validation['status'] == 'failed':
-                    result['status'] = 'contract_failed'
-                    result['validation']['error'] = validation.get('error')
-                    parsed_path = output / 'model/model-analysis-output.json'
-                    if parsed_path.exists():
-                        # 保留原兼容交付：completed不代表原校验通过。
-                        parsed = read_json(parsed_path)
-                        if isinstance(parsed, dict):
-                            result.update(status='completed', result=parsed)
-                            result.pop('error_type', None)
+            infer_complete(result, output, config)
     except Exception as error:
         result['error_type'] = type(error).__name__
         if isinstance(error, SocWriteError):

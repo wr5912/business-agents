@@ -731,8 +731,8 @@ def _group_ledger(ledger: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return sorted(groups.values(), key=lambda row: (row["domain"], row["tool"], row["purpose"]))
 
 
-def run(args: argparse.Namespace, *, gateway: McpGateway | None = None) -> Path:
-    started = time.monotonic()
+def collect_basic(args: argparse.Namespace, *, gateway: McpGateway | None = None):
+    """读取事件、告警和名单；快判可结束，完整取证复用该阶段的同一批事实。"""
     output_dir = Path(args.output_dir).resolve()
     if output_dir.exists() and any(output_dir.iterdir()):
         raise FileExistsError(f"refusing to overwrite non-empty output directory: {output_dir}")
@@ -800,11 +800,17 @@ def run(args: argparse.Namespace, *, gateway: McpGateway | None = None) -> Path:
             "llm_invoked": False, "soc_ui_used_as_evidence": False, "penetration_prior_used": False,
         })
         print(str(output_dir), flush=True)
-        return output_dir
+        return None, runner
 
     if not normalized_alerts:
         raise RuntimeError("no contributing alert could be resolved for five-source enrichment")
+    return (incident_result, incident, alert_ids, alert_results, normalized_alerts), runner
 
+
+def complete_evidence(args, basic, runner: AuditRunner, *, started: float) -> Path:
+    """从本次基础取证继续富化，不再次读取事件、告警或名单。"""
+    output_dir = Path(args.output_dir).resolve()
+    incident_result, incident, alert_ids, alert_results, normalized_alerts = basic
     reasoning_rule_result: McpCallResult | None = None
     if (rule_id := _rule_id(incident)) is not None:
         reasoning_rule_result = runner.call(
@@ -1187,6 +1193,14 @@ def run(args: argparse.Namespace, *, gateway: McpGateway | None = None) -> Path:
     )
     print(str(output_dir), flush=True)
     return output_dir
+
+
+def run(args: argparse.Namespace, *, gateway: McpGateway | None = None) -> Path:
+    started = time.monotonic()
+    basic, runner = collect_basic(args, gateway=gateway)
+    if basic is None:
+        return Path(args.output_dir).resolve()
+    return complete_evidence(args, basic, runner, started=started)
 
 
 def parse_args(argv=None, *, require_bridge: bool = True) -> argparse.Namespace:
