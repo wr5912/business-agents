@@ -90,6 +90,10 @@ async function fixture(t, options = {}) {
     inner.provide('connection', { requestRejection() { return 403 } })
     inner.on('tools/result', (exec, value) => nativeResults.push({ exec, value }))
     inner.tools.guard(exec => exec.name === named(options.denied) ? '测试模拟的原生准入拒绝' : undefined)
+    inner.on('tools/execute', (exec, next) => exec.name === named(submit) && options.submitBlocked ? {
+      isError: true, error: { message: options.submitBlocked, info: { code: 'THREAT_SUBMISSION_BLOCKED' } },
+      content: [{ type: 'text', text: options.submitBlocked }],
+    } : next())
     const response = (raw, args, exec) => {
       calls.push({ raw, args, exec })
       if (raw === start) return options.accepted ?? { ...engine, status: 'accepted', input: args, nodes: {}, artifacts: [] }
@@ -192,8 +196,8 @@ async function assertPresented(f, filename = descriptor.filename, original = bod
 const args = { incident_id: incident }
 
 for (const [message, expected] of [
-  ['组合输入无效：/outcome must be object', /尚未启动提交编排/],
-  ['未收到 SOC 回执', /未取得可核对的提交回执/],
+  ['组合输入无效：/outcome must be object', /尚未启动提交编排.*停止本轮提交/u],
+  ['未收到 SOC 回执', /未取得可核对的提交回执.*停止本轮提交/u],
 ]) test(`原生提交区分参数拒绝和回执未知（${message}）`, async t => {
   const f = await fixture(t, { mcpError: raw => raw === submit ? message : undefined })
   const result = await f.execute(submit, { run_id: caseRun, outcome: '{"kind":"fast"}' })
@@ -201,6 +205,15 @@ for (const [message, expected] of [
   assert.match(result.content[0].text, expected)
   assert.deepEqual(f.calls.map(call => call.raw), [submit])
   assert.deepEqual(f.presented, [])
+})
+
+test('原生交付保留提交守卫的明确停点，未派发编排', async t => {
+  const submitBlocked = '本轮没有明确的同案校验失败回执，请停止提交并查询原运行。'
+  const f = await fixture(t, { submitBlocked })
+  const result = await f.execute(submit, { run_id: caseRun, outcome: { kind: 'fast' } })
+  assert.equal(result.isError, true)
+  assert.equal(result.content[0].text, submitBlocked)
+  assert.deepEqual(f.calls, [])
 })
 
 test('原生提交从同一次运行交付完整报告', async t => {

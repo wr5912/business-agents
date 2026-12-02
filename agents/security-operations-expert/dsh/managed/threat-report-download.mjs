@@ -406,10 +406,13 @@ const unknownReport = '本次报告状态未知，未提供附件；请核对同
 
 function executionFailure(operation, error) {
   const code = error?.info?.code
-  if (operation === SUBMIT && (code === 'INVALID_ARGS' || error?.message?.startsWith('组合输入无效：'))) {
-    return '提交参数校验未通过，尚未启动提交编排。请使用原取证 run_id，按工具参数定义传入 outcome 对象后重试。'
+  if (operation === SUBMIT) {
+    if (code === 'THREAT_SUBMISSION_BLOCKED') return error.message
+    if (code === 'INVALID_ARGS' || error?.message?.startsWith('组合输入无效：')) {
+      return '提交参数校验未通过，尚未启动提交编排。请停止本轮提交，保留原取证记录和已有结论。'
+    }
+    return '未取得可核对的提交回执。请停止本轮提交并核对原取证与提交运行。'
   }
-  if (operation === SUBMIT) return '未取得可核对的提交回执。请核对原取证与提交运行。'
   if (['ABORTED_BEFORE_DISPATCH', 'APPROVAL_REJECTED', 'APPROVAL_CANCELLED', 'APPROVAL_UNAVAILABLE', 'INVALID_ARGS', 'UNKNOWN_TOOL'].includes(code)) {
     return operation === HISTORY ? '历史报告查询未发出，未提供附件。' : '本次未发出研判调用，未认领事件，也未生成报告。'
   }

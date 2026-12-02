@@ -17,8 +17,8 @@ test('威胁研判仅允许一次已确认校验失败后的同轮修正', async
   const name = 'mcp__threat-compositions__submit_threat_judgement'
   const run_id = 'run-9eed621f-e9d7-461d-8d7c-3647cacab6af'
   const events = agent.session.snapshotEvents()
-  const invoke = async (callId, status) => {
-    const call = { name, callId, agent, arguments: { run_id } }
+  const invoke = async (callId, status, outcome = { kind: 'fast' }) => {
+    const call = { name, callId, agent, arguments: { run_id, outcome } }
     events.push({ type: 'tool/call', seq: events.length + 1,
       data: { callId, name, arguments: JSON.stringify(call.arguments) } })
     const result = await hooks.reduceRight((next, hook) => () => hook(call, next),
@@ -31,11 +31,17 @@ test('威胁研判仅允许一次已确认校验失败后的同轮修正', async
   }
   assert.equal((await invoke('first', 'validation_failed')).marker, 'executed')
   assert.equal((await invoke('correction', 'validation_failed')).marker, 'executed')
-  assert.equal((await invoke('third')).isError, true)
-  events.push({ type: 'turn/end', seq: events.length + 1 }, { type: 'turn/start', seq: events.length + 2 },
+  assert.equal((await invoke('third')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  const newTurn = () => events.push({ type: 'turn/end', seq: events.length + 1 }, { type: 'turn/start', seq: events.length + 2 },
     { type: 'user/message', seq: events.length + 3, data: { id: 'new-request', source: { kind: 'user' } } })
+  newTurn()
   assert.equal((await invoke('new-turn', 'unknown')).marker, 'executed')
   assert.equal((await invoke('uncertain-retry')).isError, true)
+  newTurn()
+  const malformed = await invoke('string-outcome', undefined, '{"kind":"fast"}')
+  assert.equal(malformed.error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  assert.match(malformed.error.message, /尚未启动提交编排.*停止本轮提交/u)
+  assert.equal((await invoke('after-malformed')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
 })
 
 test('inspection preview cannot create a schedule, and recovery candidates cannot use dispatch history', () => {

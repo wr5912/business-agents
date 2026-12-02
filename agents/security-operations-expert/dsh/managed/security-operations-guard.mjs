@@ -469,7 +469,10 @@ const THREAT_SUBMIT = 'mcp__threat-compositions__submit_threat_judgement'
 function threatSubmissionBlock(exec, canonicalName) {
   const turn = activeUserTurn(exec.agent)
   if (!turn || exec.parent) return '没有可核对的本轮用户请求，本次未提交研判。'
-  const run = exec.arguments?.run_id
+  const { run_id: run, outcome } = exec.arguments ?? {}
+  if (typeof run !== 'string' || !run || !outcome || typeof outcome !== 'object' || Array.isArray(outcome)) {
+    return '提交参数校验未通过，尚未启动提交编排。请停止本轮提交，保留原取证记录和已有结论。'
+  }
   const current = turn.events.find(event => event.type === 'tool/call' && event.data.callId === exec.callId)
   const past = turn.events.filter(event => event.seq > turn.user.seq && (!current || event.seq < current.seq))
   const prior = past.filter(event => {
@@ -836,7 +839,11 @@ export function apply(ctx, _config, dependencies = {}) {
     const tool = canonicalName(exec.name)
     if (tool === THREAT_SUBMIT) {
       const message = threatSubmissionBlock(exec, canonicalName)
-      return message ? { isError: true, error: { message }, content: [{ type: 'text', text: message }] } : next()
+      return message ? {
+        isError: true,
+        error: { message, info: { code: 'THREAT_SUBMISSION_BLOCKED' } },
+        content: [{ type: 'text', text: message }],
+      } : next()
     }
     if (tool !== 'mcp__threat-compositions__prepare_threat_evidence') return next()
     const turn = activeUserTurn(exec.agent)
