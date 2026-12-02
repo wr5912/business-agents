@@ -277,6 +277,10 @@ test('已注册的手工和定时研判只使有关卡片缓存失效，下次�
   const { notificationEvents, ctx, handlers, start, invoke, readNotifications } = createOverviewFixture(t)
   const idA = 'INC-20261121-000001', idB = 'INC-20261121-000002', idHidden = 'INC-20261121-000003'
   const manuallyBound = 'mcp__verified_threat_binding__analyze_threat_incident'
+  const prepareBound = 'mcp__verified_threat_binding__prepare_threat_evidence'
+  const submitBound = 'mcp__verified_threat_binding__submit_threat_judgement'
+  const bindings = new Map([['analyze_threat_incident', manuallyBound], ['prepare_threat_evidence', prepareBound],
+    ['submit_threat_judgement', submitBound]])
   const scheduleTool = 'analyze_pending_threat_incidents'
   const time = Date.now()
   const version = new Map([[idA, 1], [idB, 1]])
@@ -285,7 +289,7 @@ test('已注册的手工和定时研判只使有关卡片缓存失效，下次�
   let scheduledMarker = false
   const fixtureTransport = () => assert.fail('定向测试不得访问网络')
   ctx.mcpSessionManager = {
-    resolveTool(group, raw) { assert.equal(group, 'threat-compositions'); assert.equal(raw, 'analyze_threat_incident'); return manuallyBound },
+    resolveTool(group, raw) { assert.equal(group, 'threat-compositions'); return bindings.get(raw) },
     groupUrl(group) { assert.equal(group, 'threat-analysis-runtime'); return target },
     groupFetch(group) { assert.equal(group, 'threat-analysis-runtime'); return fixtureTransport },
   }
@@ -308,7 +312,8 @@ test('已注册的手工和定时研判只使有关卡片缓存失效，下次�
     return response.body.items.map(item => item.state)
   }
   const toolResult = (name, args, results) => handlers.get('tools/result')({ name, arguments: args,
-    callId: `fixture-${reads.length}`, agent: { session: { id: 'offline' } } }, { isError: false, value: { status: 'completed', results } })
+    callId: `fixture-${reads.length}`, agent: { session: { id: 'offline' } } },
+  { isError: false, value: name === submitBound ? { structuredContent: { results } } : { status: 'completed', results } })
   assert.deepEqual(await readStates(), ['pending', 'pending'])
   assert.deepEqual(reads.splice(0).sort(), [idA, idB])
   await invoke('/api/security-operations/notifications/read', 'POST', JSON.stringify({ eventKey: `incident:${idB}`, updatedAt: time }))
@@ -319,11 +324,11 @@ test('已注册的手工和定时研判只使有关卡片缓存失效，下次�
   assert.deepEqual(await readStates(), ['pending', 'pending'])
   assert.deepEqual(reads, [], '猜测名称、报告查询和非受信批次不能使缓存失效')
 
-  await handlers.get('tools/execute')({ name: manuallyBound, arguments: { incident_ids: [idA, idA] } }, async () => {})
+  await handlers.get('tools/execute')({ name: prepareBound, arguments: { incident_id: idA } }, async () => {})
   assert.deepEqual(await readStates(), ['pending', 'pending'])
   assert.deepEqual(reads.splice(0), [idA], '受信手工入口开始时刷新选中事件，保留其他事件缓存')
   version.set(idA, 2)
-  toolResult(manuallyBound, { incident_id: idA })
+  toolResult(submitBound, {}, [{ incident_id: idA }])
   assert.deepEqual(await readStates(), ['completed', 'pending'])
   assert.deepEqual(reads.splice(0), [idA])
   assert.equal((await readNotifications()).items.find(item => item.incidentId === idB).isRead, true)

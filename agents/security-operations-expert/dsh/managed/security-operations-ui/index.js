@@ -67,17 +67,23 @@ const MAX_NOTIFICATION_BODY = 16 * 1024
 const MAX_TEXT = 4000
 const THREAT_GROUP = 'threat-compositions'
 const THREAT_START = 'analyze_threat_incident'
+const THREAT_PREPARE = 'prepare_threat_evidence'
+const THREAT_SUBMIT = 'submit_threat_judgement'
 const THREAT_BATCH = 'analyze_pending_threat_incidents'
 const SCHEDULE_TOOL = Symbol.for('security-operations.threat-schedule-tool')
 const incidentId = id => typeof id === 'string' && id.length === 19 && /^INC-\d{8}-\d{6}$/.test(id)
 
 function threatRefreshIds(ctx, exec, result) {
   if (typeof exec.name !== 'string') return []
-  const registered = exec.name.startsWith('mcp__') ? ctx.mcpSessionManager?.resolveTool?.(THREAT_GROUP, THREAT_START) : undefined
-  if (exec.name === THREAT_START || registered && exec.name === registered) {
+  const registered = name => exec.name.startsWith('mcp__') && ctx.mcpSessionManager?.resolveTool?.(THREAT_GROUP, name) === exec.name
+  if (exec.name === THREAT_START || registered(THREAT_START) || registered(THREAT_PREPARE)) {
     const args = exec.arguments
     const ids = Array.isArray(args?.incident_ids) ? args.incident_ids : [args?.incident_id]
     return ids.length <= 10 ? ids.filter(incidentId) : []
+  }
+  if (registered(THREAT_SUBMIT)) {
+    const row = result?.value?.structuredContent?.results?.[0]
+    return incidentId(row?.incident_id) ? [row.incident_id] : []
   }
   if (exec.name !== THREAT_BATCH || result?.isError !== false
     || ctx.get?.('tools')?.get(exec.name, exec.agent, exec.toolSet)?.[SCHEDULE_TOOL] !== true) return []

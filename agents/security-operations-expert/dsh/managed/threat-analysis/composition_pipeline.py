@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import json
 import os
 import signal
 import sys
@@ -10,11 +11,14 @@ import time
 from pathlib import Path
 
 import evidence_collection as evidence
-from dsh_runner import (_attach_rule_stage, _finish_completed, checkpoint, infer_complete,
-                        read_json)
+from dsh_runner import (_attach_rule_stage, _finish_completed, _rule_gate_inputs, _rule_gate_settings,
+                        checkpoint, infer_complete, read_json)
+from model_inference import normalize_and_validate
 from mcp_gateway import McpGateway
 from result_delivery import failure_markdown
 from result_storage import (SocJudgementClient, SocWriteError, build_failure_writeback)
+from rule_response import RuleError
+from rule_validation import validate_suggestions
 
 
 def judgement_code(error):
@@ -153,7 +157,80 @@ class IncidentStages:
             run['report_status'] = 'not_saved'
         return {'phase': self.phase, 'result': run, 'report_html': report}
 
-    def step(self, phase):
+    def freeze(self):
+        stage = {'infer': 'full', 'write': 'fast' if self.run['status'] == 'completed' else 'failure'}[self.phase]
+        files = {}
+        if stage == 'full':
+            for leaf in ('five-source-output.json', 'manifest.json'):
+                path = self.output / 'fusion' / leaf
+                if path.is_file():
+                    files[leaf] = path.read_text(encoding='utf-8')
+            self.run['input_sha256'] = hashlib.sha256(files['five-source-output.json'].encode()).hexdigest()
+        self.phase = 'done'
+        return {'route': stage, 'run': self.run, 'files': files,
+                'threshold': _rule_gate_settings()['low_confidence_threshold']}
+
+    def restore(self, value):
+        snapshot = value['snapshot']
+        run = snapshot['run']
+        if self.phase != 'claim' or any(run[key] != self.run[key] for key in ('incident_id', 'run_id')):
+            raise ValueError('snapshot identity mismatch')
+        self.run, self.disposition = run, {'claim_status': 'claimed'}
+        decision = value['outcome']
+        kind = decision['kind']
+        if kind == 'fast':
+            if snapshot['route'] != 'fast':
+                raise ValueError('snapshot has no deterministic verdict')
+        elif kind == 'failure':
+            if snapshot['route'] not in ('failure', 'full'):
+                raise ValueError('snapshot already has a deterministic verdict')
+            self.run.update(status='model_failed' if snapshot['route'] == 'full' else 'evidence_failed',
+                            error_type=decision['reason'])
+        elif kind == 'result' and snapshot['route'] == 'full':
+            fusion = self.output / 'fusion'
+            fusion.mkdir()
+            for leaf in ('five-source-output.json', 'manifest.json'):
+                if leaf in snapshot['files']:
+                    (fusion / leaf).write_text(snapshot['files'][leaf], encoding='utf-8')
+            raw = (fusion / 'five-source-output.json').read_bytes()
+            if hashlib.sha256(raw).hexdigest() != self.run['input_sha256']:
+                raise ValueError('snapshot bytes do not match')
+            self.native_verdict(decision, json.loads(raw))
+        else:
+            raise ValueError('outcome does not match the frozen path')
+        self.phase = 'write'
+        return {'phase': self.phase}
+
+    def native_verdict(self, decision, five_source):
+        incoming = decision['judgement']
+        if incoming.get('rule_optimization_suggestions') != []:
+            raise ValueError('baseline suggestions must be empty')
+        audit = {}
+        save = audit.__setitem__
+        result, warnings, _, _ = normalize_and_validate(incoming, five_source, strict_evidence=True, audit=save)
+        validation = {'status': 'passed_with_warnings' if warnings else 'passed', 'warnings': warnings}
+        self.run.update(status='completed', result=result, validation=validation,
+                        reasoning='business_agent', llm_invoked=True)
+        suggestions = decision.get('suggestions')
+        if suggestions is None:
+            return
+        _, _, gate = _rule_gate_inputs(self.run, self.output)
+        if gate['gate_status'] != 'collect':
+            self.run['rule_suggestions'] = {'status': 'rejected', 'reason': 'rule_gate_closed'}
+            return
+        audit = {}
+        try:
+            result['rule_optimization_suggestions'] = validate_suggestions(
+                json.dumps(suggestions, ensure_ascii=False), {'incident_id': self.run['incident_id'], 'five_source': five_source}, audit)
+            self.run['rule_suggestions'] = audit['projection']
+        except RuleError as error:
+            self.run['rule_suggestions'] = {'status': 'rejected', **error.record()}
+
+    def step(self, phase, value=None):
+        if phase == 'freeze':
+            return self.freeze()
+        if phase == 'restore':
+            return self.restore(value)
         if phase != self.phase or phase == 'done':
             raise ValueError('stage does not follow the bound incident state')
         if phase == 'claim':
@@ -192,7 +269,6 @@ def deadline(_sig, _frame):
 
 def main():
     # 只解析固定节点消息，不从请求接收程序、路径、连接或凭据。
-    import json
     import threading
 
     os.umask(0o077)
@@ -222,7 +298,14 @@ def main():
     options = receive()
     stages = IncidentStages(options['incident_id'], options['run_id'], options['directory'], options['model'], request)
     while stages.phase != 'done':
-        emit('stage', stages.step(receive()['phase']))
+        message = receive()
+        try:
+            emit('stage', stages.step(message['phase'], message.get('value')))
+        except ValueError as error:
+            if message['phase'] != 'restore':
+                raise
+            emit('stage', {'error': str(error)[:600]})
+            break
 
 
 if __name__ == '__main__':

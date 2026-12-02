@@ -197,6 +197,24 @@ def extract_json_output(response: Mapping[str, Any]) -> dict[str, Any]:
     return parsed
 
 
+def normalize_and_validate(output, five_source, *, strict_evidence, audit):
+    output, normalization = normalize_entity_references(output, five_source)
+    audit("entity-reference-normalization.json", normalization)
+    output, fact_normalization = normalize_fact_attributes(output, five_source)
+    audit("fact-attribute-normalization.json", fact_normalization)
+    warnings = validate_normalized(output, five_source, strict_evidence=strict_evidence)
+    return output, warnings, normalization, fact_normalization
+
+
+def validate_normalized(output, five_source, *, strict_evidence):
+    warnings = validate_forced_output(output, five_source)
+    if strict_evidence:
+        mismatch = next((warning for warning in warnings if " value does not match input: " in warning), None)
+        if mismatch:
+            raise ValueError(mismatch)
+    return warnings
+
+
 def run_inference(
     *,
     five_source: Mapping[str, Any],
@@ -289,11 +307,7 @@ def run_inference(
         forced_output, fact_normalization = normalize_fact_attributes(forced_output, five_source)
         _write_json(output_dir / "fact-attribute-normalization.json", fact_normalization)
         # 原完整校验先看归一化原文；建议缺失、类型非法或其他字段失败不由投影修好。
-        warnings = validate_forced_output(forced_output, five_source)
-        if strict_evidence:
-            mismatch = next((warning for warning in warnings if " value does not match input: " in warning), None)
-            if mismatch:
-                raise ValueError(mismatch)
+        warnings = validate_normalized(forced_output, five_source, strict_evidence=strict_evidence)
     except Exception as exc:
         _write_json(
             output_dir / "validation.json",

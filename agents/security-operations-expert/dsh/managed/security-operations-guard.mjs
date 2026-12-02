@@ -14,7 +14,6 @@ import { assetOnboardingBackground, businessAccessRequest, deviceOfflineRequest,
 import { inventoryTargetForTurn, markNamedAccessSubmitted, namedAccessEndpoints, selectedAssetTargets,
   targetBindingProblem, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 import { selectTroubleshootingRun } from './security-report-source.mjs'
-import { runBusinessJudgement } from './threat-analysis/business-judgement.mjs'
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager', 'llm']
@@ -139,7 +138,8 @@ export const TOOL_ROUTES = Object.freeze({
     'mcp__sec-ops__get_event_by_id',
   ]),
   threatAnalysis: Object.freeze([
-    'mcp__threat-compositions__analyze_threat_incident',
+    'mcp__threat-compositions__prepare_threat_evidence',
+    'mcp__threat-compositions__submit_threat_judgement',
     'mcp__threat-compositions__get_threat_judgement_report',
     'mcp__threat-compositions__get_composition_run',
     'mcp__threat-compositions__get_composition_artifact',
@@ -803,27 +803,23 @@ export function apply(ctx, _config, dependencies = {}) {
   })
   const threatStarts = new WeakMap()
   ctx.on('tools/execute', async (exec, next) => {
-    if (canonicalName(exec.name) !== 'mcp__threat-compositions__analyze_threat_incident') return next()
+    if (canonicalName(exec.name) !== 'mcp__threat-compositions__prepare_threat_evidence') return next()
     const turn = activeUserTurn(exec.agent)
-    const first = turn && threatStarts.get(exec.agent.session)
+    const session = exec.agent.session
+    const previous = threatStarts.get(session)
+    const seen = previous?.seq === turn?.boundary.seq ? previous?.seen ?? new Set() : new Set()
+    const id = exec.arguments?.incident_id
     let message
     if (!turn || exec.parent) message = '没有可核对的本轮用户请求，本次未发起研判。'
-    else if (first === turn.boundary.seq) message = '本轮已发起过研判。请核对原运行，不能再次认领或改领。'
+    else if (seen.has(id)) message = '本轮已尝试认领该事件，请核对原运行。'
+    else if (seen.size >= 10) message = '本轮最多研判 10 件，请先核对已受理事件。'
     else if ([...(exec.agent.inbox?.nextTurn ?? []), ...(exec.agent.inbox?.nextStep ?? [])].some(item => item?.source?.kind === 'user')) {
       message = '收到新的用户消息，请先处理改参或取消。本次未发起研判。'
     }
     if (message) return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
-    // 在派发前登记，同轮并发或回执未知不获得第二次机会；原运行查询不受影响。
-    threatStarts.set(exec.agent.session, turn.boundary.seq)
-    try {
-      const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(35 * 60_000)])
-      const receipt = await runBusinessJudgement(ctx, exec, undefined, signal)
-      const content = [{ type: 'text', text: JSON.stringify(receipt) }]
-      return { isError: false, value: { content, structuredContent: receipt }, content }
-    } catch {
-      const message = '研判启动回执未确认。请查询本轮运行，避免重复认领。'
-      return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
-    }
+    seen.add(id)
+    threatStarts.set(session, { seq: turn.boundary.seq, seen })
+    return next()
   })
   const faultStarts = new WeakMap()
   ctx.on('tools/execute', async (exec, next) => {

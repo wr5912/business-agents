@@ -12,6 +12,7 @@ export const REPORT_ROUTE = '/api/threat-analysis/reports'
 export const SESSION_REPORT_ROUTE = '/api/threat-analysis/session-report'
 const GROUP = 'threat-compositions'
 const START = 'analyze_threat_incident'
+const SUBMIT = 'submit_threat_judgement'
 const BATCH = 'analyze_pending_threat_incidents'
 const SCHEDULE_TOOL = Symbol.for('security-operations.threat-schedule-tool')
 const HISTORY = 'get_threat_judgement_report'
@@ -268,14 +269,16 @@ function resultRows(value, operation, args, runId) {
     return [{ incident_id: value.incident_id, status: 'completed', report: { id: summary.artifact_id,
       filename: summary.filename, contentType: summary.content_type, bytes: summary.bytes, sha256: summary.sha256 } }]
   }
-  const manual = operation === START
+  const manual = operation === START || operation === SUBMIT
   if (!['completed', 'failed', ...(manual ? ['partial', 'unknown'] : [])].includes(value.status)
     || !Array.isArray(value.results) || value.results.length > (manual ? 10 : 100)
     || value.results.some(row => !record(row) || !valid(INCIDENT, row.incident_id) || typeof row.status !== 'string'
       || (row.run_id !== undefined ? !valid(RUN, row.run_id) || row.run_id === runId
         : row.status === 'completed' || manual && row.claim_status !== 'not_attempted')
       || manual && !['claimed', 'rejected', 'unknown', 'not_attempted'].includes(row.claim_status))) fail()
-  if (manual) inScope(value.results.map(row => row.incident_id), requestedIncidents(args))
+  if (operation === START) inScope(value.results.map(row => row.incident_id), requestedIncidents(args))
+  if (operation === SUBMIT && (value.prepare_run_id !== args.run_id || value.results.length !== 1
+    || value.results[0].run_id !== args.run_id)) fail()
   for (const key of ['incident_id', 'run_id']) {
     const entries = value.results.map(row => row[key]).filter(item => item !== undefined)
     if (new Set(entries).size !== entries.length) fail()
@@ -403,6 +406,7 @@ const unknownReport = '本次报告状态未知，未提供附件；请核对同
 
 function executionFailure(operation, error) {
   const code = error?.info?.code
+  if (operation === SUBMIT) return '未取得可核对的提交回执。请核对原取证与提交运行。'
   if (['ABORTED_BEFORE_DISPATCH', 'APPROVAL_REJECTED', 'APPROVAL_CANCELLED', 'APPROVAL_UNAVAILABLE', 'INVALID_ARGS', 'UNKNOWN_TOOL'].includes(code)) {
     return operation === HISTORY ? '历史报告查询未发出，未提供附件。' : '本次未发出研判调用，未认领事件，也未生成报告。'
   }
@@ -443,7 +447,7 @@ function registerDelivery(ctx, dependencies) {
   const pendingFiles = new WeakMap()
   let pipeline
   const operationOf = exec => exec.name === BATCH && admitted(exec)?.[SCHEDULE_TOOL] === true ? BATCH
-    : actual(exec, START) ? START : actual(exec, HISTORY) ? HISTORY : undefined
+    : actual(exec, SUBMIT) ? SUBMIT : actual(exec, START) ? START : actual(exec, HISTORY) ? HISTORY : undefined
 
   // 正文只允许本插件按本次调用核验后的制品 ID 在原生执行管线内取回。普通模型调用（包括程序子调用）不能读正文。
   ctx.tools.guard(exec => {
@@ -471,6 +475,7 @@ function registerDelivery(ctx, dependencies) {
       const root = unwrap(result.value, operation === BATCH ? 'local' : 'mcp')
       // 跳过、阻塞等未创建 Run 的定时状态继续由原定时工具交付。
       if (operation === BATCH && root.run_id === undefined) return decision
+      if (operation === SUBMIT && !root.results) return decision
       if (!valid(RUN, root.run_id)) fail()
       runId = root.run_id
       const groupDigest = () => ctx.mcpSessionManager.currentGroup?.(GROUP, 2)?.targetDigest
