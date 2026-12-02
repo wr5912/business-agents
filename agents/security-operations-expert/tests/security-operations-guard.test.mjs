@@ -209,50 +209,37 @@ test('手工研判只调用实际注册的原生编排，旧委派、本地工�
   assert.match(decide({ agent: root, name: 'delegate_response_planning' }), /默认拒绝/u)
 })
 
-test('同一轮只允许一次实际研判派发，回执未知后保留原运行查询', async () => {
-  const group = 'threat-compositions', start = `mcp__${group}__analyze_threat_incident`
+test('同一轮每件事件只认领一次，仍可认领其他事件或查询原运行', async () => {
+  const group = 'threat-compositions'
+  const start = `mcp__${group}__prepare_threat_evidence`
   const executeHooks = []
-  let calls = 0, release
-  const pending = new Promise(resolve => { release = resolve })
+  const dispatched = []
   apply({
     tools: { guard() {} },
-    mcpSessionManager: {
-      resolveTool: (source, op) => `mcp__${source}__${op}`,
-      groupUrl: () => 'http://fixture.invalid/mcp/groups/threat-compositions/v2',
-      groupFetch: () => async (_url, request) => {
-        assert.equal(JSON.parse(request.body).method, 'hep/workflow/exchange')
-        assert.equal(JSON.parse(request.body).params.action, 'start')
-        calls++
-        return pending
-      },
-    },
+    mcpSessionManager: { resolveTool: (source, op) => `mcp__${source}__${op}` },
     on: (name, hook) => { if (name === 'tools/execute') executeHooks.push(hook) },
   })
-  const agent = activeRequest('请研判例行盘点事件 INC-20261010-000001')
-  agent.model = { current: () => ({ provider: 'fixture', model: 'fixture' }) }
-  const args = { incident_id: 'INC-20261010-000001' }
+  const agent = activeRequest('请研判例行盘点事件 INC-20261010-000001、INC-20261010-000002')
+  const firstId = 'INC-20261010-000001', secondId = 'INC-20261010-000002'
   const events = agent.session.snapshotEvents()
   const run = (exec, next) => executeHooks.reduceRight((continuation, hook) => () => hook(exec, continuation), next)()
-  const request = { agent, name: start, arguments: args, callId: 'first', signal: AbortSignal.timeout(1000) }
-  const dispatch = () => assert.fail('原生研判必须经当前会话交接')
-  const noUser = await run({ ...request, agent: { session: { snapshotEvents: () => [] } } }, dispatch)
+  const request = { agent, name: start, arguments: { incident_id: firstId }, callId: 'first' }
+  const dispatch = id => () => { dispatched.push(id); return 'receipt' }
+  const noUser = await run({ ...request, agent: { session: { snapshotEvents: () => [] } } }, dispatch(firstId))
   assert.match(noUser.error.message, /本轮用户请求/u)
   agent.inbox = { nextTurn: [{ source: { kind: 'user' } }], nextStep: [] }
-  const cancelled = await run(request, dispatch)
-  assert.match(cancelled.error.message, /新的用户消息/u)
-  assert.equal(calls, 0)
+  assert.match((await run(request, dispatch(firstId))).error.message, /新的用户消息/u)
+  assert.deepEqual(dispatched, [])
   agent.inbox.nextTurn = []
-  const first = run(request, dispatch)
-  const overlapping = await run({ ...request, callId: 'second', arguments: { incident_id: 'INC-20261010-000002' } }, dispatch)
-  assert.match(overlapping.error.message, /已发起过研判/u)
-  release(Response.json({ error: { message: '结果未知' } }))
-  await first
-  assert.match((await run({ ...request, callId: 'retry' }, dispatch)).error.message, /核对原运行/u)
-  assert.equal(calls, 1)
+  const first = run(request, dispatch(firstId))
+  assert.match((await run({ ...request, callId: 'retry' }, dispatch(firstId))).error.message, /核对原运行/u)
+  assert.equal(await first, 'receipt')
+  assert.equal(await run({ ...request, callId: 'second', arguments: { incident_id: secondId } }, dispatch(secondId)), 'receipt')
+  assert.deepEqual(dispatched, [firstId, secondId])
   assert.equal(await run({ ...request, name: `mcp__${group}__get_composition_run` }, () => 'read-only'), 'read-only')
   events.push({ type: 'turn/end', seq: 3 }, { type: 'turn/start', seq: 4 }, { ...events[1], seq: 5 })
-  await run({ ...request, callId: 'new-request' }, dispatch)
-  assert.equal(calls, 2)
+  assert.equal(await run({ ...request, callId: 'new-request' }, dispatch(firstId)), 'receipt')
+  assert.deepEqual(dispatched, [firstId, secondId, firstId])
 })
 
 test('同一用户请求只启动一个排故 Run，重复调用不覆盖原报告来源', async () => {
