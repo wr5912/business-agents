@@ -1,17 +1,17 @@
-// Observe the native stream; model routing, retry and tool execution stay owned
-// by DSH. Record only numeric usage and identities, never generated content.
+// Record numeric usage and identities without recording generated content.
 export const name = 'model-output-budget'
+const threatMaxTokens = 32768
 
 function position(events) {
-  let module = null, operation = null, context_window = null
+  let module = null, previousModule = null, operation = null, context_window = null
   for (const event of events) {
-    if (event.type === 'turn/start') { module = null; operation = null }
+    if (event.type === 'turn/start') { previousModule = module ?? previousModule; module = null; operation = null }
     if (event.type === 'request/context') context_window = event.data?.contextWindow ?? context_window
     if (event.type !== 'tool/call') continue
     const tool = event.data?.name ?? ''
     let args
     try { args = JSON.parse(event.data.arguments ?? '{}') ?? {} } catch { args = {} }
-    if (tool === 'skill' && ['security-inspection', 'fault-analysis', 'asset-onboarding'].includes(args.name)) {
+    if (tool === 'skill' && ['security-inspection', 'fault-analysis', 'asset-onboarding', 'threat-analysis'].includes(args.name)) {
       module = args.name; operation = 'skill'
     } else if (tool === 'asset_onboarding') {
       module = 'asset-onboarding'; operation = ['status', 'inventory', 'inventory_lookup', 'inventory_evidence', 'attachments', 'read_excel', 'read_files', 'read_markdown', 'discover', 'resume', 'query', 'compound_review', 'preview', 'ui_event', 'commit', 'receipt', 'cancel'].includes(args.action) ? args.action : null
@@ -19,18 +19,42 @@ function position(events) {
       module = 'security-inspection'; operation = tool.split('__').at(-1)
     } else if (tool.startsWith('mcp__troubleshooting-compositions__')) {
       module = 'fault-analysis'; operation = tool.split('__').at(-1)
+    } else if (tool.startsWith('mcp__threat-compositions__')) {
+      module = 'threat-analysis'; operation = tool.split('__').at(-1)
     } else if (tool === 'export_security_report' && ['inspection', 'fault'].includes(args.kind)) {
       module = args.kind === 'inspection' ? 'security-inspection' : 'fault-analysis'; operation = 'export_security_report'
     }
   }
-  return { module, operation: typeof operation === 'string' ? operation.slice(0, 80) : null, context_window }
+  return { module, previousModule, operation: typeof operation === 'string' ? operation.slice(0, 80) : null, context_window }
 }
 
 export function apply(ctx) {
   const active = new Map()
   ctx.on('agent/request', async ({ agent, turn, step, signal }, next) => {
     const config = await next()
-    active.set(agent.id, { agent, turn, step, signal })
+    const current = { agent, turn, step, signal }
+    const previous = active.get(agent.id)?.budget
+    active.set(agent.id, current)
+    let isThreat = false
+    try {
+      const { module, previousModule } = position(agent.session.snapshotEvents())
+      isThreat = (module ?? previousModule) === 'threat-analysis'
+    } catch { /* Session can be disposed before the request. */ }
+    const usesQwen = config.provider === 'local-qwen' && config.model === 'Qwen3.8-27B'
+    // DSH persists explicit request controls in its header, so restore the previous value when leaving this route.
+    if (previous && config.maxTokens === threatMaxTokens) {
+      if (isThreat && usesQwen) {
+        current.budget = previous
+        return config
+      }
+      const restored = { ...config, maxTokens: previous.maxTokens }
+      if (restored.maxTokens === undefined) delete restored.maxTokens
+      return restored
+    }
+    if (isThreat && usesQwen && (config.maxTokens ?? Infinity) > threatMaxTokens) {
+      current.budget = { maxTokens: config.maxTokens }
+      return { ...config, maxTokens: threatMaxTokens }
+    }
     return config
   })
   ctx.on('agent/disposed', ({ agent }) => active.delete(agent.id))

@@ -464,6 +464,36 @@ function activeUserTurn(agent) {
   if (boundary?.type === 'turn/start' && typeof user?.data?.id === 'string' && user.seq > boundary.seq) return { events, boundary, user }
 }
 
+const THREAT_SUBMIT = 'mcp__threat-compositions__submit_threat_judgement'
+
+function threatSubmissionBlock(exec, canonicalName) {
+  const turn = activeUserTurn(exec.agent)
+  if (!turn || exec.parent) return '没有可核对的本轮用户请求，本次未提交研判。'
+  const run = exec.arguments?.run_id
+  const current = turn.events.find(event => event.type === 'tool/call' && event.data.callId === exec.callId)
+  const past = turn.events.filter(event => event.seq > turn.user.seq && (!current || event.seq < current.seq))
+  const prior = past.filter(event => {
+    if (event.type !== 'tool/call' || canonicalName(event.data.name) !== THREAT_SUBMIT) return false
+    try {
+      const args = event.data.arguments
+      return (typeof args === 'string' ? JSON.parse(args) : args)?.run_id === run
+    } catch { return false }
+  })
+  if (!prior.length) return
+  if (prior.length > 1) return '本轮已尝试提交及修正，请报告实际停点并查询原提交运行。'
+  const first = prior[0]
+  const receipt = past.find(event => event.type === 'tool/result' && event.seq > first.seq
+    && event.data.message?.source?.kind === 'tool' && event.data.message.source.callId === first.data.callId
+    && event.data.message.toolCallId === first.data.callId)?.data.message
+  if (receipt?.role === 'tool' && !receipt.isError) {
+    try {
+      const value = JSON.parse(textOf(receipt))
+      if (value.ok === true && value.result?.status === 'validation_failed' && value.result.prepare_run_id === run) return
+    } catch { /* 只有明确的校验回执才可修正。 */ }
+  }
+  return '本轮没有明确的同案校验失败回执，请停止提交并查询原运行。'
+}
+
 function userText(event) {
   return event?.data?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n') ?? ''
 }
@@ -803,7 +833,12 @@ export function apply(ctx, _config, dependencies = {}) {
   })
   const threatStarts = new WeakMap()
   ctx.on('tools/execute', async (exec, next) => {
-    if (canonicalName(exec.name) !== 'mcp__threat-compositions__prepare_threat_evidence') return next()
+    const tool = canonicalName(exec.name)
+    if (tool === THREAT_SUBMIT) {
+      const message = threatSubmissionBlock(exec, canonicalName)
+      return message ? { isError: true, error: { message }, content: [{ type: 'text', text: message }] } : next()
+    }
+    if (tool !== 'mcp__threat-compositions__prepare_threat_evidence') return next()
     const turn = activeUserTurn(exec.agent)
     const session = exec.agent.session
     const previous = threatStarts.get(session)

@@ -192,6 +192,9 @@ class TestThreatAnalysisAutomation:
         client = SocJudgementClient.__new__(SocJudgementClient)
         expected = {"rows": [{"incidentId": "INC-20261010-000001"}], "total": 1}
         with patch.object(client, "invoke", return_value=expected) as invoke:
+            assert (expected) == (client.pending())
+            invoke.assert_called_once_with("pending", {"pageNum": 1, "pageSize": 10, "previewPriority": False})
+            invoke.reset_mock()
             assert (expected) == (client.pending(100))
         invoke.assert_called_once_with(
             "pending", {"pageNum": 1, "pageSize": 100, "previewPriority": False}

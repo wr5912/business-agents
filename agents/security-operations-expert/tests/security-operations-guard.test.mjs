@@ -10,6 +10,34 @@ function activeRequest(request, time) {
   return { session: { header: { delegationDepth: 0 }, snapshotEvents: () => events } }
 }
 
+test('威胁研判仅允许一次已确认校验失败后的同轮修正', async () => {
+  const hooks = []
+  apply({ tools: { guard() {} }, on: (name, hook) => { if (name === 'tools/execute') hooks.push(hook) } })
+  const agent = activeRequest('研判指定事件')
+  const name = 'mcp__threat-compositions__submit_threat_judgement'
+  const run_id = 'run-9eed621f-e9d7-461d-8d7c-3647cacab6af'
+  const events = agent.session.snapshotEvents()
+  const invoke = async (callId, status) => {
+    const call = { name, callId, agent, arguments: { run_id } }
+    events.push({ type: 'tool/call', seq: events.length + 1,
+      data: { callId, name, arguments: JSON.stringify(call.arguments) } })
+    const result = await hooks.reduceRight((next, hook) => () => hook(call, next),
+      () => ({ marker: 'executed' }))()
+    if (status) events.push({ type: 'tool/result', seq: events.length + 1, data: { message: {
+      role: 'tool', toolCallId: callId, isError: false, source: { kind: 'tool', callId },
+      content: [{ type: 'text', text: JSON.stringify({ ok: true, result: { status, prepare_run_id: run_id } }) }],
+    } } })
+    return result
+  }
+  assert.equal((await invoke('first', 'validation_failed')).marker, 'executed')
+  assert.equal((await invoke('correction', 'validation_failed')).marker, 'executed')
+  assert.equal((await invoke('third')).isError, true)
+  events.push({ type: 'turn/end', seq: events.length + 1 }, { type: 'turn/start', seq: events.length + 2 },
+    { type: 'user/message', seq: events.length + 3, data: { id: 'new-request', source: { kind: 'user' } } })
+  assert.equal((await invoke('new-turn', 'unknown')).marker, 'executed')
+  assert.equal((await invoke('uncertain-retry')).isError, true)
+})
+
 test('inspection preview cannot create a schedule, and recovery candidates cannot use dispatch history', () => {
   const guard = createSecurityOperationsGuard({ registeredMcp: () => true })
   const preview = activeRequest('我想建立每 10 分钟执行一次的周期常规巡检，但先不要创建。')

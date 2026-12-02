@@ -104,7 +104,7 @@ class SocJudgementClient:
             raise ValueError('SOC claim missing judgementId')
         return data
 
-    def pending(self, page_size=100):
+    def pending(self, page_size=10):
         if isinstance(page_size, bool) or not isinstance(page_size, int) or not 1 <= page_size <= 100:
             raise ValueError('pending page size must be between 1 and 100')
         return self.invoke('pending', {'pageNum': 1, 'pageSize': page_size,

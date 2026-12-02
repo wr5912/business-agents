@@ -79,3 +79,22 @@ test('failure to read a session snapshot cannot prevent the model call',async()=
   for await(const value of f.hooks.get('llm/stream')(f.options,async function*(){yield{type:'finish',reason:{kind:'stop'}}}))seen.push(value)
   assert.equal(seen[0].reason.kind,'stop');assert.equal(f.logs[0].module,null)
 })
+
+test('resumed threat analysis bounds the Qwen request and restores the prior budget on workflow change', async () => {
+  const { hooks, agent, options } = await fixture()
+  const events = [
+    { type: 'tool/call', data: { name: 'skill', arguments: '{"name":"threat-analysis"}' } },
+    { type: 'tool/call', data: { name: 'mcp__threat-compositions__prepare_threat_evidence', arguments: '{}' } },
+    { type: 'turn/start' },
+  ]
+  agent.session.snapshotEvents = () => events
+  const route = { provider: 'local-qwen', model: 'Qwen3.8-27B' }
+  const request = config => hooks.get('agent/request')({ agent, turn: 4, step: 1, signal: options.signal }, async () => config)
+  assert.deepEqual(await request({ ...route, maxTokens: 8192 }), { ...route, maxTokens: 8192 })
+  assert.deepEqual(await request({ provider: 'another', model: route.model }), { provider: 'another', model: route.model })
+  const capped = await request(route)
+  assert.deepEqual(capped, { ...route, maxTokens: 32768 })
+  assert.deepEqual(await request(capped), capped)
+  events.push({ type: 'tool/call', data: { name: 'skill', arguments: '{"name":"fault-analysis"}' } })
+  assert.deepEqual(await request(capped), route)
+})
