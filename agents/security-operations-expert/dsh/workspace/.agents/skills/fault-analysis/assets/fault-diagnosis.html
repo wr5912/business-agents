@@ -124,6 +124,8 @@ button.device:hover .device-icon { background: #3a6355; translate: 0 -2px; }
   linear-gradient(currentColor,currentColor) 0 11px/100% 1.5px no-repeat, linear-gradient(currentColor,currentColor) 7px 0/1.5px 6px no-repeat,
   linear-gradient(currentColor,currentColor) 14px 5px/1.5px 7px no-repeat, linear-gradient(currentColor,currentColor) 7px 11px/1.5px 6px no-repeat; }
 .glyph.server::before { inset: 2px 1px; border: 2px solid; border-radius: 3px; background: linear-gradient(currentColor,currentColor) center/100% 1.5px no-repeat; }
+.glyph.router::before { content: ""; position: absolute; inset: 2px; border: 2px solid; border-radius: 50%; }
+.glyph.router::after { content: "⇄"; position: absolute; inset: 0; text-align: center; font: 700 15px/24px var(--sans); }
 .glyph.server::after { width: 3px; height: 3px; top: 6px; left: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 8px; }
 
 .wire {
@@ -326,7 +328,9 @@ button.device.offline:hover .device-icon { background: #415052; }
 .step.caution .evidence-link { color: #765218; border-color: #e7d2a7; background: #fff9ed; }
 .step.caution .evidence-link:hover, .step.caution .evidence-link[aria-expanded="true"] { background: #ffedcc; border-color: #b98e4a; }
 
-.graph-jump { color: #afebc8; text-decoration: underline; text-underline-offset: 3px; }
+.graph-jump { padding: 2px 0; border: 0; background: transparent; color: #afebc8;
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.graph-jump:focus-visible { outline-color: #9ae9bc; }
 .graph [aria-expanded="true"] .device-icon { outline: 2px solid #a2e6bf; outline-offset: 2px; }
 .graph .device.root[aria-expanded="true"] .device-icon { outline-color: #ffa797; }
 .graph .device.root .device-icon::after {
@@ -795,7 +799,9 @@ body:has(.result-card) { background: transparent; }
 .topology-route path { fill: none; stroke: currentColor; stroke-width: 2; }
 .topology-fault-mark circle { fill: #502e27; stroke: currentColor; }
 .topology-fault-mark text { fill: currentColor; font: 700 13px var(--sans); }
-.topology-route[data-route-type="probe"] path { stroke-dasharray: 6 4; }
+.topology-route[data-route-type="probe"] path { stroke-width: 2.4; stroke-linecap: round; }
+.topology-route[data-route-type="probe"] .topology-route-line { stroke-dasharray: 6 4; }
+.topology-route[data-route-type="probe"] .topology-probe-tip { stroke-dasharray: none; }
 .topology-route[data-route-type="candidate"] path { stroke-dasharray: 8 3 2 3; }
 .topology-route[data-link-status="fault"] path { stroke-dasharray: 9 4; stroke-width: 2.5; }
 .topology-route[data-link-status="pending"] path { stroke-dasharray: 5 4; }
@@ -1231,11 +1237,14 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     };
     const markers = ['business', 'probe', 'candidate', 'fault', 'conflict', 'pending'].map(type => {
       const attrs = ['fault', 'conflict', 'pending'].includes(type) ? `data-link-status="${type}"` : `data-route-type="${type}"`;
-      const shape = type === 'probe' ? 'M1 0 8 4 1 8Z' : 'M1 1 7 4 1 7';
-      return `<marker class="topology-arrow" ${attrs} id="fault-arrow-${type}" orient="auto" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="8" refX="8" refY="4"><path d="${shape}"/></marker>`;
+      const probe = type === 'probe';
+      const shape = probe ? 'M1 1 12 6 1 11Z' : 'M1 1 7 4 1 7';
+      return `<marker class="topology-arrow" ${attrs} id="fault-arrow-${type}" orient="auto" markerUnits="userSpaceOnUse" markerWidth="${probe ? 13 : 9}" markerHeight="${probe ? 12 : 8}" refX="${probe ? 12 : 8}" refY="${probe ? 6 : 4}"><path d="${shape}"/></marker>`;
     }).join('');
     const paths = routes.map(route => `<g class="topology-route" data-from="${route.from}" data-to="${route.to}" ${routeAttributes(route)}>`
-      + `<path marker-end="url(#fault-arrow-${routeStatus(route) || route.type})"/>`
+      + (route.type === 'probe'
+        ? '<path class="topology-route-line"/><path class="topology-probe-tip" marker-end="url(#fault-arrow-probe)"/>'
+        : `<path marker-end="url(#fault-arrow-${routeStatus(route) || route.type})"/>`)
       + (route.tone === 'fault' ? '<g class="topology-fault-mark"><circle r="7"/><text text-anchor="middle" y="4">×</text></g>' : '')
       + '</g>').join('');
     const labels = routes.map((route, i) => control('topology-route-label', steps[route.step],
@@ -1998,7 +2007,16 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     const sourceEndpoint = { ...report.input?.source, ...frozenSource, ip: sourceIp };
     const targetEndpoint = { ...report.input?.target, ...frozenTarget, ip: targetIp };
     const deviceEndpoint = { ...report.input?.asset, ...asObject(frozen.asset), ip: frozen.asset?.ip ?? report.input?.asset?.ip ?? objects.asset };
-    const fallbackNode = (endpoint, step) => ({ ...endpoint, step });
+    const deviceGlyphs = new Map([
+      ['host', 'screen'], ['endpoint', 'screen'], ['terminal', 'screen'], ['主机', 'screen'], ['终端', 'screen'],
+      ['server', 'server'], ['服务器', 'server'], ['firewall', 'wall'], ['防火墙', 'wall'],
+      ['switch', 'switch'], ['交换机', 'switch'], ['router', 'router'], ['路由器', 'router'],
+    ]);
+    const deviceGlyph = (assetType, fallback = 'node') => {
+      const type = String(assetType ?? '').trim().toLowerCase();
+      return type ? deviceGlyphs.get(type) ?? 'node' : fallback;
+    };
+    const fallbackNode = (endpoint, step, glyph) => ({ ...endpoint, step, glyph: deviceGlyph(endpoint.assetType, glyph) });
     const sourceSocStep = factSteps.get(byCheck.get('source-soc-state'));
     const targetSocStep = factSteps.get(byCheck.get('target-soc-state'));
     const sourceStep = fieldSteps.get('source-interface')
@@ -2019,10 +2037,9 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       const name = node.name === '源端' || node.name === '目标'
         ? endpoint.name ?? endpoint.hostname ?? endpoint.assetName ?? endpoint.asset_name : node.name;
       const step = itemStepForNode(node);
-      const type = String(node.assetType ?? endpoint.assetType ?? '').trim().toLowerCase();
-      const isFirewall = (step !== undefined && step === reviewStep) || /^(?:firewall|防火墙)$/u.test(type);
-      const glyph = node.ip && node.ip === sourceIp ? 'screen' : node.ip && node.ip === targetIp ? 'server'
-        : isFirewall ? 'wall' : /^(?:switch|交换机)$/u.test(type) ? 'switch' : 'node';
+      const fallback = node.ip && node.ip === sourceIp ? 'screen' : node.ip && node.ip === targetIp ? 'server' : 'node';
+      const glyph = step !== undefined && step === reviewStep ? 'wall'
+        : deviceGlyph(node.assetType ?? endpoint.assetType, fallback);
       return { ...endpoint, ...node, name, step, glyph };
     };
     if (offline) {
@@ -2054,8 +2071,8 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     } else if (sourceIp && targetIp && !candidateSections.length) {
       const edges = [{ step: fieldSteps.get('source-access') ?? pathStep ?? fieldSteps.get('instance-tcp'), label: '路径待核实' }];
       const nodes = [
-        { ...fallbackNode(sourceEndpoint, sourceStep), glyph: 'screen' },
-        { ...fallbackNode(targetEndpoint, targetLocation), glyph: 'server' },
+        fallbackNode(sourceEndpoint, sourceStep, 'screen'),
+        fallbackNode(targetEndpoint, targetLocation, 'server'),
       ];
       if (policyConfirmed && ![sourceIp, targetIp].includes(reviewEvent.observer)) {
         const firewall = { ip: reviewEvent.observer, step: reviewStep, glyph: 'wall' };
@@ -2094,7 +2111,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
           execution_failed: key === 'instance-tcp' ? 'TCP 探测未完成' : 'ICMP 探测未完成',
         })[observation.outcome];
         if (!label) continue;
-        probes[key] = { node: { ...endpoint, glyph, step },
+        probes[key] = { node: fallbackNode(endpoint, step, glyph),
           edge: { step, label, tone: linkWires[steps[step].tone] ?? 'pending' } };
         byObserver.set(point, probes);
       }
@@ -2110,8 +2127,8 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
 
     if (probes.length && !completePath && candidateSections.length && sourceIp && targetIp) {
       graph.unshift({ unverified: true, pendingStep: pathStep, nodes: [
-        { ...fallbackNode(sourceEndpoint, sourceStep), glyph: 'screen' },
-        { ...fallbackNode(targetEndpoint, targetLocation), glyph: 'server' },
+        fallbackNode(sourceEndpoint, sourceStep, 'screen'),
+        fallbackNode(targetEndpoint, targetLocation, 'server'),
       ], edges: [] });
     }
 
@@ -2194,7 +2211,8 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
         const left = icon.left - canvas.left;
         const top = box.top - canvas.top;
         return { left, right: left + icon.width, top, bottom: box.bottom - canvas.top,
-          x: left + icon.width / 2, y: icon.top - canvas.top + icon.height / 2 };
+          x: left + icon.width / 2, y: icon.top - canvas.top + icon.height / 2,
+          iconTop: icon.top - canvas.top, iconBottom: icon.bottom - canvas.top };
       });
       topology.querySelector('svg').setAttribute('viewBox', `0 0 ${canvas.width} ${canvas.height}`);
       routes.forEach((route, i) => {
@@ -2202,16 +2220,22 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
         const to = points[route.dataset.to];
         let path, x, y;
         if (route.dataset.routeType === 'probe') {
-          // Approach the observed device vertically so the arrow lands on its edge.
-          const sameRow = from.top === to.top;
-          const below = sameRow || from.top > to.top;
-          const start = sameRow || !below ? from.bottom + 2 : from.top - 2;
-          const end = below ? to.bottom + 2 : to.top - 2;
-          const sx = from.x + Math.sign(to.x - from.x) * 10;
-          const bend = sameRow ? Math.max(start, end) + 30 : (start + end) / 2;
-          path = `M${sx},${start} C${sx},${bend} ${to.x},${bend} ${to.x},${end}`;
-          x = (sx + to.x) / 2;
-          y = (start + end + bend * 6) / 8;
+          // Leave a short, solid approach so the arrow stays visible between dashes.
+          const sameRow = Math.abs(from.top - to.top) < 1;
+          const forward = to.x >= from.x;
+          const direction = forward ? 1 : -1;
+          const startX = from.x + direction * 9;
+          const startY = sameRow ? from.bottom + 2 : from.top > to.top ? from.iconTop - 3 : from.iconBottom + 3;
+          const endX = forward ? to.left - 3 : to.right + 3;
+          const endY = to.iconBottom - 6;
+          const approachX = endX - direction * 14;
+          const elbowX = approachX - direction * Math.min(54, Math.abs(endX - startX) / 2);
+          const elbowY = sameRow ? Math.max(startY, to.bottom) + 30 : (startY + endY) / 2;
+          const turnX = startX + (approachX - startX) * .35;
+          path = `M${startX},${startY} C${turnX},${elbowY} ${elbowX},${endY} ${approachX},${endY}`;
+          route.querySelector('.topology-probe-tip').setAttribute('d', `M${approachX},${endY} L${endX},${endY}`);
+          x = (from.x + to.x) / 2 + direction * 8;
+          y = Math.max((startY + elbowY * 3 + endY * 4) / 8 + 9, to.bottom + 17);
         } else if (Math.abs(from.x - to.x) > 12) {
           const forward = from.x < to.x;
           const start = forward ? from.right + 2 : from.left - 2;
@@ -2281,10 +2305,17 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     if (!tip) return;
     tip.textContent = '点击节点或链路查看依据';
     if (open && button.closest('.graph')) {
-      const jump = document.createElement('a');
+      const jump = document.createElement('button');
+      jump.type = 'button';
       jump.className = 'graph-jump';
-      jump.href = '#evidence-' + key;
+      jump.setAttribute('aria-controls', 'evidence-' + key);
       jump.textContent = '查看已展开的依据';
+      jump.addEventListener('click', () => {
+        const panel = document.getElementById('evidence-' + key);
+        panel.tabIndex = -1;
+        panel.focus({ preventScroll: true });
+        panel.scrollIntoView({ block: 'start' });
+      });
       tip.replaceChildren(jump);
     }
   });

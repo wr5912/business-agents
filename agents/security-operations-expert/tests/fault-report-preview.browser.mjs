@@ -15,8 +15,8 @@ const runId = 'run-preview-browser-fixture'
 const observed = '2026-12-01T14:36:19Z'
 const source = { name: '业务终端', ip: '192.0.2.24' }
 const target = { name: '业务服务', ip: '198.51.100.18' }
-const gateway = { name: '接入交换机', ip: '192.0.2.1' }
-const firewall = { name: '防火墙', ip: '192.0.2.2' }
+const gateway = { name: '接入交换机', ip: '192.0.2.1', assetType: 'switch' }
+const firewall = { name: '防火墙', ip: '192.0.2.2', assetType: 'firewall' }
 const path = { complete: true, nodes: [source, gateway, firewall, target] }
 const fact = (id, check, values) => ({ id, check, run_id: runId, execution_status: 'completed', observed_at: observed, ...values })
 const access = outcome => ({ check: 'source-access', tool: 'endpoint-observation', reason: '核对源设备访问业务的情况',
@@ -127,7 +127,7 @@ try {
       assert.equal(await chat.locator('body').evaluate(el => el.scrollWidth <= innerWidth), true)
       assert.deepEqual(await chat.locator('.graph .device-icon .glyph').evaluateAll(
         icons => icons.map(icon => [icon.className, getComputedStyle(icon, '::before').content])
-      ), [['glyph screen', '""'], ['glyph node', '""'], [type === 'confirmed' ? 'glyph wall' : 'glyph node', '""'], ['glyph server', '""']])
+      ), [['glyph screen', '""'], ['glyph switch', '""'], ['glyph wall', '""'], ['glyph server', '""']])
       const rawStep = chat.locator('.step').filter({ has: chat.locator('.raw-evidence .log') }).first()
       await rawStep.locator('button.evidence-link').click()
       const packet = rawStep.locator('.raw-evidence .log').first()
@@ -256,16 +256,46 @@ try {
         assert.equal(await original.evaluate(path => getComputedStyle(path).strokeDasharray), '5px, 4px')
         assert.equal(await graph.locator('.topology-route-label[data-route-type="business"]').innerText(), '实际访问路径待核实')
       }
-      const probeLines = await graph.locator('g[data-route-type="probe"] path').evaluateAll(paths => paths.map(path => {
+      const probeLines = await graph.locator('g[data-route-type="probe"] .topology-route-line').evaluateAll(paths => paths.map(path => {
         const node = path.closest('.topology').querySelector(`[data-topology-node="${path.parentElement.dataset.from}"]`)
         const target = path.closest('.topology').querySelector(`[data-topology-node="${path.parentElement.dataset.to}"]`)
+        const tip = path.parentElement.querySelector('.topology-probe-tip')
+        const icon = target.querySelector('.device-icon').getBoundingClientRect()
+        const topology = path.closest('.topology')
+        const index = [...topology.querySelectorAll('.topology-route')].indexOf(path.parentElement)
+        const label = topology.querySelector(`[data-route-label="${index}"]`).getBoundingClientRect()
+        const canvas = topology.getBoundingClientRect()
+        const end = tip.getPointAtLength(tip.getTotalLength())
         return { d: path.getAttribute('d'), dash: getComputedStyle(path).strokeDasharray,
-          marker: path.getAttribute('marker-end'), upward: node.offsetTop > target.offsetTop }
+          marker: tip.getAttribute('marker-end'), solid: getComputedStyle(tip).strokeDasharray === 'none',
+          upward: node.offsetTop > target.offsetTop, labelClear: label.top >= target.getBoundingClientRect().bottom + 2,
+          nearIcon: Math.min(Math.abs(end.x - icon.left + canvas.left), Math.abs(end.x - icon.right + canvas.left)) <= 4
+            && end.y + canvas.top > icon.top && end.y + canvas.top < icon.bottom }
       }))
-      assert.ok(probeLines.every(line => line.d && line.dash === '6px, 4px' && line.marker && line.upward))
+      assert.ok(probeLines.every(line => line.d && line.dash === '6px, 4px' && line.marker && line.solid && line.upward && line.nearIcon && line.labelClear))
+      assert.equal(await graph.locator('#fault-arrow-probe').getAttribute('markerWidth'), '13')
+      const labelBounds = await graph.locator('.topology-route-label[data-route-type="probe"]').evaluateAll(labels => labels
+        .map(label => label.getBoundingClientRect()).map(box => [box.left, box.right]).sort((a, b) => a[0] - b[0]))
+      assert.ok(labelBounds[0][1] < labelBounds[1][0])
       const button = graph.getByRole('button', { name: /TCP\/443 可连接/ })
       await button.click()
-      await chat.locator('#' + await button.getAttribute('aria-controls')).getByText('探测发起点').waitFor()
+      const evidence = chat.locator('#' + await button.getAttribute('aria-controls'))
+      await evidence.getByText('探测发起点').waitFor()
+      const frameUrl = await evidence.evaluate(() => location.href)
+      const pageUrl = page.url()
+      const viewEvidence = chat.locator('.graph').getByRole('button', { name: '查看已展开的依据' })
+      if (width === 360) {
+        await viewEvidence.focus()
+        await page.keyboard.press('Enter')
+      } else {
+        await viewEvidence.click()
+      }
+      await evidence.getByText('探测发起点').waitFor()
+      assert.equal(await evidence.evaluate(el => el === document.activeElement && location.href === 'about:srcdoc'), true)
+      assert.equal(await evidence.evaluate(() => location.href), frameUrl)
+      assert.equal(page.url(), pageUrl)
+      const location = await evidence.boundingBox()
+      assert.ok(location && location.y >= -2 && location.y < 950)
       await chat.getByRole('button', { name: '预览报告', exact: true }).click()
       const preview = page.getByRole('dialog', { name: '报告预览', exact: true }).frameLocator('iframe')
       await preview.locator('.topology[data-layout="ready"]').waitFor()

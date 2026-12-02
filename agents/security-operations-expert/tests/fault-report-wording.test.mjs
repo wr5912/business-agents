@@ -574,6 +574,21 @@ test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t
     assert.match(graph, /防火墙/u)
   })
 
+  await t.test('按已知设备类型映射图标，未知中间设备保持圆点', () => {
+    const report = sample()
+    report.scope.source.assetType = 'host'
+    report.scope.target.assetType = 'server'
+    report.items.push({ run_id, check: 'configuration-path', execution_status: 'completed',
+      business_path: { complete: true, nodes: [source,
+        { ip: '192.0.2.1', assetType: 'switch', name: '设备一' },
+        { ip: '192.0.2.2', assetType: 'router', name: '设备二' },
+        { ip: '192.0.2.3', assetType: 'firewall', name: '设备三' },
+        { ip: '192.0.2.4', assetType: 'middlebox', name: '设备四' }, target] } })
+    const graph = overviewOf(render(report))
+    assert.deepEqual([...graph.matchAll(/class="glyph ([^"]+)"/gu)].map(match => match[1]),
+      ['screen', 'switch', 'router', 'wall', 'node', 'server', 'node'])
+  })
+
   await t.test('2 源端可信离线证据与对照一致时收窄到源侧', () => {
     const html = overview(sample({ sourceDown: true, sourceReply: 'no_reply' }))
     assert.match(html, /优先核查源设备及其接入链路/u)
