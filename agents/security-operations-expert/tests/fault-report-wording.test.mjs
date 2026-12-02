@@ -707,6 +707,39 @@ test('候选链路的报文只高亮已进入报告的分段和证据类型', ()
   assert.doesNotMatch(hits.join(' '), /ignored|OTHER_CLUE/u)
 })
 
+test('候选策略、入站记录和告警只显示用户能行动的结果', () => {
+  const run_id = 'run-candidate-wording'
+  const item = (check, data) => ({ run_id, check, execution_status: 'completed', ...data })
+  const source = { ip: '192.0.2.11' }, target = { ip: '198.51.100.22' }
+  const field_checks = [{ check: 'instance-tcp', tool: 'instance-tcp',
+    observation: { outcome: 'refused', target: target.ip, port: 443, observer: { nodeIp: '192.0.2.30' } } }]
+  const unified_conclusion = { primaryRecommendation: {
+    title: '核清 198.51.100.22:443/TCP 的后端和观察设备绑定',
+    completionCriteria: '目标 198.51.100.22（资产 27） 未取得唯一的 edr_agent 资产来源；未检索事件。 请核原资产、采集来源和网卡，不以同 IP 代替同设备。',
+  } }
+  const html = render({ kind: 'business-access', run_id, scope: { source, target, port: 443, protocol: 'tcp' }, field_checks, unified_conclusion, items: [
+    item('pathEvidence', { related_devices: [{ id: '1' }], gaps: [
+      '仅查询 OPNsense 防火墙决策日志；无记录不代表不通，亦不证明日志采集完整',
+      '日志仅证明窗口内的观测；放行或双向记录不等于握手成功，不能证明当前可通',
+      '各跳记录未确认为同一会话；NAT 转换前后地址及非对称回程尚未关联',
+      '已按指定历史时段查询既有日志（未发探测）；日志仍可能延迟入库，时间与地址端口匹配不等于同一会话',
+      '设备 dev-f3ac76860c8b 缺少目的地址的路由证据',
+      '部分已采集规则无法完整解析，未将其当作不匹配或放行',
+      '候选配置及相关设备不证明实际经过顺序、规则生效或放行/阻断',
+    ] }),
+    item('targetConnection', { evidence: { status: 'BINDING_UNAVAILABLE' },
+      message: '目标未取得唯一的 edr_agent 资产来源；未检索事件。', gaps: ['目标未取得唯一的 edr_agent 资产来源；未检索事件。'] }),
+    item('target-alerts', { execution_status: 'failed',
+      request_attempts: [{ status: 'failed', name: 'list_detect_alert', http_status: 200, error: '500 告警查询正在准备中，请稍后重试' }] }),
+  ] })
+  assert.match(html, /核对目标主机的入站连接.*目标主机的日志来源未能唯一确认，本轮未查询入站连接记录/u)
+  const limits = html.slice(html.indexOf('id="evidence-1"'), html.indexOf('id="evidence-2"'))
+  assert.equal((limits.match(/<li>/gu) ?? []).length, 3)
+  assert.doesNotMatch(html, /targetConnection|edr_agent|dev-f3ac76860c8b|HTTP 200|list_detect_alert/u)
+  assert.match(html, /告警查询正在准备中，请稍后重试/u)
+  assert.match(html, /核对 198\.51\.100\.22:443\/TCP 对应的主机和日志来源/u)
+})
+
 test('同一步的查询回执在聊天节选和完整报告中保留各自的短标题和查询对象', () => {
   const run_id = 'run-multiple-receipt-labels'
   const source = { ip: '192.0.2.10' }, target = { ip: '198.51.100.20' }

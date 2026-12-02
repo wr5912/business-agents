@@ -373,6 +373,7 @@ button.device.offline:hover .device-icon { background: #415052; }
 }
 .step .evidence-link { align-self: start; }
 .advice-title { font-weight: 750; }
+.advice-detail { margin: 2px 0 0; }
 .advice-list, .records .advice-list { list-style: decimal; padding-left: 21px; margin: 0; }
 .advice-list > li + li { margin-top: 5px; }
 .evidence-header { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 8px; }
@@ -900,15 +901,16 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     "target-soc-state": "核对目标设备状态",
     "soc-state": "核对设备状态",
     "fixed-availability": "设备可用性复核",
-    "source-alerts": "\u6E90\u5173\u8054\u544A\u8B66",
-    "target-alerts": "\u76EE\u6807\u5173\u8054\u544A\u8B66",
+    "source-alerts": "查看源设备的告警",
+    "target-alerts": "查看目标设备的告警",
     alerts: "\u5173\u8054\u544A\u8B66",
     "configuration-path": "查询这次访问的设备路径",
     portEvidence: "查询目标端口的监听记录",
     policyEvidence: "查询这次访问的流量记录",
     pathEvidence: "核对连接是否被策略拦截",
     routeEvidence: "查询两端之间的路由",
-    collectionCapability: "\u91C7\u96C6\u80FD\u529B\u8BB0\u5F55",
+    targetConnection: "核对目标主机的入站连接",
+    collectionCapability: "核对目标设备有哪些采集记录",
     endpointVerification: "现场取证能力",
     "current-source-tcp": "\u5F53\u524D\u6E90\u7AEF TCP",
     "application-response": "\u5E94\u7528\u54CD\u5E94",
@@ -917,7 +919,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     "current-source-route": "\u6E90\u5F53\u524D\u8DEF\u7531",
     "current-destination-observation": "\u76EE\u6807\u5F53\u524D\u89C2\u5BDF",
     "tcp-followup-not-executed": "TCP \u540E\u7EE7\u68C0\u67E5\u7F3A\u53E3",
-    "management-observation": "管理侧观测",
+    "management-observation": "核对设备的管理访问",
     "collection-capability": "\u91C7\u96C6\u9002\u7528\u6027",
     "collection-binding": "\u91C7\u96C6\u7ED1\u5B9A",
     "collection-run-state": "\u91C7\u96C6\u8FD0\u884C\u6001",
@@ -996,7 +998,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     const message = text(value, fallback);
     return Object.hasOwn(socStates, message.toLowerCase()) ? socState(message, false) : socStateInEvidence(message);
   }
-  var checkName = (item) => Object.hasOwn(checkNames, item.check) ? checkNames[item.check] : text(item.check, "\u672A\u547D\u540D\u68C0\u67E5");
+  var checkName = (item) => Object.hasOwn(checkNames, item.check) ? checkNames[item.check] : '核对相关记录';
   var CAUSE_CHECKS_ACCESS = {
     "source-abnormal": ["source-soc-state"],
     "target-offline": ["target-soc-state", "collectionCapability"],
@@ -1023,38 +1025,51 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     const gaps = [...new Set(evidenceGaps(item).map(reason => reason.trim()))];
     const limits = [];
     const observationTime = /^上游未提供可核观测时间/u;
-    let covered = observationTime;
+    const covered = [observationTime];
+    const routeClue = /设备 [a-z0-9_.:-]+ 缺少目的地址的路由证据|源主机缺少到目的地址的有效路由记录/u;
     if (item.check === 'pathEvidence') {
       const missingDevice = /端点未登记|资产.*未登记/u;
-      const missingPolicy = /无已返回候选设备策略|候选策略数据不可用/u;
+      const missingPolicy = /无已返回候选设备策略|候选策略数据不可用|部分已采集规则无法完整解析|候选规则匹配仅说明配置覆盖范围|候选配置及相关设备不证明/u;
       const missingTraffic = /SOC 未取得可核的路径流量结果/u;
-      const coverage = /SOC 未确认请求的查询窗|未核实路径流量观察的采集范围|未证实路径流量结果完整/u;
+      const coverage = /SOC 未确认请求的查询窗|未核实路径流量观察的采集范围|未证实路径流量结果完整|仅查询 OPNsense 防火墙决策日志|日志仍可能延迟入库/u;
+      const association = /日志仅证明窗口内的观测|各跳记录未确认为同一会话|时间与地址端口匹配不等于同一会话|已返回片段未核出精确观察/u;
       if (gaps.some(reason => missingDevice.test(reason) || missingPolicy.test(reason))) {
         limits.push(['设备策略和日志', gaps.some(reason => missingDevice.test(reason))
           ? `SOC 台账未匹配到${targetMissing ? '目标设备' : '所需设备'}，本轮未能查询相关设备的策略和日志。`
-          : 'SOC 未返回可用于判断本次访问的设备策略。']);
+          : '现有设备策略只反映已查到的配置，实际经过的设备和规则是否拦截了这次访问仍待核实。']);
       }
       if (gaps.some(reason => coverage.test(reason) || missingTraffic.test(reason))) {
         limits.push(['路径流量覆盖范围', gaps.some(reason => coverage.test(reason))
           ? '还需确定查询是否覆盖故障时段、采集了哪些设备，以及结果是否完整。'
           : '本轮未取得能用于判断这次访问的路径流量结果。']);
       }
-      covered = /上游未提供可核观测时间|端点未登记|资产.*未登记|无已返回候选设备策略|候选策略数据不可用|SOC 未取得可核的路径流量结果|SOC 未确认请求的查询窗|未核实路径流量观察的采集范围|未证实路径流量结果完整/u;
+      if (gaps.some(reason => association.test(reason))) {
+        limits.push(['是否同一次连接', gaps.some(reason => /NAT 转换前后|非对称回程/u.test(reason))
+          ? '现有日志还不能对应到同一次访问。地址转换前后的记录和回程路径仍待核对。'
+          : '已查到的日志还不能对应到同一次访问，连接是否被放行或拦截仍待核实。']);
+      }
+      covered.push(missingDevice, missingPolicy, missingTraffic, coverage, association, routeClue);
     } else if (item.check === 'configuration-path' && !item.business_path?.complete) {
-      covered = /上游未提供可核观测时间|尚未返回完整设备路径|指定端点未登记为资产/u;
+      const policy = /部分经过设备缺少可核策略或默认动作/u;
+      if (gaps.some(reason => policy.test(reason))) limits.push(['设备策略', '部分设备的规则或默认动作未核实，实际策略影响待查。']);
+      covered.push(routeClue, policy, /尚未返回完整设备路径|指定端点未登记为资产|缺少可核实的三层转发链/u);
     } else if (item.check === 'portEvidence' && ['NO_RECORD', 'NOT_OBSERVED'].includes(item.evidence?.status)) {
-      covered = /上游未提供可核观测时间|待核查.*监听进程与服务状态|端口无记录不等于未监听|^SOC\s*端口证据\s+status=/u;
+      covered.push(/待核查.*监听进程与服务状态|端口无记录不等于未监听|^SOC\s*端口证据\s+status=/u);
     } else if (item.check === 'policyEvidence') {
-      covered = /上游未提供可核观测时间|^SOC\s*策略流证据\s+status=|精确流量记录为空不证明|空结果不证明|无精确目的项可评估/u;
+      covered.push(/^SOC\s*策略流证据\s+status=|精确流量记录为空不证明|空结果不证明|无精确目的项可评估|静态候选策略不等于实际生效/u);
     } else if (item.check === 'routeEvidence') {
-      covered = /上游未提供可核观测时间|^SOC\s*路由候选\s+status=|无法确认实际首跳|静态路由候选不证明实际转发/u;
+      covered.push(routeClue, /^SOC\s*路由候选\s+status=|无法确认实际首跳|静态路由候选不证明实际转发/u);
+    } else if (item.check === 'collectionCapability') {
+      covered.push(/当前检查无已适配的响应结构/u);
     }
-    return limits.concat(gaps.filter(reason => !covered.test(reason)).map(reason => ['', reason]));
+    return limits.concat(gaps.filter(reason => !covered.some(pattern => pattern.test(reason))
+      && !(item.check === 'targetConnection' && reason === item.message)).map(reason => ['', reason]));
   }
   const lookupNames = {
     'configuration-path': '业务路径', pathEvidence: '历史路径流量', routeEvidence: '候选路由',
     policyEvidence: '策略流量', portEvidence: '目标端口', 'source-soc-state': '源端设备状态',
     'target-soc-state': '目的端设备状态', 'soc-state': '设备状态', endpointVerification: '探测能力目录',
+    'source-alerts': '源设备告警', 'target-alerts': '目标设备告警', alerts: '设备告警', targetConnection: '目标入站记录',
   };
   function failedObservations(item) {
     const attempts = records(item.request_attempts).filter(attempt => attempt.status === 'failed');
@@ -1063,10 +1078,9 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     const fallback = [item.error, item.message].find(value => typeof value === 'string' && value.trim());
     const rows = attempts.length ? attempts : [{}];
     return [...new Set(rows.map(attempt => {
-      const status = Number.isInteger(attempt.http_status) ? 'HTTP ' + attempt.http_status : '';
+      const status = Number.isInteger(attempt.http_status) && attempt.http_status >= 400 ? 'HTTP ' + attempt.http_status : '';
       const error = typeof attempt.error === 'string' && attempt.error.trim() ? attempt.error : fallback || '上游未返回具体错误信息';
-      const api = typeof attempt.name === 'string' && attempt.name ? '（' + attempt.name + '）' : '';
-      return 'SOC ' + title + '查询失败' + api + '：'
+      return 'SOC ' + title + '查询失败：'
         + displayTime([status && !error.includes(status) ? status : '', error].filter(Boolean).join('，')).slice(0, 500);
     }))];
   }
@@ -1074,6 +1088,20 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     const item = entry?.item ?? {}, ev = item.evidence ?? {}, check = String(item.check ?? "");
     const action = String(item.execution_status ?? "unknown");
     if (action === "failed") return failedObservations(item).join('；');
+    if (check === 'targetConnection') {
+      const readings = {
+        BINDING_UNAVAILABLE: '目标主机的日志来源未能唯一确认，本轮未查询入站连接记录。',
+        NO_MATCH: '目标主机的入站日志查询成功，所查范围内无匹配记录。',
+        QUERY_INCOMPLETE: 'SOC 返回空页，日志查询是否完整还需核实。',
+        SOURCE_MISMATCH: 'SOC 返回了入站记录，记录来自哪台设备仍待核实。',
+        OUT_OF_SCOPE: '已返回记录的连接对象、方向或时间与本次报障未能对应。',
+        ALREADY_ATTEMPTED: '本轮已请求过目标主机的入站日志。',
+        BUDGET_LIMIT: '本轮查询次数已达上限，未读取目标主机的入站日志。',
+      };
+      return readings[item.evidence?.status ?? item.status_detail] ?? (item.message
+        ? item.message.replace(/（资产 \d+）/gu, '').replace(/edr_agent/gu, '主机日志')
+        : '当前未取得目标主机的入站连接记录。');
+    }
     if (action === "not_executed") return typeof item.message === "string" && item.message.trim()
       ? "本轮未执行。 " + socStateInEvidence(item.message) : "本轮未执行";
     if (action === "unavailable") return "\u80FD\u529B\u4E0D\u53EF\u7528\uFF0C\u672A\u53D6\u5F97\u7ED3\u679C";
@@ -1100,7 +1128,8 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     }
     if (item.observation_mode === "SOC_LATEST" && item.message) return socStateInEvidence(item.message);
     if (check === "pathEvidence") return '目前还需核对实际经过的设备和这次访问的策略记录。';
-    if (check === "collectionCapability") return Array.isArray(ev.groups) ? `\u91C7\u96C6\u80FD\u529B\u5206\u7EC4 ${ev.groups.length} \u9879` : "\u91C7\u96C6\u80FD\u529B\u6570\u636E\u672A\u63D0\u4F9B";
+    if (check === "collectionCapability") return Array.isArray(ev.groups) && ev.groups.length
+      ? `SOC 返回 ${ev.groups.length} 类可采集的数据。` : 'SOC 未提供可核对的设备采集信息。';
     const gaps = includeGaps ? evidenceGaps(item) : [];
     const gapText = gaps.length ? `\uFF1B\u7F3A\u53E3\uFF1A${gaps.slice(0, 2).join("\uFF1B")}` : "";
     const timeText = `观测时间 ${displayTime(item.observed_at) || "未提供"}`;
@@ -1129,7 +1158,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     if (item.check === "pathEvidence" && records(item.candidate_policy_checks).length) return ["\u90E8\u5206\u6570\u636E", "partial"];
     if (item.check === "configuration-path" && !item.business_path?.complete) return ["\u4FE1\u606F\u4E0D\u5168", "partial"];
     if (item.check === "routeEvidence" && Array.isArray(item.evidence?.candidates) && !item.evidence.candidates.length) return ["\u6682\u65E0\u5019\u9009", "empty"];
-    if (item.check === "collectionCapability" && Array.isArray(item.evidence?.groups) && !item.evidence.groups.length) return ["\u6682\u65E0\u5206\u7EC4", "empty"];
+    if (item.check === "collectionCapability" && Array.isArray(item.evidence?.groups) && !item.evidence.groups.length) return ['采集信息待核实', 'empty'];
     if (["unknown", "partial", "incomplete"].includes(item.status)) return ["\u4FE1\u606F\u4E0D\u5168", "partial"];
     return ["\u5DF2\u53D6\u5F97", "available"];
   }
@@ -1210,6 +1239,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     ['get_reachability_path_by_ip', ['/data/reason']],
     ['get_reachability_route_candidates', ['/data/status', '/data/candidates']],
     ['get_soc_asset_by_asset_id', ['/data/online']],
+    ['get_soc_asset_source_records', ['/data']],
     ['get_soc_asset_port_evidence', ['/data/port', '/data/status']],
     ['get_reachability_policy_flow_evidence', ['/data/status', '/data/exact', '/data/destination']],
     ['get_resp_actions_target_candidates', ['']],
@@ -1230,6 +1260,8 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       if (probe) for (const key of ['outcome', 'observedAt', 'validity'])
         fields.add('/data/stateEvidence/signals/' + signals.indexOf(probe) + '/' + key);
     }
+    if (receipt.operation === 'get_soc_asset_source_records' && Array.isArray(parsed?.data))
+      parsed.data.forEach((record, index) => { if (typeof record?.source === 'string') fields.add(`/data/${index}/source`); });
     if (receipt.candidateSteps && Array.isArray(parsed?.data?.networkPath?.candidates)) {
       parsed.data.networkPath.candidates.forEach((candidate, candidateIndex) => {
         if (!Array.isArray(candidate?.sections)) return;
@@ -1485,9 +1517,19 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
         + `<button class="evidence-link" type="button" data-evidence="${step.key}" aria-expanded="false" aria-controls="evidence-${step.key}">${step.label}</button>`
         + evidencePanel(step, false) + '</li>';
     }).join('');
-    const adviceList = advice.length ? `<ol class="advice-list">${advice.map(item => `<li><strong class="advice-title">${escapeReportText(item.title)}</strong>`
-      + escapeReportText([item.owner && `维护方 ${item.owner}`, item.conditions, item.completionCriteria, item.verificationMethod]
-        .filter(value => typeof value === 'string' && value.trim()).map(value => '　' + value).join('')) + '</li>').join('')}</ol>`
+    const adviceText = value => value.replace(/^核实源端首跳和中间三层转发链$/u, '核对源设备的网关和实际访问路径')
+      .replace(/^核清 (.+) 的后端和观察设备绑定$/u, '核对 $1 对应的主机和日志来源')
+      .replace(/目标 (\S+)（资产 \d+）\s*未取得唯一的 edr_agent 资产来源；未检索事件。/gu, '未确认 $1 的主机日志来源，本轮未查入站记录。')
+      .replace(/请核原资产、采集来源和网卡，不以同 IP 代替同设备。/gu, '请核对设备台账、网卡和对应的日志来源。');
+    const adviceList = advice.length ? `<ol class="advice-list">${advice.map(item => {
+      const detail = [item.conditions, item.completionCriteria, item.verificationMethod]
+        .filter(value => typeof value === 'string' && value.trim()
+          && value !== '只读核对同一对象、来源与观测时间，不在本次执行变更或主动探测')
+        .map(adviceText).join(' ');
+      return `<li><strong class="advice-title">${escapeReportText(adviceText(item.title))}</strong>`
+        + (item.owner ? `　${escapeReportText('维护方 ' + item.owner)}` : '')
+        + (detail ? `<p class="advice-detail">${escapeReportText(detail)}</p>` : '') + '</li>';
+    }).join('')}</ol>`
       : '<p>本次没有形成可执行的处置建议。</p>';
     const scopeHtml = scope.map(({ name, hostname, assetName, asset_name, ip }, index) => `<span class="scope-pair">${index ? '→ ' : ''}${name || hostname || assetName || asset_name ? escapeReportText(name || hostname || assetName || asset_name) + ' ' : ''}<span class="endpoint">${escapeHtml(ip)}</span></span>`).join(' ');
     const attrs = `data-fault-business="latest-v1" data-fault-template="fault-diagnosis/v4" data-fault-run="${escapeHtml(run)}"`;
@@ -1985,7 +2027,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       'source-soc-state': '设备状态', 'target-soc-state': '设备状态', 'soc-state': '设备状态',
       'source-alerts': '源端告警核查', 'target-alerts': '目的端告警核查', alerts: '告警核查',
       'configuration-path': '链路查询', routeEvidence: '路由查询', pathEvidence: '链路与策略',
-      policyEvidence: '流量查询', portEvidence: '端口查询', 'business-auth': '业务响应验证',
+      policyEvidence: '流量查询', portEvidence: '端口查询', targetConnection: '入站日志核查', 'business-auth': '业务响应验证',
     };
     const fieldCategory = {
       'source-access': '源端请求核查', 'source-reachability': '源端探测', 'target-reachability': '目的端探测',
@@ -2020,9 +2062,12 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
               : identities.target === 'resolved' ? `匹配到目标设备 ${targetIp}` : `目标地址 ${targetIp} 的台账记录待核实`,
           ].join('，') + '。' : '';
       const pathSummary = !executed ? '' : check === 'configuration-path' && !item.business_path?.complete
-        ? 'SOC 未返回这次访问的完整设备路径。实际第一跳、经过的设备和回程路径仍待核实。'
+        ? (entry === candidateEntry && candidateSections.length ? 'SOC 已找到候选链路。' : '')
+          + '实际第一跳、经过的设备和回程路径仍待核实。'
         : check === 'pathEvidence' && !records(item.candidate_policy_checks).length && evidenceGaps(item).some(gap => /端点未登记|未取得可核的路径流量结果/u.test(gap))
-          ? '本轮未取得相关设备的策略，也未取得能用于判断本次访问的路径流量结果。目前无法确认这次访问是否被拦截。' : '';
+          ? '本轮未取得相关设备的策略，也未取得能用于判断本次访问的路径流量结果。目前无法确认这次访问是否被拦截。'
+          : check === 'pathEvidence' && item.related_devices?.length
+            ? `SOC 返回 ${item.related_devices.length} 台可能经过的设备。现有记录还不能确认这次访问是否被拦截。` : '';
       const isEndpoint = ['source-soc-state', 'target-soc-state', 'soc-state'].includes(check);
       const causeId = ({
         'source-soc-state': 'source-abnormal', 'target-soc-state': 'target-offline', 'soc-state': 'device-offline',
@@ -2040,6 +2085,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
         'configuration-path': !item.business_path?.complete ? '完整路径待核实' : '',
         pathEvidence: pathSummary ? '待核实' : '',
         routeEvidence: item.evidence?.candidates?.length === 0 ? '无候选路由' : '',
+        targetConnection: (item.evidence?.status ?? item.status_detail) === 'BINDING_UNAVAILABLE' ? '未查询' : '',
       })[check];
       const result = cause.status === 'conflict' ? '证据有冲突'
         : endpointResult?.label ?? (readableResult || (check === 'portEvidence' && listeningUnrecorded([entry]) ? '端口状态待核查' : availabilityText));
@@ -2079,7 +2125,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       const checkedWindow = check === 'policyEvidence' ? asObject(frozen.time?.initial_log_window ?? window) : window;
       const times = [checkedWindow?.from, checkedWindow?.to].map(displayTime).filter(Boolean);
       const groups = [{ name: origin, rawTitle, fields: [
-        ...evidenceFields(report, item).filter(([label]) => !['归档说明', '已存事实', '观测依据', '对象核对', '资产ID', '待核查内容',
+        ...evidenceFields(report, item).filter(([label]) => !['归档说明', '已存事实', '观测依据', '对象核对', '资产ID', '待核查内容', '采集分组',
           ...(check === 'unique-endpoints' ? ['源端', '目标'] : []),
           ...(pathSummary ? ['相关设备', '路径关系', '设备路径', '设备序列'] : [])].includes(label)),
         ['观测时间', displayTime(item.observed_at ?? item.observedAt)],
@@ -2371,7 +2417,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
 
     // Keep observations which limit the main conclusion in their corresponding step.
     const tcpStep = fieldSteps.get('instance-tcp');
-    const contextStep = steps[(auxiliaryNormal ? tcpStep : reviewStep) ?? tcpStep ?? pathStep ?? sourceStep ?? targetStep ?? 0];
+    const contextStep = steps[(policyConfirmed ? reviewStep : tcpStep) ?? pathStep ?? sourceStep ?? targetStep ?? 0];
     const showContext = contextStep && (contextStep !== steps[tcpStep] || !auxiliaryNormal);
     if (!offline && scope.objects && !applicationPassed && showContext && !byCheck.has('business-auth')) {
       contextStep.limits = [...(contextStep.limits ?? []), ['业务响应', '本次未检查应用响应。']];
