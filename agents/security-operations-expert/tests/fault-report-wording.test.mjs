@@ -532,10 +532,15 @@ test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t
       endpoint_verification: { source: { status: 'NO_ELIGIBLE_DEVICE' } } })
     for (const standalone of [false, true]) {
       const html = render(report, [], standalone)
-      assert.equal(heading(html), '辅助探测未发现连通异常，请从源设备核实访问')
-      assert.match(overviewOf(html), /实际访问路径待核实[\s\S]*辅助探测[\s\S]*探测点[\s\S]*172\.16\.138\.228/u)
-      assert.match(overviewOf(html), /class="wire clear reversed"[^>]*>[^<]*<span class="wire-label">✓ ICMP 有响应/u)
-      assert.match(overviewOf(html), /class="wire clear"[^>]*>[^<]*<span class="wire-label">✓ TCP\/36000 可连接/u)
+      assert.equal(heading(html), '本次辅助探测未发现连通异常。请在源终端重试业务，确认是否仍无法访问')
+      const graph = overviewOf(html)
+      assert.equal((graph.match(/class="topology"/gu) ?? []).length, 1)
+      assert.doesNotMatch(graph, /class="map"/u)
+      assert.equal((graph.match(/data-topology-node=/gu) ?? []).length, 3)
+      assert.match(graph, /实际访问路径待核实/u)
+      assert.doesNotMatch(graph, /<g class="topology-route"[^>]*data-route-type="business"/u)
+      assert.match(graph, /class="topology-route-label"[^>]*data-route-type="probe"[^>]*>ICMP 有响应</u)
+      assert.match(graph, /class="topology-route-label"[^>]*data-route-type="probe"[^>]*>TCP\/36000 可连接</u)
       assert.match(html, /请在 172\.16\.138\.197 上重新访问 172\.16\.138\.210:36000，确认实际业务是否仍失败/u)
       assert.doesNotMatch(html, /核查目标主机的监听进程|用户误报|根因已确认/u)
       assert.match(html, /原客户端的实际访问待核实/u)
@@ -549,9 +554,24 @@ test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t
     const report = sample()
     report.field_checks[2].observation.observer = { nodeIp: '192.0.2.30' }
     const html = overview(report)
-    assert.notEqual(heading(html), '辅助探测未发现连通异常，请从源设备核实访问')
-    assert.match(overviewOf(html), /辅助探测[\s\S]*172\.16\.138\.228[\s\S]*辅助探测[\s\S]*192\.0\.2\.30/u)
-    assert.equal((overviewOf(html).match(/<span class="wire-label">✓ TCP\/36000 可连接<\/span>/gu) ?? []).length, 1)
+    assert.notEqual(heading(html), '本次辅助探测未发现连通异常。请在源终端重试业务，确认是否仍无法访问')
+    assert.equal((overviewOf(html).match(/data-topology-node=/gu) ?? []).length, 4)
+    assert.match(overviewOf(html), /172\.16\.138\.228[\s\S]*192\.0\.2\.30/u)
+    assert.equal((overviewOf(html).match(/<g class="topology-route"[^>]*data-route-type="probe"/gu) ?? []).length, 3)
+  })
+
+  await t.test('已查到的业务链路与旁路实测共享设备节点且保留故障段', () => {
+    const report = sample()
+    const firewall = { ip: '192.0.2.1', name: '防火墙' }
+    report.items.push({ run_id, check: 'configuration-path', execution_status: 'completed',
+      business_path: { complete: true, nodes: [source, firewall, target] },
+      link_checks: [{ object: '防火墙（192.0.2.1） → 172.16.138.210', status: 'abnormal' }] })
+    const graph = overviewOf(render(report))
+    assert.equal((graph.match(/data-topology-node=/gu) ?? []).length, 4)
+    assert.equal((graph.match(/<g class="topology-route"[^>]*data-route-type="business"/gu) ?? []).length, 2)
+    assert.equal((graph.match(/<g class="topology-route"[^>]*data-route-type="probe"/gu) ?? []).length, 2)
+    assert.match(graph, /<g class="topology-route"[^>]*data-route-type="business" data-link-status="fault"/u)
+    assert.match(graph, /防火墙/u)
   })
 
   await t.test('2 源端可信离线证据与对照一致时收窄到源侧', () => {

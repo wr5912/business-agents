@@ -30,7 +30,7 @@ const statements = {
   conflict: '排查证据有冲突，故障位置待核实',
   'not-reproduced': '复验完成，故障未复现',
 }
-function fixture(type) {
+function fixture(type, { auxiliary = false, hasPath = true } = {}) {
   const segment = type === 'segment' || type === 'conflict'
   const record = fact('f2', 'configuration-path', {
     business_path: path,
@@ -43,7 +43,7 @@ function fixture(type) {
   const result = {
     kind: 'business-access', run_id: runId, generated_at: observed,
     scope: { source, target, protocol: 'tcp', port: 443 },
-    items: [record, flow, ...(type === 'not-reproduced' ? [businessOK] : [])],
+    items: [...(hasPath ? [record] : []), flow, ...(type === 'not-reproduced' ? [businessOK] : [])],
     raw_receipts: [{ id: 'flow', raw: { count: 0, observed_at: observed, response: '浏览器夹具原始流量回执', records: Array.from({ length: 100 }, (_, index) => `回执行 ${index}`), token: 'test-secret' } }],
     unified_conclusion: {
       rootCause: { statusCode: type === 'conflict' ? 'CONFLICT' : 'UNKNOWN' },
@@ -53,7 +53,12 @@ function fixture(type) {
   const [report, , chat] = createArtifacts(result)
   const review = type === 'confirmed' ? { state: 'confirmed', origin: 'original',
     event: { observer: firewall.ip, rule: 'R-318', observed_at: observed } } : undefined
-  const checks = type === 'not-reproduced' ? [access('connected')] : [access('refused')]
+  const observer = { nodeIp: '192.0.2.200' }
+  const checks = auxiliary ? [
+    { check: 'source-reachability', tool: 'instance-icmp', observation: { observer, outcome: 'reply', target: source.ip, observedAt: observed } },
+    { check: 'target-reachability', tool: 'instance-icmp', observation: { observer, outcome: 'reply', target: target.ip, observedAt: observed } },
+    { check: 'instance-tcp', tool: 'instance-tcp', observation: { observer, outcome: 'connected', target: target.ip, port: 443, observedAt: observed } },
+  ] : type === 'not-reproduced' ? [access('connected')] : [access('refused')]
   return mergeAccessChecks(report.body, { html: chat.body }, runId, checks, { review })
 }
 
@@ -226,6 +231,36 @@ try {
       await chat.locator('[data-report-preview]:focus').waitFor({ timeout: 4000 })
       assert.deepEqual(errors, [])
       await page.context().close()
+    }
+  }
+  for (const width of [1280, 360]) {
+    for (const hasPath of [false, true]) {
+      const page = await browser.newPage({ viewport: { width, height: 950 } })
+      const chat = await mount(page, fixture('segment', { auxiliary: true, hasPath }))
+      const graph = chat.locator('.topology[data-layout="ready"]')
+      await graph.waitFor()
+      assert.equal(await graph.count(), 1)
+      assert.equal(await graph.locator('[data-topology-node]').count(), hasPath ? 5 : 3)
+      assert.equal(await graph.locator('g[data-route-type="business"]').count(), hasPath ? 3 : 0)
+      assert.equal(await graph.locator('g[data-route-type="probe"]').count(), 2)
+      assert.equal(await graph.locator('g[data-link-status="fault"]').count(), hasPath ? 1 : 0)
+      assert.equal(await graph.locator('[data-gap]').count(), hasPath ? 0 : 1)
+      const probeLines = await graph.locator('g[data-route-type="probe"] path').evaluateAll(paths => paths.map(path => {
+        const node = path.closest('.topology').querySelector(`[data-topology-node="${path.parentElement.dataset.from}"]`)
+        const target = path.closest('.topology').querySelector(`[data-topology-node="${path.parentElement.dataset.to}"]`)
+        return { d: path.getAttribute('d'), dash: getComputedStyle(path).strokeDasharray,
+          marker: path.getAttribute('marker-end'), upward: node.offsetTop > target.offsetTop }
+      }))
+      assert.ok(probeLines.every(line => line.d && line.dash === '6px, 4px' && line.marker && line.upward))
+      const button = graph.getByRole('button', { name: /TCP\/443 可连接/ })
+      await button.click()
+      await chat.locator('#' + await button.getAttribute('aria-controls')).getByText('探测发起点').waitFor()
+      await chat.getByRole('button', { name: '预览报告', exact: true }).click()
+      const preview = page.getByRole('dialog', { name: '报告预览', exact: true }).frameLocator('iframe')
+      await preview.locator('.topology[data-layout="ready"]').waitFor()
+      assert.equal(await preview.locator('.topology [data-topology-node]').count(), hasPath ? 5 : 3)
+      assert.equal(await preview.locator('body').evaluate(el => el.scrollWidth <= innerWidth), true)
+      await page.close()
     }
   }
   const page = await browser.newPage()
