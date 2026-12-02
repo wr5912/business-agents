@@ -50,6 +50,25 @@ test('live findings are shared by the chat and printable report of the same run'
   assert.throws(() => mergeAccessChecks(report.body, { html: chat.body }, 'another-run', observations), /不一致/u)
 })
 
+test('设备离线报告只接收同次同地址且有观测时间的 ICMP 证据', () => {
+  const kind = 'device-offline'
+  const ip = '192.0.2.21'
+  const render = createFaultReportArtifacts(template, templateSource)
+  const [report, , chat] = render({ ...fixture(kind), input: { asset: { ip } }, scope: { asset: { ip, assetId: 12 } } })
+  const row = { check: 'device-reachability', tool: 'instance-icmp', reason: 'SOC 记录设备离线',
+    observation: { outcome: 'no_reply', target: ip, observedAt: '2026-12-01T12:30:00+08:00',
+      observer: { nodeIp: '192.0.2.3' } } }
+  const merge = observations => mergeAccessChecks(report.body, { html: chat.body }, runId, observations, { kind })
+  const merged = merge([row])
+  for (const html of [merged.html, merged.chat.html]) {
+    assert.deepEqual(presentation(html).report.field_checks, [row])
+    assert.equal(presentation(html).report.endpoint_outcome, undefined)
+  }
+  for (const change of [{ target: '192.0.2.22' }, { observedAt: '某个时刻' }, { outcome: 'offline' }]) {
+    assert.throws(() => merge([{ ...row, observation: { ...row.observation, ...change } }]), /不一致/u)
+  }
+})
+
 test('发布接线可从同一业务快照取得两个排故组合的规范模板来源', () => {
   const described = describeFaultReportTemplate(template, templateSource.commit)
   assert.equal(FAULT_REPORT_TEMPLATE_PATH, path)

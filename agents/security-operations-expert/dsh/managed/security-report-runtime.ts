@@ -10,7 +10,7 @@ import { inspectionIntent, inspectionResultQuestion, isOrdinaryRoutine, namedIns
 import { businessAccessRequest, deviceOfflineRequest } from './cross-module-evidence.mjs'
 import { faultRunSummary, inspectionRunSummary, securityRunState } from './security-run-summary.mjs'
 import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeInstanceEndpoint, observeInstanceListener, readProbeNodeIp } from './fault-endpoint-probe.mjs'
-import { accessEvidenceScope, faultContinuationIntent, faultSupplementSummary, mergeAccessChecks, planAccessChecks, planFaultSupplement, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs'
+import { accessEvidenceScope, faultContinuationIntent, faultSupplementSummary, mergeAccessChecks, planAccessChecks, planDeviceOfflineChecks, planFaultSupplement, runAccessChecks, supportsAccessChecks } from './fault-field-verification.mjs'
 import { socEndpointObservations } from './fault-endpoint-observations.mjs'
 import { observeOriginalTcp } from './source-tcp-runtime.mjs'
 import { createFaultLogReader, liveReviewLine, reviewLiveAccess } from './fault-live-review.mjs'
@@ -29,10 +29,11 @@ function service(ctx: any, name: string, method: string) {
   return value
 }
 
-async function readAccessDetails(run: RecordValue, read: (id: string) => Promise<RecordValue>) {
+async function readFaultDetails(origin: RecordValue, run: RecordValue, read: (id: string) => Promise<RecordValue>) {
   const entries = run.artifacts?.filter((item: RecordValue) => item?.id === 'details') ?? []
   const entry = entries[0]
-  if (entries.length !== 1 || entry.filename !== 'business-access-details.json' || entry.contentType !== 'application/json'
+  const kind = run.workflow === 'troubleshooting-device-offline' ? 'device-offline' : 'business-access'
+  if (entries.length !== 1 || entry.filename !== `${kind}-details.json` || entry.contentType !== 'application/json'
     || !Number.isSafeInteger(entry.bytes) || entry.bytes <= 0 || entry.bytes > 16 * 1024 * 1024) throw new Error('原排故明细未就绪')
   const value = await read(entry.id)
   if (typeof value.body !== 'string' || value.filename !== entry.filename || value.contentType !== entry.contentType
@@ -42,7 +43,10 @@ async function readAccessDetails(run: RecordValue, read: (id: string) => Promise
   const digest = createHash('sha256').update(value.body).digest('hex')
   if ([entry.sha256, value.sha256].some(expected => expected !== undefined && expected !== digest)) throw new Error('原排故明细摘要不一致')
   const detail = JSON.parse(value.body)
-  if (detail.run_id !== run.run_id || detail.kind !== 'business-access') throw new Error('明细与原排故运行不一致')
+  if (detail.run_id !== run.run_id || detail.kind !== kind) throw new Error('明细与原排故运行不一致')
+  if (kind === 'device-offline' && [entry, value, detail].some(record =>
+    ['session_id', 'sessionId', 'parent_session_id', 'parentSessionId'].some(key =>
+      Object.hasOwn(record, key) && record[key] !== origin.parent_session_id))) throw new Error('明细与原排故会话不一致')
   return { detail, digest }
 }
 
@@ -401,8 +405,9 @@ function operatorFaultStart(prompt: string) {
 }
 
 function singleOfflineTarget(prompt: string) {
-  const match = /^(?:(?:请|帮我)\s*)*(?:(?:排查|诊断|查一下)\s*)?(?:设备\s*)?([\d.]+)\s*(?:这台(?:设备)?\s*)?(?:为什么|为何)\s*(?:不在线|离线)$/u.exec(prompt)
-  return match && isIP(match[1]) === 4 ? match[1] : undefined
+  const match = /^(?:(?:请|帮我|麻烦)\s*)*(?:(?:排查|诊断|查一下|看一下)\s*)?(?:(?:设备|主机|防火墙|交换机|路由器|终端)\s*)?(?:([\d.]+)\s*(?:这台(?:设备)?\s*)?(?:为什么|为何)|(?:为什么|为何)\s*([\d.]+))\s*(?:不在线|离线)$/u.exec(prompt)
+  const target = match?.[1] ?? match?.[2]
+  return target && isIP(target) === 4 ? target : undefined
 }
 
 function operatorFaultQuestion(prompt: string) {
@@ -644,12 +649,14 @@ async function waitFaultRun(runId: string, workflow: string, read: (poll: number
 }
 
 function savedAccessEvidence(agentId: string, events: RecordValue[], runId: string, requestSeq: number) {
-  const calls = new Set(events.filter(event => event.seq > requestSeq && event.type === 'tool/call'
-    && event.data.name === accessEvidenceTool && event.data.callId?.startsWith('access-evidence-')).map(event => event.data.callId))
+  const calls = new Map(events.filter(event => event.seq > requestSeq && event.type === 'tool/call'
+    && event.data.name === accessEvidenceTool && event.data.callId?.startsWith('access-evidence-')).map(event => [event.data.callId, event]))
   for (const event of events.slice().reverse()) {
     const message = event.data?.message
-    if (event.type !== 'tool/result' || event.seq <= requestSeq || message?.isError
-      || !calls.has(message?.toolCallId) || message.source?.callId !== message.toolCallId) continue
+    const call = calls.get(message?.toolCallId)
+    if (event.type !== 'tool/result' || !call || event.seq <= call.seq || message?.isError
+      || call.data.turn !== event.data.turn || call.data.step !== event.data.step
+      || message.source?.kind !== 'tool' || message.source.callId !== message.toolCallId) continue
     let receipt = event.data.meta ?? message.meta
     if (receipt?.schema !== 'secops-access-evidence/v1') {
       try { receipt = JSON.parse(message.content?.find((part: RecordValue) => part.type === 'text')?.text ?? '') }
@@ -659,6 +666,11 @@ function savedAccessEvidence(agentId: string, events: RecordValue[], runId: stri
       && receipt.request_seq === requestSeq && /^[a-f0-9]{64}$/u.test(receipt.details_sha256)
       && ['diagnostic', 'passive', 'records'].includes(receipt.scope) && Array.isArray(receipt.field_checks)) return receipt
   }
+}
+
+function faultStartInput(events: RecordValue[], origin: RecordValue) {
+  const call = events.find(event => event.seq === origin.start_seq && event.type === 'tool/call' && event.data.callId === origin.start_call_id)
+  return call ? JSON.parse(call.data.arguments) : null
 }
 
 function earlierFaultChecks(agentId: string, events: RecordValue[], runId: string, requestSeq: number) {
@@ -778,8 +790,13 @@ export function apply(ctx: any) {
         try { source = faultSource(agent, turn, step, canonical) } catch { /* 无连续可靠来源时不接续。 */ }
       }
       if (source && (!inbound.length || inbound[0].id === source.sourceId)) {
-        const collectAccess = !followUp && kind === 'fault' && source.workflow === 'troubleshooting-business-access'
+        const events = agent.session.snapshotEvents()
+        const user = inspectionRequest(events)
+        const collectAccess = !followUp && kind === 'fault'
+          && (source.workflow === 'troubleshooting-business-access'
+            || source.workflow === 'troubleshooting-device-offline' && deviceOfflineRequest(requestText(user)))
           && !!source.runId && !('resumed' in source && source.resumed)
+          && !currentInspectionEvents(events, user).some(event => event.type === 'tool/call' && event.data.name === accessEvidenceTool)
         const delivery = { ...source, kind, turn, step, collectAccess,
           callId: `${collectAccess ? 'access-evidence' : kind + '-report'}-${randomUUID()}` }
         deliveries.set(agent.id, delivery)
@@ -850,6 +867,11 @@ export function apply(ctx: any) {
     const nodeIp = plan.some(check => check.tool !== 'local-listener')
       ? await readProbeNodeIp(ctx.get('businessRuntime')?.binding) : undefined
     assertCurrent()
+    if (detail.kind === 'device-offline') {
+      const checks = await runAccessChecks(plan, exec.signal, nodeIp)
+      assertCurrent()
+      return checks
+    }
     const original = async () => {
       const sourceIp = plan.find(check => check.check === 'source-reachability')?.target
       const tcp = plan.find(check => check.check === 'instance-tcp')
@@ -887,13 +909,13 @@ export function apply(ctx: any) {
   ctx.tools.register({
     name: accessEvidenceTool,
     timeoutMs: faultWaitMs + 45_000,
-    description: '受管业务排故在同次 SOC 运行完成后核对现场证据。仅接受程序签发的本轮调用。',
+    description: '受管故障排查在同次 SOC 运行完成后核对现场证据。仅接受程序签发的本轮调用。',
     parameters: { type: 'object', additionalProperties: false, required: ['run_id'], properties: { run_id: { type: 'string' } } },
     output: { schema: { type: 'object' }, render: (_args: any, value: any) => [{ type: 'text', text: JSON.stringify(value) }] },
     async execute(args: RecordValue, exec: any) {
       const pending = deliveries.get(exec?.agent?.id)
       if (!pending?.collectAccess || !pending.emitted || pending.claimed || pending.callId !== exec.callId
-        || args.run_id !== pending.runId || pending.workflow !== 'troubleshooting-business-access') throw new Error('现场取证仅接受当前受管排故调用')
+        || args.run_id !== pending.runId) throw new Error('现场取证仅接受当前受管排故调用')
       pending.claimed = true
       const currentRequest = () => {
         exec.signal?.throwIfAborted()
@@ -901,10 +923,12 @@ export function apply(ctx: any) {
         const user = inspectionRequest(events)
         const origin = selectTroubleshootingRun(exec.agent.id, events, pending.runId, canonical)
         if (events.findLast(event => event.type === 'turn/start')?.data.turn !== pending.turn || user?.data.id !== pending.sourceId
-          || !origin || origin.request_seq !== user.seq || origin.workflow !== pending.workflow) throw new Error('现场取证期间排故范围已变化')
-        return user
+          || !origin || origin.request_seq !== user.seq || origin.workflow !== pending.workflow
+          || [...(exec.agent.inbox?.nextTurn ?? []), ...(exec.agent.inbox?.nextStep ?? [])].some(message => message?.source?.kind === 'user'))
+          throw new Error('现场取证期间排故范围已变化')
+        return { user, origin, events }
       }
-      const user = currentRequest()
+      const { user, origin, events } = currentRequest()
       const binding = await faultBindings(ctx, exec.agent)
       const read = async (raw: string, args: RecordValue, suffix: string) => {
         currentRequest()
@@ -920,15 +944,18 @@ export function apply(ctx: any) {
         read('get_composition_run', { run_id: pending.runId }, `status:${poll}`), exec.signal, true)
       if (run.run_id !== pending.runId || run.composition_id !== pending.workflow || run.workflow !== pending.workflow
         || run.status !== 'completed') throw new Error('原排故未取得同次终态，现场取证未执行')
-      const { detail, digest } = await readAccessDetails(run, artifactId =>
+      if (pending.workflow === 'troubleshooting-device-offline') selectTroubleshootingArtifact(origin, run)
+      const { detail, digest } = await readFaultDetails(origin, run, artifactId =>
         read('get_composition_artifact', { run_id: run.run_id, artifactId }, 'details'))
       const query = requestText(user)
       const scope = accessEvidenceScope(query, detail)
       currentRequest()
       binding.assertCurrent()
-      const plan = planAccessChecks(detail, query)
-      const checks = await collectCurrentAccess(detail, plan, scope, user, exec, () => { currentRequest(); binding.assertCurrent() })
-      const review = await reviewCurrentAccess(detail, checks, exec, () => { currentRequest(); binding.assertCurrent() })
+      const offline = detail.kind === 'device-offline'
+      const plan = offline ? planDeviceOfflineChecks(detail, query, faultStartInput(events, origin)) : planAccessChecks(detail, query)
+      const assertCurrent = () => { currentRequest(); binding.assertCurrent() }
+      const checks = await collectCurrentAccess(detail, plan, scope, user, exec, assertCurrent)
+      const review = offline ? undefined : await reviewCurrentAccess(detail, checks, exec, assertCurrent)
       currentRequest()
       binding.assertCurrent()
       return { schema: 'secops-access-evidence/v1', session_id: exec.agent.id, run_id: run.run_id,
@@ -1051,6 +1078,7 @@ export function apply(ctx: any) {
             const earlier = earlierFaultChecks(agent.id, events, runId, previous.seq)
             const originalSummary = () => faultRunSummary(run, detail, 'progress')
             const assertReview = () => { binding.assertCurrent(); requireDelivery(); }
+            if (detail.kind === 'device-offline' && intent === 'continue' && !earlier.length) return reply(originalSummary())
             if (intent === 'policy' || intent === 'continue' && earlier.length) {
               const review = await reviewCurrentAccess(detail, earlier, exec, assertReview)
               assertReview()
@@ -1060,7 +1088,8 @@ export function apply(ctx: any) {
               const next = ['connected', 'refused', 'timeout'].includes(currentTcp) ? '' : `\n\n${faultRunSummary(run, detail, 'next')}`
               return reply(review ? liveReviewLine(review) + next : faultSupplementSummary(earlier, [], '同次已取得的现场证据') + next)
             }
-            const plan = planFaultSupplement(detail, intent === 'continue' ? 'retest' : intent, query, requestText(previous))
+            const plan = planFaultSupplement(detail, intent === 'continue' ? 'retest' : intent, query, requestText(previous),
+              detail.kind === 'device-offline' ? faultStartInput(events, origin) : undefined)
             if (!plan.length)
               return reply(`当前对象或查询范围未提供可用的补测条件。\n\n${originalSummary()}`)
             binding.assertCurrent()
@@ -1323,17 +1352,19 @@ export function apply(ctx: any) {
         html = report.html
         source = { ...report.source }
         filename = report.filename
-        if (troubleshooting.workflow === 'troubleshooting-business-access' && faultPresentation && supportsAccessChecks(html)) {
-          accessChecksIntegrated = true
+        if (faultPresentation && supportsAccessChecks(html)) {
+          const kind = troubleshooting.workflow === 'troubleshooting-device-offline' ? 'device-offline' : 'business-access'
+          accessChecksIntegrated = kind === 'business-access'
           const evidence = savedAccessEvidence(agent.id, events, run.run_id, troubleshooting.request_seq)
-          if (evidence) {
+          if (evidence && (kind === 'business-access' || evidence.field_checks.length)) {
             const details = run.artifacts?.find((entry: RecordValue) => entry.id === 'details')
             if (!details || details.sha256 !== undefined && details.sha256 !== evidence.details_sha256) throw new Error('已收集的现场证据与原明细不一致')
             accessChecks = evidence.field_checks
             const merged = mergeAccessChecks(html, faultPresentation, run.run_id, accessChecks,
-              { scope: evidence.scope, review: evidence.live_review })
+              { kind, scope: evidence.scope, review: evidence.live_review })
             html = merged.html
             faultPresentation = merged.chat
+            accessChecksIntegrated = true
             const { source_sha256, ...originalSource } = source
             const delivery = { ...originalSource, delivered_sha256: merged.sha256, delivered_bytes: merged.bytes, details_sha256: evidence.details_sha256 }
             source = { ...delivery, source_sha256: createHash('sha256').update(JSON.stringify(delivery)).digest('hex') }

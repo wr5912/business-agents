@@ -22,6 +22,46 @@ function render(report, receipts = [], standalone = false) {
 
 const heading = html => html.match(/class="(?:finding-title|report-finding)"[^>]*>([^<]*)/u)?.[1]
 const overviewOf = html => html.split(/<section class="(?:records|report-section report-records)"/u)[0]
+test('同一设备的 SOC 状态和 ICMP 观测进入同一展开条目，未执行的管理访问不列为排查记录', () => {
+  const run_id = 'run-offline-compared'
+  const ip = '192.0.2.21'
+  const report = {
+    run_id, kind: 'device-offline', input: { asset: { ip } },
+    items: [
+      { run_id, check: 'soc-state', execution_status: 'completed', ip, reported_state: 'offline' },
+      { run_id, check: 'management-observation', execution_status: 'not_executed', message: '本轮未执行' },
+    ],
+    field_checks: [{ check: 'device-reachability', tool: 'instance-icmp', reason: 'SOC 登记为离线',
+      observation: { target: ip, observer: { nodeIp: '192.0.2.100' }, outcome: 'reply', observedAt: '2026-12-02T04:09:07Z' } }],
+  }
+  for (const standalone of [false, true]) {
+    const html = render(report, [], standalone)
+    const panel = html.match(/class="evidence-panel" id="evidence-1"[\s\S]*?(?=<\/li><\/ol>|<\/ol><\/section>)/u)?.[0]
+    assert.match(heading(html), /设备地址可达，SOC 显示离线/u)
+    assert.match(panel ?? '', /设备状态[\s\S]*2026-12-02 04:09:07[\s\S]*ICMP 探测/u)
+    assert.doesNotMatch(html, /id="evidence-2"|核对设备的管理访问|本轮未执行/u)
+  }
+})
+
+test('同次端口无记录和辅助建连共用一个条目，流量零匹配保留明确的查询时段', () => {
+  const run_id = 'run-grouped-port'
+  const report = {
+    run_id, kind: 'business-access',
+    input: { source: { ip: '192.0.2.24' }, target: { ip: '198.51.100.18' }, protocol: 'tcp', port: 443 },
+    scope: { source: { ip: '192.0.2.24' }, target: { ip: '198.51.100.18' }, protocol: 'tcp', port: 443,
+      time: { initial_log_window: { from: '2026-12-02T04:08:00Z', to: '2026-12-02T04:09:07Z' } } },
+    items: [
+      { run_id, check: 'portEvidence', execution_status: 'completed', evidence: { status: 'NO_RECORD' } },
+      { run_id, check: 'policyEvidence', execution_status: 'completed', flow_summary: { count: 0 } },
+    ],
+    field_checks: [{ check: 'instance-tcp', tool: 'instance-tcp',
+      observation: { target: '198.51.100.18', port: 443, outcome: 'connected', observer: { nodeIp: '192.0.2.100' } } }],
+  }
+  const html = render(report)
+  assert.match(html, /id="evidence-1"[\s\S]*SOC 查询成功，所查范围内无匹配记录[\s\S]*TCP 建连成功[\s\S]*id="evidence-2"/u)
+  assert.match(html, /class="detail-range"><dt>查询时段<\/dt><dd>2026-12-02 04:08:00 至 2026-12-02 04:09:07/u)
+  assert.doesNotMatch(html, /id="evidence-3"|目前无法从所查记录判断/u)
+})
 const pathsOf = html => {
   const graph = overviewOf(html)
   return [...graph.matchAll(/<div class="map" data-nodes="\d+" data-wrap="(?:true|false)">(.*?)(?=<p class="map-caption"|<div class="map"|<\/section>)/gu)]
@@ -83,8 +123,8 @@ test('正式报告和聊天交付保留候选接入分段及接口，故障段�
     assert.match(html, /终端甲[^(<]*（Ethernet1）.*交换机甲（GE1\/0\/2）/u)
     assert.match(html, /交换机乙（GE1\/0\/7）.*终端乙/u)
     assert.match(html, /MAC 学习记录/u)
-    assert.match(html, /故障段尚未确认/u)
-    assert.match(html, /仍需核实首跳和中间设备的转发/u)
+    assert.match(html, /候选链路 1<\/strong><\/p><ol class="numbered-path"><li>终端甲<\/li><li>交换机甲/u)
+    assert.match(html, /候选链路 2<\/strong><\/p><ol class="numbered-path"><li>交换机乙<\/li><li>终端乙/u)
     assert.doesNotMatch(html, /终端甲（Ethernet1） → 交换机甲（GE1\/0\/2） → 交换机乙|根因已确认/u)
   }
 })
@@ -210,7 +250,8 @@ test('放行记录未证实用户所述故障，策略行说明覆盖范围', ()
     const html = render(report)
     assert.match(html, /class="finding-title" id="finding-title">根因尚未确认，排查范围还无法缩小</u)
     assert.match(html, /尚未核实该连接是否失败/u)
-    assert.ok(html.includes(`SOC 返回的 ${count} 条记录均为放行，已查记录中未发现策略阻断。原客户端这次访问的实际路径尚未核实，策略影响仍待核查。`))
+    assert.ok(html.includes(`SOC 返回的 ${count} 条记录均为放行，已查记录中未发现策略阻断。`))
+    assert.match(html, /本次未取得源设备到目标服务的完整路径/u)
     assert.doesNotMatch(html, /data-state="refuted"|规则是否影响连接尚未确认/u)
   }
   report.items[0].flow_summary = { count: 8, passed_count: 7, failed_count: 0 }
@@ -324,14 +365,14 @@ test('目标台账无精确匹配时说明 SOC 阶段停点，监听结论保留
     { check: 'target-listener', tool: 'local-listener', reason: 'SOC 端口查询无记录',
       observation: { state: 'target_unavailable', target_ip: '172.16.138.210', target_port: 36000, observed_at: '2026-11-26T00:05:00Z', observed_on: '40bd4bd93584' } }],
   })
-  assert.match(html, /SOC 台账未找到 172\.16\.138\.210，当前没有对应的设备状态或采集信息/u)
+  assert.match(html, /<strong>目标设备 172\.16\.138\.210<\/strong> SOC 台账无匹配记录/u)
   assert.match(html, /从当前节点 192\.0\.2\.1 向 172\.16\.138\.210 发起 ICMP 探测，收到回复/u)
   assert.equal(heading(html), '从当前节点未复现 TCP 建连失败')
   assert.match(html, /端口可连接，业务状态待核查/u)
   assert.match(html, /从原客户端访问实际业务地址，核对响应是否符合预期/u)
-  assert.match(html, /SOC 策略流量查询成功，所查范围内无匹配记录/u)
+  assert.match(html, /SOC 策略流量查询成功，所查范围内匹配记录 0 条/u)
   assert.match(html, /应用访问日志尚未核查/u)
-  assert.match(html, /没有能读取目标主机监听状态的采集入口/u)
+  assert.doesNotMatch(html, /没有能读取目标主机监听状态的采集入口/u)
   assert.doesNotMatch(html.replace(/<figure class="raw-evidence">[\s\S]*?<\/figure>/gu, ''), /40bd4bd93584|192\.0\.2\.99|安全运营实例|SOC 未覆盖|能力不足，无法继续判定/u)
   assert.match(html, /2026-11-26 00:05:00/u)
 })
@@ -486,7 +527,7 @@ test('独立设备离线报告的概况明确 SOC 判定及待定位的离线原
         outcome: 'unreachable', supportsOnline: false, observedAt: '2026-11-30T14:56:16' }] } }] }
   const current = render(report)
   assert.equal(heading(current), 'SOC 当前判定设备离线，原因待查')
-  assert.match(current, /设备离线（SOC 当前判定）。SOC 在 2026-11-30 14:56:16 探测设备不可达。/u)
+  assert.match(current, /SOC 记录显示设备离线，(?:有效)?观测时间 2026-11-30 14:56:16。 SOC 在 2026-11-30 14:56:16 探测设备不可达。/u)
   assert.match(current, /核对设备的运行状态和接入接口。/u)
   report.items[0].stateEvidence.signals[0].validity = 'EXPIRED'
   assert.doesNotMatch(render(report), /设备离线（SOC 当前判定）/u)
@@ -676,12 +717,10 @@ test('链路和策略展开将重复缺口合并成两条并只高亮本次结�
   const receipts = [{ id: 'path', operation: 'get_graph_path_evidence', content }]
   for (const standalone of [false, true]) {
     const html = render(report, receipts, standalone)
-    assert.match(html, /SOC 台账匹配到源设备 192\.0\.2\.10.*未匹配到目标地址 198\.51\.100\.20/u)
-    assert.match(html, /本轮未取得相关设备的策略.*无法确认这次访问是否被拦截/u)
+    assert.match(html, /源设备 192\.0\.2\.10<\/strong> SOC 台账已匹配[\s\S]*目标设备 198\.51\.100\.20<\/strong> SOC 台账无匹配记录/u)
+    assert.match(html, /SOC 没有返回这次访问经过设备的策略结果/u)
     const panel = html.slice(html.indexOf('id="evidence-2"'), html.indexOf('id="advice-title"'))
-    const limits = panel.match(/<ol class="limit-list">([^]*?)<\/ol>/u)?.[1] ?? ''
-    assert.equal((limits.match(/<li>/gu) ?? []).length, 2)
-    assert.match(limits, /设备策略和日志.*路径流量覆盖范围/u)
+    assert.match(panel, /SOC 台账未匹配到目标设备，无法按设备查询相关策略和日志/u)
     assert.doesNotMatch(html, /不能按零匹配解释|查询窗口和记录时间不替代观测时间|身份 \{/u)
     const hits = [...html.matchAll(/<strong class="raw-highlight">([^]*?)<\/strong>/gu)].map(match => match[1])
     assert.equal(hits.filter(hit => hit.includes('NOT_QUERIED')).length, 2)
@@ -732,9 +771,8 @@ test('候选策略、入站记录和告警只显示用户能行动的结果', ()
     item('target-alerts', { execution_status: 'failed',
       request_attempts: [{ status: 'failed', name: 'list_detect_alert', http_status: 200, error: '500 告警查询正在准备中，请稍后重试' }] }),
   ] })
-  assert.match(html, /核对目标主机的入站连接.*目标主机的日志来源未能唯一确认，本轮未查询入站连接记录/u)
-  const limits = html.slice(html.indexOf('id="evidence-1"'), html.indexOf('id="evidence-2"'))
-  assert.equal((limits.match(/<li>/gu) ?? []).length, 3)
+  assert.doesNotMatch(html, /核对目标主机的入站连接/u)
+  assert.match(html, /核对访问流量和策略[\s\S]*SOC 未确认是否覆盖整条路径和整个故障时段/u)
   assert.doesNotMatch(html, /targetConnection|edr_agent|dev-f3ac76860c8b|HTTP 200|list_detect_alert/u)
   assert.match(html, /告警查询正在准备中，请稍后重试/u)
   assert.match(html, /核对 198\.51\.100\.22:443\/TCP 对应的主机和日志来源/u)
@@ -861,9 +899,9 @@ test('设备排故概况区分 SOC 记录与业务影响，核查依据分开保
     },
   })
   assert.match(html, /SOC 记录显示设备离线/u)
-  assert.match(html, /尚未核实设备状态是否影响业务/u)
+  assert.match(html, /核对资产纳管情况[\s\S]*设备 192\.0\.2\.42<\/strong> SOC 台账已匹配/u)
   assert.match(html, /读取了 SOC 告警记录/u)
-  assert.match(html, /本次未取得管理侧实时响应/u)
+  assert.doesNotMatch(html, /本次未取得管理侧实时响应|尚未核实设备状态是否影响业务/u)
   for (const gap of ['告警保留期未经核对', '应用值班交接记录尚未读取', '缺少该业务的可用性回执'])
     assert.ok(html.includes(gap))
   assert.doesNotMatch(html, /SOC 记录显示设备在线/u)
@@ -888,7 +926,7 @@ test('设备状态同步使用中性标题，只显示本次同步检查的观�
     }],
   }
   const first = render(report)
-  assert.match(first, /设备当前显示在线，SOC 探测有响应。故障发生时的设备状态仍需核实。/u)
+  assert.match(first, /请核对报障时的上下线记录和告警/u)
   assert.match(first, /SOC 记录显示设备在线/u)
   assert.match(first, /本次未核实设备状态是否及时同步到 SOC/u)
   assert.doesNotMatch(first, /SOC数据未更新|旧运行中的同步记录/u)
@@ -971,6 +1009,6 @@ test('同一报告分别展示 SOC 路径查询的真实错误和成功查询流
   })
   assert.match(html, /SOC 业务路径查询失败.*HTTP 504/u)
   assert.match(html, /SOC 候选路由查询失败.*读取路由候选超时/u)
-  assert.match(html, /SOC 策略流量查询成功，所查范围内无匹配记录/u)
+  assert.match(html, /SOC 策略流量查询成功，所查范围内匹配记录 0 条/u)
   assert.doesNotMatch(html, /业务认证异常/u)
 })
