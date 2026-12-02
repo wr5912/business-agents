@@ -1570,7 +1570,12 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
         + `<button class="evidence-link" type="button" data-evidence="${step.key}" aria-expanded="false" aria-controls="evidence-${step.key}">${step.label}</button>`
         + evidencePanel(step, false) + '</li>';
     }).join('');
-    const adviceText = value => value.replace(/^核实源端首跳和中间三层转发链$/u, '核对源设备的网关和实际访问路径')
+    const adviceText = value => value
+      .replace(/^请\s*(?:(?:虚拟化\/宿主平台|SOC\s*(?:平台维护|采集)|网络)责任方|(?:对象归属方\s*)?责任团队)\s*/u, '')
+      .replace(/^请\s*(.+?)\s*的系统责任方只读核对\s*(.+)$/u, '只读核对 $1 上 $2')
+      .replace(/^请\s*(.+?)\s*责任团队只读补齐\s*(.+)$/u, '只读补齐 $1 $2')
+      .replace(/并由值班复验/u, '并复验')
+      .replace(/^核实源端首跳和中间三层转发链$/u, '核对源设备的网关和实际访问路径')
       .replace(/^核清 (.+) 的后端和观察设备绑定$/u, '核对 $1 对应的主机和日志来源')
       .replace(/目标 (\S+)（资产 \d+）\s*未取得唯一的 edr_agent 资产来源；未检索事件。/gu, '未确认 $1 的主机日志来源，本轮未查入站记录。')
       .replace(/请核原资产、采集来源和网卡，不以同 IP 代替同设备。/gu, '请核对设备台账、网卡和对应的日志来源。');
@@ -1580,7 +1585,6 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
           && value !== '只读核对同一对象、来源与观测时间，不在本次执行变更或主动探测')
         .map(adviceText).join(' ');
       return `<li><strong class="advice-title">${escapeReportText(adviceText(item.title))}</strong>`
-        + (item.owner ? `　${escapeReportText('维护方 ' + item.owner)}` : '')
         + (detail ? `<p class="advice-detail">${escapeReportText(detail)}</p>` : '') + '</li>';
     }).join('')}</ol>`
       : '<p>本次没有形成可执行的处置建议。</p>';
@@ -2545,7 +2549,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     const moreContext = offline && judgementTitle === unresolvedTitle && /SOC 显示设备离线/u.test(judgementNote)
       ? 'SOC 有设备离线记录，离线原因待查' : reportTitle;
     const advice = policyConfirmed ? [{ title: `核对防火墙规则 ${reviewEvent.rule} 的匹配范围是否符合现行防护要求。`,
-      owner: '防火墙维护方', verificationMethod: '完成处置后，从源设备访问该业务确认恢复。' }, ...nextSteps.slice(1)]
+      verificationMethod: '完成处置后，从源设备访问该业务确认恢复。' }, ...nextSteps.slice(1)]
       : auxiliaryNormal && !conflict && !applicationPassed ? [
         { title: `请在 ${sourceIp} 上重新访问 ${targetIp}:${port}，确认实际业务是否仍失败。` },
         { title: '如果仍失败，请记录报错和发生时间，以便核对这次访问的去程、回程和策略。' },

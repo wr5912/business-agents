@@ -465,7 +465,8 @@ test('聊天操作集中在右上角，完整报告直接展示处置建议', ()
   const run_id = 'run-report-actions'
   const report = { kind: 'business-access', run_id, items: [],
     unified_conclusion: { primaryRecommendation: { title: '核查目标监听', conditions: '目标可管理时',
-      owner: '目标主机运维', completionCriteria: '取得监听记录', verificationMethod: '核对同端口' } } }
+      owner: '目标主机运维', completionCriteria: '取得监听记录', verificationMethod: '核对同端口' },
+    followupRecommendations: [{ title: '检查入站规则', owner: '防火墙管理员' }] } }
   const chat = render(report)
   const full = render(report, [], true)
   assert.match(chat, /class="overview-heading".*1\. 排查概况.*data-report-preview[^>]*>预览报告/u)
@@ -474,7 +475,36 @@ test('聊天操作集中在右上角，完整报告直接展示处置建议', ()
   assert.doesNotMatch(chat, /data-report-download|data-report-print|<dialog|章节目录/u)
   assert.match(full, /class="report-tools".*data-report-download[^>]*>下载.*data-report-print[^>]*>打印/u)
   assert.doesNotMatch(full, /data-report-preview|advice-panel|<details/u)
-  for (const value of ['目标可管理时', '目标主机运维', '取得监听记录', '核对同端口']) assert.ok(full.includes(value))
+  for (const html of [chat, full]) {
+    const advice = html.split('3. 处置建议')[1]
+    assert.match(advice, /核查目标监听.*目标可管理时.*取得监听记录.*核对同端口.*检查入站规则/u)
+    assert.doesNotMatch(advice, /维护方|目标主机运维|防火墙管理员/u)
+  }
+})
+
+test('处置建议移除标题中的责任归属，保留处理对象和动作', () => {
+  const report = { kind: 'device-offline', run_id: 'run-advice-action', items: [],
+    unified_conclusion: {
+      primaryRecommendation: { title: '请虚拟化/宿主平台责任方只读核对 192.0.2.19 的电源、客户机系统与虚拟网卡状态' },
+      followupRecommendations: [
+        { title: '请 SOC 采集责任方核对绑定采集设备的原始心跳时间与采集任务状态' },
+        { title: '请 192.0.2.19 的系统责任方只读核对 443/tcp 的监听与主机防火墙规则' },
+        { title: '请 192.0.2.19 责任团队只读补齐尚未取得的证据' },
+        { title: '按已确认根因完成修复并由值班复验' },
+      ],
+    },
+  }
+  for (const standalone of [false, true]) {
+    const advice = render(report, [], standalone).split('3. 处置建议')[1]
+    const titles = [...advice.matchAll(/class="advice-title">([^<]+)</gu)].map(match => match[1])
+    assert.deepEqual(titles, [
+      '只读核对 192.0.2.19 的电源、客户机系统与虚拟网卡状态',
+      '核对绑定采集设备的原始心跳时间与采集任务状态',
+      '只读核对 192.0.2.19 上 443/tcp 的监听与主机防火墙规则',
+      '只读补齐 192.0.2.19 尚未取得的证据',
+      '按已确认根因完成修复并复验',
+    ])
+  }
 })
 
 test('目的端有效离线与旁路失败一致时收窄范围，可达反证保留冲突', () => {
