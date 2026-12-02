@@ -46,7 +46,8 @@ function fixture(type, { auxiliary = false, hasPath = true } = {}) {
     items: [...(hasPath ? [record] : []), flow, ...(type === 'not-reproduced' ? [businessOK] : [])],
     raw_receipts: [{ id: 'flow', operation: 'get_reachability_policy_flow_evidence', started_at: observed,
       arguments: { srcIp: source.ip, dstIp: target.ip, port: 443 },
-      raw: { count: 0, observed_at: observed, response: '浏览器夹具原始流量回执', records: Array.from({ length: 100 }, (_, index) => `回执行 ${index}`), token: 'test-secret' } }],
+      raw: { count: 0, data: { status: 'AVAILABLE', exact: [] }, observed_at: observed, response: '浏览器夹具原始流量回执',
+        records: Array.from({ length: 100 }, (_, index) => `回执行 ${index}`), token: 'test-secret' } }],
     unified_conclusion: {
       rootCause: { statusCode: type === 'conflict' ? 'CONFLICT' : 'UNKNOWN' },
       primaryRecommendation: { title: '核对受影响接口的配置及运行状态。', owner: '网络维护方' },
@@ -125,7 +126,7 @@ try {
       assert.equal(await chat.locator('#finding-title').textContent(), finding)
       assert.deepEqual(await chat.locator('main h2').allTextContents(), chapters)
       assert.equal(await chat.locator('dialog').count(), 0)
-      assert.equal(await chat.locator('.evidence-panel:visible').count(), 0)
+      assert.equal(await chat.locator('.records .evidence-panel:visible').count(), 0)
       assert.equal(await chat.locator('body').evaluate(el => el.scrollWidth <= innerWidth), true)
       assert.deepEqual(await chat.locator('.graph .device-icon .glyph').evaluateAll(
         icons => icons.map(icon => [icon.className, getComputedStyle(icon, '::before').content])
@@ -135,6 +136,9 @@ try {
       const packet = rawStep.locator('.raw-evidence .log').first()
       assert.equal(await rawStep.locator('.raw-label').first().innerText(), 'SOC 流量查询')
       assert.equal(await rawStep.locator('.raw-context').first().innerText(), '192.0.2.24 → 198.51.100.18:443 · 2026-12-01 14:36:19')
+      const highlights = ['"status": "AVAILABLE"', '"exact": []']
+      assert.deepEqual(await packet.locator('.raw-highlight').allTextContents(), highlights)
+      assert.equal(await packet.locator('.raw-highlight').first().evaluate(el => getComputedStyle(el).fontWeight), '750')
       const dimensions = await packet.evaluate(el => ({ height: el.clientHeight, full: el.scrollHeight, overflow: getComputedStyle(el).overflowY }))
       assert.equal(dimensions.overflow, 'auto')
       assert.ok(dimensions.height <= 18 * 16 && dimensions.height < dimensions.full)
@@ -158,6 +162,9 @@ try {
       await reference.click()
       assert.equal(await segment.getAttribute('aria-expanded'), 'false')
       assert.equal(await chat.locator('#' + id).isVisible(), false)
+      assert.equal(await chat.locator('#advice-panel').isVisible(), true)
+      await chat.getByRole('button', { name: '收起', exact: true }).click()
+      assert.equal(await chat.locator('#advice-panel').isVisible(), false)
       await chat.getByRole('button', { name: '展开', exact: true }).click()
       assert.equal(await chat.locator('#advice-panel .advice-list li').count(), 1)
       const chatUrl = page.url()
@@ -183,6 +190,7 @@ try {
       assert.equal(await report.locator('.evidence-panel[hidden], dialog').count(), 0)
       assert.match(await report.locator('.json-key').first().textContent(), /"count":/u)
       assert.equal(await report.locator('.raw-label').first().innerText(), 'SOC 流量查询')
+      assert.deepEqual(await report.locator('.raw-evidence').first().locator('.raw-highlight').allTextContents(), highlights)
       assert.match(await report.locator('.raw-evidence').first().innerText(), /浏览器夹具原始流量回执/u)
       assert.doesNotMatch(await report.locator('.raw-evidence').first().innerText(), /test-secret/u)
       if (width === 1280) {
@@ -195,6 +203,7 @@ try {
         const offline = await page.context().newPage()
         await offline.setContent(bytes.toString('utf8'))
         assert.equal(await offline.locator('main').innerText(), await report.locator('main').innerText())
+        assert.deepEqual(await offline.locator('.raw-highlight').allTextContents(), await report.locator('.raw-highlight').allTextContents())
         await offline.close()
         const popup = page.waitForEvent('popup', { timeout: 4000 })
         await report.getByRole('button', { name: '打印', exact: true }).click()
@@ -212,6 +221,7 @@ try {
         const printPacket = print.locator('.log').filter({ hasText: '回执行 99' }).first()
         assert.match(await printPacket.innerText(), /回执行 99/u)
         await tab.emulateMedia({ media: 'print' })
+        assert.deepEqual(await print.locator('.raw-highlight:visible').allTextContents(), await report.locator('.raw-highlight').allTextContents())
         assert.equal(await checkbox.isVisible(), false)
         assert.equal(await printButton.isVisible(), false)
         assert.equal(await printPacket.evaluate(el => getComputedStyle(el).maxBlockSize), 'none')
@@ -288,6 +298,7 @@ try {
       const evidence = chat.locator('#' + await button.getAttribute('aria-controls'))
       await evidence.getByText('探测发起点').waitFor()
       assert.equal(await evidence.locator('.raw-label').innerText(), 'TCP 建连探测')
+      assert.ok((await evidence.locator('.raw-highlight').allTextContents()).includes('"outcome": "connected"'))
       const frameUrl = await evidence.evaluate(() => location.href)
       const pageUrl = page.url()
       const viewEvidence = chat.locator('.graph').getByRole('button', { name: '查看已展开的依据' })

@@ -395,6 +395,8 @@ button.device.offline:hover .device-icon { background: #415052; }
 .raw-evidence { margin: 7px 0 0; }
 .raw-label { margin: 0 0 3px; font-size: 11px; line-height: 1.5; font-weight: 650; color: var(--muted); }
 .raw-context { margin: 0 0 4px; font-size: 11px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
+.raw-highlight { color: #164e63; background: #dcf3f8; border-radius: 2px; font-weight: 750; print-color-adjust: exact; }
+.raw-highlight > span { color: inherit; }
 .evidence-panel .raw-evidence .log {
   margin: 0; padding: 9px 11px; min-width: 0; border: 1px solid #29443b; border-radius: 6px;
   color: #e5f0ea; background: #142723; font: 12px/1.6 var(--mono);
@@ -701,15 +703,12 @@ h1, .report-document h1 {
   font-size: var(--type-body);
   line-height: var(--leading-section);
 }
-.step-limits dl { margin: 0; }
-.step-limits dl > div {
-  display: grid;
-  grid-template-columns: 5em minmax(0, 1fr);
-  gap: var(--space-2);
+.step-limits p, .step-limits .limit-list { margin: 0; overflow-wrap: anywhere; }
+.step-limits .limit-list { list-style: decimal; padding-inline-start: var(--space-5); }
+.limit-list li + li { margin-block-start: var(--space-1); }
+@media print {
+  .raw-highlight, .raw-highlight > span { color: #123844; font-weight: 750; }
 }
-.step-limits dl > div + div { margin-block-start: var(--space-1); }
-.step-limits dt { color: var(--muted); font-weight: 650; }
-.step-limits dd { margin: 0; overflow-wrap: anywhere; }
 .report-evidence .evidence-panel { scroll-margin-top: 4.5rem; }
 @media (max-width: 620px) {
   .finding-title { text-wrap: pretty; }
@@ -895,20 +894,20 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     return labels[text2.toLowerCase()] ?? safeText(text2);
   }
   var checkNames = {
-    "unique-endpoints": "\u5BF9\u8C61\u5B9A\u4F4D",
-    resolve: "\u5BF9\u8C61\u5B9A\u4F4D",
-    "source-soc-state": "\u6E90\u7AEF\u72B6\u6001\u8BB0\u5F55",
-    "target-soc-state": "\u76EE\u6807\u72B6\u6001\u8BB0\u5F55",
-    "soc-state": "SOC \u72B6\u6001\u8BB0\u5F55",
+    "unique-endpoints": "核对源设备和目标设备",
+    resolve: "核对设备",
+    "source-soc-state": "核对源设备状态",
+    "target-soc-state": "核对目标设备状态",
+    "soc-state": "核对设备状态",
     "fixed-availability": "设备可用性复核",
     "source-alerts": "\u6E90\u5173\u8054\u544A\u8B66",
     "target-alerts": "\u76EE\u6807\u5173\u8054\u544A\u8B66",
     alerts: "\u5173\u8054\u544A\u8B66",
-    "configuration-path": "\u4E1A\u52A1\u8DEF\u5F84\u8BB0\u5F55",
-    portEvidence: "\u76EE\u6807\u7AEF\u53E3\u8BB0\u5F55",
-    policyEvidence: "\u4E1A\u52A1\u6D41\u91CF\u8BB0\u5F55",
-    pathEvidence: "\u76F8\u5173\u8BBE\u5907\u7B56\u7565",
-    routeEvidence: "\u8DEF\u7531\u8BB0\u5F55",
+    "configuration-path": "查询这次访问的设备路径",
+    portEvidence: "查询目标端口的监听记录",
+    policyEvidence: "查询这次访问的流量记录",
+    pathEvidence: "核对连接是否被策略拦截",
+    routeEvidence: "查询两端之间的路由",
     collectionCapability: "\u91C7\u96C6\u80FD\u529B\u8BB0\u5F55",
     endpointVerification: "现场取证能力",
     "current-source-tcp": "\u5F53\u524D\u6E90\u7AEF TCP",
@@ -945,7 +944,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
   function socState(value, quote = true) {
     if (!present(value) || typeof value === "string" && !value.trim()) return "返回异常，缺少有效结果";
     const raw = text(value), key = raw.toLowerCase();
-    if (!Object.hasOwn(socStates, key)) return /^[a-z][a-z0-9_]*$/iu.test(raw) ? raw + "（未定义状态）" : raw;
+    if (!Object.hasOwn(socStates, key)) return /^[a-z][a-z0-9_]*$/iu.test(raw) ? quote ? raw + "（未定义状态）" : '返回了无法识别的状态' : raw;
     return quote ? raw + "（" + socStates[key] + "）" : socStates[key];
   }
   function socStateInEvidence(value) {
@@ -961,8 +960,8 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
   function onlineEvidence(item) {
     const value = onlineValue(item);
     if (value === true || value === false) return value ? "在线" : "离线";
-    if (typeof value === "string" && /^(?:true|false)$/iu.test(value)) return value + "（" + latestOnline(value) + "）";
-    return socState(value);
+    if (typeof value === "string" && /^(?:true|false)$/iu.test(value)) return latestOnline(value);
+    return socState(value, false);
   }
   function endpointSignals(item) {
     return records(item.stateEvidence?.signals ?? item.evidence?.stateEvidence?.signals);
@@ -981,8 +980,11 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     const current = probe || signals.find(validSignal);
     const observed = displayTime(current?.observedAt ?? item.observed_at);
     const expired = signals.find(signal => signal.source === "AGENT_HEARTBEAT" && signal.validity === "EXPIRED");
+    const state = onlineEvidence(item);
+    const statusText = ['在线', '离线'].includes(state) ? 'SOC 记录显示设备' + state
+      : state === '无记录' ? 'SOC 未返回设备状态记录' : 'SOC ' + state;
     return [
-      "SOC 返回状态为 " + onlineEvidence(item) + (observed && !probe ? (current ? '，有效观测时间 ' : '，观测时间 ') + observed : '') + "。",
+      statusText + (observed && !probe ? (current ? '，有效观测时间 ' : '，观测时间 ') + observed : '') + "。",
       probe && "SOC 探测记录为可达，观测时间 " + displayTime(probe.observedAt) + "。排查时该探测记录有效。",
       expired && ("SOC 标记代理心跳已过期" + (expired.observedAt ? "，最后心跳时间 " + displayTime(expired.observedAt) : "") + "。"),
     ].filter(Boolean);
@@ -1017,6 +1019,38 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     return gaps.map(gap => typeof gap === "string" ? gap : gap?.reason)
       .filter(reason => typeof reason === "string" && reason.trim());
   }
+  function readableLimits(item, targetMissing) {
+    const gaps = [...new Set(evidenceGaps(item).map(reason => reason.trim()))];
+    const limits = [];
+    const observationTime = /^上游未提供可核观测时间/u;
+    let covered = observationTime;
+    if (item.check === 'pathEvidence') {
+      const missingDevice = /端点未登记|资产.*未登记/u;
+      const missingPolicy = /无已返回候选设备策略|候选策略数据不可用/u;
+      const missingTraffic = /SOC 未取得可核的路径流量结果/u;
+      const coverage = /SOC 未确认请求的查询窗|未核实路径流量观察的采集范围|未证实路径流量结果完整/u;
+      if (gaps.some(reason => missingDevice.test(reason) || missingPolicy.test(reason))) {
+        limits.push(['设备策略和日志', gaps.some(reason => missingDevice.test(reason))
+          ? `SOC 台账未匹配到${targetMissing ? '目标设备' : '所需设备'}，本轮未能查询相关设备的策略和日志。`
+          : 'SOC 未返回可用于判断本次访问的设备策略。']);
+      }
+      if (gaps.some(reason => coverage.test(reason) || missingTraffic.test(reason))) {
+        limits.push(['路径流量覆盖范围', gaps.some(reason => coverage.test(reason))
+          ? '还需确定查询是否覆盖故障时段、采集了哪些设备，以及结果是否完整。'
+          : '本轮未取得能用于判断这次访问的路径流量结果。']);
+      }
+      covered = /上游未提供可核观测时间|端点未登记|资产.*未登记|无已返回候选设备策略|候选策略数据不可用|SOC 未取得可核的路径流量结果|SOC 未确认请求的查询窗|未核实路径流量观察的采集范围|未证实路径流量结果完整/u;
+    } else if (item.check === 'configuration-path' && !item.business_path?.complete) {
+      covered = /上游未提供可核观测时间|尚未返回完整设备路径|指定端点未登记为资产/u;
+    } else if (item.check === 'portEvidence' && ['NO_RECORD', 'NOT_OBSERVED'].includes(item.evidence?.status)) {
+      covered = /上游未提供可核观测时间|待核查.*监听进程与服务状态|端口无记录不等于未监听|^SOC\s*端口证据\s+status=/u;
+    } else if (item.check === 'policyEvidence') {
+      covered = /上游未提供可核观测时间|^SOC\s*策略流证据\s+status=|精确流量记录为空不证明|空结果不证明|无精确目的项可评估/u;
+    } else if (item.check === 'routeEvidence') {
+      covered = /上游未提供可核观测时间|^SOC\s*路由候选\s+status=|无法确认实际首跳|静态路由候选不证明实际转发/u;
+    }
+    return limits.concat(gaps.filter(reason => !covered.test(reason)).map(reason => ['', reason]));
+  }
   const lookupNames = {
     'configuration-path': '业务路径', pathEvidence: '历史路径流量', routeEvidence: '候选路由',
     policyEvidence: '策略流量', portEvidence: '目标端口', 'source-soc-state': '源端设备状态',
@@ -1044,8 +1078,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       ? "本轮未执行。 " + socStateInEvidence(item.message) : "本轮未执行";
     if (action === "unavailable") return "\u80FD\u529B\u4E0D\u53EF\u7528\uFF0C\u672A\u53D6\u5F97\u7ED3\u679C";
     if (check === "unique-endpoints") {
-      const identity = ev.identity ?? item.identity;
-      return identity ? `\u8EAB\u4EFD ${JSON.stringify(identity)}` : "\u8EAB\u4EFD\u7ED3\u679C\u672A\u63D0\u4F9B";
+      return '核对 SOC 台账中的源设备和目标设备。';
     }
     if (/soc-state$/.test(check) && item.observation_mode === "SOC_LATEST") return endpointObservation(item);
     if (check === "portEvidence") return String(ev.status).toUpperCase() === "NO_RECORD"
@@ -1062,13 +1095,11 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       if (String(ev.status).toUpperCase() === "CANDIDATES" && ev.candidates.length) {
         return "查到候选路由，实际走哪一条还要核实（共 " + ev.candidates.length + " 条）";
       }
-      return "SOC 返回 " + ev.candidates.length + " 条候选路由，状态为 " + socState(ev.status);
+      if (!ev.candidates.length) return 'SOC 未返回候选路由。源设备的出口、第一跳和回程路径仍待核实。';
+      return `SOC 返回 ${ev.candidates.length} 条候选路由，实际走哪一条还需核实。`;
     }
     if (item.observation_mode === "SOC_LATEST" && item.message) return socStateInEvidence(item.message);
-    if (check === "pathEvidence") {
-      const tv = ev.trafficEvidence ?? {};
-      return Array.isArray(tv.hops) ? `路径状态为 ${socState(ev.status)}，${ev.sameSessionConfirmed === true ? "已确认同一会话" : "同一会话待确认"}，日志跳数 ${tv.hops.length}，候选策略 ${Array.isArray(ev.candidatePolicies) ? ev.candidatePolicies.length + " 项" : "未提供"}` : "待补齐实际经过的设备";
-    }
+    if (check === "pathEvidence") return '目前还需核对实际经过的设备和这次访问的策略记录。';
     if (check === "collectionCapability") return Array.isArray(ev.groups) ? `\u91C7\u96C6\u80FD\u529B\u5206\u7EC4 ${ev.groups.length} \u9879` : "\u91C7\u96C6\u80FD\u529B\u6570\u636E\u672A\u63D0\u4F9B";
     const gaps = includeGaps ? evidenceGaps(item) : [];
     const gapText = gaps.length ? `\uFF1B\u7F3A\u53E3\uFF1A${gaps.slice(0, 2).join("\uFF1B")}` : "";
@@ -1109,7 +1140,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     const service = `${text(target, "\u76EE\u6807")}:${text(scope.port ?? input.port, "?")}/${text(scope.protocol ?? input.protocol, "?").toUpperCase()}`;
     const origin = item.check === 'state-synchronization' ? '设备状态同步记录'
       : /soc-state|endpoints|portEvidence|collectionCapability/.test(item.check) ? 'SOC 资产记录' : 'SOC 路径与策略';
-    const base = [['数据来源', `${origin} · ${sameRun ? '本次排查已保存' : '仍需核对记录归属'}`]];
+    const base = [['数据来源', origin]];
     if (!sameRun || item.execution_status !== "completed") return [...base, ["查询连接", tuple], ["\u68C0\u67E5\u72B6\u6001", statusLabel(item.execution_status)], ["\u5F52\u6863\u8BF4\u660E", observationSummary({ item })]];
     switch (item.check) {
       case "unique-endpoints":
@@ -1119,7 +1150,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       case "soc-state":
         return [...base, ["\u67E5\u8BE2\u5BF9\u8C61", item.ip ?? scope.asset?.ip], ["\u8D44\u4EA7ID", item.assetId ?? scope.asset?.assetId], ["SOC\u8FD4\u56DE\u72B6\u6001", onlineEvidence(item)], ["观测依据", observationSummary({ item })]];
       case "portEvidence":
-        return [...base, ["\u67E5\u8BE2\u5BF9\u8C61", service], ["\u8BB0\u5F55\u72B6\u6001", socState(item.evidence?.status)], ["\u5F85\u6838\u67E5\u5185\u5BB9", item.message]];
+        return [...base, ["\u67E5\u8BE2\u5BF9\u8C61", service], ["\u8BB0\u5F55\u72B6\u6001", socState(item.evidence?.status, false)], ["\u5F85\u6838\u67E5\u5185\u5BB9", item.message]];
       case "policyEvidence":
         return [...base, ["\u67E5\u8BE2\u8FDE\u63A5", tuple], ["\u672C\u8FDE\u63A5\u6D41\u91CF\u8BB0\u5F55", present(item.flow_summary?.count) ? `${text(item.flow_summary.count)} \u6761` : "\u672A\u5355\u72EC\u8FD4\u56DE"], ["\u5F52\u6863\u8BF4\u660E", item.message]];
       case "configuration-path":
@@ -1172,23 +1203,107 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     ['get_resp_actions_target_candidates', 'SOC 探测候选设备'],
   ]);
 
+  const receiptFields = new Map([
+    ['list_soc_asset', ['/total', '/rows']],
+    ['get_graph_path_evidence', ['/data/status', '/data/collectedPolicySearch/status', '/data/trafficEvidence/status']],
+    ['get_graph_path_query', ['/data/reason', '/data/diagnosis/path']],
+    ['get_reachability_path_by_ip', ['/data/reason']],
+    ['get_reachability_route_candidates', ['/data/status', '/data/candidates']],
+    ['get_soc_asset_by_asset_id', ['/data/online']],
+    ['get_soc_asset_port_evidence', ['/data/port', '/data/status']],
+    ['get_reachability_policy_flow_evidence', ['/data/status', '/data/exact', '/data/destination']],
+    ['get_resp_actions_target_candidates', ['']],
+  ]);
+
+  function evidenceFieldsToHighlight(receipt, parsed) {
+    const fields = new Set(receipt.highlight ?? receiptFields.get(receipt.operation) ?? []);
+    if (typeof parsed?.error === 'string' && parsed.operation === receipt.operation)
+      return new Set(['/error', '/http_status', '/error_code']);
+    if (receipt.operation === 'list_soc_asset' && parsed?.total === 1 && parsed.rows?.length === 1) fields.add('/rows/0/ip');
+    if (receipt.operation === 'get_resp_action_defs' && Array.isArray(parsed)) {
+      const index = parsed.findIndex(row => row?.actionKey === 'diagnose-source-tcp');
+      if (index >= 0) fields.add('/' + index + '/actionKey');
+    }
+    if (receipt.operation === 'get_soc_asset_by_asset_id') {
+      const signals = Array.isArray(parsed?.data?.stateEvidence?.signals) ? parsed.data.stateEvidence.signals : [];
+      const probe = reachableProbe({ stateEvidence: { signals } });
+      if (probe) for (const key of ['outcome', 'observedAt', 'validity'])
+        fields.add('/data/stateEvidence/signals/' + signals.indexOf(probe) + '/' + key);
+    }
+    if (receipt.candidateSteps && Array.isArray(parsed?.data?.networkPath?.candidates)) {
+      parsed.data.networkPath.candidates.forEach((candidate, candidateIndex) => {
+        if (!Array.isArray(candidate?.sections)) return;
+        candidate.sections.forEach((section, sectionIndex) => {
+          if (!Array.isArray(section?.steps)) return;
+          section.steps.forEach((step, stepIndex) => {
+            if (!receipt.candidateSteps.has(JSON.stringify([step?.from, step?.to, step?.evidence]))) return;
+            const location = `/data/networkPath/candidates/${candidateIndex}/sections/${sectionIndex}/steps/${stepIndex}`;
+            for (const key of ['from', 'to', 'evidence']) fields.add(location + '/' + key);
+          });
+        });
+      });
+    }
+    if (receipt.flowConnection && parsed?.data?.status === 'AVAILABLE') {
+      const { sourceIp, targetIp, port, protocol } = receipt.flowConnection;
+      for (const list of ['exact', 'destination']) {
+        const records = parsed.data[list];
+        if (!Array.isArray(records)) continue;
+        records.forEach((row, index) => {
+          if (row?.srcIp !== sourceIp || row?.dstIp !== targetIp || Number(row?.dstPort) !== Number(port)
+            || String(row?.protocol).toUpperCase() !== protocol || typeof row?.action !== 'string') return;
+          for (const key of ['srcIp', 'dstIp', 'dstPort', 'action']) fields.add(`/data/${list}/${index}/${key}`);
+        });
+      }
+    }
+    return fields;
+  }
+
+  function renderEvidenceJson(raw, fields) {
+    // Keep the original JSON nesting, including when the last line of a chat excerpt is incomplete.
+    const stack = [];
+    const parts = raw.split(/("(?:\\.|[^"\\])*"\s*:|"(?:\\.|[^"\\])*"|\[\s*\]|\{\s*\}|[{}\[\],]|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/gu);
+    return parts.map((token, index) => {
+      const html = escapeHtml(token);
+      if (index % 2 === 0) return html;
+      const frame = stack.at(-1);
+      const path = !frame ? '' : frame.index === undefined ? frame.property : frame.path + '/' + frame.index;
+      if (token === '{' || token === '[') {
+        stack.push(token === '[' ? { path, index: 0 } : { path, property: path });
+        return html;
+      }
+      if (token === '}' || token === ']') { stack.pop(); return html; }
+      if (token === ',') {
+        if (frame?.index !== undefined) frame.index++;
+        return html;
+      }
+      const isKey = token.startsWith('"') && token.endsWith(':');
+      if (isKey && frame) {
+        const key = JSON.parse(token.slice(0, -1).trim()).replace(/~/gu, '~0').replace(/\//gu, '~1');
+        frame.property = frame.path + '/' + key;
+      }
+      const type = isKey ? 'key' : token.startsWith('"') ? 'string'
+        : /^[tfn]/u.test(token) ? 'literal' : /^-?\d/u.test(token) ? 'number' : '';
+      const span = type ? `<span class="json-${type}">${html}</span>` : html;
+      const field = isKey ? frame?.property : path;
+      // A container key alone is not evidence. Emphasize the empty collection or actual value.
+      return fields.has(field) && !isKey ? `<strong class="raw-highlight">${span}</strong>` : span;
+    }).join('').replace(/(<span class="json-key">[^<]+<\/span>)(\s*)(<strong class="raw-highlight">)([^]*?)(<\/strong>)/gu,
+      '$3$1$2$4$5');
+  }
+
   function rawEvidence(receipt, title) {
     // Original values, including source timestamps, stay in the raw block.
     const value = receipt.text ?? (typeof receipt.content === 'string' ? receipt.content : JSON.stringify(receipt.content, null, 2));
     if (!value && !receipt.truncated) return '';
-    let raw = value ?? '';
-    let json = false;
+    const raw = value ?? '';
+    let content;
     try {
-      raw = JSON.stringify(JSON.parse(raw), null, 2);
-      json = true;
-    } catch { /* A source can return plain text or a long excerpt. */ }
-    const content = json ? raw.split(/("(?:\\.|[^"\\])*"\s*:|"(?:\\.|[^"\\])*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null)/gu)
-      .map((token, index) => {
-        if (index % 2 === 0) return escapeHtml(token);
-        const type = token.startsWith('"') ? token.endsWith(':') ? 'key' : 'string'
-          : /^[tfn]/u.test(token) ? 'literal' : 'number';
-        return `<span class="json-${type}">${escapeHtml(token)}</span>`;
-      }).join('') : escapeHtml(raw);
+      const parsed = JSON.parse(raw);
+      content = renderEvidenceJson(JSON.stringify(parsed, null, 2), evidenceFieldsToHighlight(receipt, parsed));
+    } catch {
+      const end = receipt.truncated && /^[{\[]/u.test(raw) ? raw.lastIndexOf('\n') + 1 : 0;
+      content = (end ? renderEvidenceJson(raw.slice(0, end), evidenceFieldsToHighlight(receipt)) : '') + escapeHtml(raw.slice(end));
+    }
     const excerpt = receipt.truncated ? '\n…（聊天中仅展示节选，完整内容见预览报告）' : '';
     const context = [receipt.address, displayTime(receipt.startedAt)].filter(Boolean).join(' · ');
     return `<figure class="raw-evidence"><figcaption class="raw-label">${escapeReportText(title)}</figcaption>`
@@ -1216,7 +1331,12 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
 
   function evidencePanel(step, standalone) {
     const { key, title, label, category, tone, result, reason, groups, limits = [] } = step;
-    const limit = limits.length ? `<div class="step-limits"><h4>尚未核实</h4>${details(limits, 'limit-fields')}</div>` : '';
+    const unique = [...new Map(limits.filter(([, message]) => message)
+      .map(([name, message]) => [message, [name, message]])).values()];
+    const notes = unique.length === 1 ? `<p>${escapeReportText(unique[0][1])}</p>`
+      : `<ol class="limit-list">${unique.map(([name, message]) =>
+        `<li>${name && name !== category ? `<strong>${escapeReportText(name)}。</strong> ` : ''}${escapeReportText(message)}</li>`).join('')}</ol>`;
+    const limit = unique.length ? `<div class="step-limits"><h4>尚未核实</h4>${notes}</div>` : '';
     return `<div class="evidence-panel" id="evidence-${key}" role="region" aria-labelledby="evidence-${key}-title" data-tone="${tone}"${standalone ? '' : ' hidden'}>`
       + `<div class="evidence-header"><span class="evidence-token">${label}</span><h3 class="evidence-title" id="evidence-${key}-title">${escapeReportText(title)}</h3>`
       + `<span class="step-scope"><span class="step-check-name">${escapeReportText(category)}</span><wbr><span class="step-result" data-tone="${tone}">（${escapeReportText(result)}）</span></span></div>`
@@ -1391,8 +1511,8 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       + `<header class="headline"><h3 class="finding-title" id="finding-title">${escapeReportText(title)}</h3><p class="summary">${scopeHtml}</p></header>${graph}</section>`
       + `<section class="records" aria-labelledby="records-title"><h2 id="records-title" class="chapter-title">2. 排查记录</h2>${noSteps}<ol>${rows}</ol></section>`
       + '<section class="advice-section" aria-labelledby="advice-title"><div class="advice-heading"><h2 id="advice-title" class="chapter-title">3. 处置建议</h2>'
-      + '<button class="evidence-link advice-toggle" type="button" aria-expanded="false" aria-controls="advice-panel">展开</button></div>'
-      + `<div id="advice-panel" class="evidence-panel advice-panel" hidden>${adviceList}</div></section></main>`;
+      + '<button class="evidence-link advice-toggle" type="button" aria-expanded="true" aria-controls="advice-panel">收起</button></div>'
+      + `<div id="advice-panel" class="evidence-panel advice-panel">${adviceList}</div></section></main>`;
   }
 
   function renderFaultReport(report, evidence, receipts, standalone) {
@@ -1478,8 +1598,8 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       const connection = row.tool === 'instance-tcp'
         ? `${when}${location}连接 ${tcpEndpoint(item)}` : '';
       return ({
-        reply: `${when}${location}发起辅助探测，${item.target}，收到 ICMP 回复。`,
-        no_reply: `${when}${location}发起辅助探测，${item.target}，未收到回复。`,
+        reply: `${location}向 ${item.target} 发起 ICMP 探测，收到回复。`,
+        no_reply: `${location}向 ${item.target} 发起 ICMP 探测，未收到回复。`,
         connected: `${connection}，TCP 建连成功。`,
         refused: `${connection}，连接被拒绝。`,
         timeout: `${connection}，TCP 建连超时。`,
@@ -1488,7 +1608,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
         no_listener: `${checkedAt}已核对目标主机，端口 ${item.target_port} 当前没有监听。`,
         bound_elsewhere: `${checkedAt}目标主机的端口 ${item.target_port} 仅在其他地址上监听。`,
         binding_unknown: `${checkedAt}目标主机已有监听，访问地址是否适用待核查。`,
-        target_unavailable: '缺少目标主机的采集入口，未读取监听状态。',
+        target_unavailable: '本轮没有能读取目标主机监听状态的采集入口，未能核实负责监听该端口的进程。',
         query_failed: '目标主机监听状态读取失败。',
       })[item.outcome ?? item.state];
     };
@@ -1861,16 +1981,16 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
         : '原连接的故障段或阶段待核实。';
     }
     const categoryByCheck = {
-      'unique-endpoints': '设备身份核查', resolve: '设备身份核查',
-      'source-soc-state': '源端设备核查', 'target-soc-state': '目的端设备核查', 'soc-state': '设备状态核查',
+      'unique-endpoints': '设备核对', resolve: '设备核对',
+      'source-soc-state': '设备状态', 'target-soc-state': '设备状态', 'soc-state': '设备状态',
       'source-alerts': '源端告警核查', 'target-alerts': '目的端告警核查', alerts: '告警核查',
-      'configuration-path': '链路核查', routeEvidence: '路由核查', pathEvidence: '链路与策略核查',
-      policyEvidence: '策略核查', portEvidence: '目标服务核查', 'business-auth': '业务响应验证',
+      'configuration-path': '链路查询', routeEvidence: '路由查询', pathEvidence: '链路与策略',
+      policyEvidence: '流量查询', portEvidence: '端口查询', 'business-auth': '业务响应验证',
     };
     const fieldCategory = {
       'source-access': '源端请求核查', 'source-reachability': '源端探测', 'target-reachability': '目的端探测',
       'source-interface': '源端接入核查', 'target-interface': '目的端接入核查', 'device-reachability': '设备探测',
-      'instance-tcp': '目标端口探测', 'target-listener': '服务监听核查', 'target-service': '服务状态核查',
+      'instance-tcp': '目标端口探测', 'target-listener': '监听检查', 'target-service': '服务状态核查',
       'endpoint-provider': '原连接核查',
     };
     const steps = [];
@@ -1890,6 +2010,19 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       if (skipped && !evidenceGaps(item).length && !item.message) continue;
       const [available] = evidenceAvailability(item, true);
       const category = categoryByCheck[check] ?? checkName(item);
+      const executed = item.execution_status === 'completed';
+      const targetMissing = notInInventory('target');
+      const identities = item.identity ?? item.evidence?.identity;
+      const endpointSummary = check === 'unique-endpoints' && executed && [sourceIp, targetIp].every(present) && identities
+        ? [
+            identities.source === 'resolved' ? `SOC 台账匹配到源设备 ${sourceIp}` : `源设备 ${sourceIp} 的台账记录待核实`,
+            targetMissing ? `未匹配到目标地址 ${targetIp} 对应的设备记录`
+              : identities.target === 'resolved' ? `匹配到目标设备 ${targetIp}` : `目标地址 ${targetIp} 的台账记录待核实`,
+          ].join('，') + '。' : '';
+      const pathSummary = !executed ? '' : check === 'configuration-path' && !item.business_path?.complete
+        ? 'SOC 未返回这次访问的完整设备路径。实际第一跳、经过的设备和回程路径仍待核实。'
+        : check === 'pathEvidence' && !records(item.candidate_policy_checks).length && evidenceGaps(item).some(gap => /端点未登记|未取得可核的路径流量结果/u.test(gap))
+          ? '本轮未取得相关设备的策略，也未取得能用于判断本次访问的路径流量结果。目前无法确认这次访问是否被拦截。' : '';
       const isEndpoint = ['source-soc-state', 'target-soc-state', 'soc-state'].includes(check);
       const causeId = ({
         'source-soc-state': 'source-abnormal', 'target-soc-state': 'target-offline', 'soc-state': 'device-offline',
@@ -1902,8 +2035,14 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       const endpointResult = isEndpoint && item.execution_status === 'completed'
         && (reachableProbe(item) || cause.status === 'conflict' || socReportsCurrentOffline(endpointSide(causeId), item) || offlineObservation(item))
         ? stateOf(cause) : null;
+      const readableResult = !executed ? '' : ({
+        'unique-endpoints': targetMissing ? '目标台账未匹配' : '',
+        'configuration-path': !item.business_path?.complete ? '完整路径待核实' : '',
+        pathEvidence: pathSummary ? '待核实' : '',
+        routeEvidence: item.evidence?.candidates?.length === 0 ? '无候选路由' : '',
+      })[check];
       const result = cause.status === 'conflict' ? '证据有冲突'
-        : endpointResult?.label ?? (check === 'portEvidence' && listeningUnrecorded([entry]) ? '端口状态待核查' : availabilityText);
+        : endpointResult?.label ?? (readableResult || (check === 'portEvidence' && listeningUnrecorded([entry]) ? '端口状态待核查' : availabilityText));
       const tone = endpointResult?.label === 'SOC 判定离线，实测可达' || cause.status === 'conflict' ? 'conflict'
         : endpointResult?.label === '设备离线（SOC 当前判定）' ? 'offline'
           : endpointResult?.tone === 'good' || observedStatus === '在线' && item.observation_mode === 'SOC_LATEST'
@@ -1914,8 +2053,11 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       const facts = check === 'portEvidence' && item.execution_status === 'completed'
         ? ({ NO_RECORD: 'SOC 查询成功，所查范围内无匹配记录。', NOT_OBSERVED: 'SOC 未观测到该端口监听。' })[item.evidence?.status] : '';
       const sourceUnavailable = check === 'endpointVerification' && sourceStop && present(sourceIp);
-      const support = sourceUnavailable ? `本次无法从 ${sourceIp} 发起原访问测试。${sourceStop}` : facts || (failedObservations(item).join(' ') || (isEndpoint && item.execution_status === 'completed'
-        ? endpointObservation(item) : observationSummary(entry, false)));
+      const sourceSummary = sourceUnavailable && verification.source?.status === 'NO_ELIGIBLE_DEVICE'
+        ? `SOC 可发起建连测试的候选设备中没有 ${sourceIp}，本轮未能从该设备重试原访问。`
+        : sourceUnavailable ? `本次无法从 ${sourceIp} 发起原访问测试。${sourceStop}` : '';
+      const support = failedObservations(item).join(' ') || sourceSummary || facts || endpointSummary || pathSummary
+        || (isEndpoint && executed ? endpointObservation(item) : observationSummary(entry, false));
       const origin = isEndpoint ? '设备状态' : /alerts/u.test(check) ? '告警'
         : check === 'policyEvidence' ? '流量' : /log/u.test(check) ? '日志'
           : check === 'business-auth' ? '业务响应' : 'SOC 查询';
@@ -1923,12 +2065,23 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
         portEvidence: 'SOC 端口查询', 'configuration-path': 'SOC 路径查询', routeEvidence: 'SOC 路由查询',
         'unique-endpoints': 'SOC 资产查询', resolve: 'SOC 资产查询',
       })[check] ?? (origin === 'SOC 查询' || origin === '业务响应' ? origin : `SOC ${origin}`);
+      const candidateSteps = entry === candidateEntry && candidateSections.length
+        ? new Set(candidateSections.flatMap(section => records(section.steps)
+          .map(step => JSON.stringify([step.from?.id, step.to?.id, step.evidence])))) : undefined;
+      const flowConnection = check === 'policyEvidence' && executed && Number.isSafeInteger(item.flow_summary?.count) && sourceIp && targetIp
+        ? { sourceIp, targetIp, port, protocol } : undefined;
       const linked = records(item.raw_receipt_refs).filter(ref => ref.run_id === report.run_id)
-        .map(ref => byReceipt.get(String(ref.receipt_id))).filter(Boolean);
+        .map(ref => byReceipt.get(String(ref.receipt_id))).filter(Boolean).map(receipt => ({
+          ...receipt,
+          ...(receipt.operation === 'get_graph_path_query' && candidateSteps && { candidateSteps }),
+          ...(receipt.operation === 'get_reachability_policy_flow_evidence' && flowConnection && { flowConnection }),
+        }));
       const checkedWindow = check === 'policyEvidence' ? asObject(frozen.time?.initial_log_window ?? window) : window;
       const times = [checkedWindow?.from, checkedWindow?.to].map(displayTime).filter(Boolean);
       const groups = [{ name: origin, rawTitle, fields: [
-        ...evidenceFields(report, item).filter(([label]) => !['归档说明', '已存事实', '观测依据'].includes(label)),
+        ...evidenceFields(report, item).filter(([label]) => !['归档说明', '已存事实', '观测依据', '对象核对', '资产ID', '待核查内容',
+          ...(check === 'unique-endpoints' ? ['源端', '目标'] : []),
+          ...(pathSummary ? ['相关设备', '路径关系', '设备路径', '设备序列'] : [])].includes(label)),
         ['观测时间', displayTime(item.observed_at ?? item.observedAt)],
         ['查询时段', times.join(' 至 ')],
       ], support, raw: linked, objects: [...records(item.link_checks), ...records(item.policy_checks), ...records(item.candidate_policy_checks)] }];
@@ -1938,33 +2091,34 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
           message: step.evidence === 'MAC_LEARNING' ? '来自 MAC 学习记录，实际转发待核实' : '来自 SOC 路径查询',
         }))),
       });
-      const limits = evidenceGaps(item).map(gap => [category, gap]);
-      if (isEndpoint && reachableProbe(item) && !offline && present(port))
+      const limits = readableLimits(item, targetMissing).filter(([, message]) =>
+        !(endpointSummary && /^资产不能精确匹配/u.test(message))
+        && !(sourceUnavailable && /原客户端不在 SOC 动作|按本次目标和端口查询现有 SOC 监听证据|没有可从该源设备发起建连测试的入口/u.test(message)));
+      if (isEndpoint && reachableProbe(item) && !offline && present(port) && !tcpOutcome)
         limits.push(['业务连接', `${protocol}/${port} 是否可用仍需核实。`]);
-      if (entry === identityFact) {
+      if (entry === identityFact && !endpointSummary) {
         for (const [side, ip] of [['source', sourceIp], ['target', targetIp]]) {
           if (notInInventory(side)) limits.push(['设备状态', `SOC 台账未找到 ${ip}，当前没有对应的设备状态或采集信息。`]);
         }
       }
-      if (check === 'policyEvidence' && !policyConfirmed && (hasPassOnly || flows.count === 0)) {
+      if (check === 'policyEvidence' && executed && !policyConfirmed && (hasPassOnly || flows.count === 0)) {
         limits.push(['策略影响', hasPassOnly
           ? `SOC 返回的 ${flows.count} 条记录均为放行，已查记录中未发现策略阻断。原客户端这次访问的实际路径尚未核实，策略影响仍待核查。`
-          : '原连接的实际路径和策略影响仍待核查。']);
+          : '目前无法从所查记录判断这次访问是否被放行或拦截。']);
       }
-      if (check === 'portEvidence' && !field('target-listener').observed_at)
-        limits.push(['服务监听', '目标设备当前的监听状态待核实。']);
+      if (check === 'portEvidence' && listeningUnrecorded([entry]))
+        limits.push(['服务监听', '需在目标主机核对实际监听状态和服务进程。']);
       if (check === 'configuration-path' && !pathEntry?.item.business_path?.complete && candidateSections.length)
         limits.push(['实际路径', '仍需核实首跳和中间设备的转发，故障段尚未确认。']);
       if (check === 'soc-state' && offline && scope.confirmedImpact !== true)
         limits.push(['业务影响', '尚未核实设备状态是否影响业务。']);
       if (check === 'soc-state' && offline && causeRows.some(row => row.id === 'soc-data-not-updated') && !byCheck.has('state-synchronization'))
         limits.push(['状态同步', '本次未核实设备状态是否及时同步到 SOC。']);
-      if (check === 'endpointVerification' && sourceStop) limits.push(['源端请求', sourceStop]);
       factSteps.set(entry, addStep({
         title: authPassed ? '收到符合预期的业务响应' : sourceUnavailable ? '核对能否从源设备发起访问'
           : check === 'state-synchronization' ? '核对设备状态同步' : checkName(item), summary: ' ' + support,
         category, result: authPassed ? '业务正常' : confirmedFact ? '已核实' : sourceUnavailable ? '源设备未实测' : result, tone: confirmedFact ? 'fault' : authPassed ? 'positive' : tone,
-        reason: `核对${category.replace(/核查$/u, '')}。`, groups, limits,
+        groups, limits,
       }));
     }
 
@@ -2009,9 +2163,8 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       const observationPoint = obs.observer?.nodeIp ?? (row.tool === 'endpoint-observation' ? obs.device_ip : undefined);
       const limits = [];
       if (row.check === 'instance-tcp') {
-        limits.push(['原连接', '本项结果适用于当前节点。源设备的实际访问待核实。']);
-        if (obs.outcome === 'connected') limits.push(['业务响应', '端口可连接，业务状态待核查。应用访问日志尚未核查。']);
-        if (connectionRecords) limits.push(['连接记录', connectionRecords]);
+        limits.push(['源设备能否连接', `还需从 ${sourceIp ?? '源设备'} 发起原访问。`]);
+        if (obs.outcome === 'connected') limits.push(['业务能否正常响应', '本次只完成 TCP 建连，应用响应和应用访问日志尚未核查。']);
       }
       if (row.check === 'source-access' && obs.outcome === 'connected')
         limits.push(['业务响应', 'TCP 建连成功，应用响应待核实。']);
@@ -2021,17 +2174,25 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
         ? ({ 'source-reachability': '源端 ICMP 探测', 'target-reachability': '目的端 ICMP 探测' })[row.check] ?? 'ICMP 探测'
         : probeProtocol === 'TCP' ? 'TCP 建连探测'
           : ({ 'source-access': '源端访问测试', 'target-listener': '监听检查', 'target-service': '服务进程状态' })[row.check] ?? category;
+      const title = ({
+        'source-reachability': '探测源设备地址', 'target-reachability': '探测目标设备地址',
+        'instance-tcp': '从当前节点连接目标端口', 'target-listener': '核对目标主机的监听状态',
+      })[row.check] ?? category;
+      const highlight = probeProtocol ? ['/target', '/port', '/outcome', '/observer/nodeIp']
+        : ['/device_ip', '/target_ip', '/target_port', '/state', '/outcome'];
+      const visibleCategory = probeProtocol && row.tool !== 'endpoint-observation' ? '辅助探测' : category;
       const groups = [{
         name: probeProtocol ? `探测记录 · ${probeProtocol}` : '现场记录',
         rawTitle,
-        fields: [[probeProtocol ? '探测发起点' : '观察点', observationPoint], ['来源', obs.provider],
-          ['探测目标', probeProtocol === 'TCP' ? tcpEndpoint(obs) : obs.target],
+        fields: [[probeProtocol ? '探测发起点' : '核查设备', observationPoint],
+          [probeProtocol ? '探测目标' : '核查对象', probeProtocol === 'TCP' ? tcpEndpoint(obs)
+            : obs.target ?? (obs.target_ip && obs.target_port ? `${obs.target_ip}:${obs.target_port}/TCP` : obs.target_ip)],
           ['观测时间', displayTime(obs.observedAt ?? obs.observed_at)], ['检查结果', result]],
-        support: summary, raw: [{ content: scrubReceipt(obs) }],
+        support: summary, raw: [{ content: scrubReceipt(obs), highlight }],
       }];
       fieldSteps.set(row.check, addStep({
-        title: replay ? '复查源设备的 TCP 连接' : category, summary: ' ' + summary,
-        category, tone, result, groups, limits, replay,
+        title: replay ? '复查源设备的 TCP 连接' : title, summary: ' ' + summary,
+        category: visibleCategory, tone, result, groups, limits, replay,
         reason: probeProtocol && sourceStop && !completePath
           ? `SOC 缺少实际访问路径，本轮无法从源设备发起测试。从当前节点核对${probeProtocol === 'TCP' ? '目标端口能否连接' : '设备地址是否有响应'}。`
           : reason ? text(reason).replace(/同一实例|实例观察点/gu, '当前节点') : undefined,
@@ -2039,13 +2200,16 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     }
 
     const reviewStep = reviewText ? addStep({
-      title: policyConfirmed ? `查到防火墙规则 ${reviewEvent.rule} 拒绝了本次访问` : '核对同一时段的防火墙日志',
+      title: policyConfirmed ? `查到防火墙规则 ${reviewEvent.rule} 拒绝了本次访问` : `核对${reviewOrigin}时段的防火墙日志`,
       summary: ' ' + reviewText, category: '策略核查', result: policyConfirmed ? `${reviewEvent.rule} 拒绝` : '策略影响待核实',
       tone: policyConfirmed ? 'fault' : 'neutral', reason: '核对拒绝日志能否与本次连接相互印证。',
       groups: [{ name: '防火墙日志', fields: [['设备', reviewEvent.observer], ['规则', reviewEvent.rule],
         ['观测时间', displayTime(reviewEvent.observed_at)],
         ['查询时段', [liveReview.from, liveReview.to].map(displayTime).filter(Boolean).join(' 至 ')]], support: reviewText,
-        raw: liveReview.receipt ? [liveReview.receipt] : [] }],
+        raw: liveReview.receipt ? [{ ...liveReview.receipt, highlight: policyConfirmed
+          ? ['/ocsf/device/ip', '/ocsf/src_endpoint/ip', '/ocsf/dst_endpoint/ip', '/ocsf/dst_endpoint/port',
+            '/ocsf/firewall_rule/uid', '/ocsf/unmapped/opnsense/action', '/ocsf/time']
+          : [] }] : [] }],
     }) : undefined;
 
     const pathStep = factSteps.get(pathEntry ?? candidateEntry);
@@ -2208,10 +2372,11 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     // Keep observations which limit the main conclusion in their corresponding step.
     const tcpStep = fieldSteps.get('instance-tcp');
     const contextStep = steps[(auxiliaryNormal ? tcpStep : reviewStep) ?? tcpStep ?? pathStep ?? sourceStep ?? targetStep ?? 0];
-    if (!offline && scope.objects && !applicationPassed && contextStep && !byCheck.has('business-auth')) {
+    const showContext = contextStep && (contextStep !== steps[tcpStep] || !auxiliaryNormal);
+    if (!offline && scope.objects && !applicationPassed && showContext && !byCheck.has('business-auth')) {
       contextStep.limits = [...(contextStep.limits ?? []), ['业务响应', '本次未检查应用响应。']];
     }
-    if (contextStep && !confirmed && !applicationPassed) {
+    if (showContext && !confirmed && !applicationPassed) {
       const limits = [faultLocation, judgementNote, auxiliaryProbe].filter(Boolean)
         .map((line, index) => [index === 0 ? '故障范围' : '观测范围', line]);
       contextStep.limits = [...(contextStep.limits ?? []), ...limits];
