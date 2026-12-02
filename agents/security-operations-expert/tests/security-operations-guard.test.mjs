@@ -212,19 +212,29 @@ test('手工研判只调用实际注册的原生编排，旧委派、本地工�
 test('同一轮只允许一次实际研判派发，回执未知后保留原运行查询', async () => {
   const group = 'threat-compositions', start = `mcp__${group}__analyze_threat_incident`
   const executeHooks = []
+  let calls = 0, release
+  const pending = new Promise(resolve => { release = resolve })
   apply({
     tools: { guard() {} },
-    mcpSessionManager: { resolveTool: (source, op) => `mcp__${source}__${op}` },
+    mcpSessionManager: {
+      resolveTool: (source, op) => `mcp__${source}__${op}`,
+      groupUrl: () => 'http://fixture.invalid/mcp/groups/threat-compositions/v2',
+      groupFetch: () => async (_url, request) => {
+        assert.equal(JSON.parse(request.body).method, 'hep/workflow/exchange')
+        assert.equal(JSON.parse(request.body).params.action, 'start')
+        calls++
+        return pending
+      },
+    },
     on: (name, hook) => { if (name === 'tools/execute') executeHooks.push(hook) },
   })
   const agent = activeRequest('请研判例行盘点事件 INC-20261010-000001')
+  agent.model = { current: () => ({ provider: 'fixture', model: 'fixture' }) }
   const args = { incident_id: 'INC-20261010-000001' }
   const events = agent.session.snapshotEvents()
   const run = (exec, next) => executeHooks.reduceRight((continuation, hook) => () => hook(exec, continuation), next)()
-  const request = { agent, name: start, arguments: args, callId: 'first' }
-  let calls = 0, release
-  const pending = new Promise(resolve => { release = resolve })
-  const dispatch = () => { calls++; return pending }
+  const request = { agent, name: start, arguments: args, callId: 'first', signal: AbortSignal.timeout(1000) }
+  const dispatch = () => assert.fail('原生研判必须经当前会话交接')
   const noUser = await run({ ...request, agent: { session: { snapshotEvents: () => [] } } }, dispatch)
   assert.match(noUser.error.message, /本轮用户请求/u)
   agent.inbox = { nextTurn: [{ source: { kind: 'user' } }], nextStep: [] }
@@ -235,7 +245,7 @@ test('同一轮只允许一次实际研判派发，回执未知后保留原运�
   const first = run(request, dispatch)
   const overlapping = await run({ ...request, callId: 'second', arguments: { incident_id: 'INC-20261010-000002' } }, dispatch)
   assert.match(overlapping.error.message, /已发起过研判/u)
-  release({ isError: true, error: { message: '结果未知' } })
+  release(Response.json({ error: { message: '结果未知' } }))
   await first
   assert.match((await run({ ...request, callId: 'retry' }, dispatch)).error.message, /核对原运行/u)
   assert.equal(calls, 1)

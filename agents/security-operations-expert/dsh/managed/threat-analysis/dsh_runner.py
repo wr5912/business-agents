@@ -489,6 +489,7 @@ def _finish_completed(result, output, client, gateway, *, _terminal_locked=False
 def infer_complete(result, output, config, *, transport=None):
     """以同次冻结输入沿现有模型及输出校验合同完成基础研判。"""
     frozen = output / 'fusion' / 'five-source-output.json'
+    migrated = config.get('analysisModel', {}).get('model') == 'business-agent'
     result['input_sha256'] = hashlib.sha256(frozen.read_bytes()).hexdigest()
     try:
         model_config = config['analysisModel']
@@ -503,7 +504,7 @@ def infer_complete(result, output, config, *, transport=None):
             system_prompt=(ROOT / 'prompts/threat-analysis-system.txt').read_text(encoding='utf-8'),
             base_url=model_base_url, model=model_name,
             api_key=os.environ.get(model_config.get('apiKeyEnv', '')) or None,
-            output_dir=output / 'model', timeout=300, temperature=0.1,
+            output_dir=output / 'model', timeout=300, temperature=0.1, strict_evidence=migrated,
             **({'transport': transport} if transport is not None else {}),
         )
         result.update(status='completed', result=verdict)
@@ -512,7 +513,11 @@ def infer_complete(result, output, config, *, transport=None):
     metadata_path = output / 'model/request-metadata.json'
     if metadata_path.exists():
         metadata = read_json(metadata_path)
-        result['model'] = metadata.get('response_model') or metadata.get('model')
+        result['model'] = metadata.get('response_model') or (None if migrated else metadata.get('model'))
+        if migrated:
+            result['llm_invoked'] = bool(metadata.get('response_model'))
+            result['model_provider'] = metadata.get('business_provider')
+            result['prompt_sha256'] = metadata.get('system_prompt_sha256') if result['llm_invoked'] else None
     validation_path = output / 'model/validation.json'
     if validation_path.exists():
         validation = read_json(validation_path)
@@ -521,7 +526,7 @@ def infer_complete(result, output, config, *, transport=None):
             result['status'] = 'contract_failed'
             result['validation']['error'] = validation.get('error')
             parsed_path = output / 'model/model-analysis-output.json'
-            if parsed_path.exists():
+            if not migrated and parsed_path.exists():
                 # completed 不代表原校验通过；可解析对象仍按合同交付。
                 parsed = read_json(parsed_path)
                 if isinstance(parsed, dict):

@@ -191,9 +191,9 @@ function protectUnavailableSchedules(ctx) {
 }
 
 /** 安装独立于旧执行器的定时桥。普通 MCP 签名/Bearer 不含定时身份；生产未连接受信传输。 */
-export function installThreatScheduleBridge(ctx, { historyMarkdown, separateHistoryNotices, trustedTransport, now = Date.now, callTimeoutMs = 44 * 60_000 } = {}) {
+export function installThreatScheduleBridge(ctx, { historyMarkdown, separateHistoryNotices, trustedTransport, runPending, now = Date.now, callTimeoutMs = 44 * 60_000 } = {}) {
   const { isAgentLoopRequest } = runtimeRequire()('@deepseek-ai/dsh-llm')
-  if (!trustedTransport) protectUnavailableSchedules(ctx)
+  if (!trustedTransport && !runPending) protectUnavailableSchedules(ctx)
   const claims = new WeakMap(), admitted = new Map(), processed = new Set()
   let active, lastFinished = 0
 
@@ -307,6 +307,13 @@ export function installThreatScheduleBridge(ctx, { historyMarkdown, separateHist
         catch { /* 不通过其他来源推断投递。 */ }
         exec.signal.throwIfAborted()
         if (!receipt) return batch('blocked', 'receipt_unavailable')
+        const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(callTimeoutMs)])
+        if (runPending) {
+          try {
+            const reply = await runPending(exec, occurrence, signal)
+            return !signal.aborted && compositionResult(reply) || batch('unknown', 'receipt_unknown')
+          } catch { return batch('unknown', 'receipt_unknown') }
+        }
         if (!trustedTransport) return batch('blocked', 'trusted_transport_unavailable')
         if (typeof trustedTransport.listGroupTools !== 'function' || typeof trustedTransport.callGroupTool !== 'function') return batch('blocked', 'source_unavailable')
         let binding
@@ -317,7 +324,6 @@ export function installThreatScheduleBridge(ctx, { historyMarkdown, separateHist
         // 此内部元数据不是跨服务证明。任何未来传输必须独立验证真实到期与本次执行身份。
         const execution = Object.freeze({ execution_id: occurrence, session_id: id, tool_call_id: exec.callId,
           schedule_id: reminder.scheduleId, occurrence_at: reminder.occurrenceAt, message_id: reminder.messageId })
-        const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(callTimeoutMs)])
         try {
           const reply = await trustedTransport.callGroupTool(GROUP, 2, TOOL, ARGS, binding, execution, signal)
           return !signal.aborted && compositionResult(reply) || batch('unknown', 'receipt_unknown')

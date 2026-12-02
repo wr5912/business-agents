@@ -208,6 +208,7 @@ def run_inference(
     timeout: int = DEFAULT_TIMEOUT_SECONDS,
     temperature: float = 0,
     transport: Transport = _default_transport,
+    strict_evidence: bool = False,
 ) -> dict[str, Any]:
     """Call once, preserve original validation, then freeze an empty advice slot."""
 
@@ -273,6 +274,9 @@ def run_inference(
         raise RuntimeError(safe_error) from None
 
     metadata["response_model"] = response.get("model")
+    if strict_evidence:
+        metadata["business_provider"] = response.get("business_provider")
+        metadata["system_prompt_sha256"] = response.get("business_prompt_sha256")
     metadata["responded_at"] = datetime.now(timezone.utc).isoformat()
     _write_json(output_dir / "request-metadata.json", metadata)
     _write_json(output_dir / "raw-response.json", response)
@@ -286,6 +290,10 @@ def run_inference(
         _write_json(output_dir / "fact-attribute-normalization.json", fact_normalization)
         # 原完整校验先看归一化原文；建议缺失、类型非法或其他字段失败不由投影修好。
         warnings = validate_forced_output(forced_output, five_source)
+        if strict_evidence:
+            mismatch = next((warning for warning in warnings if " value does not match input: " in warning), None)
+            if mismatch:
+                raise ValueError(mismatch)
     except Exception as exc:
         _write_json(
             output_dir / "validation.json",

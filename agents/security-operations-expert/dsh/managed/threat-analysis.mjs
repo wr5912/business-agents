@@ -11,16 +11,20 @@ import { delegationReceipt } from './security-operations-ui/delegation.js'
 import { isThreatNotice, manualThreatDelivery, settledThreatMarkdown, startedThreatMarkdown, threatTaskGroups } from './threat-task-delivery.mjs'
 import { pythonExecutable } from './threat-analysis/python-runtime.mjs'
 import { inferFrozen } from './threat-analysis/frozen-inference.mjs'
+import { runBusinessJudgement } from './threat-analysis/business-judgement.mjs'
 import { installThreatScheduleBridge, isScheduleCallId, TOOL as scheduleTool } from './threat-analysis/schedule-runtime.mjs'
 
 export { inferFrozen }
 export const name = 'threat-analysis'
-export const inject = ['tools', 'llm', 'sessionQuery']
+export const inject = ['tools', 'llm', 'sessionQuery', 'mcpSessionManager']
 export const TOOL_ROUTES = { tools: [scheduleTool] }
 
 export function apply(ctx) {
-  // 当前平台的通用 MCP 传输不证明日程身份，不能作为此处的执行连接。
+  const manager = ctx.mcpSessionManager
+  const runPending = typeof manager?.groupFetch === 'function' && typeof manager?.groupUrl === 'function'
+    ? (exec, occurrence, signal) => runBusinessJudgement(ctx, exec, occurrence, signal) : undefined
   installThreatScheduleBridge(ctx, {
+    runPending,
     historyMarkdown: async (agent, events, turn, notices) => {
       const historical = notices.some(message => message.source?.kind === 'subagent-settled')
         ? await settledThreatMarkdown(agent.session.id, events, notices, id => ctx.sessionQuery.readSession(id)) : undefined

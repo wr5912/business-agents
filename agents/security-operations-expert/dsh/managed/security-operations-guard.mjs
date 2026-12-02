@@ -1,7 +1,7 @@
 /**
  * security-operations-expert 的 DSH 原生单调 Guard。
  *
- * 本插件只会拒绝调用或阻断不合格的响应规划结果，绝不授予权限。
+ * 本插件收紧工具权限，并为研判编排绑定原生业务会话。
  * 业务状态和接口校验由原服务负责；父子角色的职责边界在共享实例中同样生效。
  */
 
@@ -14,9 +14,10 @@ import { assetOnboardingBackground, businessAccessRequest, deviceOfflineRequest,
 import { inventoryTargetForTurn, markNamedAccessSubmitted, namedAccessEndpoints, selectedAssetTargets,
   targetBindingProblem, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 import { selectTroubleshootingRun } from './security-report-source.mjs'
+import { runBusinessJudgement } from './threat-analysis/business-judgement.mjs'
 
 export const name = 'security-operations-guard'
-export const inject = ['tools', 'mcpSessionManager']
+export const inject = ['tools', 'mcpSessionManager', 'llm']
 export const standaloneProjection = 'native-v1'
 
 const CROSS_MODULE_EVIDENCE = 'read_cross_module_evidence'
@@ -814,7 +815,15 @@ export function apply(ctx, _config, dependencies = {}) {
     if (message) return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
     // 在派发前登记，同轮并发或回执未知不获得第二次机会；原运行查询不受影响。
     threatStarts.set(exec.agent.session, turn.boundary.seq)
-    return next()
+    try {
+      const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(35 * 60_000)])
+      const receipt = await runBusinessJudgement(ctx, exec, undefined, signal)
+      const content = [{ type: 'text', text: JSON.stringify(receipt) }]
+      return { isError: false, value: { content, structuredContent: receipt }, content }
+    } catch {
+      const message = '研判启动回执未确认。请查询本轮运行，避免重复认领。'
+      return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+    }
   })
   const faultStarts = new WeakMap()
   ctx.on('tools/execute', async (exec, next) => {
