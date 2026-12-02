@@ -8,8 +8,8 @@ const faultCapabilities = TOOL_ROUTES.faultAnalysis.map(name => name.slice('mcp_
 const roles = new Set(['fault', 'threat', 'response'])
 
 function allowedTools(ctx, role) {
-  if (role === 'response') return new Set()
-  if (role === 'threat') return new Set(TOOL_ROUTES.threatAnalysis)
+  // 研判历史会话保留角色身份，不再暴露手工执行入口。
+  if (role === 'response' || role === 'threat') return new Set()
   const names = new Set(TOOL_ROUTES.resources)
   for (const rawName of faultCapabilities) {
     const actual = ctx.mcpSessionManager.resolveTool('sec-ops', rawName)

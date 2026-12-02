@@ -63,8 +63,8 @@ function createOverviewFixture(t) {
     return response.body
   }
 
-  function start(anonymousUserName = 'admin') {
-    return apply(ctx, { anonymousUserName, nats: { url: 'not-a-nats-url' } })
+  function start(anonymousUserName = 'admin', dependencies) {
+    return apply(ctx, { anonymousUserName, nats: { url: 'not-a-nats-url' } }, dependencies)
   }
 
   async function close() {
@@ -271,4 +271,70 @@ test('通知按登录身份及免登录配置隔离接收人', async (t) => {
   assert.deepEqual((await readNotifications()).items.map(row => row.eventKey), ['incident:INC-PRIVATE-A'],
     '免登录接收人来自配置，不硬编码 admin')
   await close()
+})
+
+test('已注册的手工和定时研判只使有关卡片缓存失效，下次仍按权威资源读取', async t => {
+  const { notificationEvents, ctx, handlers, start, invoke, readNotifications } = createOverviewFixture(t)
+  const idA = 'INC-20261121-000001', idB = 'INC-20261121-000002', idHidden = 'INC-20261121-000003'
+  const manuallyBound = 'mcp__verified_threat_binding__analyze_threat_incident'
+  const scheduleTool = 'analyze_pending_threat_incidents'
+  const time = Date.now()
+  const version = new Map([[idA, 1], [idB, 1]])
+  const reads = []
+  const target = 'http://fixture.invalid/mcp/groups/threat-analysis-runtime/v2'
+  let scheduledMarker = false
+  const fixtureTransport = () => assert.fail('定向测试不得访问网络')
+  ctx.mcpSessionManager = {
+    resolveTool(group, raw) { assert.equal(group, 'threat-compositions'); assert.equal(raw, 'analyze_threat_incident'); return manuallyBound },
+    groupUrl(group) { assert.equal(group, 'threat-analysis-runtime'); return target },
+    groupFetch(group) { assert.equal(group, 'threat-analysis-runtime'); return fixtureTransport },
+  }
+  ctx.get = service => service === 'tools' ? { get: name => name === scheduleTool
+    ? { [Symbol.for('security-operations.threat-schedule-tool')]: scheduledMarker } : undefined } : undefined
+  await start('admin', { async createIncidentResourceReader(options) {
+    assert.equal(options.groupUrl, target)
+    assert.equal(options.fetch, fixtureTransport)
+    return { async read(id) {
+      assert.ok(version.has(id), '不可见或不存在的事件不触达资源')
+      reads.push(id)
+      return { code: 200, data: { incidentId: id, judgeStatus: version.get(id) === 1 ? 'PENDING' : 'DONE', judgeStateVersion: version.get(id) } }
+    }, async close() {} }
+  } })
+  for (const id of [idA, idB, idHidden]) notificationEvents.set(id, { eventKey: id, topic: 'notify.ws.incident', type: 'INCIDENT',
+    userNames: [id === idHidden ? 'other-user' : 'admin'], receivedAt: time, payload: { type: 'INCIDENT', incident_id: id } })
+  const readStates = async () => {
+    const response = await invoke('/api/security-operations/incidents/state', 'POST', JSON.stringify({ incidentIds: [idA, idB] }))
+    assert.equal(response.status, 200)
+    return response.body.items.map(item => item.state)
+  }
+  const toolResult = (name, args, results) => handlers.get('tools/result')({ name, arguments: args,
+    callId: `fixture-${reads.length}`, agent: { session: { id: 'offline' } } }, { isError: false, value: { status: 'completed', results } })
+  assert.deepEqual(await readStates(), ['pending', 'pending'])
+  assert.deepEqual(reads.splice(0).sort(), [idA, idB])
+  await invoke('/api/security-operations/notifications/read', 'POST', JSON.stringify({ eventKey: `incident:${idB}`, updatedAt: time }))
+
+  toolResult('mcp__threat-compositions__analyze_threat_incident', { incident_id: idA })
+  toolResult('mcp__threat-compositions__get_threat_judgement_report', { incident_id: idA })
+  toolResult(scheduleTool, {}, [{ incident_id: idB }])
+  assert.deepEqual(await readStates(), ['pending', 'pending'])
+  assert.deepEqual(reads, [], '猜测名称、报告查询和非受信批次不能使缓存失效')
+
+  await handlers.get('tools/execute')({ name: manuallyBound, arguments: { incident_ids: [idA, idA] } }, async () => {})
+  assert.deepEqual(await readStates(), ['pending', 'pending'])
+  assert.deepEqual(reads.splice(0), [idA], '受信手工入口开始时刷新选中事件，保留其他事件缓存')
+  version.set(idA, 2)
+  toolResult(manuallyBound, { incident_id: idA })
+  assert.deepEqual(await readStates(), ['completed', 'pending'])
+  assert.deepEqual(reads.splice(0), [idA])
+  assert.equal((await readNotifications()).items.find(item => item.incidentId === idB).isRead, true)
+
+  scheduledMarker = true
+  version.set(idB, 2)
+  toolResult(scheduleTool, { batch_size: 1 }, [{ incident_id: idB }, { incident_id: idB }, { incident_id: 'invalid' }])
+  assert.deepEqual(reads, [], '工具活动只失效状态缓存，不自己访问 SOC')
+  assert.equal((await readNotifications()).items.find(item => item.incidentId === idB).isRead, true, '未对账前不写研判状态、不篡改已读')
+  assert.deepEqual(await readStates(), ['completed', 'completed'])
+  assert.deepEqual(reads, [idB], '经权限核对的原生轮询仅重新读取受影响事件')
+  const refreshed = (await readNotifications()).items.find(item => item.incidentId === idB)
+  assert.equal(refreshed.isRead, false, '只有权威版本变化才让已有卡片变为未读')
 })

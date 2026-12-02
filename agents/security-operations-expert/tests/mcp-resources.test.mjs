@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runtimeRequire } from '../dsh/managed/runtime-require.mjs'
+import { TOOL_ROUTES } from '../dsh/managed/security-operations-guard.mjs'
 
 const require = runtimeRequire()
 
@@ -10,40 +11,29 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   const matrix = yaml.load(readFileSync(new URL('../dsh/managed/role-tool-matrix.yaml', import.meta.url), 'utf8'))
   const schema = yaml.DEFAULT_SCHEMA.extend(new yaml.Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: value => value }))
   const patch = yaml.load(readFileSync(new URL('../dsh/managed/security-operations-expert.patch.yml', import.meta.url), 'utf8'), { schema })
-  const definitions = new Map(), adapters = new Map(), hooks = new Map(), events = []
-  const ctx = { tools: { register: tool => definitions.set(tool.name, tool), guard() {} },
-    llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) },
-    on(event, hook) {
-      const previous = hooks.get(event)
-      hooks.set(event, previous ? (payload, next) => previous(payload, () => hook(payload, next)) : hook)
-    } }
+  const definitions = new Map(), conditions = new Map(), adapters = new Map()
+  const ctx = { tools: { register(tool, options) { definitions.set(tool.name, tool); conditions.set(tool.name, options?.when) }, guard() {} },
+    llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) }, on() {} }
   const threat = await import('../dsh/managed/threat-analysis.mjs')
   threat.apply(ctx)
   for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs']) {
     const plugin = await import(`../dsh/managed/${path}`)
     plugin.apply(ctx)
   }
-  const delegates = patch.flatMap(item => item.insert ?? []).filter(item => item.name === '@deepseek-ai/dsh-tool-subagent').map(item => item.config.toolName)
+  const delegates = patch.flatMap(item => item.insert ?? [])
+    .filter(item => item.name === '@deepseek-ai/dsh-tool-subagent' && item.disabled !== true).map(item => item.config.toolName)
+  assert.deepEqual(delegates, ['delegate_fault_analysis', 'delegate_response_planning'])
+  assert.deepEqual(matrix.parent_direct_tools.delegates, delegates)
+  assert.deepEqual(matrix.roles['threat-analysis'].tools, [])
   const expectedTools = new Set([...matrix.parent_direct_tools.workspace, ...delegates, ...definitions.keys()])
   assert.deepEqual(new Set(matrix.runtime_capabilities.local_tools), expectedTools)
-
-  const agent = { id: 'local-route-contract', session: { snapshotEvents: () => events } }
-  const native = { provider: 'fixture', model: 'fixture' }, signal = new AbortController().signal
-  const checkRoute = async turn => {
-    const route = await hooks.get('agent/request')({ agent, turn, step: 1, signal }, async () => native)
-    assert.strictEqual(route, native, '固定输出不得改变原生冻结模型')
-    return route
-  }
-  const message = { id: 'trusted-contract', source: { kind: 'schedule' }, content: [{ type: 'text', text:
-    `[SCHEDULE REMINDER]\nschedule_id_json: "schedule-contract"\noccurrence_at: ${new Date().toISOString()}\nreminder_prompt_json: ${JSON.stringify(JSON.stringify({ type: 'threat-analysis.pending', version: 1, batchSize: 1 }))}` }] }
-  await hooks.get('agent/pre-step')({ agent, turn: 1, step: 1, messages: [message], signal }, async () => ({ kind: 'enter', messages: [message] }))
-  const automation = await checkRoute(1)
-  for await (const chunk of hooks.get('llm/stream')({ sessionId: agent.id }, () => assert.fail('本地调用不访问模型'))) {
-    if (chunk.type === 'tool-call-delta') assert.ok(matrix.runtime_capabilities.local_tools.includes(chunk.name), '受信模型调用的工具也必须声明')
-  }
-  events.push({ type: 'tool/result', data: { turn: 2, meta: { threat_analysis_batch: { status: 'completed', found: 0, results: [] } } } })
-  await checkRoute(2)
-  assert.deepEqual(new Set(matrix.runtime_capabilities.local_model_routes.map(item => item.provider)), new Set(adapters.keys()))
+  assert.deepEqual(threat.TOOL_ROUTES.tools, ['analyze_pending_threat_incidents'])
+  assert.equal(definitions.has('analyze_threat_incident'), false)
+  const tool = definitions.get('analyze_pending_threat_incidents')
+  assert.equal(tool[Symbol.for('security-operations.threat-schedule-tool')], true)
+  assert.equal(conditions.get(tool.name)({ agent: {}, signal: new AbortController().signal }), false)
+  assert.deepEqual(matrix.runtime_capabilities.local_model_routes, [])
+  assert.equal(adapters.size, 0)
 })
 
 test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', () => {
@@ -52,8 +42,8 @@ test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', 
   const declaration = seed.flatMap(item => item.insert ?? []).find(item => item.id === 'mcp-session-manager')
   assert.equal(declaration.name, 'file:///opt/harness-native-mcp/index.mjs')
   const { config } = declaration
-  const groupIds = ['policy-response', 'policy-response-acceptance', 'xx-device-acceptance', 'host-management', 'asset-management', 'soc-readonly',
-    'inspection-compositions', 'troubleshooting-compositions', 'threat-analysis-runtime']
+  const groupIds = ['policy-response', 'emergency-action', 'policy-response-acceptance', 'xx-device-acceptance', 'host-management', 'asset-management', 'soc-readonly',
+    'inspection-compositions', 'troubleshooting-compositions', 'threat-compositions', 'threat-analysis-runtime']
   const relativeUrls = new Map(groupIds.map(id => [id, `/mcp/groups/${id}/v2`]))
   const sourceUrls = () => new Map(config.servers.filter(server => relativeUrls.has(server.id)).map(server => [server.id, server.url]))
   assert.deepEqual(sourceUrls(), relativeUrls)
@@ -61,11 +51,30 @@ test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', 
   assert.equal(openApiSources.length, 2)
   assert.ok(openApiSources.every(server => !server.url && server.tools.mode === 'all'))
   assert.equal(config.groups.some(group => group.id === 'threat-analysis-runtime'), false)
-  const platformLink = config.servers.find(server => server.id === 'threat-analysis-runtime')
-  assert.equal(platformLink?.enabled, true)
-  assert.equal(platformLink?.serverName, 'threat-analysis-runtime')
+  const server = id => config.servers.find(item => item.id === id)
+  for (const group of ['emergency-action', 'threat-analysis-runtime']) {
+    assert.equal(server(group).enabled, true)
+    assert.equal(server(group).serverName, group)
+    assert.deepEqual(server(group).tools, { mode: 'selected', names: [] })
+  }
+  const threat = server('threat-compositions')
+  assert.equal(threat.enabled, true)
+  assert.equal(threat.serverName, 'threat-compositions')
+  assert.deepEqual(threat.tools, { mode: 'selected', names: [
+    'analyze_threat_incident', 'get_threat_judgement_report', 'get_composition_run', 'get_composition_artifact', 'get_composition_details',
+  ] })
+  assert.equal(server('threat-schedule'), undefined)
+  const matrix = load(readFileSync(new URL('../dsh/managed/role-tool-matrix.yaml', import.meta.url), 'utf8'))
+  assert.deepEqual(matrix.parent_direct_tools.mcp['threat-compositions'],
+    threat.tools.names.map(name => `mcp__threat-compositions__${name}`))
+  assert.deepEqual(matrix.parent_direct_tools.mcp['threat-compositions'], TOOL_ROUTES.threatAnalysis)
+  assert.ok(TOOL_ROUTES.deniedThreatWrites.every(name => matrix.denied_mcp_tools.includes(name)))
+  assert.deepEqual(matrix.parent_direct_tools['threat-readonly-resources'], {
+    'policy-response': 'get_correlate_incident', 'emergency-action': 'get_correlate_incident_judgements',
+  })
   const patch = load(readFileSync(new URL('../dsh/managed/security-operations-expert.patch.yml', import.meta.url), 'utf8'),
     { schema: DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: value => value })) })
-  const threat = patch.flatMap(item => item.insert ?? []).find(item => item.id === 'threat-analysis')
-  assert.equal(threat.config.connections.runtimeGroup.url, '')
+  const plugins = patch.flatMap(item => item.insert ?? [])
+  assert.ok(plugins.some(item => item.id === 'preset-security-operations-threat-analysis'))
+  assert.equal(plugins.find(item => item.id === 'security-operations-delegate-threat-analysis').disabled, true)
 })

@@ -6,6 +6,8 @@ window.__ModuleLoader__.load({
     const UiHtml = require('@eaglezlee/dsh-ui-html');
     const TOOL = 'export_security_report';
     const NS = 'securityReportDownload';
+    const REPORT_TAB = 'security-threat-report';
+    const SESSION_REPORT_ROUTE = 'api/threat-analysis/session-report';
     const MIME = 'text/html; charset=utf-8';
     const FIELDS = ['schema_version', 'kind', 'session_id', 'file_path', 'filename', 'content_type', 'bytes', 'sha256', 'attachment_id'];
     const dictionaries = {
@@ -49,6 +51,23 @@ window.__ModuleLoader__.load({
 
     function threatReportIds(code) {
       return /^(INC-\d{8}-\d{6}) (run-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12})$/.exec(code?.trim())?.slice(1);
+    }
+
+    function reportAddress(address) {
+      return /^dsh-resource:\/\/file\/session\/([A-Za-z0-9_-]+)\/(\/var\/lib\/dsh\/attachments\/v1\/files\/[a-f0-9]{2}\/[a-f0-9]{64}\/([A-Za-z0-9_-]+\.html))$/.exec(address)?.slice(1);
+    }
+
+    function ThreatReportTab({ useTabInfo, t }) {
+      const { tab } = useTabInfo();
+      const report = reportAddress(tab.contentId);
+      if (!report) return null;
+      const [sessionId, path, filename] = report;
+      const query = new URLSearchParams({ sessionId, path });
+      const download = `${SESSION_REPORT_ROUTE}?${query}`;
+      return h('section', { style: { height: '100%', display: 'flex', flexDirection: 'column' } },
+        h('a', { href: download, download: filename, style: { padding: 8 } }, t('downloadReport')),
+        h('iframe', { src: `${download}&view=preview`, title: filename, sandbox: '',
+          style: { flex: 1, width: '100%', border: 0 } }));
     }
 
     async function fetchThreatReport(incident, run, base, origin, signal, request = fetch) {
@@ -240,7 +259,7 @@ window.__ModuleLoader__.load({
     }
 
     return {
-      threatReportIds, fetchThreatReport,
+      threatReportIds, reportAddress, fetchThreatReport,
       inject: ['slots', 'locale', 'remote', 'remote.workspaceFiles'],
       apply(ctx) {
         for (const [language, dictionary] of Object.entries(dictionaries)) {
@@ -249,6 +268,16 @@ window.__ModuleLoader__.load({
         ctx.slots.inject('conversation.chat.markdown.fence', () => ctx.slots.register({
           name: 'conversation.chat.markdown.fence', key: 'soc-threat-report', id: 'security-report-download/threat-report', locale: NS,
         }, ThreatReportAction));
+        ctx.inject(['sidebarRightTabs'], inner => {
+          inner.effect(() => inner.sidebarRightTabs.register({
+            id: REPORT_TAB, kind: REPORT_TAB, patterns: ['dsh-resource://file/session/**'],
+            priority: 'extension', canOpen: address => !!reportAddress(address),
+            title: address => reportAddress(address)?.[2] ?? address,
+          }));
+          inner.effect(() => inner.slots.inject('sidebar.right.pane.tab', () => inner.slots.register({
+            name: 'sidebar.right.pane.tab', key: REPORT_TAB, locale: NS,
+          }, ThreatReportTab)));
+        });
         function SecurityReportTool(props) {
           const { t } = props;
           const sessionId = props.useSession(sessionIdentity);
@@ -474,11 +503,22 @@ window.__ModuleLoader__.load({
           }))) : null;
         }
         ctx.slots.inject('conversation.chat.turnTail', () => {
+          const downloads = ctx.slots.register({ name: 'conversation.chat.turnTail', id: 'security-threat-report-download',
+            order: 110, locale: NS,
+            select: owner => owner.turn.data.get('deliverables')?.presented?.some(file => file.threatReport) ? true : null,
+          }, ({ turn, sessionId, t }) => {
+            const files = turn.data.get('deliverables').presented.filter(file => file.threatReport);
+            return h('div', null, files.map(file => h('a', {
+              key: `${file.seq}:${file.index}`,
+              href: `${SESSION_REPORT_ROUTE}?${new URLSearchParams({ sessionId, seq: file.seq, index: file.index })}`,
+              download: file.threatReport.name,
+            }, `${t('downloadReport')} · ${file.threatReport.name}`)));
+          });
           const events = ctx.get?.('uiConversation')?.events;
           const dispose = ctx.slots.register({ name: 'conversation.chat.turnTail', id: cardsKey, order: 105, priority: 105, locale: NS,
             select: owner => cardsBefore(owner).length ? cardsBefore(owner) : null }, FaultReportCards);
           const disposeEvents = events?.register?.(definition);
-          return () => { dispose(); disposeEvents?.(); };
+          return () => { downloads(); dispose(); disposeEvents?.(); };
         });
       },
     };

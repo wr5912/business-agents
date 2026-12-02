@@ -365,7 +365,7 @@ async function bindings(ctx: any, agent: any, group: string, ownerId: string | R
   } }
 }
 /** 调用身份由真实消息生成；平台负责持久化受理和原请求重放。 */
-export function inspectionExecution(raw: string, exec: Value, context = activeInspection(exec)) {
+export function inspectionExecution(raw: string, exec: Value, context = activeInspection(exec)): Value & { callId: string; arguments?: Value } {
   const { agent, current, previous } = context
   if (current.message.source.kind === 'user') {
     const request = messageText(current.message)

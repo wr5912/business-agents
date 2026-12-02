@@ -10,10 +10,38 @@ import { startMcpGroupBridge } from './threat-analysis/mcp-group-bridge.mjs'
 import { delegationReceipt } from './security-operations-ui/delegation.js'
 import { isThreatNotice, manualThreatDelivery, settledThreatMarkdown, startedThreatMarkdown, threatTaskGroups } from './threat-task-delivery.mjs'
 import { pythonExecutable } from './threat-analysis/python-runtime.mjs'
+import { inferFrozen } from './threat-analysis/frozen-inference.mjs'
+import { installThreatScheduleBridge, isScheduleCallId, TOOL as scheduleTool } from './threat-analysis/schedule-runtime.mjs'
 
+export { inferFrozen }
 export const name = 'threat-analysis'
-export const inject = ['tools', 'llm', 'mcpSessionManager', 'sessionQuery']
-export const TOOL_ROUTES = { tools: ['analyze_threat_incident', 'analyze_pending_threat_incidents'] }
+export const inject = ['tools', 'llm', 'sessionQuery']
+export const TOOL_ROUTES = { tools: [scheduleTool] }
+
+export function apply(ctx) {
+  // 当前平台的通用 MCP 传输不证明日程身份，不能作为此处的执行连接。
+  installThreatScheduleBridge(ctx, {
+    historyMarkdown: async (agent, events, turn, notices) => {
+      const historical = notices.some(message => message.source?.kind === 'subagent-settled')
+        ? await settledThreatMarkdown(agent.session.id, events, notices, id => ctx.sessionQuery.readSession(id)) : undefined
+      // 新定时结果只交付原生本轮配对后的文本，不用旧投影替代。
+      const latest = events.findLast(event => event.type === 'tool/result' && event.data.turn === turn)
+      return historical ?? (isScheduleCallId(latest?.data.message?.toolCallId) ? undefined : deliveryMarkdown(events, turn))
+    },
+    separateHistoryNotices(agent, original, decision) {
+      const groups = threatTaskGroups(agent.session.snapshotEvents())
+      const notices = decision.messages.filter(message => original.some(item => item.id === message.id
+        && item.source?.kind === 'subagent-settled') && isThreatNotice(message, groups))
+      if (!notices.length || !decision.messages.some(message => ['user', 'schedule'].includes(message.source?.kind)
+        || message.source?.kind === 'subagent-settled' && !notices.includes(message))) return decision
+      for (const message of notices) {
+        if (!agent.inbox.nextTurn.some(queued => queued.id === message.id)) agent.inbox.append('next-turn', message)
+      }
+      const ids = new Set(notices.map(message => message.id))
+      return { ...decision, messages: decision.messages.filter(message => !ids.has(message.id)) }
+    },
+  })
+}
 const executeFile = promisify(execFile)
 const runner = fileURLToPath(new URL('./threat-analysis/dsh_runner.py', import.meta.url))
 const automationProvider = 'threat-analysis-automation'
@@ -23,7 +51,8 @@ const manualToolTimeoutMs = 36 * 60 * 1000
 const automationToolTimeoutMs = 45 * 60 * 1000
 const pendingTimeoutMs = 2 * 60 * 1000
 const processedOccurrenceLimit = 256
-export function apply(ctx, config = {}, dependencies = {}) {
+// 历史离线基准入口。生产 Profile 只调用 apply，不注册这条本地执行链。
+export function applyLegacyThreatAnalysis(ctx, config = {}, dependencies = {}) {
   const openMcpGroupBridge = dependencies.openMcpGroupBridge ?? startMcpGroupBridge
   // 固定摘要和定时工具调用经原生流事件交付，由 Runtime 正常持久化。
   const deliveryProvider = 'threat-analysis-delivery'
@@ -545,32 +574,6 @@ export function deliveryMarkdown(events, turn) {
     }).filter(Boolean)
   return delegationResults.map(item => item.markdown).join('\n\n')
     || (block.content.map(item => item.text).join('') || undefined)
-}
-
-export async function inferFrozen(ctx, route, payload, signal) {
-  if (payload.messages?.length !== 2 || payload.messages[0].role !== 'system' || payload.messages[1].role !== 'user') {
-    throw new Error('invalid frozen model input')
-  }
-  const prepared = await ctx.llm.prepareCall({
-    provider: route.provider, model: route.model,
-    ...(route.reasoningEffort === undefined ? {} : { reasoningEffort: route.reasoningEffort }),
-    temperature: payload.temperature,
-  }, signal)
-  let content = ''
-  let finished = false
-  for await (const chunk of prepared.stream({
-    ...prepared.config, signal,
-    system: payload.messages[0].content,
-    messages: [{ role: 'user', content: [{ type: 'text', text: payload.messages[1].content }] }],
-  })) {
-    if (chunk.type === 'text-delta') content += chunk.text
-    if (chunk.type === 'finish') {
-      if (chunk.reason.kind !== 'stop') throw new Error('incomplete threat-analysis model response')
-      finished = true
-    }
-  }
-  if (!finished || !content.trim()) throw new Error('empty threat-analysis model response')
-  return { model: prepared.config.model, choices: [{ message: { content } }] }
 }
 
 // 每次工具调用拥有独立的回环桥接。Python 只看冻结输入，连接及密钥由 DSH 适配器管理。

@@ -424,7 +424,8 @@ function operatorReportQuestion(prompt: string) {
   return /巡检报告/u.test(prompt) ? 'inspection' : 'fault'
 }
 
-function namedAccessDelivery(ctx: any, agent: any, sourceId: string, progress: ReturnType<typeof namedAccessProgress>) {
+function namedAccessDelivery(ctx: any, agent: any, sourceId: string,
+  progress: (ReturnType<typeof namedAccessProgress> & { sourceState?: string }) | undefined) {
   if (!progress) return
   const base = { sourceId, kind: 'fault' as const, runId: '', workflow: '' }
   if (progress.state === 'ready') {

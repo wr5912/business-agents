@@ -177,25 +177,17 @@
         maxDepth: 1
         agentPreset: security-operations-response-planning
 
+    # 定时桥只接纳原生投递，不使用普通分组连接或本地研判执行器。
     - id: threat-analysis
       name: /opt/dsh-managed/threat-analysis.mjs
-      config:
-        # 可通过部署环境指定原生 Provider；留空继承当前会话模型。
-        analysisModel: !!js >-
-          (process.env.THREAT_ANALYSIS_MODEL_PROVIDER || process.env.THREAT_ANALYSIS_MODEL)
-            ? { provider: process.env.THREAT_ANALYSIS_MODEL_PROVIDER, model: process.env.THREAT_ANALYSIS_MODEL,
-                ...(process.env.THREAT_ANALYSIS_REASONING_EFFORT ? { reasoningEffort: process.env.THREAT_ANALYSIS_REASONING_EFFORT } : {}) }
-            : undefined
-        connections:
-          runtimeGroup:
-            id: threat-analysis-runtime
-            url: ''
 
     - id: threat-report-download
       name: /opt/dsh-managed/threat-report-download.mjs
 
+    # 已有会话保留角色标识；新研判不注册专用委派工具。
     - id: security-operations-delegate-threat-analysis
       name: '@deepseek-ai/dsh-tool-subagent'
+      disabled: true
       config:
         provider: spawn
         toolName: delegate_threat_analysis

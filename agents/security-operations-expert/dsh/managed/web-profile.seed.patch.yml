@@ -14,6 +14,15 @@
         tools:
           mode: all
           names: []
+      - id: emergency-action
+        serverName: emergency-action
+        description: 威胁事件历史研判的只读资源
+        enabled: true
+        url: /mcp/groups/emergency-action/v2
+        headers: []
+        tools:
+          mode: selected
+          names: []
       - id: policy-response-acceptance
         serverName: policy-response-acceptance
         description: 策略与应急未发布组合专用验收入口，待平台绑定
@@ -118,6 +127,20 @@
           names:
           - diagnose_business_access
           - diagnose_device_offline
+          - get_composition_run
+          - get_composition_artifact
+          - get_composition_details
+      - id: threat-compositions
+        serverName: threat-compositions
+        description: 手工威胁研判及原运行和报告回查
+        enabled: true
+        url: /mcp/groups/threat-compositions/v2
+        headers: []
+        tools:
+          mode: selected
+          names:
+          - analyze_threat_incident
+          - get_threat_judgement_report
           - get_composition_run
           - get_composition_artifact
           - get_composition_details

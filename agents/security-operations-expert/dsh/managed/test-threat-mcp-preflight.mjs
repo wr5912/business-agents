@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { apply, deliveryMarkdown } from './threat-analysis.mjs'
+import { applyLegacyThreatAnalysis as apply, deliveryMarkdown } from './threat-analysis.mjs'
 import { LOGICAL_MAPPINGS, startMcpGroupBridge } from './threat-analysis/mcp-group-bridge.mjs'
 
 const ingest = LOGICAL_MAPPINGS.find(item => item.target.sourceId === 'ai-soc-ingest')

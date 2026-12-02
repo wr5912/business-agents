@@ -21,7 +21,7 @@ import {
   pythonEnvironment,
   pythonRuntimeConfig,
   runtimeGroupConnection,
-  apply as applyThreat,
+  applyLegacyThreatAnalysis as applyThreat,
 } from '../dsh/managed/threat-analysis.mjs'
 
 function discovery(selected = LOGICAL_MAPPINGS) {

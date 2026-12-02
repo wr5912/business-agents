@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { randomUUID } from 'node:crypto'
 import test from 'node:test'
-import { apply } from './threat-analysis.mjs'
+import { applyLegacyThreatAnalysis as apply } from './threat-analysis.mjs'
 import { incidentIds, manualThreatDelivery, settledThreatMarkdown, startedThreatMarkdown, threatTaskGroups, threatReportAction } from './threat-task-delivery.mjs'
 
 const ids = ['INC-20261020-000183', 'INC-20261020-000184', 'INC-20261020-000185']

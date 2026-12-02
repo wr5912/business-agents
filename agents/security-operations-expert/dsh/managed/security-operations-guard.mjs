@@ -137,13 +137,23 @@ export const TOOL_ROUTES = Object.freeze({
     'mcp__sec-ops__get_graph_coverage',
     'mcp__sec-ops__get_event_by_id',
   ]),
-  threatAnalysis: Object.freeze(['analyze_threat_incident']),
+  threatAnalysis: Object.freeze([
+    'mcp__threat-compositions__analyze_threat_incident',
+    'mcp__threat-compositions__get_threat_judgement_report',
+    'mcp__threat-compositions__get_composition_run',
+    'mcp__threat-compositions__get_composition_artifact',
+    'mcp__threat-compositions__get_composition_details',
+  ]),
   threatAutomation: Object.freeze(['analyze_pending_threat_incidents']),
   delegates: Object.freeze([
-    'delegate_threat_analysis',
     'delegate_fault_analysis',
     'delegate_response_planning',
   ]),
+  deniedThreatWrites: Object.freeze(['ai-soc-correlate', 'threat-analysis-runtime'].flatMap(source => [
+    'create_incident_judgement_claim',
+    'update_incident_judgement_result',
+    'create_correlate_incident_judgement_fail',
+  ].map(operation => `mcp__${source}__${operation}`))),
   denied: Object.freeze([
     'mcp__troubleshooting__list_troubleshooting_playbooks',
     'mcp__troubleshooting__start_diagnosis',
@@ -172,12 +182,12 @@ const ROOT_VISIBLE_TOOLS = Object.freeze([
   ...TOOL_ROUTES.schedule,
   ...TOOL_ROUTES.inspection,
   ...TOOL_ROUTES.troubleshooting,
+  ...TOOL_ROUTES.threatAnalysis,
   ...TOOL_ROUTES.threatAutomation,
   ...TOOL_ROUTES.delegates,
 ])
 const CHILD_VISIBLE_TOOLS = Object.freeze([
   ...TOOL_ROUTES.resources,
-  ...TOOL_ROUTES.threatAnalysis,
   ...TOOL_ROUTES.faultAnalysis,
 ])
 const NO_VISIBLE_TOOLS = Object.freeze([])
@@ -199,6 +209,10 @@ const PERMANENTLY_DENIED = new Set([
   'mcp__policy-configuration__decide_policy_configuration',
   'mcp__emergency-action__confirm_emergency_action',
   'mcp__emergency-action__submit_emergency_action',
+  // 保留历史识别，不允许旧委派、本地执行器或 MCP 写接口绕过手工研判编排。
+  'delegate_threat_analysis',
+  'analyze_threat_incident',
+  ...TOOL_ROUTES.deniedThreatWrites,
   ...TOOL_ROUTES.denied,
 ])
 
@@ -626,7 +640,8 @@ export function createSecurityOperationsGuard(options = {}) {
       return undefined
     }
     if (TOOL_ROUTES.threatAnalysis.includes(tool)) {
-      if (depth !== 1) return '威胁研判工具只能由专用子 Agent 调用'
+      if (depth !== 0) return '威胁研判编排及原结果回查只允许主 Agent 调用'
+      if (!registeredMcp(exec, tool)) return '当前会话未注册所需的威胁研判编排工具'
       return undefined
     }
     if (TOOL_ROUTES.threatAutomation.includes(tool)) {
@@ -722,7 +737,8 @@ export function apply(ctx, _config, dependencies = {}) {
     return ctx.mcpSessionManager?.resolveTool?.(canonical.slice(5, split), canonical.slice(split + 2))
   }
   const guard = createSecurityOperationsGuard({ canonicalName,
-    registeredMcp: exec => Boolean(ctx.tools.get(exec.name, exec.agent)),
+    registeredMcp: (exec, expected) => (!expected || actualName(expected) === exec.name)
+      && Boolean(ctx.tools.get(exec.name, exec.agent)),
     discoveryAdmission: exec => ctx.get?.('assetDiscoveryAdmission')?.allows(exec) === true,
     trustedRuntime: (exec, domain) => {
     const tool = ctx.tools.get(exec.name, exec.agent)
@@ -745,9 +761,9 @@ export function apply(ctx, _config, dependencies = {}) {
   }
   const restrictAgent = agent => {
     release(agent)
-      const root = delegationDepth(agent) === 0
+    const root = delegationDepth(agent) === 0
     const selected = root
-      ? [...PERMANENTLY_DENIED, ...TOOL_ROUTES.assetOnboardingSoc, ...TOOL_ROUTES.faultAnalysis, ...TOOL_ROUTES.threatAnalysis]
+      ? [...PERMANENTLY_DENIED, ...TOOL_ROUTES.assetOnboardingSoc, ...TOOL_ROUTES.faultAnalysis]
       : visibleToolsForDepth(delegationDepth(agent))
     const allowsProgramDiscovery = root && typeof ctx.get?.('assetDiscoveryAdmission')?.allows === 'function'
     const tools = selected.filter(tool => !allowsProgramDiscovery || tool !== 'mcp__asset-management__discover_assets')
@@ -783,6 +799,22 @@ export function apply(ctx, _config, dependencies = {}) {
     const reason = guard.decide(exec)
     if (reason !== undefined) ctx.logger?.warn?.(`security guard denied tool=${exec.name} call=${String(exec.callId)} reason=${reason}`)
     return reason
+  })
+  const threatStarts = new WeakMap()
+  ctx.on('tools/execute', async (exec, next) => {
+    if (canonicalName(exec.name) !== 'mcp__threat-compositions__analyze_threat_incident') return next()
+    const turn = activeUserTurn(exec.agent)
+    const first = turn && threatStarts.get(exec.agent.session)
+    let message
+    if (!turn || exec.parent) message = '没有可核对的本轮用户请求，本次未发起研判。'
+    else if (first === turn.boundary.seq) message = '本轮已发起过研判。请核对原运行，不能再次认领或改领。'
+    else if ([...(exec.agent.inbox?.nextTurn ?? []), ...(exec.agent.inbox?.nextStep ?? [])].some(item => item?.source?.kind === 'user')) {
+      message = '收到新的用户消息，请先处理改参或取消。本次未发起研判。'
+    }
+    if (message) return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+    // 在派发前登记，同轮并发或回执未知不获得第二次机会；原运行查询不受影响。
+    threatStarts.set(exec.agent.session, turn.boundary.seq)
+    return next()
   })
   const faultStarts = new WeakMap()
   ctx.on('tools/execute', async (exec, next) => {

@@ -65,6 +65,26 @@ const TYPE_LABELS = {
 const DEFAULT_SUBJECTS = ['notify.ws.incident']
 const MAX_NOTIFICATION_BODY = 16 * 1024
 const MAX_TEXT = 4000
+const THREAT_GROUP = 'threat-compositions'
+const THREAT_START = 'analyze_threat_incident'
+const THREAT_BATCH = 'analyze_pending_threat_incidents'
+const SCHEDULE_TOOL = Symbol.for('security-operations.threat-schedule-tool')
+const incidentId = id => typeof id === 'string' && id.length === 19 && /^INC-\d{8}-\d{6}$/.test(id)
+
+function threatRefreshIds(ctx, exec, result) {
+  if (typeof exec.name !== 'string') return []
+  const registered = exec.name.startsWith('mcp__') ? ctx.mcpSessionManager?.resolveTool?.(THREAT_GROUP, THREAT_START) : undefined
+  if (exec.name === THREAT_START || registered && exec.name === registered) {
+    const args = exec.arguments
+    const ids = Array.isArray(args?.incident_ids) ? args.incident_ids : [args?.incident_id]
+    return ids.length <= 10 ? ids.filter(incidentId) : []
+  }
+  if (exec.name !== THREAT_BATCH || result?.isError !== false
+    || ctx.get?.('tools')?.get(exec.name, exec.agent, exec.toolSet)?.[SCHEDULE_TOOL] !== true) return []
+  const batch = result.value
+  if (!batch || !['completed', 'failed'].includes(batch.status) || !Array.isArray(batch.results) || batch.results.length > 100) return []
+  return batch.results.map(row => row?.incident_id).filter(incidentId)
+}
 
 function parseNatsUrl(value) {
   const parsed = new URL(value)
@@ -248,7 +268,7 @@ function createNatsSubscriber({ url, subjects, onMessage, logger }) {
   }
 }
 
-export async function apply(ctx, config = {}) {
+export async function apply(ctx, config = {}, dependencies = {}) {
   const hours = 24
   const natsConfig = config?.nats ?? {}
   const natsUrl = typeof natsConfig.url === 'string' ? natsConfig.url : ''
@@ -288,6 +308,14 @@ export async function apply(ctx, config = {}) {
     const runIds = new Map()
     const incidentStates = createIncidentStateCache()
     const incidentIdsOf = row => [...new Set([row?.incidentId, ...(row?.incidentIds ?? [])].filter(Boolean))]
+    const invalidateAfterThreatActivity = (exec, result) => {
+      const legacyDelegate = exec.name === 'delegate_threat_analysis'
+      const ids = legacyDelegate ? [] : threatRefreshIds(ctx, exec, result)
+      if (!legacyDelegate && !ids.length) return
+      // 仅标记既有卡片需要重新读取；不以工具回执写研判状态，不改变归属或已读规则。
+      const known = new Set([...events.entries()].flatMap(([, row]) => incidentIdsOf(normalizeNotification(row, false))))
+      incidentStates.invalidate(legacyDelegate ? known : new Set(ids.filter(id => known.has(id))))
+    }
     const enqueue = update => {
       queue = queue.then(update).catch(error => {
         storageFailed = true
@@ -376,9 +404,7 @@ export async function apply(ctx, config = {}) {
     }
     try {
       disposers.push(ctx.on('tools/execute', async (exec, next) => {
-        if (exec.name === 'analyze_threat_incident' || exec.name === 'delegate_threat_analysis') {
-          incidentStates.invalidate([...events.entries()].map(([, row]) => row).flatMap(row => incidentIdsOf(normalizeNotification(row, false))))
-        }
+        invalidateAfterThreatActivity(exec)
         if (!ROLE_NAMES.has(exec.name)) return next()
         const key = `${exec.agent?.session?.id ?? 'unknown'}:${exec.callId}`
         await enqueue(() => calls.put(key, {
@@ -410,9 +436,7 @@ export async function apply(ctx, config = {}) {
           sessionId: String(sessionId), at: Date.now(), toolCalls: 1,
           skillLoads: exec.name === 'skill' && !result.isError ? 1 : 0,
         })
-        if (exec.name === 'analyze_threat_incident' || exec.name === 'delegate_threat_analysis') {
-          incidentStates.invalidate([...events.entries()].map(([, row]) => row).flatMap(row => incidentIdsOf(normalizeNotification(row, false))))
-        }
+        invalidateAfterThreatActivity(exec, result)
         if (!ROLE_NAMES.has(exec.name)) return
         const key = `${exec.agent?.session?.id ?? 'unknown'}:${exec.callId}`
         void enqueue(async () => {
@@ -531,8 +555,9 @@ export async function apply(ctx, config = {}) {
           const scope = JSON.stringify([userKey, runtime.binding, groupId, groupUrl])
           const read = async id => {
             if (!readerPromise) readerPromise = (async () => {
-              const { createIncidentResourceReader } = await import('../threat-analysis/mcp-group-bridge.mjs')
-              return createIncidentResourceReader({ groupUrl, fetch: runtime.groupFetch(groupId), requestTimeoutMs: 15000 })
+              const createReader = dependencies.createIncidentResourceReader
+                ?? (await import('../threat-analysis/mcp-group-bridge.mjs')).createIncidentResourceReader
+              return createReader({ groupUrl, fetch: runtime.groupFetch(groupId), requestTimeoutMs: 15000 })
             })()
             return (await readerPromise).read(id)
           }

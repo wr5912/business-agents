@@ -4,10 +4,9 @@ delegation_provider: spawn
 max_depth: 1
 background_mode: one-shot
 roles:
+  # 保留历史会话的角色标识，不再注册手工执行入口。
   threat-analysis:
-    tool_name: delegate_threat_analysis
-    tools:
-      - analyze_threat_incident
+    tools: []
   fault-analysis:
     tool_name: delegate_fault_analysis
     tools:
@@ -104,8 +103,16 @@ parent_direct_tools:
       - mcp__troubleshooting-compositions__get_composition_run
       - mcp__troubleshooting-compositions__get_composition_artifact
       - mcp__troubleshooting-compositions__get_composition_details
+    threat-compositions:
+      - mcp__threat-compositions__analyze_threat_incident
+      - mcp__threat-compositions__get_threat_judgement_report
+      - mcp__threat-compositions__get_composition_run
+      - mcp__threat-compositions__get_composition_artifact
+      - mcp__threat-compositions__get_composition_details
+  threat-readonly-resources:
+    policy-response: get_correlate_incident
+    emergency-action: get_correlate_incident_judgements
   delegates:
-    - delegate_threat_analysis
     - delegate_fault_analysis
     - delegate_response_planning
   threat-automation:
@@ -123,6 +130,12 @@ denied_mcp_tools:
   - mcp__policy-configuration__decide_policy_configuration
   - mcp__emergency-action__confirm_emergency_action
   - mcp__emergency-action__submit_emergency_action
+  - mcp__ai-soc-correlate__create_incident_judgement_claim
+  - mcp__ai-soc-correlate__update_incident_judgement_result
+  - mcp__ai-soc-correlate__create_correlate_incident_judgement_fail
+  - mcp__threat-analysis-runtime__create_incident_judgement_claim
+  - mcp__threat-analysis-runtime__update_incident_judgement_result
+  - mcp__threat-analysis-runtime__create_correlate_incident_judgement_fail
 runtime_capabilities:
   local_tools:
     - read
@@ -137,13 +150,8 @@ runtime_capabilities:
     - resolve_secops_asset_targets
     - export_security_report
     - collect_secops_access_evidence
-    - analyze_threat_incident
     - analyze_pending_threat_incidents
-    - delegate_threat_analysis
     - delegate_fault_analysis
     - delegate_response_planning
-  local_model_routes:
-    - provider: threat-analysis-automation
-      model: scheduled-batch
-    - provider: threat-analysis-delivery
-      model: fixed-summary
+  # 定时工具只在原生 Schedule 首步接纳，不注册本地模型路由。
+  local_model_routes: []

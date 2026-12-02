@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
+import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { apply, createSecurityOperationsGuard, visibleToolsForDepth } from '../dsh/managed/security-operations-guard.mjs'
+import { apply, createSecurityOperationsGuard, TOOL_ROUTES, visibleToolsForDepth } from '../dsh/managed/security-operations-guard.mjs'
 import { selectTroubleshootingRun } from '../dsh/managed/security-report-source.mjs'
 
 function activeRequest(request, time) {
@@ -144,14 +145,104 @@ test('注册目录不能越过永久禁用与专用子角色边界', () => {
   const root = { session: { header: { delegationDepth: 0 } } }
   const child = { session: { header: { delegationDepth: 1 } } }
   assert.match(guard.decide({ agent: root, name: 'mcp__policy-configuration__confirm_policy_configuration' }), /永久禁用/)
-  assert.match(guard.decide({ agent: root, name: 'analyze_threat_incident' }), /专用子 Agent/)
-  assert.equal(guard.decide({ agent: child, name: 'analyze_threat_incident' }), undefined)
   for (const name of ['schedule_create', 'schedule_list', 'schedule_view', 'schedule_edit']) {
     assert.match(guard.decide({ agent: child, name }), /主 Agent/)
   }
   assert.match(guard.decide({ agent: child, name: 'mcp__new-service__write' }), /当前子角色/)
   assert.ok(visibleToolsForDepth(0).includes('schedule_create'))
   assert.ok(!visibleToolsForDepth(1).includes('schedule_create'))
+})
+
+test('手工研判只调用实际注册的原生编排，旧委派、本地工具和底层写入均不可见、不可调用', () => {
+  const root = { session: { header: { delegationDepth: 0 } } }
+  const child = { session: { header: { delegationDepth: 1 } } }
+  const disabled = ['delegate_threat_analysis', 'analyze_threat_incident']
+  const bindings = [...TOOL_ROUTES.threatAnalysis, ...TOOL_ROUTES.deniedThreatWrites]
+  const nativeName = (source, operation) => {
+    const full = `mcp__${source}__${operation}`
+    if (full.length <= 64) return full
+    return `${full.slice(0, 51)}_${createHash('sha256').update(`${source}\0${operation}`).digest('hex').slice(0, 12)}`
+  }
+  const actualNames = new Map(bindings.map(canonical => {
+    const [, source, operation] = canonical.split('__')
+    return [canonical, nativeName(source === 'threat-compositions' ? 'threat-local-alias' : source, operation)]
+  }))
+  assert.ok(TOOL_ROUTES.deniedThreatWrites.some(name => actualNames.get(name) !== name))
+  const registered = new Set([...actualNames.values(), ...disabled])
+  let decide, created
+  const restrictions = new Map()
+  for (const agent of [root, child]) agent.ctx = { tools: { restrict(value) {
+    restrictions.set(agent, value)
+    return () => restrictions.delete(agent)
+  } } }
+  apply({
+    tools: { guard: hook => { decide = hook }, get: name => registered.has(name) ? {} : undefined },
+    mcpSessionManager: {
+      sourceStatus: () => undefined,
+      resolveTool: (source, operation) => actualNames.get(`mcp__${source}__${operation}`),
+    },
+    on: (event, listener) => { if (event === 'agent/created') created = listener },
+  })
+  created({ agent: root }); created({ agent: child })
+  for (const name of disabled) {
+    assert.ok(restrictions.get(root).deny.includes(name))
+    assert.ok(!visibleToolsForDepth(0).includes(name) && !visibleToolsForDepth(1).includes(name))
+    for (const agent of [root, child]) assert.match(decide({ agent, name }), /永久禁用/u)
+  }
+  for (const canonical of TOOL_ROUTES.threatAnalysis) {
+    const name = actualNames.get(canonical)
+    assert.ok(visibleToolsForDepth(0).includes(canonical) && !visibleToolsForDepth(1).includes(canonical))
+    assert.ok(!restrictions.get(root).deny.includes(name) && !restrictions.get(child).allow.includes(name))
+    assert.equal(decide({ agent: root, name }), undefined)
+    assert.match(decide({ agent: child, name }), /只允许主 Agent/u)
+    registered.delete(name)
+    assert.match(decide({ agent: root, name }), /未注册/u)
+    registered.add(canonical)
+    assert.match(decide({ agent: root, name: canonical }), /未注册/u, '同名工具不能替代实际绑定')
+  }
+  for (const canonical of TOOL_ROUTES.deniedThreatWrites) {
+    const name = actualNames.get(canonical)
+    assert.match(decide({ agent: root, name }), /永久禁用/u)
+    assert.ok(restrictions.get(root).deny.includes(name))
+  }
+  assert.equal(decide({ agent: root, name: 'delegate_fault_analysis' }), undefined)
+  assert.match(decide({ agent: root, name: 'delegate_response_planning' }), /默认拒绝/u)
+})
+
+test('同一轮只允许一次实际研判派发，回执未知后保留原运行查询', async () => {
+  const group = 'threat-compositions', start = `mcp__${group}__analyze_threat_incident`
+  const executeHooks = []
+  apply({
+    tools: { guard() {} },
+    mcpSessionManager: { resolveTool: (source, op) => `mcp__${source}__${op}` },
+    on: (name, hook) => { if (name === 'tools/execute') executeHooks.push(hook) },
+  })
+  const agent = activeRequest('请研判例行盘点事件 INC-20261010-000001')
+  const args = { incident_id: 'INC-20261010-000001' }
+  const events = agent.session.snapshotEvents()
+  const run = (exec, next) => executeHooks.reduceRight((continuation, hook) => () => hook(exec, continuation), next)()
+  const request = { agent, name: start, arguments: args, callId: 'first' }
+  let calls = 0, release
+  const pending = new Promise(resolve => { release = resolve })
+  const dispatch = () => { calls++; return pending }
+  const noUser = await run({ ...request, agent: { session: { snapshotEvents: () => [] } } }, dispatch)
+  assert.match(noUser.error.message, /本轮用户请求/u)
+  agent.inbox = { nextTurn: [{ source: { kind: 'user' } }], nextStep: [] }
+  const cancelled = await run(request, dispatch)
+  assert.match(cancelled.error.message, /新的用户消息/u)
+  assert.equal(calls, 0)
+  agent.inbox.nextTurn = []
+  const first = run(request, dispatch)
+  const overlapping = await run({ ...request, callId: 'second', arguments: { incident_id: 'INC-20261010-000002' } }, dispatch)
+  assert.match(overlapping.error.message, /已发起过研判/u)
+  release({ isError: true, error: { message: '结果未知' } })
+  await first
+  assert.match((await run({ ...request, callId: 'retry' }, dispatch)).error.message, /核对原运行/u)
+  assert.equal(calls, 1)
+  assert.equal(await run({ ...request, name: `mcp__${group}__get_composition_run` }, () => 'read-only'), 'read-only')
+  events.push({ type: 'turn/end', seq: 3 }, { type: 'turn/start', seq: 4 }, { ...events[1], seq: 5 })
+  await run({ ...request, callId: 'new-request' }, dispatch)
+  assert.equal(calls, 2)
 })
 
 test('同一用户请求只启动一个排故 Run，重复调用不覆盖原报告来源', async () => {
