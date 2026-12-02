@@ -241,6 +241,7 @@ const resumeFaultRequest = /^\s*(?:请\s*)?继续(?:排故|排查|诊断|故障�
 const faultStarts = new Set(['diagnose_business_access', 'diagnose_device_offline']
     .map(tool => `mcp__troubleshooting-compositions__${tool}`));
 const faultWaitMs = 75_000;
+const faultRunStillRunning = '排故仍在执行，可回复“继续排故”查询原运行。';
 function inspectionExecutionRequested(text) {
     return /巡检|基线|可达性|业务互联|漏洞|(?:设备|在线|离线)状态|^\s*(?:请)?确认/u.test(text)
         && !/^\s*\[SCHEDULE REMINDER/u.test(text)
@@ -693,7 +694,7 @@ async function waitFaultRun(runId, workflow, read, signal, wait) {
         }
         const remaining = deadline - Date.now();
         if (remaining <= 0)
-            throw new Error('排故仍在执行，可回复“继续排故”查询原运行。');
+            throw new Error(faultRunStillRunning);
         await delay(Math.min(500 * 2 ** Math.min(polls, 4), remaining), undefined, { signal });
     }
 }
@@ -789,6 +790,13 @@ export function apply(ctx) {
                 && event.data.message?.toolCallId === current.callId);
             if (current.collectAccess) {
                 const text = receipt?.data.message?.content?.find((part) => part.type === 'text')?.text;
+                if (!current.fieldWaitRetried && receipt?.data.message?.isError === true
+                    && typeof text === 'string' && text.replace(/^Error:\s*/u, '') === faultRunStillRunning) {
+                    const retry = { ...current, step, callId: `access-evidence-${randomUUID()}`, fieldWaitRetried: true, emitted: false, claimed: false };
+                    deliveries.set(agent.id, retry);
+                    ready.set(agent.id, retry);
+                    return decision;
+                }
                 const failed = !receipt || receipt.data.message.isError === true && !/原排故明细未就绪/u.test(text ?? '');
                 const delivery = { ...current, turn, step, callId: `fault-report-${randomUUID()}`, collectAccess: false, emitted: false, claimed: false,
                     ...(failed && { fieldFailure: `现场取证未完成。${typeof text === 'string' ? ' ' + text.slice(0, 850) : ''}` }) };

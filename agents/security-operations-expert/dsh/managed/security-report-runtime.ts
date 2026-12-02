@@ -231,6 +231,7 @@ const resumeFaultRequest = /^\s*(?:请\s*)?继续(?:排故|排查|诊断|故障�
 const faultStarts = new Set(['diagnose_business_access', 'diagnose_device_offline']
   .map(tool => `mcp__troubleshooting-compositions__${tool}`))
 const faultWaitMs = 75_000
+const faultRunStillRunning = '排故仍在执行，可回复“继续排故”查询原运行。'
 
 type ReportDelivery = {
   kind: 'inspection' | 'fault'; turn: number; step: number; runId: string; workflow: string; callId: string; sourceId: string;
@@ -240,6 +241,7 @@ type ReportDelivery = {
   lookup?: InspectionLookup
   requiresAdmission?: boolean
   collectAccess?: boolean
+  fieldWaitRetried?: boolean
   fallback?: boolean
   originalLink?: string
 }
@@ -643,7 +645,7 @@ async function waitFaultRun(runId: string, workflow: string, read: (poll: number
         || Date.now() >= deadline) throw error
     }
     const remaining = deadline - Date.now()
-    if (remaining <= 0) throw new Error('排故仍在执行，可回复“继续排故”查询原运行。')
+    if (remaining <= 0) throw new Error(faultRunStillRunning)
     await delay(Math.min(500 * 2 ** Math.min(polls, 4), remaining), undefined, { signal })
   }
 }
@@ -735,6 +737,13 @@ export function apply(ctx: any) {
         && event.data.message?.toolCallId === current.callId)
       if (current.collectAccess) {
         const text = receipt?.data.message?.content?.find((part: RecordValue) => part.type === 'text')?.text
+        if (!current.fieldWaitRetried && receipt?.data.message?.isError === true
+          && typeof text === 'string' && text.replace(/^Error:\s*/u, '') === faultRunStillRunning) {
+          const retry = { ...current, step, callId: `access-evidence-${randomUUID()}`, fieldWaitRetried: true, emitted: false, claimed: false }
+          deliveries.set(agent.id, retry)
+          ready.set(agent.id, retry)
+          return decision
+        }
         const failed = !receipt || receipt.data.message.isError === true && !/原排故明细未就绪/u.test(text ?? '')
         const delivery = { ...current, turn, step, callId: `fault-report-${randomUUID()}`, collectAccess: false, emitted: false, claimed: false,
           ...(failed && { fieldFailure: `现场取证未完成。${typeof text === 'string' ? ' ' + text.slice(0, 850) : ''}` }) }

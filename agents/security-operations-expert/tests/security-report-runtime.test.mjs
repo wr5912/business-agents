@@ -839,6 +839,42 @@ test('排故状态读取停止后，继续排故只接续同一Run', async t => 
   assert.equal(f.events.filter(event => event.type === 'tool/call' && event.data.name.endsWith('diagnose_business_access')).length, 1)
 })
 
+test('现场取证等待超时后自动接续一次原 Run，再交付含本次证据的报告', async t => {
+  const request = '只读排查 192.0.2.3 访问 192.0.2.44 的 TCP/8080 为什么不通，只查已有记录'
+  const detail = { kind: 'business-access', run_id: runId,
+    input: { source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port: 8080 } }
+  const f = await fixture(t, 'fault', { nativeGroup: true, chat: true, fieldReport: true, summaryDetail: detail, request })
+  const nextCall = async step => (await f.step(step)).find(chunk => chunk.block?.type === 'tool-call')?.block
+  const record = (call, step, content, isError) => {
+    const seq = f.events.at(-1).seq
+    f.events.push(
+      { seq: seq + 1, type: 'tool/call', data: { turn: 1, step, callId: call.id, name: call.name, arguments: call.arguments } },
+      { seq: seq + 2, type: 'tool/result', data: { turn: 1, step, message: { role: 'tool', toolCallId: call.id,
+        source: { kind: 'tool', callId: call.id }, isError, content } } },
+    )
+  }
+  const initial = await nextCall(2)
+  assert.equal(initial.name, 'collect_secops_access_evidence')
+  record(initial, 2, [{ type: 'text', text: 'Error: 排故仍在执行，可回复“继续排故”查询原运行。' }], true)
+  const resumed = await nextCall(3)
+  assert.equal(resumed.name, initial.name)
+  assert.notEqual(resumed.id, initial.id)
+  assert.deepEqual(JSON.parse(resumed.arguments), { run_id: runId })
+  const collected = (await f.execute(JSON.parse(resumed.arguments), resumed.name, resumed.id)).results[0].result
+  assert.equal(collected.isError, false, JSON.stringify(collected.error))
+  assert.deepEqual(collected.value.field_checks, [], '只查记录的约束在续查时继续生效')
+  record(resumed, 3, collected.content, false)
+  const exported = await nextCall(4)
+  assert.equal(exported.name, 'export_security_report')
+  const result = (await f.execute(JSON.parse(exported.arguments), exported.name, exported.id)).results[0].result
+  assert.equal(result.isError, false, JSON.stringify(result.error))
+  assert.equal(result.value.source.run_id, runId)
+  assert.equal(result.value.access_checks_integrated, true)
+  assert.equal(result.value.source.details_sha256, collected.value.details_sha256)
+  assert.ok(f.readCalls.every(call => call.args.run_id === runId))
+  assert.equal(f.events.filter(event => event.type === 'tool/call' && event.data.name.endsWith('diagnose_business_access')).length, 1)
+})
+
 test('故障原运行执行中、失败或缺报告时只读状态，拒绝保存', async t => {
   for (const [label, options] of [
     ['执行中', { states: ['running'] }],
