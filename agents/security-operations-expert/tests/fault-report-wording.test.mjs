@@ -533,6 +533,9 @@ test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t
     for (const standalone of [false, true]) {
       const html = render(report, [], standalone)
       assert.equal(heading(html), '本次辅助探测未发现连通异常。请在源终端重试业务，确认是否仍无法访问')
+      for (const label of ['源端 ICMP 探测', '目的端 ICMP 探测', 'TCP 建连探测']) {
+        assert.ok(html.includes(`<figcaption class="raw-label">${label}</figcaption>`))
+      }
       const graph = overviewOf(html)
       assert.equal((graph.match(/class="topology"/gu) ?? []).length, 1)
       assert.doesNotMatch(graph, /class="map"/u)
@@ -645,10 +648,42 @@ test('行内证据保留同次 Run 脱敏回执', () => {
     { id: 'prior', text: '其他 Run 的回执' },
   ])
   assert.match(html, /aria-controls="evidence-1">证据 \[1\]/u)
-  assert.match(html, /id="evidence-1".*hidden>.*原始证据/u)
+  assert.match(html, /id="evidence-1".*hidden>.*<figcaption class="raw-label">SOC 端口查询<\/figcaption>/u)
   assert.doesNotMatch(html, /<dialog|完整证据目录/u)
   assert.match(html, /&lt;sample&gt;已脱敏&lt;\/sample&gt;/u)
   assert.doesNotMatch(html, /其他 Run 的回执/u)
+})
+
+test('同一步的查询回执在聊天节选和完整报告中保留各自的短标题和查询对象', () => {
+  const run_id = 'run-multiple-receipt-labels'
+  const source = { ip: '192.0.2.10' }, target = { ip: '198.51.100.20' }
+  const started_at = '2026-12-01T14:36:19.123Z'
+  const connection = { srcIp: source.ip, dstIp: target.ip, port: 443 }
+  const raw_receipts = [
+    { id: 'path', operation: 'get_graph_path_query', started_at,
+      arguments: { ...connection, token: 'secret-argument' }, raw: { path: [] } },
+    { id: 'acl', operation: 'get_reachability_acl_hit', started_at, arguments: connection,
+      error: 'SOC 查询超时', raw: null },
+    { id: 'path-retry', operation: 'get_graph_path_query', started_at: '2026-12-01T14:36:21Z',
+      arguments: connection, raw: { description: 'A'.repeat(230_000) } },
+  ]
+  const items = [{ run_id, check: 'configuration-path', execution_status: 'completed',
+    raw_receipt_refs: raw_receipts.map(({ id }) => ({ run_id, receipt_id: id })) }]
+  const artifacts = createFaultReportArtifacts(template, describeFaultReportTemplate(template, 'a'.repeat(40)))({
+    kind: 'business-access', run_id, scope: { source, target, protocol: 'tcp', port: 443 }, items, raw_receipts,
+  })
+  for (const id of ['chat', 'report']) {
+    const body = artifacts.find(artifact => artifact.id === id).body
+    const { report, receipts } = JSON.parse(body.match(/<script id="fault-presentation-data" type="application\/json">([\s\S]*?)<\/script>/u)[1])
+    assert.equal(receipts[2].truncated, id === 'chat')
+    const html = render(report, receipts, id === 'report')
+    const labels = [...html.matchAll(/<figcaption class="raw-label">([^<]*)<\/figcaption>/gu)].map(match => match[1])
+    assert.deepEqual(labels, ['SOC 路径查询 1', 'SOC 策略匹配', 'SOC 路径查询 2'])
+    assert.match(html, /SOC 路径查询 1<\/figcaption>[^<]*(?:<[^>]+>)*192\.0\.2\.10 → 198\.51\.100\.20:443 · 2026-12-01 14:36:19/u)
+    assert.match(html, /SOC 查询超时/u)
+    assert.match(html, /SOC 路径查询 2<\/figcaption>[^<]*(?:<[^>]+>)*192\.0\.2\.10 → 198\.51\.100\.20:443 · 2026-12-01 14:36:21/u)
+    assert.doesNotMatch(html, /secret-argument/u)
+  }
 })
 
 test('短依据直接显示，多条依据按同次证据和设备逐条列出', () => {

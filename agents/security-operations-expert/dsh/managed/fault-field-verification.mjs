@@ -191,7 +191,8 @@ export function mergeAccessChecks(html, chat, runId, fieldChecks, { scope = 'dia
     const render = () => injectJsonData(document, '__ACCESS_EVIDENCE__', model)
     let merged = render()
     if (Buffer.byteLength(merged) > limit) {
-      model.receipts = model.receipts.map(receipt => ({ id: receipt.id, text: '', truncated: true }))
+      model.receipts = model.receipts.map(({ id, operation, address, startedAt }) =>
+        ({ id, operation, address, startedAt, text: '', truncated: true }))
       if (model.report.live_review?.receipt) model.report.live_review.receipt = { text: '', truncated: true }
       merged = render()
       if (Buffer.byteLength(merged) > limit) throw new Error('现场实测结果超出聊天报告限额')

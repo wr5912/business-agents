@@ -111,6 +111,8 @@ test('聊天只摘录长回执，原始报告保留全文和相同的诊断结�
   const render = createFaultReportArtifacts(template, templateSource)
   const result = fixture('business-access')
   result.raw_receipts[0].raw.note = '回执记录'.repeat(30_000)
+  result.raw_receipts[0].operation = 'get_soc_asset_by_asset_id'
+  result.raw_receipts[0].started_at = '2026-11-26T01:02:00Z'
   result.unified_conclusion = { incidentSummary: '已取得部分证据，原因待核查' }
   const [report, , chat] = render(result)
   const reportModel = presentation(report.body)
@@ -125,6 +127,8 @@ test('聊天只摘录长回执，原始报告保留全文和相同的诊断结�
   const review = { origin: 'original', state: 'confirmed',
     event: { observer: '192.0.2.10', rule: 'rule-2' }, rawReceipt }
   const delivered = mergeAccessChecks(report.body, { html: chat.body }, runId, [], { review })
+  assert.equal(presentation(delivered.chat.html).receipts[0].operation, 'get_soc_asset_by_asset_id')
+  assert.equal(presentation(delivered.chat.html).receipts[0].startedAt, '2026-11-26T01:02:00Z')
   const { receipt: reportReceipt, ...reportReview } = presentation(delivered.html).report.live_review
   const { receipt: chatReceipt, ...chatReview } = presentation(delivered.chat.html).report.live_review
   assert.deepEqual(reportReceipt.content, rawReceipt)

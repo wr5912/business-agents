@@ -394,6 +394,7 @@ button.device.offline:hover .device-icon { background: #415052; }
 .evidence-table th { color: var(--muted); background: #eff4ee; }
 .raw-evidence { margin: 7px 0 0; }
 .raw-label { margin: 0 0 3px; font-size: 11px; line-height: 1.5; font-weight: 650; color: var(--muted); }
+.raw-context { margin: 0 0 4px; font-size: 11px; line-height: 1.5; color: var(--muted); overflow-wrap: anywhere; }
 .evidence-panel .raw-evidence .log {
   margin: 0; padding: 9px 11px; min-width: 0; border: 1px solid #29443b; border-radius: 6px;
   color: #e5f0ea; background: #142723; font: 12px/1.6 var(--mono);
@@ -764,7 +765,7 @@ body:has(.result-card) { background: transparent; }
 }
 @media print {
   .report-evidence > li, .report-evidence .evidence-panel, .raw-evidence { break-inside: auto; }
-  .evidence-header, .raw-label, .evidence-group h4 { break-after: avoid; }
+  .evidence-header, .raw-label, .raw-context, .evidence-group h4 { break-after: avoid; }
 }
 .topology-scroll { overflow: auto; margin-block-start: 10px; }
 .topology {
@@ -1146,7 +1147,32 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     return rows ? `<dl class="${className}">${rows}</dl>` : '';
   }
 
-  function rawEvidence(receipt) {
+  const receiptTitles = new Map([
+    ['list_soc_asset', 'SOC 资产查询'],
+    ['get_soc_asset_by_asset_id', 'SOC 设备状态'],
+    ['get_soc_asset_online_transitions', 'SOC 上下线记录'],
+    ['get_soc_asset_port_evidence', 'SOC 端口查询'],
+    ['get_graph_path_query', 'SOC 路径查询'],
+    ['get_reachability_path_by_ip', 'SOC 路径查询'],
+    ['get_graph_path_evidence', 'SOC 路径证据'],
+    ['get_reachability_route_candidates', 'SOC 路由查询'],
+    ['get_reachability_acl_hit', 'SOC 策略匹配'],
+    ['get_reachability_policy_flow_evidence', 'SOC 流量查询'],
+    ['list_detect_alert', 'SOC 告警查询'],
+    ['get_detect_alert_group_members', 'SOC 告警明细'],
+    ['get_event_by_id', 'SOC 事件详情'],
+    ['search_event_evidence', 'SOC 入站事件查询'],
+    ['get_soc_asset_source_records', 'SOC 资产来源'],
+    ['get_soc_asset_source_identities_resolve', 'SOC 资产来源核对'],
+    ['get_soc_asset_collection_capability', 'SOC 采集能力'],
+    ['get_ingest_devices_by_asset_by_asset_id', 'SOC 采集设备'],
+    ['get_admin_ingest_devices_run_state', 'SOC 采集运行状态'],
+    ['get_admin_ingest_devices_plugin_configs', 'SOC 采集配置'],
+    ['get_resp_action_defs', 'SOC 探测动作查询'],
+    ['get_resp_actions_target_candidates', 'SOC 探测候选设备'],
+  ]);
+
+  function rawEvidence(receipt, title) {
     // Original values, including source timestamps, stay in the raw block.
     const value = receipt.text ?? (typeof receipt.content === 'string' ? receipt.content : JSON.stringify(receipt.content, null, 2));
     if (!value && !receipt.truncated) return '';
@@ -1164,16 +1190,28 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
         return `<span class="json-${type}">${escapeHtml(token)}</span>`;
       }).join('') : escapeHtml(raw);
     const excerpt = receipt.truncated ? '\n…（聊天中仅展示节选，完整内容见预览报告）' : '';
-    return `<figure class="raw-evidence"><figcaption class="raw-label">原始证据</figcaption><pre class="log" tabindex="0">${content}${excerpt}</pre></figure>`;
+    const context = [receipt.address, displayTime(receipt.startedAt)].filter(Boolean).join(' · ');
+    return `<figure class="raw-evidence"><figcaption class="raw-label">${escapeReportText(title)}</figcaption>`
+      + (context ? `<div class="raw-context">${escapeReportText(context)}</div>` : '')
+      + `<pre class="log" tabindex="0">${content}${excerpt}</pre></figure>`;
   }
 
-  function group({ name, fields = [], support, raw = [], objects = [] }) {
+  function group({ name, fields = [], support, raw = [], rawTitle = name, objects = [] }) {
     const rows = objects.map(({ object, message, interface: port }) =>
       `<li><strong>${escapeReportText(object)}</strong>${port ? '（' + escapeReportText(port) + '）' : ''} ${escapeReportText(socStateInEvidence(message))}</li>`).join('');
+    const titles = raw.map(receipt => receiptTitles.get(receipt.operation) ?? rawTitle);
+    const occurrences = new Map();
+    const evidence = raw.map((receipt, index) => {
+      const title = titles[index];
+      if (titles.indexOf(title) === titles.lastIndexOf(title)) return rawEvidence(receipt, title);
+      const number = (occurrences.get(title) ?? 0) + 1;
+      occurrences.set(title, number);
+      return rawEvidence(receipt, `${title} ${number}`);
+    }).join('');
     return `<section class="evidence-group"><h4>${escapeReportText(name)}</h4>${details(fields)}`
       + (rows ? `<ul class="evidence-objects">${rows}</ul>` : '')
       + (support ? `<p class="evidence-support"><strong>支持结论</strong> ${escapeReportText(support)}</p>` : '')
-      + raw.map(rawEvidence).join('') + '</section>';
+      + evidence + '</section>';
   }
 
   function evidencePanel(step, standalone) {
@@ -1881,11 +1919,15 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       const origin = isEndpoint ? '设备状态' : /alerts/u.test(check) ? '告警'
         : check === 'policyEvidence' ? '流量' : /log/u.test(check) ? '日志'
           : check === 'business-auth' ? '业务响应' : 'SOC 查询';
+      const rawTitle = ({
+        portEvidence: 'SOC 端口查询', 'configuration-path': 'SOC 路径查询', routeEvidence: 'SOC 路由查询',
+        'unique-endpoints': 'SOC 资产查询', resolve: 'SOC 资产查询',
+      })[check] ?? (origin === 'SOC 查询' || origin === '业务响应' ? origin : `SOC ${origin}`);
       const linked = records(item.raw_receipt_refs).filter(ref => ref.run_id === report.run_id)
         .map(ref => byReceipt.get(String(ref.receipt_id))).filter(Boolean);
       const checkedWindow = check === 'policyEvidence' ? asObject(frozen.time?.initial_log_window ?? window) : window;
       const times = [checkedWindow?.from, checkedWindow?.to].map(displayTime).filter(Boolean);
-      const groups = [{ name: origin, fields: [
+      const groups = [{ name: origin, rawTitle, fields: [
         ...evidenceFields(report, item).filter(([label]) => !['归档说明', '已存事实', '观测依据'].includes(label)),
         ['观测时间', displayTime(item.observed_at ?? item.observedAt)],
         ['查询时段', times.join(' 至 ')],
@@ -1975,8 +2017,13 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
         limits.push(['业务响应', 'TCP 建连成功，应用响应待核实。']);
       if (obs.outcome === 'no_reply') limits.push(['设备状态', '仅凭本次未收到回复，无法确定设备是否离线。']);
       const probeProtocol = ({ 'instance-icmp': 'ICMP', 'instance-tcp': 'TCP' })[row.tool];
+      const rawTitle = probeProtocol === 'ICMP'
+        ? ({ 'source-reachability': '源端 ICMP 探测', 'target-reachability': '目的端 ICMP 探测' })[row.check] ?? 'ICMP 探测'
+        : probeProtocol === 'TCP' ? 'TCP 建连探测'
+          : ({ 'source-access': '源端访问测试', 'target-listener': '监听检查', 'target-service': '服务进程状态' })[row.check] ?? category;
       const groups = [{
         name: probeProtocol ? `探测记录 · ${probeProtocol}` : '现场记录',
+        rawTitle,
         fields: [[probeProtocol ? '探测发起点' : '观察点', observationPoint], ['来源', obs.provider],
           ['探测目标', probeProtocol === 'TCP' ? tcpEndpoint(obs) : obs.target],
           ['观测时间', displayTime(obs.observedAt ?? obs.observed_at)], ['检查结果', result]],

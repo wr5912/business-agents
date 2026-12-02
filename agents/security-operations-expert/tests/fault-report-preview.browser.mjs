@@ -44,7 +44,9 @@ function fixture(type, { auxiliary = false, hasPath = true } = {}) {
     kind: 'business-access', run_id: runId, generated_at: observed,
     scope: { source, target, protocol: 'tcp', port: 443 },
     items: [...(hasPath ? [record] : []), flow, ...(type === 'not-reproduced' ? [businessOK] : [])],
-    raw_receipts: [{ id: 'flow', raw: { count: 0, observed_at: observed, response: '浏览器夹具原始流量回执', records: Array.from({ length: 100 }, (_, index) => `回执行 ${index}`), token: 'test-secret' } }],
+    raw_receipts: [{ id: 'flow', operation: 'get_reachability_policy_flow_evidence', started_at: observed,
+      arguments: { srcIp: source.ip, dstIp: target.ip, port: 443 },
+      raw: { count: 0, observed_at: observed, response: '浏览器夹具原始流量回执', records: Array.from({ length: 100 }, (_, index) => `回执行 ${index}`), token: 'test-secret' } }],
     unified_conclusion: {
       rootCause: { statusCode: type === 'conflict' ? 'CONFLICT' : 'UNKNOWN' },
       primaryRecommendation: { title: '核对受影响接口的配置及运行状态。', owner: '网络维护方' },
@@ -131,6 +133,8 @@ try {
       const rawStep = chat.locator('.step').filter({ has: chat.locator('.raw-evidence .log') }).first()
       await rawStep.locator('button.evidence-link').click()
       const packet = rawStep.locator('.raw-evidence .log').first()
+      assert.equal(await rawStep.locator('.raw-label').first().innerText(), 'SOC 流量查询')
+      assert.equal(await rawStep.locator('.raw-context').first().innerText(), '192.0.2.24 → 198.51.100.18:443 · 2026-12-01 14:36:19')
       const dimensions = await packet.evaluate(el => ({ height: el.clientHeight, full: el.scrollHeight, overflow: getComputedStyle(el).overflowY }))
       assert.equal(dimensions.overflow, 'auto')
       assert.ok(dimensions.height <= 18 * 16 && dimensions.height < dimensions.full)
@@ -178,6 +182,7 @@ try {
       assert.match(await report.locator('main').innerText(), /2026-12-01 14:36:19/u)
       assert.equal(await report.locator('.evidence-panel[hidden], dialog').count(), 0)
       assert.match(await report.locator('.json-key').first().textContent(), /"count":/u)
+      assert.equal(await report.locator('.raw-label').first().innerText(), 'SOC 流量查询')
       assert.match(await report.locator('.raw-evidence').first().innerText(), /浏览器夹具原始流量回执/u)
       assert.doesNotMatch(await report.locator('.raw-evidence').first().innerText(), /test-secret/u)
       if (width === 1280) {
@@ -203,6 +208,7 @@ try {
         assert.ok(await print.locator('.evidence-panel:visible').count() > 0)
         await checkbox.check()
         assert.ok(await print.locator('.raw-evidence:visible').count() > 0)
+        assert.equal(await print.locator('.raw-label:visible').first().innerText(), 'SOC 流量查询')
         const printPacket = print.locator('.log').filter({ hasText: '回执行 99' }).first()
         assert.match(await printPacket.innerText(), /回执行 99/u)
         await tab.emulateMedia({ media: 'print' })
@@ -281,6 +287,7 @@ try {
       await button.click()
       const evidence = chat.locator('#' + await button.getAttribute('aria-controls'))
       await evidence.getByText('探测发起点').waitFor()
+      assert.equal(await evidence.locator('.raw-label').innerText(), 'TCP 建连探测')
       const frameUrl = await evidence.evaluate(() => location.href)
       const pageUrl = page.url()
       const viewEvidence = chat.locator('.graph').getByRole('button', { name: '查看已展开的依据' })
