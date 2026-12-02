@@ -241,10 +241,21 @@ try {
       await graph.waitFor()
       assert.equal(await graph.count(), 1)
       assert.equal(await graph.locator('[data-topology-node]').count(), hasPath ? 5 : 3)
-      assert.equal(await graph.locator('g[data-route-type="business"]').count(), hasPath ? 3 : 0)
+      assert.equal(await graph.locator('g[data-route-type="business"]').count(), hasPath ? 3 : 1)
       assert.equal(await graph.locator('g[data-route-type="probe"]').count(), 2)
       assert.equal(await graph.locator('g[data-link-status="fault"]').count(), hasPath ? 1 : 0)
-      assert.equal(await graph.locator('[data-gap]').count(), hasPath ? 0 : 1)
+      const styles = await graph.locator('.device').evaluateAll(nodes => nodes.map(node => {
+        const style = getComputedStyle(node)
+        return [style.borderTopWidth, style.backgroundColor, style.boxShadow]
+      }))
+      assert.ok(styles.every(([border, background, shadow]) => border === '0px' && background === 'rgba(0, 0, 0, 0)' && shadow === 'none'))
+      if (!hasPath) {
+        const original = graph.locator('g[data-route-type="business"][data-link-status="pending"] path')
+        assert.match(await original.getAttribute('d'), /^M[^ ]+ L[^ ]+$/u)
+        assert.equal(await original.getAttribute('marker-end'), 'url(#fault-arrow-pending)')
+        assert.equal(await original.evaluate(path => getComputedStyle(path).strokeDasharray), '5px, 4px')
+        assert.equal(await graph.locator('.topology-route-label[data-route-type="business"]').innerText(), '实际访问路径待核实')
+      }
       const probeLines = await graph.locator('g[data-route-type="probe"] path').evaluateAll(paths => paths.map(path => {
         const node = path.closest('.topology').querySelector(`[data-topology-node="${path.parentElement.dataset.from}"]`)
         const target = path.closest('.topology').querySelector(`[data-topology-node="${path.parentElement.dataset.to}"]`)

@@ -538,7 +538,7 @@ test('TCP/36000 五类报障按观测点、监听和拒绝证据判定', async t
       assert.doesNotMatch(graph, /class="map"/u)
       assert.equal((graph.match(/data-topology-node=/gu) ?? []).length, 3)
       assert.match(graph, /实际访问路径待核实/u)
-      assert.doesNotMatch(graph, /<g class="topology-route"[^>]*data-route-type="business"/u)
+      assert.match(graph, /<g class="topology-route"[^>]*data-route-type="business" data-link-status="pending"><path marker-end="url\(#fault-arrow-pending\)"/u)
       assert.match(graph, /class="topology-route-label"[^>]*data-route-type="probe"[^>]*>ICMP 有响应</u)
       assert.match(graph, /class="topology-route-label"[^>]*data-route-type="probe"[^>]*>TCP\/36000 可连接</u)
       assert.match(html, /请在 172\.16\.138\.197 上重新访问 172\.16\.138\.210:36000，确认实际业务是否仍失败/u)

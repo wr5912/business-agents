@@ -771,21 +771,12 @@ body:has(.result-card) { background: transparent; }
 }
 .topology[data-compact] { max-inline-size: 750px; margin-inline: auto; padding-block-start: 24px; }
 .topology .device {
-  position: relative; z-index: 2; justify-self: center; gap: 1px; min-height: 0;
-  width: min(100%, 146px); padding: 9px 4px 8px; border: 1px solid #71a99c52; border-radius: 9px;
-  background: #192f2d; box-shadow: 0 4px 12px #0c1d1b50; display: flex; align-items: center; text-align: center;
+  justify-self: center; width: min(100%, 146px); min-height: 0; display: flex;
+  align-items: center; text-align: center; padding: 4px 1px 0;
 }
-.topology .device.root { border-color: var(--map-red); }
-.topology .device.conflict { border-color: var(--map-yellow); }
-.topology .device.probe-point { border: 1px dashed #c8a365; background: #352e23; }
-.topology .probe-point .device-icon { color: #ffda8c; background: #50432c; border-color: #856737; }
-.topology .device-icon { flex: none; width: 34px; height: 32px; margin: 0 0 3px; border-radius: 7px; }
-.topology .glyph { scale: .74; }
-.topology .device strong { align-self: center; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
-.topology .device .endpoint { align-self: center; font-size: 10px; line-height: 1.4; white-space: normal; }
-.topology .device .device-status { margin-block-start: 2px; }
+.topology .device strong { align-self: center; overflow-wrap: anywhere; }
+.topology .device .endpoint { align-self: center; white-space: normal; }
 .topology-path-note { color: #bdc9c7; font-size: 11px; margin: 0; }
-.topology-path-note[data-gap] { grid-column: 2 / -2; grid-row: 1; z-index: 1; align-self: center; text-align: center; line-height: 1.45; padding-block-end: 3px; border-block-end: 1px dotted #879a94; justify-self: center; }
 .topology-connections { position: absolute; inset: 0; inline-size: 100%; block-size: 100%; overflow: visible; pointer-events: none; }
 .topology-legend {
   display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 0; padding: 10px 0 0; border-top: 1px solid #bddcc326;
@@ -793,29 +784,35 @@ body:has(.result-card) { background: transparent; }
 }
 .topology-legend li { display: inline-flex; align-items: center; gap: 6px; }
 .topology-swatch { inline-size: 20px; border-block-start: 2px solid currentColor; }
-:is(.topology-route, .topology-swatch, .topology-route-label, .topology-arrow) { color: #73d1ca; }
+:is(.topology-route, .topology-swatch, .topology-route-label, .topology-arrow) { color: var(--map-green); }
 :is(.topology-route, .topology-swatch, .topology-route-label, .topology-arrow)[data-route-type="probe"] { color: #f6cb7a; }
 :is(.topology-route, .topology-swatch, .topology-route-label, .topology-arrow)[data-route-type="candidate"] { color: #b8b8ef; }
 :is(.topology-route, .topology-swatch, .topology-route-label, .topology-arrow)[data-link-status="fault"] { color: var(--map-red); }
 :is(.topology-route, .topology-swatch, .topology-route-label, .topology-arrow)[data-link-status="conflict"] { color: var(--map-yellow); }
-:is(.topology-route, .topology-swatch, .topology-route-label, .topology-arrow)[data-link-status="pending"] { color: #bdc9c7; }
-.topology-arrow path { fill: currentColor; }
-.topology-route path { fill: none; stroke: currentColor; stroke-width: 1.8; }
+:is(.topology-route, .topology-swatch, .topology-route-label, .topology-arrow)[data-link-status="pending"] { color: #9bb4a7; }
+.topology-arrow path { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; }
+.topology-arrow[data-route-type="probe"] path { fill: currentColor; stroke: none; }
+.topology-route path { fill: none; stroke: currentColor; stroke-width: 2; }
+.topology-fault-mark circle { fill: #502e27; stroke: currentColor; }
+.topology-fault-mark text { fill: currentColor; font: 700 13px var(--sans); }
 .topology-route[data-route-type="probe"] path { stroke-dasharray: 6 4; }
 .topology-route[data-route-type="candidate"] path { stroke-dasharray: 8 3 2 3; }
 .topology-route[data-link-status="fault"] path { stroke-dasharray: 9 4; stroke-width: 2.5; }
-.topology-route[data-link-status="pending"] path { stroke-dasharray: 2 4; }
-.topology-swatch:is([data-route-type="probe"], [data-link-status="fault"]) { border-style: dashed none none; }
+.topology-route[data-link-status="pending"] path { stroke-dasharray: 5 4; }
+.topology-swatch:is([data-route-type="probe"], [data-link-status="fault"], [data-link-status="pending"]) { border-style: dashed none none; }
 .topology-swatch[data-route-type="candidate"] {
   border: 0; block-size: 2px;
   background: repeating-linear-gradient(90deg, currentColor 0 8px, transparent 8px 11px, currentColor 11px 13px, transparent 13px 16px);
 }
-.topology-swatch[data-link-status="pending"] { border-style: dotted none none; }
 .topology-route-label {
   position: absolute; z-index: 3; transform: translate(-50%, -50%); text-align: center;
   width: max-content; max-width: min(144px, 38%); margin: 0; padding: 2px 6px;
   border-radius: 5px; border: 1px solid #69878180; background: #162b29; font-size: 11px; line-height: 1.35;
 }
+.topology-route-label[data-route-type="business"] { border-color: transparent; background: #1f4336; }
+.topology-route-label[data-link-status="pending"] { border-color: transparent; background: #2a3e37; }
+.topology-route-label[data-link-status="fault"] { border-color: transparent; background: #633a32; }
+.topology-route-label[data-link-status="conflict"] { border-color: transparent; background: #523f20; }
 button.topology-route-label { cursor: pointer; min-height: 26px; }
 button.topology-route-label:hover, button.topology-route-label[aria-expanded="true"] { border-color: currentColor; background: #263e3a; }
 .topology:not([data-layout]) .topology-route-label { visibility: hidden; }
@@ -1201,13 +1198,17 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       return index;
     }
     let row = 1;
-    const pending = graph.some(path => path.unverified);
     for (const path of graph) {
       const count = nodes.length;
       const positions = path.nodes.map((node, i) => addNode(node,
         path.nodes.length > 1 ? 1 + Math.round(i * (columns - 1) / (path.nodes.length - 1)) : Math.ceil(columns / 2), row));
       if (nodes.length > count) row++;
-      if (!path.unverified) {
+      if (path.unverified) {
+        const from = positions[0];
+        const to = positions.at(-1);
+        if (from !== to) routes.push({ type: 'business', tone: 'pending', label: '实际访问路径待核实',
+          step: path.pendingStep, from, to });
+      } else {
         path.edges.forEach((edge, i) => {
           if (positions[i] !== positions[i + 1]) routes.push({ ...edge,
             type: path.candidate ? 'candidate' : 'business', from: positions[i], to: positions[i + 1] });
@@ -1230,18 +1231,21 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     };
     const markers = ['business', 'probe', 'candidate', 'fault', 'conflict', 'pending'].map(type => {
       const attrs = ['fault', 'conflict', 'pending'].includes(type) ? `data-link-status="${type}"` : `data-route-type="${type}"`;
-      return `<marker class="topology-arrow" ${attrs} id="fault-arrow-${type}" orient="auto" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="8" refX="8" refY="4"><path d="M1 0 8 4 1 8Z"/></marker>`;
+      const shape = type === 'probe' ? 'M1 0 8 4 1 8Z' : 'M1 1 7 4 1 7';
+      return `<marker class="topology-arrow" ${attrs} id="fault-arrow-${type}" orient="auto" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="8" refX="8" refY="4"><path d="${shape}"/></marker>`;
     }).join('');
     const paths = routes.map(route => `<g class="topology-route" data-from="${route.from}" data-to="${route.to}" ${routeAttributes(route)}>`
-      + `<path marker-end="url(#fault-arrow-${routeStatus(route) || route.type})"/></g>`).join('');
+      + `<path marker-end="url(#fault-arrow-${routeStatus(route) || route.type})"/>`
+      + (route.tone === 'fault' ? '<g class="topology-fault-mark"><circle r="7"/><text text-anchor="middle" y="4">×</text></g>' : '')
+      + '</g>').join('');
     const labels = routes.map((route, i) => control('topology-route-label', steps[route.step],
-      escapeReportText((route.tone === 'fault' ? '× ' : '') + route.label), route.label,
+      escapeReportText((route.type === 'business' && route.tone === 'clear' ? '✓ ' : '') + route.label), route.label,
       `data-route-label="${i}" ${routeAttributes(route)}`)).join('');
     const legend = [
-      [routes.some(route => route.type === 'business'), 'data-route-type="business"', '业务链路'],
+      [routes.some(route => route.type === 'business' && !routeStatus(route)), 'data-route-type="business"', '业务链路'],
       [routes.some(route => route.type === 'candidate'), 'data-route-type="candidate"', '候选链路'],
       [true, 'data-route-type="probe"', '辅助探测'],
-      [pending || routes.some(route => route.type === 'business' && route.tone === 'pending'), 'data-link-status="pending"', '实际路径待核实'],
+      [routes.some(route => route.type === 'business' && route.tone === 'pending'), 'data-link-status="pending"', '实际路径待核实'],
       [routes.some(route => route.tone === 'fault'), 'data-link-status="fault"', '异常链路'],
       [routes.some(route => route.tone === 'conflict'), 'data-link-status="conflict"', '证据有冲突'],
     ].filter(([show]) => show).map(([, attrs, label]) =>
@@ -1251,7 +1255,6 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       + `<div class="topology-scroll"><div class="topology" style="--columns:${columns}"${columns === 3 && graph.length === 1 && graph[0].unverified ? ' data-compact' : ''}>`
       + `<svg class="topology-connections" aria-hidden="true"><defs>${markers}</defs>`
       + paths + '</svg>'
-      + (pending ? '<p class="topology-path-note" data-gap>实际访问路径待核实</p>' : '')
       + nodes.map((node, i) => {
         const destination = node.ip && node.ip === endpoints.target;
         const displayName = node.name || node.hostname || node.assetName || node.asset_name
@@ -2059,7 +2062,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
         nodes.splice(1, 0, firewall);
         edges.push({ step: reviewStep, label: '路径待核实' });
       }
-      graph.push({ label: '实际访问路径待核实', unverified: true, nodes, edges });
+      graph.push({ label: '实际访问路径待核实', unverified: true, pendingStep: pathStep, nodes, edges });
     }
     for (const [index, chain] of candidateChains.entries()) {
       const { steps: segments, orderedMac } = chain;
@@ -2106,7 +2109,7 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
     }
 
     if (probes.length && !completePath && candidateSections.length && sourceIp && targetIp) {
-      graph.unshift({ unverified: true, nodes: [
+      graph.unshift({ unverified: true, pendingStep: pathStep, nodes: [
         { ...fallbackNode(sourceEndpoint, sourceStep), glyph: 'screen' },
         { ...fallbackNode(targetEndpoint, targetLocation), glyph: 'server' },
       ], edges: [] });
@@ -2187,10 +2190,11 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
       if (!canvas.width || !canvas.height) return;
       const points = nodes.map(node => {
         const box = node.getBoundingClientRect();
-        const left = box.left - canvas.left;
+        const icon = node.querySelector('.device-icon').getBoundingClientRect();
+        const left = icon.left - canvas.left;
         const top = box.top - canvas.top;
-        return { left, top, right: left + box.width, bottom: top + box.height,
-          x: left + box.width / 2, y: top + box.height / 2 };
+        return { left, right: left + icon.width, top, bottom: box.bottom - canvas.top,
+          x: left + icon.width / 2, y: icon.top - canvas.top + icon.height / 2 };
       });
       topology.querySelector('svg').setAttribute('viewBox', `0 0 ${canvas.width} ${canvas.height}`);
       routes.forEach((route, i) => {
@@ -2213,8 +2217,10 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
           const start = forward ? from.right + 2 : from.left - 2;
           const end = forward ? to.left - 2 : to.right + 2;
           x = (start + end) / 2;
-          y = Math.abs(from.top - to.top) < 4 ? Math.min(from.top, to.top) - 16 : (from.y + to.y) / 2 - 17;
-          path = `M${start},${from.y} C${x},${from.y} ${x},${to.y} ${end},${to.y}`;
+          const sameRow = Math.abs(from.y - to.y) < 1;
+          y = sameRow ? from.y - 14 : (from.y + to.y) / 2 - 17;
+          path = sameRow ? `M${start},${from.y} L${end},${from.y}`
+            : `M${start},${from.y} C${x},${from.y} ${x},${to.y} ${end},${to.y}`;
         } else {
           const forward = from.y < to.y;
           const start = forward ? from.bottom + 2 : from.top - 2;
@@ -2224,6 +2230,8 @@ button.topology-route-label:hover, button.topology-route-label[aria-expanded="tr
           path = `M${from.x},${start} L${to.x},${end}`;
         }
         route.querySelector('path').setAttribute('d', path);
+        route.querySelector('.topology-fault-mark')
+          ?.setAttribute('transform', `translate(${x},${(from.y + to.y) / 2})`);
         const label = labels[i];
         const inset = label.offsetWidth / 2 + 3;
         label.style.left = `${Math.max(inset, Math.min(x, canvas.width - inset))}px`;
