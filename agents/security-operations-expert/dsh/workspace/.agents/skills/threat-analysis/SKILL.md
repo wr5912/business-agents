@@ -124,4 +124,4 @@ secondary_findings 为对象或 null；verified_facts 最多 8 条；recommended
 
 仅在五源基础结果的置信度低于取证回执阈值后考虑。先找导致低置信度的已观察事实或原规则与实际行为之间的具体差异，再给出条件性优化方向、影响范围和可核对的证据。缺少充分依据时可省略建议。候选最多两条。
 
-`outcome.suggestions` 为 `{incident_id, items}`。每项只有 `rule_level`、`suggestion`、`impact_scope`、`evidence_refs`。层级为“检测规则”或“关联规则”，后两项填写具体方向及其影响。引用是同次快照的绝对 JSON Pointer 数组，如 `/five_source/edr_detail/...`；使用实际存在的非空业务值。空数组可附 `no_suggestion_reason` 说明原因。建议只用于报告及原研判记录，不输出可部署规则，也不调用规则修改接口。
+`outcome.suggestions` 为 `{incident_id, items}`。每项只有 `rule_level`、`suggestion`、`impact_scope`、`evidence_refs`。层级为“检测规则”或“关联规则”。`suggestion` 写具体方向，`impact_scope` 写影响范围，`evidence_refs` 使用同次快照中实际存在的非空业务值的绝对 JSON Pointer，例如 `/five_source/enriched_context/edr_detail/entities/0`。可以省略 `outcome.suggestions`。若提交空 `items`，须附 `no_suggestion_reason` 对象，`kind` 为 `data_insufficient`、`no_rule_issue` 或 `no_safe_adjustment`，`detail` 填写具体中文原因。建议只用于报告及原研判记录。
