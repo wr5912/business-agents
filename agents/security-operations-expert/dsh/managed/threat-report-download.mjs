@@ -14,13 +14,13 @@ const GROUP = 'threat-compositions'
 const SUBMIT = 'submit_threat_judgement'
 const HISTORY = 'get_threat_judgement_report'
 const ARTIFACT = 'get_composition_artifact'
-const RUN_ID = /run-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/
-const RUN = new RegExp(`^${RUN_ID.source}$`)
-const PUBLIC_RUN_IDS = new RegExp(RUN_ID.source, 'giu')
-const RUN_LABELS = ['failed_run_id', 'run_id', '运行号', '运行编号', '提交运行']
+const RUN_SEGMENTS = ['run', '[0-9a-f]{8}', '[0-9a-f]{4}', '4[0-9a-f]{3}', '[89ab][0-9a-f]{3}', '[0-9a-f]{12}']
+const RUN = new RegExp(`^${RUN_SEGMENTS.join('-')}$`)
+const PUBLIC_RUN_IDS = new RegExp(RUN_SEGMENTS.join(String.raw`\\?-`), 'giu')
+const RUN_LABELS = ['failed_run_id', 'run_id', '运行号', '运行编号', '提交运行', '运行 ID', '运行ID']
 const PUBLIC_RUN_LABELS = new RegExp(RUN_LABELS.join('|'), 'giu')
 const labelPrefixes = RUN_LABELS.flatMap(label => Array.from({ length: label.length - 1 }, (_, i) => label.slice(0, i + 1)))
-const PARTIAL_INTERNAL_ID = new RegExp(`(?:run-[a-f0-9-]{0,35}|${labelPrefixes.join('|')})$`, 'iu')
+const PARTIAL_INTERNAL_ID = new RegExp(String.raw`(?:run\\?-[a-f0-9\\-]{0,40}|run\\|${labelPrefixes.join('|')})$`, 'iu')
 const INCIDENT = /^INC-\d{8}-\d{6}$/
 const THREAT_REQUEST = /\bINC-\d{8}-\d{6}\b|威胁(?:事件|研判)/iu
 const SHA256 = /^[0-9a-f]{64}$/
@@ -269,7 +269,8 @@ function summaryMarkdown(row, limit) {
   const text = row.delivery?.markdown
   // 保留固定流程的中文研判摘要，不传播旧下载入口或原 HTML；超预算时不截取 Markdown 片段。
   if (typeof text !== 'string' || !text.trim() || !text.isWellFormed() || /<!doctype\s+html\b|<\s*\/?html\b/iu.test(text)) return ''
-  const body = text.replace(/^\s*\*\*报告下载：\*\*.*$/gmu, '').replace(/^\s*```soc-threat-report\s*\n[^\n]*\n```\s*$/gmu, '').trim()
+  const body = publicText(text.replace(/^\s*\*\*(?:报告下载|运行 ?ID)：\*\*.*$/gmu, '')
+    .replace(/^\s*```soc-threat-report\s*\n[^\n]*\n```\s*$/gmu, '').trim())
   if (Buffer.byteLength(body, 'utf8') > limit) return '编排摘要超过本轮展示预算，请查看正式报告。'
   return body
 }

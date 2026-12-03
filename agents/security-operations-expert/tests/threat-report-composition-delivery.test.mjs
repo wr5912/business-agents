@@ -29,6 +29,7 @@ const rawNames = [submit, history, artifact]
 const named = raw => `mcp__verified_report_binding__${raw}`
 const platformRun = 'run-3d0d49a6-89ea-4b00-bf9b-40715c4f6236'
 const caseRun = 'run-50404856-b22d-431f-a12e-c1116081e1a9'
+const escapedCaseRun = caseRun.replaceAll('-', '\\-')
 const incident = 'INC-20261130-000001'
 const type = 'text/html; charset=utf-8'
 const html = '\ufeff<!doctype html>\r\n<html><body>固定原件 · 不透出正文🚩</body></html>\r\n'
@@ -42,7 +43,7 @@ const row = { incident_id: incident, run_id: caseRun, judgement_id: 'judgement-f
     is_fast: false, recommended_actions: [{ action: '核对资产既有记录', reason: '同次研判有资产记录',
       priority: 'P2', target: { host_name: '固定资产', asset_id: 'asset-fixture', ip: '192.0.2.10', port: 443 } }] },
     storage: { summary: { status: 'unknown' }, report: { status: 'saved' } },
-    markdown: `${fixedMarkdown}\n\n**报告下载：** [废止的按钮](<https://fixture.invalid/should-not-use>)` }, report: descriptor }
+    markdown: `${fixedMarkdown}\n\n**运行 ID：** ${escapedCaseRun}\n\n**报告下载：** [废止的按钮](<https://fixture.invalid/should-not-use>)` }, report: descriptor }
 const analysis = { run_id: platformRun, status: 'completed', complete: true, results: [row] }
 const historical = { run_id: platformRun, incident_id: incident, judgement_id: 'history-record-01', status: 'completed', complete: true,
   summary: { artifact_id: 'report', filename: 'threat-judgement-report.html', content_type: type, bytes: bodyBytes.length, sha256 } }
@@ -285,6 +286,8 @@ test('原生提交从同一次运行交付完整报告', async t => {
   const result = await f.execute(submit, { run_id: caseRun, outcome: { kind: 'fast' } })
   assert.equal(result.isError, false)
   assert.match(result.content[0].text, /原件已核验/)
+  assert.ok(result.content[0].text.includes(fixedMarkdown))
+  assert.doesNotMatch(result.content[0].text, /运行 ID|run\\?-/u)
   assert.deepEqual(f.calls.map(call => call.raw), [submit, artifact])
   await assertPresented(f)
 })
@@ -292,7 +295,7 @@ test('原生提交从同一次运行交付完整报告', async t => {
 test('研判助手消息屏蔽跨分片的内部运行编号，保留后续工具参数和业务编号', async t => {
   const f = await fixture(t)
   await f.execute(submit, { run_id: caseRun, outcome: { kind: 'fast' } })
-  const text = `本次 ${incident}，取证 run_id 待复用，提交运行 ${platformRun}。`
+  const text = `本次 ${incident}，取证 run_id 待复用，提交运行 ${platformRun}，运行 ID：${escapedCaseRun}。`
   const tool = { type: 'tool-call-delta', index: 1, argumentsDelta: JSON.stringify({ run_id: caseRun }) }
   const chunks = [
     { type: 'block-start', index: 0, blockType: 'text' },
@@ -303,7 +306,7 @@ test('研判助手消息屏蔽跨分片的内部运行编号，保留后续工�
   ]
   const result = await f.stream(chunks)
   const visible = result.filter(c => c.type === 'text-delta').map(c => c.text).join('')
-  const expected = `本次 ${incident}，取证 回执 待复用，提交回执 （内部编号已省略）。`
+  const expected = `本次 ${incident}，取证 回执 待复用，提交回执 （内部编号已省略），回执：（内部编号已省略）。`
   assert.equal(visible, expected)
   assert.equal(result.find(c => c.type === 'block-end').block.text, visible)
   assert.equal(result.find(c => c.type === 'tool-call-delta'), tool)
