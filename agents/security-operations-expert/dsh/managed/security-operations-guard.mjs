@@ -908,7 +908,8 @@ export function apply(ctx, _config, dependencies = {}) {
     const current = currentTurn(agent)
     if (!request || current?.user.data.id !== state.message || current.boundary.seq !== state.turn) return missing()
     if (hasQueuedHuman(agent)) return queued()
-    const ordered = (request.kind === 'direct' ? userText(turn.user) : request.text)?.trim() === ORDERED_THREAT_REQUEST
+    const requestText = request.kind === 'direct' ? userText(turn.user) : request.text
+    const ordered = requestText?.trim() === ORDERED_THREAT_REQUEST
     const blocked = () => threatBlocked('请按本轮待研判清单顺序办理一件事件，并核对原运行。')
     if (tool === THREAT_PENDING) {
       if (!ordered) return next()
@@ -936,6 +937,8 @@ export function apply(ctx, _config, dependencies = {}) {
       return reply
     }
     const id = args?.incident_id
+    const specified = requestText?.match(/\bINC-\d{8}-\d{6}\b/gu)
+    if (specified && !specified.includes(id)) return threatBlocked('本轮用户请求未指定该事件，本次未认领。')
     if (state.seen.has(id)) return threatBlocked('本轮已尝试认领该事件，请核对原运行。')
     if (state.seen.size >= 10) return threatBlocked('本轮最多研判 10 件，请先核对已受理事件。')
     if (ordered && (state.phase !== 'candidates' || state.candidates[0] !== id || !id)) return blocked()

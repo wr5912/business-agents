@@ -350,6 +350,10 @@ test('同一轮每件事件只认领一次，仍可认领其他事件或查询�
   assert.match((await run(request, dispatch(firstId))).error.message, /新的用户消息/u)
   assert.deepEqual(dispatched, [])
   agent.inbox.nextTurn = []
+  const unrelatedId = 'INC-20261010-000003'
+  const unrelated = await run({ ...request, callId: 'unrelated', arguments: { incident_id: unrelatedId } }, dispatch(unrelatedId))
+  assert.match(unrelated.error?.message ?? '', /未指定该事件/u)
+  assert.deepEqual(dispatched, [])
   const first = run(request, dispatch(firstId))
   assert.match((await run({ ...request, callId: 'retry' }, dispatch(firstId))).error.message, /核对原运行/u)
   assert.equal(await first, 'receipt')
