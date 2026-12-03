@@ -46,6 +46,8 @@ const row = { incident_id: incident, run_id: caseRun, judgement_id: 'judgement-f
 const analysis = { run_id: platformRun, status: 'completed', complete: true, results: [row] }
 const historical = { run_id: platformRun, incident_id: incident, judgement_id: 'history-record-01', status: 'completed', complete: true,
   summary: { artifact_id: 'report', filename: 'threat-judgement-report.html', content_type: type, bytes: bodyBytes.length, sha256 } }
+const submittedFilename = `${incident}-${row.judgement_id}.html`
+const historicalFilename = `${incident}-${historical.judgement_id}.html`
 async function fixture(t, options = {}) {
   const tempRoot = await realpath(tmpdir())
   const home = await mkdtemp(join(tempRoot, 'threat-native-report-'))
@@ -169,7 +171,7 @@ function assertNoHtml(result) {
   assert.doesNotMatch(JSON.stringify(result.meta ?? {}), /<!doctype|不透出正文/iu)
 }
 
-async function assertPresented(f, filename = descriptor.filename, original = bodyBytes) {
+async function assertPresented(f, filename = submittedFilename, original = bodyBytes) {
   assert.equal(f.presented.length, 1)
   const saved = f.presented[0]
   assert.deepEqual([saved.turn, saved.callId, saved.files.length], [1, 'tool-fixture-1', 1])
@@ -298,7 +300,7 @@ test('会话文件下载仅发送本会话记录的原始附件', async t => {
   assert.equal(result.isError, false)
   const target = structuredClone(f.agent.session.snapshotEvents().find(event => event.type === 'deliverables/presented'))
   assert.ok(target)
-  const path = `/var/lib/dsh/attachments/v1/files/${sha256.slice(0, 2)}/${sha256}/threat-judgement-report.html`
+  const path = `/var/lib/dsh/attachments/v1/files/${sha256.slice(0, 2)}/${sha256}/${historicalFilename}`
   target.data.files[0].path = path
   const readEvent = ({ sessionId, seq }) => {
     assert.equal(sessionId, f.agent.id)
@@ -323,10 +325,12 @@ test('会话文件下载仅发送本会话记录的原始附件', async t => {
   const saved = await request({ seq: target.seq, index: 0 })
   assert.equal(saved.code, 200)
   assert.match(saved.headers['content-disposition'], /^attachment; /)
+  assert.ok(saved.headers['content-disposition'].includes(historicalFilename))
   assert.deepEqual(saved.bytes, bodyBytes)
   const preview = await request({ path, view: 'preview' })
   assert.equal(preview.code, 200)
   assert.match(preview.headers['content-disposition'], /^inline; /)
+  assert.ok(preview.headers['content-disposition'].includes(historicalFilename))
   assert.match(preview.headers['content-security-policy'], /^sandbox; /)
   assert.deepEqual(preview.bytes, bodyBytes)
   assert.equal((await request({ path, view: 'preview' }, 'session-other')).code, 404)
@@ -336,7 +340,7 @@ test('会话文件下载仅发送本会话记录的原始附件', async t => {
   assert.equal(missing.bytes, undefined)
 })
 
-test('原生工具管线：历史完整回执只取原 HTML，保留文件名、BOM 和 CRLF', async t => {
+test('原生工具管线：历史报告按研判记录命名，保留原 HTML、BOM 和 CRLF', async t => {
   const f = await fixture(t)
   const result = await f.execute(history, { ...args, judgement_id: historical.judgement_id })
   assert.equal(result.isError, false)
@@ -344,7 +348,7 @@ test('原生工具管线：历史完整回执只取原 HTML，保留文件名、
   assertNoHtml(result)
   assert.deepEqual(f.calls.map(call => [call.raw, call.args]), [[history, { ...args, judgement_id: historical.judgement_id }],
     [artifact, { run_id: platformRun, artifactId: 'report' }]])
-  await assertPresented(f, historical.summary.filename)
+  await assertPresented(f, historicalFilename)
 })
 
 test('原生工具管线：历史报告超过 64 KiB 时仍原样交付', async t => {
@@ -356,7 +360,7 @@ test('原生工具管线：历史报告超过 64 KiB 时仍原样交付', async 
   const result = await f.execute(history, { ...args, judgement_id: historical.judgement_id })
   assert.match(result.content[0].text, /原件已核验/)
   assertNoHtml(result)
-  await assertPresented(f, historical.summary.filename, bytes)
+  await assertPresented(f, historicalFilename, bytes)
 })
 
 test('原生工具管线：取消、错会话来源，不保留交付记录', async t => {

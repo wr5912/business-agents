@@ -205,7 +205,7 @@ function resultRows(value, operation, args, runId) {
     const summary = value.summary
     if (summary?.artifact_id !== 'report' || summary.filename !== 'threat-judgement-report.html'
       || summary.content_type !== MIME || (summary.soc_report_bytes !== undefined && summary.soc_report_bytes !== summary.bytes)) fail()
-    return [{ incident_id: value.incident_id, status: 'completed', report: { id: summary.artifact_id,
+    return [{ incident_id: value.incident_id, judgement_id: value.judgement_id, status: 'completed', report: { id: summary.artifact_id,
       filename: summary.filename, contentType: summary.content_type, bytes: summary.bytes, sha256: summary.sha256 } }]
   }
   if (!['completed', 'failed', 'partial', 'unknown'].includes(value.status) || value.prepare_run_id !== args.run_id
@@ -440,6 +440,8 @@ ${message}`) })
       let summaryBudget = MAX_SUMMARY_BYTES
       for (const row of rows) {
         let message = `- ${row.incident_id}：${operation === HISTORY ? '已找到指定历史研判记录' : rowStatus(row)}`
+        const judgement = valid(/^[A-Za-z0-9_-]{1,120}$/, row.judgement_id) ? row.judgement_id : undefined
+        if (judgement) message += `；SOC 研判记录编号：${judgement}`
         const delivery = operation === HISTORY ? '' : summaryMarkdown(row, summaryBudget)
         summaryBudget = Math.max(0, summaryBudget - Buffer.byteLength(delivery, 'utf8'))
         const summary = row.delivery?.summary
@@ -463,10 +465,11 @@ ${message}`) })
             const artifact = await readReport(descriptor.id)
             const data = verifiedBytes(artifact, descriptor, runId)
             assertCurrent()
-            const ref = await store.saveFile({ name: descriptor.filename, data })
+            const filename = judgement ? `${row.incident_id}-${judgement}.html` : `${row.incident_id}.html`
+            const ref = await store.saveFile({ name: filename, data })
             const path = store.fileHostPath(ref)
             assertCurrent()
-            if (ref.name !== descriptor.filename || ref.bytes !== descriptor.bytes || ref.attachmentId !== `sha256:${descriptor.sha256}`
+            if (ref.name !== filename || ref.bytes !== descriptor.bytes || ref.attachmentId !== `sha256:${descriptor.sha256}`
               || typeof path !== 'string' || !isAbsolute(path)) fail()
             files.push({ path, threatReport: ref, description: `威胁研判原报告 · ${row.incident_id} · ${descriptor.bytes} 字节` })
             message += '；原件已核验，见本轮文件卡片'
