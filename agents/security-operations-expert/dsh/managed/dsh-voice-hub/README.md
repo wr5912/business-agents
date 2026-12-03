@@ -73,6 +73,16 @@ dsh plugin --profile web add "$PWD" --ignore-scripts
 
 字数是模型目标，不强行截断句子。每条摘要增加一次模型调用的费用和等待时间；真实模型的语义保真、字数偏差与播报延迟需要单独评估。
 
+## 与态势共用实时语音
+
+在 Web 实例的 `voice-mode` 配置中填写 `talkTokenUrl`，或为宿主进程设置 `DSH_TALK_TOKEN_URL`。填写态势实际使用的 `/talk-sdk/token` 完整地址后，点击输入区原有的麦克风即可开启实时对话。在 DSH 0.2.2-rc.2 的会话接口上，定稿进入当前会话，回答通过 Talk SDK 0.1.1 流式播出。按住说话模式、常开唤醒和通过快捷键开启的语音输入继续使用原有链路，朗读开关和单次朗读入口仍可独立使用。
+
+定稿、播报状态和打断绑定当前房间内经过 LiveKit 认证的唯一语音代理。DSH 仅接纳该代理发来的语音定稿，并把回答和打断发回该代理。
+
+默认对应态势 VA-03 的语音打断、45 秒空闲超时、服务默认音色和语速。目标预览使用不同音色或语速时，配置 `talkVoiceId`、`talkSpeed` 和 `talkIdleTimeoutMs`。令牌返回相对信令地址时，DSH 将它解析到令牌上游。浏览器走独立反代时，可设置 `talkSignalUrl` 为浏览器可达的 WebSocket 地址。内网证书加入 DSH 宿主的可信证书链，例如设置 `NODE_EXTRA_CA_CERTS`。浏览器也需要信任信令入口的证书，并能连通 LiveKit 的媒体入口。
+
+在同一浏览器环境分别打开两个系统，使用相同的 500 字符以上中英文混合录音，以及包含标点、数字和特殊符号的相同播报原文。保存最终识别文本、语音服务的播报完成事件及实际远端音轨，比较听写内容、读法、起播、是否读全和打断行为。
+
 ## 验证
 
 摘要功能的受控实例验证使用 `test/runtime-summary-probe.ts` 和 `test/runtime-summary-browser.ts`，不需要真实模型凭据。前者仅装载到隔离 DSH 实例，提供确定性模型、可延迟或失败的辅助调用以及 PCM 测试音调；后者检查实际设置页、共用连接、音频解码、取消和历史冷加载。先按本仓库 `runtime/adapters/dsh-container/prepare-verification-home.mjs` 初始化一次性 HOME，以锁定标准镜像装载当前 `lib/` 与 `assets/` 只读卷，再在该实例的 Web profile 中插入探针，并将主模型设置为 `voice-probe/main`。探针模块的 DSH 依赖须解析到同一 Runtime 安装，插件的其余运行依赖由锁文件恢复。

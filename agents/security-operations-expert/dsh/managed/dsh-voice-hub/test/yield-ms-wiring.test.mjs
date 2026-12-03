@@ -41,6 +41,7 @@ writeFileSync(
   reactStub,
   `
 export const useEffect = () => {}
+export const useCallback = (callback) => callback
 export const useRef = () => ({ current: null })
 export const useState = () => [null, () => {}]
 export const createElement = (Comp, props) => ({ Comp, props })
@@ -48,7 +49,7 @@ export const Fragment = 'fragment'
 export const createContext = () => ({ Provider: () => null, Consumer: () => null })
 export const memo = (x) => x
 export const forwardRef = (x) => x
-export default { useEffect, useRef, useState, createElement, Fragment, createContext, memo, forwardRef }
+export default { useEffect, useCallback, useRef, useState, createElement, Fragment, createContext, memo, forwardRef }
 `,
 )
 

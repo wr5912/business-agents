@@ -153,6 +153,18 @@ await buildAtomically({
   logLevel: 'info',
 })
 
+// Serve Talk SDK on demand so ordinary chat and dictation keep their current startup bundle.
+await buildAtomically({
+  entryPoints: ['src/talk-sdk.ts'],
+  outfile: 'lib/talk-sdk.mjs',
+  bundle: true,
+  format: 'esm',
+  platform: 'browser',
+  target: 'es2022',
+  minify: true,
+  logLevel: 'info',
+})
+
 // --- client half: module-loader closure artifact ---
 await buildAtomically({
   entryPoints: ['src/client.tsx'],
