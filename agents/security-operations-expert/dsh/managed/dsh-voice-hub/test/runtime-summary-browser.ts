@@ -6,7 +6,7 @@ import { chromium } from 'playwright-core'
 import { DEFAULT_SUMMARY_PROMPT } from '../src/speech-summary.ts'
 
 const [container, base, output, mode = 'live'] = process.argv.slice(2)
-assert.ok(container && base && output, '参数：隔离容器名 URL 证据目录 [live|cold|absent|unload]')
+assert.ok(container && base && output, '参数：隔离容器名 URL 证据目录 [live|controls|cold|absent|unload]')
 mkdirSync(output, { recursive: true })
 const logs = execFileSync('docker', ['logs', container], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] })
 const token = [...logs.matchAll(/token=([^\s]+)/g)].at(-1)?.[1]
@@ -14,7 +14,12 @@ assert.ok(token, '隔离实例未就绪')
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] })
 const errors: string[] = [], sockets: string[] = [], events: Record<string, any>[] = [], endpoints: string[] = []
 const checks: string[] = []
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 } })
+const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
+if (mode === 'controls') {
+  // 路由拦截同时关闭 HTTP 缓存。离线内网仍能获取实例自身的页面及模块。
+  await context.route('**/*', route => new URL(route.request().url()).origin === new URL(base).origin
+    ? route.continue() : route.abort())
+}
 const page = await context.newPage()
 const clean = (text: string): string => text.replace(/token=[^&\s]+/g, 'token=[redacted]')
 page.on('pageerror', e => errors.push(clean(e.message)))
@@ -50,7 +55,12 @@ const wait = async (test: () => Promise<boolean> | boolean): Promise<void> => {
   const end = Date.now() + 10000
   while (!await test()) { assert.ok(Date.now() < end, '等待观察超时'); await page.waitForTimeout(50) }
 }
-type Results = { calls: { main: boolean; model: string; system: string | null; aborted: boolean; finished: boolean }[]; audio: string[] }
+type Results = {
+  body: string; summary: string
+  calls: { main: boolean; model: string; system: string | null; aborted: boolean; finished: boolean }[]
+  audio: string[]
+  tts: { complete: boolean; cancelled: boolean }[]
+}
 const results = async (): Promise<Results> => (await context.request.get(base + '/voice-probe/results')).json()
 const auxCount = (value: Results): number => value.calls.filter(x => !x.main).length
 const control = async (value: object): Promise<void> => { assert.equal((await context.request.post(base + '/voice-probe/control', { data: value })).status(), 200) }
@@ -62,10 +72,27 @@ const send = async (text: string): Promise<void> => {
   await wait(async () => (await results()).calls.filter(x => x.main).length > before)
 }
 const summaryCount = (): number => events.filter(x => x.type === 'speech-summary').length
-const enable = async (): Promise<void> => { await page.getByRole('button', { name: '开启后续回复自动播报', exact: true }).click() }
-const disable = async (): Promise<void> => { await page.getByRole('button', { name: '关闭后续回复自动播报', exact: true }).click() }
+const autoSummary = page.getByRole('switch', { name: '自动播报摘要', exact: true })
+const enable = async (): Promise<void> => {
+  if (mode === 'baseline') {
+    await page.getByRole('button', { name: '开启后续回复自动播报', exact: true }).click()
+    return
+  }
+  await autoSummary.click()
+  await wait(async () => await autoSummary.getAttribute('aria-checked') === 'true')
+}
+const disable = async (): Promise<void> => {
+  await autoSummary.click()
+  await page.getByRole('switch', { name: '自动播报摘要', exact: true, checked: false }).waitFor({ timeout: 10000 })
+}
 const settings = async (length: string, route: string, prompt: string): Promise<void> => {
-  await page.getByRole('button', { name: '设置', exact: true }).click()
+  const settingsButton = page.getByRole('button', { name: '设置', exact: true })
+  if (await settingsButton.isVisible()) {
+    await settingsButton.click()
+  } else {
+    await page.getByRole('button', { name: '账号菜单', exact: true }).click()
+    await page.getByRole('menuitem', { name: '设置', exact: true }).click()
+  }
   await page.getByText('语音设置', { exact: true }).first().click()
   await page.getByRole('spinbutton', { name: '自动播报摘要字数' }).fill(length)
   await page.getByRole('combobox', { name: '摘要模型' }).selectOption(route)
@@ -101,6 +128,99 @@ try {
     await context.request.post(base + '/voice-probe/tts-release')
     await wait(async () => await page.evaluate(() => (window as any).voiceTestHasStarted()))
     checks.push('原版复现：摘要继承 high，TTS 首包已到但 HTTP 未结束时浏览器没有起播；释放响应后才起播')
+  } else if (mode === 'controls') {
+    const tooltip = page.locator('[data-dshvm-speech-tooltip]')
+    const readLabel = '朗读这条回复的全文'
+    const stopLabel = '停止朗读这条回复'
+    await send('准备验证两种播报入口。')
+    const readButton = page.locator('[data-dshvm="reply-speaker"]').last()
+    await readButton.waitFor()
+    const initial = await results()
+    assert.equal(await autoSummary.getAttribute('aria-checked'), 'false')
+    assert.equal(await readButton.getAttribute('aria-label'), readLabel)
+    assert.equal(await readButton.getAttribute('aria-pressed'), null)
+    for (const button of [autoSummary, readButton]) {
+      const box = await button.boundingBox()
+      assert.ok(box && box.width >= 24 && box.height >= 24, '图标按钮的点击区域至少为 24 × 24 CSS 像素')
+    }
+    const glyph = await autoSummary.locator('svg path').getAttribute('d')
+    assert.match(glyph ?? '', /^M12\.0611 2\.26066/)
+    assert.equal(await readButton.locator('svg path').count(), 3)
+    assert.equal(await autoSummary.innerText(), '')
+    assert.equal(await readButton.innerText(), '')
+
+    await autoSummary.hover()
+    await tooltip.getByText('开启后，自动播报本会话后续回复的摘要。', { exact: true }).waitFor()
+    await tooltip.hover()
+    assert.ok(await tooltip.isVisible(), '指针移入提示时提示应保留')
+    await page.keyboard.press('Escape')
+    await tooltip.waitFor({ state: 'hidden' })
+    await readButton.hover()
+    assert.equal(await tooltip.innerText(), readLabel)
+    await page.mouse.move(1, 1)
+    checks.push('阻断外网请求且无缓存的首次加载正常，两处 SVG 和提示可显示')
+
+    await page.keyboard.press('Tab')
+    await autoSummary.focus()
+    await tooltip.waitFor()
+    assert.equal(await autoSummary.evaluate(el => getComputedStyle(el).outlineStyle), 'solid')
+    await page.keyboard.press('Escape')
+    await tooltip.waitFor({ state: 'hidden' })
+    assert.ok(await autoSummary.evaluate(el => document.activeElement === el))
+    await page.keyboard.press('Space')
+    await wait(async () => await autoSummary.getAttribute('aria-checked') === 'true')
+    assert.ok(await autoSummary.evaluate(el => getComputedStyle(el).borderTopStyle === 'solid'))
+    assert.equal(await autoSummary.locator('svg path').getAttribute('d'), glyph)
+    assert.equal((await results()).audio.length, initial.audio.length)
+    await send('只自动播报新回复的摘要。')
+    await wait(async () => (await results()).audio.length > initial.audio.length)
+    assert.equal((await results()).audio[initial.audio.length], initial.summary)
+    await disable()
+    checks.push('顶部开关具有稳定名称、键盘焦点和非颜色状态，开启后仅为新回复合成摘要')
+
+    const beforeManual = await results()
+    await readButton.hover()
+    await control({ holdTts: true })
+    await readButton.click()
+    await wait(async () => await readButton.getAttribute('aria-label') === stopLabel)
+    assert.equal(await readButton.locator('svg rect').count(), 1)
+    assert.equal(await tooltip.innerText(), stopLabel)
+    await wait(async () => (await results()).audio.length > beforeManual.audio.length)
+    assert.equal((await results()).audio[beforeManual.audio.length], beforeManual.body)
+    assert.equal(auxCount(await results()), auxCount(beforeManual))
+    await readButton.click()
+    await wait(async () => await readButton.getAttribute('aria-label') === readLabel)
+    await wait(async () => (await results()).tts[beforeManual.tts.length]?.cancelled === true)
+    assert.equal(await autoSummary.getAttribute('aria-checked'), 'false')
+    await context.request.post(base + '/voice-probe/tts-release')
+
+    await page.route('**/voice-mode/read-once', route => route.fulfill({ status: 503 }), { times: 1 })
+    await readButton.click()
+    const error = page.getByText(/^朗读这条回复失败：/)
+    await error.waitFor()
+    assert.equal(await readButton.getAttribute('aria-label'), readLabel)
+    await readButton.click()
+    await error.waitFor({ state: 'hidden' })
+    await wait(async () => (await results()).audio.length > beforeManual.audio.length + 1)
+    await wait(async () => await readButton.getAttribute('aria-label') === readLabel)
+    checks.push('单条朗读合成完整正文，播放中显示停止，可主动取消，失败后可重试')
+    await enable()
+    await page.getByRole('button', { name: '新建会话', exact: true }).last().click()
+    await autoSummary.waitFor({ state: 'hidden' })
+    await send('新会话应默认关闭自动播报。')
+    assert.equal(await autoSummary.getAttribute('aria-checked'), 'false')
+    checks.push('切换会话后新会话的摘要开关保持关闭')
+
+    await readButton.waitFor()
+    await context.setOffline(true)
+    await autoSummary.hover()
+    await tooltip.waitFor()
+    assert.ok(await autoSummary.locator('svg').isVisible())
+    await readButton.hover()
+    assert.equal(await tooltip.innerText(), readLabel)
+    assert.ok(await readButton.locator('svg').isVisible())
+    await context.setOffline(false)
+    checks.push('浏览器全网离线后两处 SVG 与提示仍可显示')
   } else if (mode === 'cold') {
     await page.getByText('分析可疑登录，保留尚未确认', { exact: true }).first().click()
     await page.waitForTimeout(700)
@@ -108,7 +228,7 @@ try {
     assert.equal(summaryCount(), 0)
     checks.push('冷加载历史会话：无摘要调用、无历史播报、无页面错误')
   } else if (mode === 'absent') {
-    assert.equal(await page.getByRole('button', { name: '开启后续回复自动播报', exact: true }).count(), 0)
+    assert.equal(await autoSummary.count(), 0)
     await send('插件移除后继续正常回答。')
     await page.waitForTimeout(300)
     assert.equal(auxCount(await results()), 0)
@@ -155,7 +275,7 @@ try {
     assert.equal(value.calls.at(-1)?.model, 'main')
     assert.match(value.calls.at(-1)?.system ?? '', /30/)
     assert.equal(sockets.length, 1)
-    assert.equal(sockets[0], '/api/remote.mux')
+    assert.equal(sockets[0], new URL(base + '/api/remote.mux').pathname)
     assert.ok(endpoints.includes('voiceMode/follow') && endpoints.includes('session/follow'))
     checks.push('主模型正文完成后发布一次摘要，原文送入 TTS，原生流与语音流共用一条连接')
     await settings('45', JSON.stringify({ provider: 'voice-probe', model: 'summary' }), '将正文摘要为约 {length} 字，保留未确认状态。')
@@ -242,10 +362,11 @@ try {
   await page.screenshot({ path: join(output, mode + '.png') })
   console.log(JSON.stringify({ mode, checks, sockets, errors }))
 } catch (error) {
-  errors.push(clean(String(error)))
+  const detail = clean(error instanceof Error ? error.stack ?? error.message : String(error))
+  errors.push(detail)
   captured = await results().catch(() => undefined)
   await page.screenshot({ path: join(output, 'failure.png') }).catch(() => {})
-  console.error(clean(String(error))); process.exitCode = 1
+  console.error(detail); process.exitCode = 1
 } finally {
   writeFileSync(join(output, mode + '.json'), JSON.stringify({ mode, checks, sockets, endpoints, events, errors, results: captured }, null, 2))
   await browser.close()

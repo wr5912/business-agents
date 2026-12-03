@@ -20,6 +20,7 @@ import { SherpaKwsEngine } from './kws/sherpa-kws-engine.ts'
 import { splitWakeWords } from './wakeword.ts'
 import { TalkButton, type TalkMicControls, type TalkStatusView } from './talk-button.tsx'
 import type { TalkBinding } from './talk-reply.ts'
+import { AutoSummaryIcon, ReplySpeechIcon, SpeechControl } from './speech-control.tsx'
 
 /**
  * 打断根治阶段二：isSpeech 连续 true 计数（模块级；全局单活架构下 createVoiceBus
@@ -34,6 +35,8 @@ let interruptFirstAt = 0
 let isSpeechFalseRun = 0
 /** 403 重入冷却时刻（对抗审查 I3：无退避会与对端互踢振荡，打爆 /toggle）。 */
 let lastReenterAt = 0
+const AUTO_SUMMARY_TOGGLE_ERROR = '自动播报摘要切换失败，请检查插件服务后重试。'
+const REPLY_SPEECH_ERROR = '朗读这条回复失败：'
 /** 打断灵敏度三档 → isSpeech 连续确认帧数（墙钟节拍 100ms/拍 + 上行往返 → 确认阶段约 0.3/0.2/0.1s；语义对齐旧能量持续时长档位）。 */
 const INT_CONFIRM_FRAMES: Record<0 | 1 | 2, number> = { 0: 3, 1: 2, 2: 1 }
 import { VoiceServiceSettingsPage } from './service-settings.tsx'
@@ -1396,10 +1399,11 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = await res.json() as { sessionId?: string | null; tabId?: string | null }
         ui.readSessionId = data.tabId === TAB_ID ? data.sessionId ?? null : null
+        if (ui.error === AUTO_SUMMARY_TOGGLE_ERROR) ui.error = null
         notify()
         return ui.readSessionId === sessionId
       } catch (error) {
-        ui.error = '自动播报切换失败，请检查插件服务后重试。'
+        ui.error = AUTO_SUMMARY_TOGGLE_ERROR
         debugLog('read-toggle-error', { detail: String(error) })
         notify()
         return false
@@ -1415,9 +1419,13 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
           const data = await res.json().catch(() => ({})) as { error?: string }
           throw new Error(data.error ?? `HTTP ${res.status}`)
         }
+        if (ui.error?.startsWith(REPLY_SPEECH_ERROR)) {
+          ui.error = null
+          notify()
+        }
         return true
       } catch (error) {
-        ui.error = `朗读这条回复失败：${error instanceof Error ? error.message : '请检查语音服务'}`
+        ui.error = `${REPLY_SPEECH_ERROR}${error instanceof Error ? error.message : '请检查语音服务'}`
         notify()
         return false
       }
@@ -2981,33 +2989,30 @@ interface StatusBarProps extends VoiceSlotActions {
   sessionId?: string
 }
 
-/** 会话顶部的后续回复自动播报开关；与麦克风状态独立。 */
+const AUTO_SUMMARY_LABEL = '自动播报摘要'
+const AUTO_SUMMARY_DESCRIPTION = '开启后，自动播报本会话后续回复的摘要。'
+
+/** 会话顶部的摘要播报开关与麦克风状态独立。 */
 export function SpeakerButton({ bus, sessionId }: StatusBarProps): React.ReactElement {
-  const [snapshot, setSnapshot] = useState(() => ({ active: bus.activeSessionId, ui: bus.ui }))
-  useEffect(() => bus.subscribe(setSnapshot), [bus])
+  const [readSessionId, setReadSessionId] = useState(() => bus.ui.readSessionId)
+  useEffect(() => bus.subscribe(({ ui }) => setReadSessionId(ui.readSessionId)), [bus])
   if (!sessionId) return <></>
-  const enabled = snapshot.ui.readSessionId === sessionId
+  const enabled = readSessionId === sessionId
   return (
-    <button type="button" data-dshvm="speaker" aria-label={enabled ? '关闭后续回复自动播报' : '开启后续回复自动播报'}
-      aria-pressed={enabled} title={enabled ? '后续回复将自动播报' : '自动播报已关闭；仍可逐条朗读'}
-      onClick={() => { bus.warmAudio(); void bus.setRead(sessionId, !enabled) }}
-      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 32, height: 32,
-        border: 0, borderRadius: 999, cursor: 'pointer', color: enabled ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-primary)',
-        background: enabled ? 'color-mix(in srgb, currentColor 8%, transparent)' : 'transparent' }}>
-      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M11.5 5.5 7 9H4.5a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1H7l4.5 3.5v-13Z" />
-        {enabled
-          ? <><path d="M15.5 9a4.5 4.5 0 0 1 0 6" /><path d="M18 6.5a8 8 0 0 1 0 11" /></>
-          : <><path d="m16.5 9.5 5 5" /><path d="m21.5 9.5-5 5" /></>}
-      </svg>
-    </button>
+    <SpeechControl key={sessionId} label={AUTO_SUMMARY_LABEL} description={AUTO_SUMMARY_DESCRIPTION}
+      checked={enabled} active={enabled}
+      onAction={() => {
+        bus.warmAudio()
+        return bus.setRead(sessionId, !enabled)
+      }}>
+      <AutoSummaryIcon />
+    </SpeechControl>
   )
 }
 
 /** 每条已完成回复的单次朗读按钮，放在复制按钮旁边。 */
 export function ReplySpeakerButton({ bus, sessionId, messageId }: StatusBarProps & { messageId?: string }): React.ReactElement {
   const [reading, setReading] = useState(() => ({ sessionId: bus.ui.manualReadSessionId, messageId: bus.ui.manualReadMessageId }))
-  const [pending, setPending] = useState(false)
   useEffect(() => bus.subscribe(({ ui }) => {
     setReading((prev) => prev.sessionId === ui.manualReadSessionId && prev.messageId === ui.manualReadMessageId
       ? prev : { sessionId: ui.manualReadSessionId, messageId: ui.manualReadMessageId })
@@ -3015,23 +3020,14 @@ export function ReplySpeakerButton({ bus, sessionId, messageId }: StatusBarProps
   if (!sessionId || !messageId) return <></>
   const active = reading.sessionId === sessionId && reading.messageId === messageId
   return (
-    <button type="button" data-dshvm="reply-speaker" data-dshvm-message-id={messageId}
-      aria-label={active ? '停止朗读这条回复' : '朗读这条回复'} aria-pressed={active}
-      title={active ? '停止朗读这条回复' : '朗读这条回复'} disabled={pending}
-      onClick={() => {
+    <SpeechControl key={messageId} label={active ? '停止朗读这条回复' : '朗读这条回复的全文'}
+      messageId={messageId} active={active}
+      onAction={() => {
         bus.warmAudio()
-        setPending(true)
-        void bus.readOnce(sessionId, messageId, !active).finally(() => setPending(false))
-      }}
-      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28,
-        padding: 0, border: 0, borderRadius: 6, background: 'transparent', cursor: 'pointer',
-        color: active ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)' }}>
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        {active
-          ? <rect x="7" y="7" width="10" height="10" rx="1.5" />
-          : <><path d="M11.5 5.5 7 9H4.5a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1H7l4.5 3.5v-13Z" /><path d="M15.5 9a4.5 4.5 0 0 1 0 6" /><path d="M18 6.5a8 8 0 0 1 0 11" /></>}
-      </svg>
-    </button>
+        return bus.readOnce(sessionId, messageId, !active)
+      }}>
+      <ReplySpeechIcon active={active} />
+    </SpeechControl>
   )
 }
 
@@ -3080,7 +3076,7 @@ export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactE
   if (!isActive && !talk) {
     if (sessionId !== b.ui.visibleSessionId || (b.ui.readSessionId !== sessionId && !b.ui.error && !b.ui.ttsNotice && !b.ui.playing && b.ui.wakeStatus === 'off')) return <></>
     return <div role="status" aria-live="polite" style={{ boxSizing: 'border-box', width: '100%', maxWidth: 'var(--dsh-composer-card-max-width)', marginInline: 'auto', padding: '6px 10px', fontSize: 12, color: b.ui.error ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)' }}>
-      {b.ui.error ?? b.ui.ttsNotice ?? (b.ui.playing ? '正在播报…' : b.ui.wakeStatus === 'loading' ? '正在加载本地唤醒模型…' : b.ui.wakeStatus === 'on' ? `常开唤醒中 · 说「${splitWakeWords(b.ui.wakeWord).join('」或「')}」开始；点击麦克风可直接输入` : '后续回复自动播报已开启')}
+      {b.ui.error ?? b.ui.ttsNotice ?? (b.ui.playing ? '正在播报…' : b.ui.wakeStatus === 'loading' ? '正在加载本地唤醒模型…' : b.ui.wakeStatus === 'on' ? `常开唤醒中 · 说「${splitWakeWords(b.ui.wakeWord).join('」或「')}」开始；点击麦克风可直接输入` : '自动播报摘要已开启')}
     </div>
   }
 

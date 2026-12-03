@@ -48,7 +48,7 @@ export async function apply(ctx: Context): Promise<void> {
   }
   ctx.llm.registerAdapter(['voice-probe'], new Adapter())
   ctx.webServer.register({ kind: 'exact', path: '/voice-probe/results', handler: (_req, res) => {
-    res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ calls, audio, tts }))
+    res.setHeader('content-type', 'application/json'); res.end(JSON.stringify({ body, summary, calls, audio, tts }))
   } })
   ctx.webServer.register({ kind: 'exact', path: '/voice-probe/unload', handler: async (req, res) => {
     if (req.method !== 'POST') { res.statusCode = 405; res.end(); return }

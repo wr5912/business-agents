@@ -194,10 +194,13 @@ try {
   assert.ok(bodyText.includes('这是语音测试。'), '识别内容没有进入消息')
   assert.ok(!bodyText.includes('确认发送。'), '语音命令不应作为消息内容')
 
-  await page.getByRole('button', { name: '开启后续回复自动播报' }).click()
+  const autoSummary = page.getByRole('switch', { name: '自动播报摘要', exact: true })
+  await autoSummary.click()
+  await page.getByRole('switch', { name: '自动播报摘要', checked: true, exact: true }).waitFor()
   const readConfig = await page.evaluate(async () => (await fetch(new URL('voice-mode/config', document.baseURI))).json())
   assert.equal(readConfig.readSessionId, sessionId, '播报开关未绑定当前会话')
-  await page.getByRole('button', { name: '关闭后续回复自动播报' }).click()
+  await autoSummary.click()
+  await page.getByRole('switch', { name: '自动播报摘要', checked: false, exact: true }).waitFor()
   await page.locator('[data-dshvm="mic"]').click()
   await page.waitForFunction(() => document.querySelector('[data-dshvm="mic"]')?.getAttribute('aria-pressed') === 'false')
 

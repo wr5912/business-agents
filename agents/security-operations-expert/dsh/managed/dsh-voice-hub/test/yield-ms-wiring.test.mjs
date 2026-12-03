@@ -42,6 +42,8 @@ writeFileSync(
   `
 export const useEffect = () => {}
 export const useCallback = (callback) => callback
+export const useLayoutEffect = () => {}
+export const useId = () => 'speech-control'
 export const useRef = () => ({ current: null })
 export const useState = () => [null, () => {}]
 export const createElement = (Comp, props) => ({ Comp, props })
