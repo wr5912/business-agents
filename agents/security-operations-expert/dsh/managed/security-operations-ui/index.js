@@ -66,30 +66,15 @@ const DEFAULT_SUBJECTS = ['notify.ws.incident']
 const MAX_NOTIFICATION_BODY = 16 * 1024
 const MAX_TEXT = 4000
 const THREAT_GROUP = 'threat-compositions'
-const THREAT_START = 'analyze_threat_incident'
 const THREAT_PREPARE = 'prepare_threat_evidence'
 const THREAT_SUBMIT = 'submit_threat_judgement'
-const THREAT_BATCH = 'analyze_pending_threat_incidents'
-const SCHEDULE_TOOL = Symbol.for('security-operations.threat-schedule-tool')
 const incidentId = id => typeof id === 'string' && id.length === 19 && /^INC-\d{8}-\d{6}$/.test(id)
 
-function threatRefreshIds(ctx, exec, result) {
-  if (typeof exec.name !== 'string') return []
+function threatRefreshId(ctx, exec, result) {
+  if (typeof exec.name !== 'string') return undefined
   const registered = name => exec.name.startsWith('mcp__') && ctx.mcpSessionManager?.resolveTool?.(THREAT_GROUP, name) === exec.name
-  if (exec.name === THREAT_START || registered(THREAT_START) || registered(THREAT_PREPARE)) {
-    const args = exec.arguments
-    const ids = Array.isArray(args?.incident_ids) ? args.incident_ids : [args?.incident_id]
-    return ids.length <= 10 ? ids.filter(incidentId) : []
-  }
-  if (registered(THREAT_SUBMIT)) {
-    const row = result?.value?.structuredContent?.results?.[0]
-    return incidentId(row?.incident_id) ? [row.incident_id] : []
-  }
-  if (exec.name !== THREAT_BATCH || result?.isError !== false
-    || ctx.get?.('tools')?.get(exec.name, exec.agent, exec.toolSet)?.[SCHEDULE_TOOL] !== true) return []
-  const batch = result.value
-  if (!batch || !['completed', 'failed'].includes(batch.status) || !Array.isArray(batch.results) || batch.results.length > 100) return []
-  return batch.results.map(row => row?.incident_id).filter(incidentId)
+  if (registered(THREAT_PREPARE)) return exec.arguments?.incident_id
+  if (registered(THREAT_SUBMIT)) return result?.value?.structuredContent?.result?.results?.[0]?.incident_id
 }
 
 function parseNatsUrl(value) {
@@ -315,12 +300,11 @@ export async function apply(ctx, config = {}, dependencies = {}) {
     const incidentStates = createIncidentStateCache()
     const incidentIdsOf = row => [...new Set([row?.incidentId, ...(row?.incidentIds ?? [])].filter(Boolean))]
     const invalidateAfterThreatActivity = (exec, result) => {
-      const legacyDelegate = exec.name === 'delegate_threat_analysis'
-      const ids = legacyDelegate ? [] : threatRefreshIds(ctx, exec, result)
-      if (!legacyDelegate && !ids.length) return
+      const id = threatRefreshId(ctx, exec, result)
+      if (!incidentId(id)) return
       // 仅标记既有卡片需要重新读取；不以工具回执写研判状态，不改变归属或已读规则。
-      const known = new Set([...events.entries()].flatMap(([, row]) => incidentIdsOf(normalizeNotification(row, false))))
-      incidentStates.invalidate(legacyDelegate ? known : new Set(ids.filter(id => known.has(id))))
+      const known = [...events.entries()].some(([, row]) => incidentIdsOf(normalizeNotification(row, false)).includes(id))
+      if (known) incidentStates.invalidate(new Set([id]))
     }
     const enqueue = update => {
       queue = queue.then(update).catch(error => {
