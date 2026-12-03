@@ -10,14 +10,13 @@ does not call an LLM. Complete, one-sided list matches produce a fast verdict.
 
 from __future__ import annotations
 
-import argparse
 import copy
 import json
-import os
 import time
 import threading
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal, ROUND_HALF_UP
 from pathlib import Path
@@ -241,11 +240,9 @@ class AuditRunner:
             self.domain_calls[domain].append(result)
         return result
 
-    def fetch_alerts(self, alert_ids: list[str], workers: int) -> list[McpCallResult]:
-        results: list[McpCallResult | None] = [None] * len(alert_ids)
-
-        def fetch(index: int, alert_id: str) -> tuple[int, McpCallResult]:
-            result = self.call(
+    def collect_alert_replies(self, alert_ids: list[str]) -> list[McpCallResult]:
+        return [
+            self.call(
                 resource="ai_soc_detect",
                 tool="ai_soc_detect__get_detect_alert_by_alert_id",
                 purpose="回查事件关联告警及其原始记录",
@@ -254,18 +251,8 @@ class AuditRunner:
                 domain="edr_detail",
                 call_id=f"A{index + 1:06d}",
             )
-            return index, result
-
-        with ThreadPoolExecutor(max_workers=workers) as pool:
-            futures = [pool.submit(fetch, index, alert_id) for index, alert_id in enumerate(alert_ids)]
-            completed = 0
-            for future in as_completed(futures):
-                index, result = future.result()
-                results[index] = result
-                completed += 1
-                if completed % 250 == 0 or completed == len(alert_ids):
-                    print(f"resolved alerts: {completed}/{len(alert_ids)}", flush=True)
-        return [result for result in results if result is not None]
+            for index, alert_id in enumerate(alert_ids)
+        ]
 
 
 def fetch_bounded_event_hits(
@@ -703,28 +690,34 @@ def _group_ledger(ledger: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
     return sorted(groups.values(), key=lambda row: (row["domain"], row["tool"], row["purpose"]))
 
 
-def collect_basic(args: argparse.Namespace, *, gateway: McpGateway | None = None):
-    """读取事件、告警和名单；快判可结束，完整取证复用该阶段的同一批事实。"""
+@dataclass(frozen=True)
+class EvidenceSettings:
+    incident_id: str
+    output_dir: Path
+    list_timezone: str = "Asia/Shanghai"
+    max_slices: int = 12
+    per_anchor_slice_events: int = 20
+    max_fetched_events: int = 1200
+    max_model_records: int = 120
+    pid_reuse_guard_minutes: int = 30
+    max_pairs: int = 20
+    max_intel_indicators: int = 20
+    max_accounts_per_asset: int = 5
+    max_login_rows: int = 100
+
+
+def plan_alerts(args: EvidenceSettings, runner: AuditRunner):
     output_dir = Path(args.output_dir).resolve()
     if output_dir.exists() and any(output_dir.iterdir()):
         raise FileExistsError(f"refusing to overwrite non-empty output directory: {output_dir}")
     output_dir.mkdir(parents=True, exist_ok=True)
-
-    if gateway is None:
-        gateway = McpGateway(
-            bridge_url=args.bridge_url,
-            bridge_key=args.bridge_key,
-            raw_directory=output_dir / "raw",
-            timeout=args.timeout,
-        )
-    runner = AuditRunner(gateway)
 
     incident_result = runner.call(
         resource="ai_soc_correlate",
         tool="ai_soc_correlate__get_correlate_incident_by_incident_id",
         purpose="读取安全事件声明、实体和关联告警引用",
         arguments={"incidentId": args.incident_id},
-        argument_sources={"incidentId": "CLI"},
+        argument_sources={"incidentId": "本案认领事件"},
         domain="graph",
     )
     incident = _mapping(incident_result.data)
@@ -734,7 +727,14 @@ def collect_basic(args: argparse.Namespace, *, gateway: McpGateway | None = None
     alert_ids = extract_alert_ids(incident)
     if not alert_ids:
         raise RuntimeError("incident contains no contributing alert references")
-    alert_results = runner.fetch_alerts(alert_ids, args.workers)
+    return incident_result, incident, alert_ids
+
+
+def collect_basic(args: EvidenceSettings, runner: AuditRunner, discovery):
+    """使用已读取的本案告警和名单；完整取证复用这批证据。"""
+    output_dir = args.output_dir.resolve()
+    incident_result, incident, alert_ids = discovery
+    alert_results = runner.collect_alert_replies(alert_ids)
     normalized_alerts: list[dict[str, Any]] = []
     for result in alert_results:
         if result.outcome != CallOutcome.SUCCESS_WITH_DATA or not isinstance(result.data, Mapping):
@@ -753,7 +753,7 @@ def collect_basic(args: argparse.Namespace, *, gateway: McpGateway | None = None
         incident, direct_alerts, whitelist, intel_list,
         complete=fast_audit["complete"],
         queried_at=fast_audit["queried_at"],
-        list_timezone=getattr(args, "list_timezone", None),
+        list_timezone=args.list_timezone,
         audit=fast_audit,
     )
     fast_audit["route"] = "fast_classification" if fast_result else "five_source"
@@ -772,11 +772,11 @@ def collect_basic(args: argparse.Namespace, *, gateway: McpGateway | None = None
             "llm_invoked": False, "soc_ui_used_as_evidence": False, "penetration_prior_used": False,
         })
         print(str(output_dir), flush=True)
-        return None, runner
+        return None
 
     if not normalized_alerts:
         raise RuntimeError("no contributing alert could be resolved for five-source enrichment")
-    return (incident_result, incident, alert_ids, alert_results, normalized_alerts), runner
+    return incident_result, incident, alert_ids, alert_results, normalized_alerts
 
 
 def complete_evidence(args, basic, runner: AuditRunner, *, started: float, asset_workers: int = 1) -> Path:
@@ -1164,62 +1164,3 @@ def complete_evidence(args, basic, runner: AuditRunner, *, started: float, asset
     )
     print(str(output_dir), flush=True)
     return output_dir
-
-
-def run(args: argparse.Namespace, *, gateway: McpGateway | None = None) -> Path:
-    started = time.monotonic()
-    basic, runner = collect_basic(args, gateway=gateway)
-    if basic is None:
-        return Path(args.output_dir).resolve()
-    return complete_evidence(args, basic, runner, started=started)
-
-
-def parse_args(argv=None, *, require_bridge: bool = True) -> argparse.Namespace:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--incident-id", required=True)
-    parser.add_argument("--bridge-url", default=os.environ.get("THREAT_ANALYSIS_BRIDGE_URL"))
-    parser.add_argument("--output-dir", required=True)
-    parser.add_argument("--list-timezone", default=os.environ.get("SOC_LIST_TIMEZONE"),
-                        help="IANA timezone for list expiry timestamps without an offset")
-    parser.add_argument("--timeout", type=int, default=120)
-    parser.add_argument("--workers", type=int, default=12)
-    parser.add_argument("--max-slices", type=int, default=12)
-    parser.add_argument("--per-anchor-slice-events", type=int, default=20)
-    parser.add_argument("--max-fetched-events", type=int, default=1200)
-    parser.add_argument("--max-model-records", type=int, default=120)
-    parser.add_argument("--pid-reuse-guard-minutes", type=int, default=30)
-    parser.add_argument("--max-pairs", type=int, default=20)
-    parser.add_argument("--max-intel-indicators", type=int, default=20)
-    parser.add_argument("--max-accounts-per-asset", type=int, default=5)
-    parser.add_argument("--max-login-rows", type=int, default=100)
-    args = parser.parse_args(argv)
-    args.bridge_key = os.environ.get("THREAT_ANALYSIS_BRIDGE_KEY")
-    if args.list_timezone:
-        from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
-        try:
-            ZoneInfo(args.list_timezone)
-        except (ZoneInfoNotFoundError, ValueError):
-            parser.error("--list-timezone must be a valid IANA timezone")
-    if require_bridge and not args.bridge_url:
-        parser.error("--bridge-url or THREAT_ANALYSIS_BRIDGE_URL is required")
-    if require_bridge and not args.bridge_key:
-        parser.error("THREAT_ANALYSIS_BRIDGE_KEY is required")
-    if not 1 <= args.workers <= 32:
-        parser.error("--workers must be between 1 and 32")
-    for field in (
-        "max_slices",
-        "per_anchor_slice_events",
-        "max_fetched_events",
-        "max_model_records",
-        "max_pairs",
-        "max_intel_indicators",
-        "max_accounts_per_asset",
-        "max_login_rows",
-    ):
-        if getattr(args, field) < 1:
-            parser.error(f"--{field.replace('_', '-')} must be positive")
-    return args
-
-
-if __name__ == "__main__":
-    run(parse_args())

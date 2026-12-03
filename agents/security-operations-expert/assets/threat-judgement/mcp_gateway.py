@@ -1,11 +1,9 @@
-"""固定研判流程到本轮本机 MCP bridge 的最小客户端。"""
+"""归档编排宿主返回的本案 SOC 回执。"""
 
 from __future__ import annotations
 
 import json
 import time
-import urllib.error
-import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable, Mapping
@@ -89,97 +87,27 @@ def result_count(data: Any) -> int | None:
     return 1
 
 
-def _default_transport(
-    endpoint: str,
-    payload: Mapping[str, Any],
-    timeout: int,
-    *,
-    bearer_token: str | None = None,
-) -> Any:
-    body = json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode(
-        "utf-8"
-    )
-    headers = {"Content-Type": "application/json", "Accept": "application/json"}
-    if bearer_token:
-        headers["Authorization"] = f"Bearer {bearer_token}"
-    request = urllib.request.Request(
-        endpoint,
-        data=body,
-        headers=headers,
-        method="POST",
-    )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            raw = response.read()
-    except urllib.error.HTTPError as error:
-        raw = error.read()
-        try:
-            parsed = json.loads(raw.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
-            parsed = {}
-        if not isinstance(parsed, dict):
-            parsed = {}
-        parsed.setdefault("status", "error")
-        parsed.setdefault("status_code", error.code)
-        return parsed
-    except urllib.error.URLError as error:
-        return {
-            "status": "error",
-            "status_code": None,
-            "error_type": type(error.reason).__name__,
-        }
-    try:
-        return json.loads(raw.decode("utf-8"))
-    except (UnicodeDecodeError, json.JSONDecodeError):
-        return {
-            "status": "error",
-            "status_code": None,
-            "error_type": "UNPARSEABLE_RESPONSE",
-        }
-
-
 class McpGateway:
     def __init__(
         self,
         *,
-        bridge_url: str,
-        bridge_key: str,
         raw_directory: Path,
-        transport: Callable[[str, Mapping[str, Any], int], Any] | None = None,
+        transport: Callable[[Mapping[str, Any], int], Any],
         timeout: int = 120,
     ) -> None:
-        if not isinstance(bridge_url, str) or not bridge_url.strip():
-            raise ValueError("missing threat-analysis bridge URL")
-        if not isinstance(bridge_key, str) or not bridge_key:
-            raise ValueError("missing threat-analysis bridge key")
-        self.bridge_url = bridge_url.rstrip("/")
-        self.bridge_key = bridge_key
         self.raw_directory = raw_directory
-        self.transport = transport or (
-            lambda endpoint, payload, request_timeout: _default_transport(
-                endpoint,
-                payload,
-                request_timeout,
-                bearer_token=self.bridge_key,
-            )
-        )
+        self.transport = transport
         self.timeout = timeout
 
-    def _invoke_bridge(
+    def _invoke_host(
         self,
         resource: str,
         tool_name: str,
         arguments: Mapping[str, Any],
-        timeout: int | None = None,
     ) -> Mapping[str, Any]:
         response = self.transport(
-            f"{self.bridge_url}/invoke",
-            {
-                "resource": resource,
-                "tool": tool_name,
-                "args": dict(arguments),
-            },
-            self.timeout if timeout is None else timeout,
+            {"resource": resource, "tool": tool_name, "args": dict(arguments)},
+            self.timeout,
         )
         if isinstance(response, Mapping):
             return response
@@ -200,8 +128,11 @@ class McpGateway:
         if tool_name in STATE_TOOLS:
             raise PermissionError(f"SOC state is owned by the composition: {tool_name}")
         started = time.monotonic()
-        response = self._invoke_bridge(resource, tool_name, arguments)
-        latency_ms = round((time.monotonic() - started) * 1000)
+        response = dict(self._invoke_host(resource, tool_name, arguments))
+        host_latency = response.pop("_host_latency_ms", None)
+        latency_ms = host_latency if type(host_latency) is int and host_latency >= 0 else round(
+            (time.monotonic() - started) * 1000
+        )
         self.raw_directory.mkdir(parents=True, exist_ok=True)
         raw_path = self.raw_directory / f"{call_id}.json"
         raw_path.write_text(

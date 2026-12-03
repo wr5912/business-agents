@@ -28,11 +28,9 @@ class IncidentStages:
                     'run_id': run_id, 'report_revision': 1, 'status': 'evidence_failed', 'llm_invoked': False}
         self.started = time.monotonic()
         self.read_concurrency = read_concurrency
-        self.args = evidence.parse_args(['--incident-id', incident, '--output-dir', str(self.output / 'fusion'),
-                                         '--list-timezone', 'Asia/Shanghai'], require_bridge=False)
-        self.gateway = McpGateway(bridge_url='native-soc', bridge_key='in-process-only',
-                                  raw_directory=self.output / 'fusion' / 'raw',
-                                  transport=lambda _url, payload, timeout: request('soc', payload, timeout))
+        self.args = evidence.EvidenceSettings(incident, self.output / 'fusion')
+        self.gateway = McpGateway(raw_directory=self.output / 'fusion' / 'raw',
+                                  transport=lambda payload, timeout: request('soc', payload, timeout))
         self.phase = 'bind'
         self.basic = None
         self.rendered = None
@@ -41,8 +39,15 @@ class IncidentStages:
         rows = read_json(self.output / 'fusion' / 'call-ledger.audit.json')
         self.run.update(mcp_calls=len(rows), mcp_failures=sum(row['status'] == 'failed' for row in rows))
 
+    def plan_alerts(self):
+        self.runner = evidence.AuditRunner(self.gateway)
+        self.discovery = evidence.plan_alerts(self.args, self.runner)
+        self.phase = 'basic'
+        return {'alert_ids': self.discovery[2]}
+
     def collect_basic(self):
-        self.basic, self.runner = evidence.collect_basic(self.args, gateway=self.gateway)
+        self.basic = evidence.collect_basic(self.args, self.runner, self.discovery)
+        self.discovery = None
         if self.basic is None:
             self.ledger()
             self.run.update(route='fast_classification', status='completed',
@@ -164,7 +169,7 @@ class IncidentStages:
         rendered = None
         if phase == 'bind':
             self.run['judgement_id'] = value['judgement_id']
-            self.phase = 'basic'
+            self.phase = 'plan_alerts'
         elif phase == 'finish':
             return self.finish(value or {})
         else:
@@ -174,17 +179,17 @@ class IncidentStages:
                 **(rendered or {})}
 
     def process(self, phase):
-        handler = {'basic': self.collect_basic, 'enrich': self.enrich, 'write': self.write}[phase]
+        handler = {'plan_alerts': self.plan_alerts, 'basic': self.collect_basic, 'enrich': self.enrich, 'write': self.write}[phase]
         try:
             with contextlib.redirect_stdout(sys.stderr):
-                if phase in ('basic', 'enrich'):
+                if phase in ('plan_alerts', 'basic', 'enrich'):
                     remaining = int(1800 - (time.monotonic() - self.started))
                     if remaining <= 0:
                         raise TimeoutError('analysis deadline exceeded')
                     signal.alarm(remaining)
                 return handler()
         except Exception as error:
-            if phase not in ('basic', 'enrich'):
+            if phase not in ('plan_alerts', 'basic', 'enrich'):
                 raise
             self.run['error_type'] = type(error).__name__
             self.phase = 'write'

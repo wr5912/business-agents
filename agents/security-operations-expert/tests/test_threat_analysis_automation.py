@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 from pathlib import Path
-from unittest.mock import MagicMock, patch
+from unittest.mock import MagicMock
 
 
 ROOT = Path(__file__).resolve().parents[1] / "assets/threat-judgement"
@@ -100,43 +100,25 @@ class TestThreatAnalysisAutomation:
             _require_structured_target(target, row['ref'])
             _require_observed_target(target, five_source, row['ref'])
 
-    def test_gateway_sends_legacy_contract_to_authorized_run_bridge(self) -> None:
-        class Response:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *_args):
-                return False
-
-            def read(self):
-                return json.dumps({
-                    "status": "success", "status_code": 200,
-                    "result": {"data": {"incidentId": "INC-20261010-000001"}},
-                }).encode()
-
-        with tempfile.TemporaryDirectory() as directory:
-            gateway = McpGateway(
-                bridge_url="http://127.0.0.1:3000/run-bridge",
-                bridge_key="test-run-key",
-                raw_directory=Path(directory),
-            )
-            with patch("mcp_gateway.urllib.request.urlopen", return_value=Response()) as urlopen:
-                result = gateway.invoke(
-                    call_id="C000001",
-                    resource="ai_soc_correlate",
-                    tool_name="ai_soc_correlate__get_correlate_incident_by_incident_id",
-                    arguments={"incidentId": "INC-20261010-000001"},
-                )
-
-        request = urlopen.call_args.args[0]
-        assert ("http://127.0.0.1:3000/run-bridge/invoke") == (request.full_url)
-        assert ("Bearer test-run-key") == (request.get_header("Authorization"))
-        assert ({
-                "resource": "ai_soc_correlate",
-                "tool": "ai_soc_correlate__get_correlate_incident_by_incident_id",
-                "args": {"incidentId": "INC-20261010-000001"},
-            }) == (json.loads(request.data))
-        assert ("INC-20261010-000001") == (result.data["incidentId"])
+    def test_gateway_archives_host_reply_without_transport_metadata(self, tmp_path) -> None:
+        reply = {"status": "success", "status_code": 200,
+                 "result": {"data": {"incidentId": "INC-20261010-000001"}}}
+        transport = MagicMock(return_value={**reply, "_host_latency_ms": 23})
+        gateway = McpGateway(raw_directory=tmp_path, transport=transport)
+        result = gateway.invoke(
+            call_id="C000001",
+            resource="ai_soc_correlate",
+            tool_name="ai_soc_correlate__get_correlate_incident_by_incident_id",
+            arguments={"incidentId": "INC-20261010-000001"},
+        )
+        transport.assert_called_once_with({
+            "resource": "ai_soc_correlate",
+            "tool": "ai_soc_correlate__get_correlate_incident_by_incident_id",
+            "args": {"incidentId": "INC-20261010-000001"},
+        }, 120)
+        assert result.data["incidentId"] == "INC-20261010-000001"
+        assert result.latency_ms == 23
+        assert json.loads(Path(result.raw_response_file).read_text()) == reply
 
     @pytest.mark.parametrize("name", [
         "create_incident_judgement_claim", "update_incident_judgement_result",
@@ -145,8 +127,6 @@ class TestThreatAnalysisAutomation:
     def test_python_gateway_cannot_write_soc_state(self, name) -> None:
         transport = MagicMock()
         gateway = McpGateway(
-            bridge_url="http://127.0.0.1:3000/run-bridge",
-            bridge_key="test-run-key",
             raw_directory=Path("/unused"),
             transport=transport,
         )
