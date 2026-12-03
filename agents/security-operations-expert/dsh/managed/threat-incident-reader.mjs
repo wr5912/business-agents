@@ -1,4 +1,4 @@
-import { runtimeRequire as resolveRuntimeRequire } from '../runtime-require.mjs'
+import { runtimeRequire as resolveRuntimeRequire } from './runtime-require.mjs'
 
 const GROUP_TARGET_META_KEY = 'io.deepseek.dsh/mcp-group-target'
 const runtimeRequire = resolveRuntimeRequire()

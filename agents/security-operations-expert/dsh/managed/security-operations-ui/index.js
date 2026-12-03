@@ -546,7 +546,7 @@ export async function apply(ctx, config = {}, dependencies = {}) {
           const read = async id => {
             if (!readerPromise) readerPromise = (async () => {
               const createReader = dependencies.createIncidentResourceReader
-                ?? (await import('../threat-analysis/mcp-group-bridge.mjs')).createIncidentResourceReader
+                ?? (await import('../threat-incident-reader.mjs')).createIncidentResourceReader
               return createReader({ groupUrl, fetch: runtime.groupFetch(groupId), requestTimeoutMs: 15000 })
             })()
             return (await readerPromise).read(id)

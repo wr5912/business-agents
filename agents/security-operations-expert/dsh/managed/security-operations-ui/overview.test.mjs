@@ -332,3 +332,42 @@ test('现行取证和提交只使相关卡片缓存失效，下次仍按权威�
   const refreshed = (await readNotifications()).items.find(item => item.incidentId === idA)
   assert.equal(refreshed.isRead, false, '只有权威版本变化才让已有卡片变为未读')
 })
+
+test('展开通知使用当前 MCP 资源读取研判状态', async t => {
+  const { notificationEvents, ctx, start, invoke } = createOverviewFixture(t)
+  const incidentId = 'INC-20261121-000001'
+  const uri = 'mcp-group:/threat-analysis-runtime/ai-soc-correlate/t/incident'
+  const targetKey = 'io.deepseek.dsh/mcp-group-target'
+  const digest = 'a'.repeat(64)
+  const target = 'http://fixture.invalid/mcp/groups/threat-analysis-runtime/v2'
+  ctx.mcpSessionManager = {
+    groupUrl: () => target,
+    groupFetch: () => async (url, options) => {
+      assert.equal(String(url), target)
+      if (options?.method === 'GET') return new Response(null, { status: 405 })
+      const { id, method, params } = JSON.parse(options.body)
+      if (method === 'notifications/initialized') return new Response(null, { status: 202 })
+      if (method === 'server/discover') return Response.json({ jsonrpc: '2.0', id, error: { code: -32601, message: 'Method not found' } })
+      const results = {
+        initialize: { protocolVersion: params?.protocolVersion, capabilities: { resources: {} }, serverInfo: { name: 'fixture', version: '1.0.0' } },
+        'resources/templates/list': { resourceTemplates: [{ name: 'get_correlate_incident_by_incident_id', uriTemplate: `${uri}{?incidentId}` }],
+          _meta: { [targetKey]: { version: 2, digest } } },
+      }
+      if (method === 'resources/read') {
+        assert.equal(params.uri, `${uri}?incidentId=${incidentId}`)
+        assert.deepEqual(params._meta[targetKey], { digest })
+        results[method] = { contents: [{ uri: params.uri, text: JSON.stringify({ code: 200,
+          data: { incidentId, judgeStatus: 'DONE', judgeStateVersion: 2 } }) }] }
+      }
+      assert.ok(results[method], method)
+      return Response.json({ jsonrpc: '2.0', id, result: results[method] })
+    },
+  }
+  await start()
+  notificationEvents.set(incidentId, { eventKey: incidentId, topic: 'notify.ws.incident', type: 'INCIDENT',
+    userNames: ['admin'], receivedAt: Date.now(), payload: { type: 'INCIDENT', incident_id: incidentId } })
+
+  const response = await invoke('/api/security-operations/incidents/state', 'POST', JSON.stringify({ incidentIds: [incidentId], refresh: true }))
+  assert.equal(response.status, 200)
+  assert.deepEqual(response.body.items.map(({ state, fresh }) => ({ state, fresh })), [{ state: 'completed', fresh: true }])
+})
