@@ -244,14 +244,25 @@ test('编排输入拒绝后沿用原取证纠正一次，回执未知时停在�
 })
 
 test('只给无规则建议原因时，原生管线补齐空数组并保留原结论', async t => {
-  const decision = { verdict: '误报' }
+  const rootClaims = [{ claim: '证据仅支持扫描行为', refs: ['R001'], weight: 0.6 }]
+  const decision = { verdict: '误报', claims: structuredClone(rootClaims) }
   const no_suggestion_reason = { kind: 'no_rule_issue', detail: '本次未发现规则问题。' }
   const f = await fixture(t, { submissionGuard: true })
   const result = await f.execute(submit, { run_id: caseRun,
-    outcome: { kind: 'result_v2', decision, suggestions: { no_suggestion_reason } } })
+    outcome: { kind: 'result_v2', claims: rootClaims, decision, suggestions: { no_suggestion_reason } } })
   assert.equal(result.isError, false)
   assert.deepEqual(f.calls[0].args, { run_id: caseRun,
     outcome: { kind: 'result_v2', decision, suggestions: { no_suggestion_reason, items: [] } } })
+})
+
+test('顶层主张与结论不一致时保留输入并交由 Schema 拒绝', async t => {
+  const f = await fixture(t, { submissionGuard: true,
+    mcpError: () => '组合输入无效：/outcome must NOT have additional properties' })
+  const outcome = { kind: 'result_v2', decision: { claims: [] },
+    claims: [{ claim: '与原结论不一致', refs: ['R001'], weight: 0.6 }] }
+  const result = await f.execute(submit, { run_id: caseRun, outcome })
+  assert.deepEqual(f.calls[0].args.outcome, outcome)
+  assert.equal(result.error?.info?.code, 'THREAT_SUBMIT_INPUT_INVALID')
 })
 
 test('原生提交从同一次运行交付完整报告', async t => {

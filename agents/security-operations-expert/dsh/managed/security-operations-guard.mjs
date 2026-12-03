@@ -6,6 +6,7 @@
  */
 
 import { createHash, randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { canonicalToolName } from './mcp-tool-identity.mjs'
 import { guardEchoViolations as echoViolations, structuredSummary as structuredEchoSummary } from './inspection-report-card/advice.mjs'
 import { canWriteWorkspace, isWorkspacePath, resolveWorkspacePath } from './workspace-boundary.mjs'
@@ -930,11 +931,16 @@ export function apply(ctx, _config, dependencies = {}) {
       if (ordered && (state.phase !== 'claimed' || args?.run_id !== state.runId)) return blocked()
       const refusal = threatSubmissionBlock(exec, canonicalName, turn)
       if (refusal) return refusal
-      const { outcome } = args
-      const { suggestions } = outcome
-      if (outcome.kind === 'result_v2' && isRecord(suggestions)
-        && Object.keys(suggestions).length === 1 && Object.hasOwn(suggestions, 'no_suggestion_reason')) {
-        exec.arguments = { ...args, outcome: { ...outcome, suggestions: { ...suggestions, items: [] } } }
+      if (args.outcome.kind === 'result_v2') {
+        const outcome = { ...args.outcome }
+        const { suggestions } = outcome
+        if (Array.isArray(outcome.claims) && isDeepStrictEqual(outcome.claims, outcome.decision?.claims)) {
+          delete outcome.claims
+        }
+        if (isRecord(suggestions) && Object.keys(suggestions).length === 1 && Object.hasOwn(suggestions, 'no_suggestion_reason')) {
+          outcome.suggestions = { ...suggestions, items: [] }
+        }
+        exec.arguments = { ...args, outcome }
       }
       if (!direct) authorizedScheduledSubmissions.set(exec, turn.user.data.id)
       const reply = await next()
