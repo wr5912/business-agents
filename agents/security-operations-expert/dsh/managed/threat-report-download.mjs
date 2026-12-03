@@ -331,7 +331,7 @@ const unknownReport = '本次报告状态未知，未提供附件；请核对同
 function executionFailure(operation, error) {
   const code = error?.info?.code
   if (operation === SUBMIT) {
-    if (code === 'THREAT_SUBMISSION_BLOCKED' || code === 'THREAT_OUTCOME_FORMAT') return error.message
+    if (['THREAT_SUBMISSION_BLOCKED', 'THREAT_OUTCOME_FORMAT', 'THREAT_SUBMIT_INPUT_INVALID'].includes(code)) return error.message
     if (code === 'INVALID_ARGS' || error?.message?.startsWith('组合输入无效：')) {
       return '提交参数校验未通过，尚未启动提交编排。请停止本轮提交，保留原取证记录和已有结论。'
     }
@@ -380,12 +380,12 @@ function registerDelivery(ctx) {
     if (allowedArtifacts.has(exec.callId)) return { ...decision, content: asText('已处理原研判报告制品读取回执。') }
     const operation = operationOf(exec)
     if (!operation || exec.signal.aborted) return decision
+    if (result.isError) return { ...decision, content: asText(executionFailure(operation, result.error)) }
     let runId, source
     try { source = sourceOf(exec) } catch {
       // 调用来源失配时不消费结果、也不暴露原始组回执。
       return { ...decision, content: asText(unknownReport) }
     }
-    if (result.isError) return { ...decision, content: asText(executionFailure(operation, result.error)) }
     try {
       const value = unwrap(result.value)
       if (operation === SUBMIT && !value.results) return decision

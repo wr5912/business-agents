@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { apply, createSessionReportHandler, inject } from '../dsh/managed/threat-report-download.mjs'
+import { apply as applyGuard } from '../dsh/managed/security-operations-guard.mjs'
 
 // 装载与原生工具、会话事件和附件执行使用本地锁定版本。MCP 数据和连接为固定夹具。
 const anchor = process.env.DSH_MCP_CLIENT_ANCHOR ?? join(process.env.DSH_INSTALL_DIR ?? '/opt/dsh/packages/mcp/mcp-client', 'package.json')
@@ -60,8 +61,7 @@ async function fixture(t, options = {}) {
   }, { surfaceOp: 'append' })
   let targetDigest = 'a'.repeat(64)
   const groupResolver = { resolveTool(id, raw) {
-    assert.equal(id, group, '仅解析固定组，不触达底层 SOC')
-    return rawNames.includes(raw) && options.missing !== raw ? named(raw) : undefined
+    return id === group && rawNames.includes(raw) && options.missing !== raw ? named(raw) : undefined
   }, currentGroup(id, version) {
     assert.equal(id, group); assert.equal(version, 2)
     return { targetDigest }
@@ -100,7 +100,7 @@ async function fixture(t, options = {}) {
       inputSchema: raw === submit ? { type: 'object', required: ['run_id', 'outcome'],
         properties: { run_id: { type: 'string' }, outcome: { type: 'object' } } } : { type: 'object' },
       async call(args, exec) {
-        const error = options.mcpError?.(raw)
+        const error = options.mcpError?.(raw, args)
         if (error) {
           calls.push({ raw, args, exec })
           return { isError: true, content: [{ type: 'text', text: error }] }
@@ -119,10 +119,12 @@ async function fixture(t, options = {}) {
   const agent = { id: session.id, session }
   const scope = createScope(ctx, agent)
   agent.ctx = scope.ctx
+  const guard = options.submissionGuard && await ctx.plugin({ name: 'threat-submission-guard-test',
+    inject: ['tools', 'mcpSessionManager'], apply: applyGuard })
   const plugin = await ctx.plugin({ name: 'threat-report-test', inject,
     apply(inner) { return apply(inner) } })
   t.after(async () => {
-    try { await plugin.dispose(); await scope.dispose(); await services.dispose(); await ctx.fiber.dispose() }
+    try { await plugin.dispose(); await guard?.dispose(); await scope.dispose(); await services.dispose(); await ctx.fiber.dispose() }
     finally {
       if (prior === undefined) delete process.env.DSH_HOME; else process.env.DSH_HOME = prior
       if (priorAnchor === undefined) delete process.env.DSH_MCP_CLIENT_ANCHOR; else process.env.DSH_MCP_CLIENT_ANCHOR = priorAnchor
@@ -137,8 +139,8 @@ async function fixture(t, options = {}) {
   }, home, routes, async execute(raw, args, extra = {}) {
     const name = extra.name ?? named(raw)
     const scopeSignal = controller.signal
-    const turn = 1, step = 1, callId = 'tool-fixture-1'
-    if (!extra.noSource) {
+    const turn = 1, step = 1, callId = extra.callId ?? 'tool-fixture-1'
+    if (!extra.noSource && !extra.sameTurn) {
       session.append('turn/start', { turn })
       session.append('step/start', { turn, step })
       publishUser('fixture-request', extra.source ?? 'user')
@@ -206,6 +208,30 @@ test('原生交付保留未派发的格式纠正回执', async t => {
   const receipt = f.agent.session.snapshotEvents().find(event => event.type === 'tool/result')?.data
   assert.equal(receipt?.error?.code, 'THREAT_OUTCOME_FORMAT')
   assert.equal(receipt?.message.isError, true)
+})
+
+test('编排输入拒绝后沿用原取证纠正一次，回执未知时停在原调用', async t => {
+  const input = { run_id: caseRun, outcome: { kind: 'result_v2', decision: {} } }
+  const invalid = { ...input, outcome: { kind: 'result_v2', decision: { secondary: null } } }
+  const f = await fixture(t, { submissionGuard: true, mcpError: (raw, args) => {
+    if (raw === submit && args.outcome.decision.secondary === null) {
+      return '组合输入无效：/outcome/decision/secondary must be object；/outcome/kind must be equal to constant'
+    }
+  } })
+  const refused = await f.execute(submit, invalid)
+  assert.equal(refused.isError, true)
+  assert.match(refused.content[0].text, /\/outcome\/decision\/secondary.*尚未启动提交编排.*纠正/u)
+  const receipt = f.agent.session.snapshotEvents().find(event => event.type === 'tool/result')?.data
+  assert.equal(receipt?.error?.code, 'THREAT_SUBMIT_INPUT_INVALID')
+  const corrected = await f.execute(submit, input, { sameTurn: true, callId: 'corrected' })
+  assert.equal(corrected.isError, false)
+  assert.equal((await f.execute(submit, input, { sameTurn: true, callId: 'duplicate' })).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  assert.deepEqual(f.calls.map(call => call.raw), [submit, submit, artifact])
+  assert.equal(f.presented.length, 1)
+  const uncertain = await fixture(t, { submissionGuard: true, mcpError: () => '未收到 SOC 回执' })
+  assert.equal((await uncertain.execute(submit, input)).isError, true)
+  assert.equal((await uncertain.execute(submit, input, { sameTurn: true, callId: 'uncertain-retry' })).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  assert.deepEqual(uncertain.calls.map(call => call.raw), [submit])
 })
 
 test('原生提交从同一次运行交付完整报告', async t => {

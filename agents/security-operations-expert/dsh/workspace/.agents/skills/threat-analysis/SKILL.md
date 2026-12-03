@@ -26,7 +26,7 @@ description: "用于 SOC 威胁研判咨询、事件候选查询、单件或批�
 3. **按原运行的路径研判。** `status=full` 时，按 本 Skill 的「五源研判输入与输出」 使用当前会话模型和该次返回的 `evidence` 形成结构化基础结果。证据只来自本次冻结快照。若基础结果置信度严格低于 `low_confidence_threshold`，再按规范评估最多两条自然语言规则优化建议。名单快判 `status=fast` 直接使用冻结名单结论，跳过模型研判和规则建议。`status=failure` 表示已认领但证据不足。`rejected` 或 `unknown` 停在认领或取证回执，查询原运行。
 4. **用同一会话提交。** 使用原取证 `run_id` 调用 `submit_threat_judgement`，把 `outcome` 作为 JSON 对象传入。五源结果的 `outcome` 为 `{kind:"result_v2", decision, suggestions?}`。编排从原取证读取证据指纹、事件身份和引用原值，生成报告并回写 SOC。名单快判提交 `{kind:"fast"}`。已认领但无法完成时，提交 `{kind:"failure", reason:"EvidenceUnavailable"}`，或按实际原因用 `ModelUnavailable`、`NoValidJudgement`。规则建议只归档到原研判。
 
-   `outcome` 和其中的 `decision` 都用原生对象，不给对象套引号。只有守卫明确提示 `outcome` 格式无效、提交编排尚未启动并允许纠正时，才用同一取证 `run_id` 和已有结论纠正参数后再提交一次。
+   `outcome` 和其中的 `decision` 都用原生对象，不给对象套引号。可选字段没有值时省略，不传 `null`。只有回执明确说提交编排尚未启动且允许纠正时，才用同一取证 `run_id` 和已有结论按提示纠正参数并再提交一次。
 
    编排返回同案 `validation_failed` 和 `repair_field` 时，使用相同取证 `run_id` 提交一次 `{kind:"repair_v2", failed_run_id, patch}`。`failed_run_id` 填校验失败回执的提交运行号，`patch` 只含回执指定的字段。编排从原回执复用结论及其他字段。其余参数拒绝、守卫拦截、超时、回执不明或纠正后仍失败时，立即停止本轮提交，保留原取证和已有结论，只查询原运行并说明停点。经后续用户请求继续且确认 SOC 未回写时，沿用已有同案结论。
 
@@ -66,8 +66,8 @@ description: "用于 SOC 威胁研判咨询、事件候选查询、单件或批�
    - 真实告警：形成最小攻击链；或强单点事实同时证明恶意性质和成功结果。
    - 可疑：未形成最小攻击链，但存在无法被常规管理或安全软件合理解释的高特异性攻击单点。一般系统命令、资产盘点、规则命中、攻击名称不是可疑证据；缺失数据本身不是可疑证据。
    - 误报：未形成最小攻击链，也没有高特异性攻击单点。关键数据缺失但未观察到高疑行为时仍判“误报、低置信度”，并在 uncertainty_notes 说明缺口及其可能影响，不得声称已确认良性。
-5. secondary_findings 仅表示由事实确认、原始主张之外的一个最可能攻击模式；只能在 verdict=真实告警时输出对象，可疑或误报时必须为 null。type 必须是明确攻击模式，不得写攻击阶段、工具名或中性行为。
-6. primary_claim.result=支持时 verdict 必须为真实告警；原始主张未获支持但 secondary_findings 成立时 verdict 也为真实告警。
+5. `decision.secondary` 仅表示由事实确认、原始主张之外的一个最可能攻击模式。只在真实告警且该发现成立时提交对象，其余情况省略此字段。`type` 写明确的攻击模式。
+6. `primary_result` 为“支持”时，结论须为真实告警。原始主张未获支持但 `secondary` 成立时，结论也为真实告警。
 7. counter_evidence 只放与主张直接冲突的事实或完整良性解释。缺失、空查询和情报未命中不是反向证据，只写 uncertainty_notes。
 
 【置信度】

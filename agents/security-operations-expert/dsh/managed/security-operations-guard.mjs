@@ -475,6 +475,7 @@ const ORDERED_THREAT_REQUEST = '按待研判队列顺序办理一件威胁事件
 const THREAT_SUBMIT = 'mcp__threat-compositions__submit_threat_judgement'
 const THREAT_PREPARE = 'mcp__threat-compositions__prepare_threat_evidence'
 const THREAT_OUTCOME_FORMAT = 'THREAT_OUTCOME_FORMAT'
+const THREAT_SUBMIT_INPUT_INVALID = 'THREAT_SUBMIT_INPUT_INVALID'
 
 function threatBlocked(message, code = 'THREAT_SUBMISSION_BLOCKED') {
   return { isError: true, error: { message, info: { code } },
@@ -503,9 +504,10 @@ function threatSubmissionBlock(exec, canonicalName, turn) {
       ? threatBlocked('本轮提交参数仍无效，请停止提交并核对原运行。')
       : threatBlocked('outcome 必须是 JSON 对象，尚未启动提交编排。请使用同一取证运行和已有结论，按工具 Schema 纠正参数后再提交一次。', THREAT_OUTCOME_FORMAT)
   }
-  // 首次调用被本地格式守卫挡下时，后续对象提交才是首次编排请求。
+  // 只有首个调用的原生回执明确表示编排未启动，才允许纠正一次。
   const first = receiptOf(prior[0])
-  const attempts = first?.message.isError === true && first.error?.code === THREAT_OUTCOME_FORMAT ? prior.slice(1) : prior
+  const attempts = first?.message.isError === true && [THREAT_OUTCOME_FORMAT, THREAT_SUBMIT_INPUT_INVALID].includes(first.error?.code)
+    ? prior.slice(1) : prior
   if (!attempts.length && outcome.kind !== 'repair_v2') return
   if (attempts.length > 1) return threatBlocked('本轮已尝试提交及修正，请报告实际停点并查询原提交运行。')
   const receipt = receiptOf(attempts[0])?.message
@@ -919,7 +921,19 @@ export function apply(ctx, _config, dependencies = {}) {
     }
     if (tool === THREAT_SUBMIT) {
       if (ordered && (state.phase !== 'claimed' || args?.run_id !== state.runId)) return blocked()
-      return threatSubmissionBlock(exec, canonicalName, turn) ?? next()
+      const refusal = threatSubmissionBlock(exec, canonicalName, turn)
+      if (refusal) return refusal
+      const reply = await next()
+      const message = reply.error?.message
+      const prefix = '组合输入无效：'
+      // 平台在创建执行记录前完成输入校验，只保留字段路径。
+      if (reply.isError && !signal?.aborted && message?.startsWith(prefix)) {
+        const paths = message.slice(prefix.length).matchAll(/(?:^|；)(\/[\w-]+(?:\/[\w-]+)*)(?=[: ])/gu)
+        const fields = [...new Set(Array.from(paths, match => match[1]))]
+        const detail = fields.length ? `（${fields.join('、')}）` : ''
+        return threatBlocked(`提交参数校验未通过${detail}，尚未启动提交编排。若本轮尚未纠正提交参数，按工具 Schema 用同一取证运行和已有结论纠正一次；否则停止并查询原运行。`, THREAT_SUBMIT_INPUT_INVALID)
+      }
+      return reply
     }
     const id = args?.incident_id
     if (state.seen.has(id)) return threatBlocked('本轮已尝试认领该事件，请核对原运行。')
