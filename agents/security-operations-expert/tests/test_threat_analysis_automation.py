@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
 
-ROOT = Path(__file__).resolve().parents[1] / "dsh/managed/threat-judgement"
+ROOT = Path(__file__).resolve().parents[1] / "assets/threat-judgement"
 sys.path.insert(0, str(ROOT))
 
 from mcp_gateway import FIXED_RUNTIME_TOOLS, McpGateway  # noqa: E402

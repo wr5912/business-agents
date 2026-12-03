@@ -1,6 +1,6 @@
 ---
 name: threat-analysis
-description: "用于 SOC 威胁研判咨询、事件候选查询、单件或批量研判、已有定时研判任务的停用，以及历次研判和报告回查。仅整理用户提供的材料、主动探测或单独处置时不使用本 Skill。"
+description: "用于 SOC 威胁研判咨询、事件候选查询、单件或批量研判，以及历次研判和报告回查。仅整理用户提供的材料、主动探测或单独处置时不使用本 Skill。"
 ---
 
 # 威胁事件研判
@@ -16,26 +16,17 @@ description: "用于 SOC 威胁研判咨询、事件候选查询、单件或批�
 | 咨询能否研判、如何研判 | 按实际可用能力说明 | 不认领、不启动研判 |
 | 查询威胁事件或待研判候选 | `threat-analysis-runtime` 的只读工具 `get_correlate_incident`；查询待研判候选时传 `judgeStatus: "NONE"` | 返回真实候选和分页范围，不认领 |
 | 正式研判一个或多个事件 | `prepare_threat_evidence` → 本会话研判 → `submit_threat_judgement` | 交付逐事件结果或实际停点 |
-| 查看、暂停或删除已有定时研判任务 | 原生定时任务能力 | 核对旧任务的标识、状态及管理回执 |
 | 查询某事件的历次研判 | `emergency-action` 的只读资源模板 `get_correlate_incident_judgements`，填 `incidentId` | 返回有权查看的记录，不重新研判 |
 | 下载已选定的历史报告 | `get_threat_judgement_report` 编排 | 核验记录归属后取得原 HTML，不生成新报告 |
 
 ## 发现候选并发起研判
 
 1. **确定事件。** 用户明确要求研判且已给出有效的 `INC-YYYYMMDD-NNNNNN` 时，原样使用，不先查候选。未给事件 ID 时，按用户提供的条件查候选，展示事件身份、时间、筛选或排序依据及实际分页范围；未指定时间，不自行补设。已明确要求研判且只有一个可核实的匹配事件时，直接继续。
-2. **按用户选择取证。** “刚才第一个”或“前三个”只对应已展示的同一批合格候选及其顺序。查不到、查询失败、结果缺页或数量不足时分别说明。去重后按选择顺序逐案调用 `prepare_threat_evidence({incident_id})`，每批最多 10 件。不同请求不合并。只读、仅预览或已取消的请求不认领。
+2. **按用户选择取证。** “刚才第一个”或“前三个”只对应已展示的同一批合格候选及其顺序。查不到、查询失败、结果缺页或数量不足时分别说明。去重后按选择顺序逐案调用 `prepare_threat_evidence({incident_id})`，每批最多 10 件。不同请求不合并。只读、仅预览或已取消的请求不认领。 收到「按待研判队列顺序办理一件威胁事件」时，沿只读候选当前页顺序办理。只有回执明确为认领冲突 409 且允许跳过，才尝试当前页下一件。认领成功即停止选案。
 3. **按原运行的路径研判。** `status=full` 时，按 本 Skill 的「五源研判输入与输出」 使用当前会话模型和该次返回的 `evidence` 形成结构化基础结果。证据只来自本次冻结快照。若基础结果置信度严格低于 `low_confidence_threshold`，再按规范评估最多两条自然语言规则优化建议。名单快判 `status=fast` 直接使用冻结名单结论，跳过模型研判和规则建议。`status=failure` 表示已认领但证据不足。`rejected` 或 `unknown` 停在认领或取证回执，查询原运行。
 4. **用同一会话提交。** 使用原取证 `run_id` 调用 `submit_threat_judgement`，把 `outcome` 作为 JSON 对象传入。五源结果的 `outcome` 为 `{kind:"result_v2", decision, suggestions?}`。编排从原取证读取证据指纹、事件身份和引用原值，生成报告并回写 SOC。名单快判提交 `{kind:"fast"}`。已认领但无法完成时，提交 `{kind:"failure", reason:"EvidenceUnavailable"}`，或按实际原因用 `ModelUnavailable`、`NoValidJudgement`。规则建议只归档到原研判。
 
    只有同案回执返回 `validation_failed` 且给出 `repair_field` 时才修正一次。使用相同取证 `run_id`，提交 `{kind:"repair_v2", failed_run_id, patch}`。`failed_run_id` 填校验失败回执的提交运行号，`patch` 只含回执指定的字段。编排从原回执复用结论及其他字段。参数拒绝、提交守卫拦截、超时、回执不明或修正后仍失败时，立即停止本轮提交。保留原取证和已有结论，只查询原运行并说明停点。经后续用户请求继续且确认 SOC 未回写时，沿用已有同案结论。
-
-## 定时研判任务
-
-使用原生 `schedule_list`、`schedule_view` 与 `schedule_edit` 查看、暂停或删除任务。编辑携带原任务最新的 `expectedUpdatedAt`。旧的 `version:1` 任务及自由文本自动研判提醒只提示用户当前状态。
-
-新任务仅在登录试点实例开放。用户通过独立消息发送首行 `开启自动研判`，以下各行给出完整 RRULE，明确同意由当前登录会话在每次到期时办理至多一件。复用原生 `schedule_create`，原样传入 RRULE，使用 `target:"this_session"` 及精确提示 `{"type":"threat-analysis.pending","version":2,"batchSize":1}`。单次使用原生 RRULE 的 `COUNT=1`。仅按实际创建回执告知结果。暂停、规则变化或试点失效后，需要用户按同一方式重新登记新任务。
-
-当前原生提醒只有一个上述 `version:2` 指令时，先调用已注册的 `get_correlate_incident` 并传 `judgeStatus:"NONE"`。按工具回执的当前页顺序认领。只有明确 409 且回执允许跳过该事件时才继续当前页的下一件。认领成功后使用原取证运行，并提交一次。未核实的触发、身份、候选或写入回执，以及提交校验失败，均在发生处停止。保留已取得的证据与结论，报告原运行和实际停点。
 
 ## 历史记录与报告
 

@@ -14,8 +14,6 @@ import { assetOnboardingBackground, businessAccessRequest, deviceOfflineRequest,
 import { inventoryTargetForTurn, markNamedAccessSubmitted, namedAccessEndpoints, selectedAssetTargets,
   targetBindingProblem, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 import { selectTroubleshootingRun } from './security-report-source.mjs'
-import { admitOccurrence, currentTurn, hasQueuedHuman, pendingCandidates, pendingTool,
-  scheduledOccurrence, toolPayload } from './threat-schedule-pilot.mjs'
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager', 'llm']
@@ -456,13 +454,24 @@ function hasNativeFaultReport(events, sessionId, runId) {
   })
 }
 
-function activeUserTurn(agent) {
+// 原生上下文也记为 user/message；只有人工消息和原生日程是本轮业务请求。
+function currentTurn(agent, accepts = event => ['user', 'schedule'].includes(event.data?.source?.kind)) {
   const events = agent?.session?.snapshotEvents?.() ?? []
   const boundary = events.findLast(event => event.type === 'turn/start' || event.type === 'turn/end')
-  const user = events.findLast(event => event.type === 'user/message' && event.data?.source?.kind === 'user')
+  const user = events.findLast(event => event.type === 'user/message' && accepts(event))
   if (boundary?.type === 'turn/start' && typeof user?.data?.id === 'string' && user.seq > boundary.seq) return { events, boundary, user }
 }
 
+function activeUserTurn(agent) {
+  return currentTurn(agent, event => event.data?.source?.kind === 'user')
+}
+
+function hasQueuedHuman(agent) {
+  return [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])].some(item => item?.source?.kind === 'user')
+}
+
+const THREAT_PENDING = 'mcp__threat-analysis-runtime__get_correlate_incident'
+const ORDERED_THREAT_REQUEST = '按待研判队列顺序办理一件威胁事件'
 const THREAT_SUBMIT = 'mcp__threat-compositions__submit_threat_judgement'
 const THREAT_PREPARE = 'mcp__threat-compositions__prepare_threat_evidence'
 
@@ -471,10 +480,7 @@ function threatBlocked(message) {
     content: [{ type: 'text', text: message }] }
 }
 
-function threatSubmissionBlock(exec, canonicalName) {
-  const turn = currentTurn(exec.agent)
-  if (turn?.user.data.source?.kind !== 'user' || exec.parent || hasQueuedHuman(exec.agent))
-    return '没有可核对的本轮用户请求，本次未提交研判。'
+function threatSubmissionBlock(exec, canonicalName, turn) {
   const { run_id: run, outcome } = exec.arguments ?? {}
   if (typeof run !== 'string' || !run || !outcome || typeof outcome !== 'object' || Array.isArray(outcome)) {
     return '提交参数校验未通过，尚未启动提交编排。请停止本轮提交，保留原取证记录和已有结论。'
@@ -506,6 +512,23 @@ function threatSubmissionBlock(exec, canonicalName) {
     } catch { /* 只有明确的校验回执才可修正。 */ }
   }
   return '修正须匹配本轮同案校验回执的运行和允许字段，请查询原运行。'
+}
+
+function toolPayload(reply) {
+  if (!reply || reply.isError || reply.error) return
+  try {
+    return reply.structuredContent ?? JSON.parse(reply.content?.filter(block => block.type === 'text').map(block => block.text).join(''))
+  } catch { return }
+}
+
+function pendingCandidates(reply) {
+  const value = toolPayload(reply)
+  if (Number(value?.code) !== 200 || value._truncated || value.data?._truncated) return []
+  const data = value.data
+  const rows = Array.isArray(data) ? data : data?.records ?? data?.items ?? data?.list ?? data?.content ?? data?.rows
+  if (!Array.isArray(rows)) return []
+  return rows.filter(row => /^INC-\d{8}-\d{6}$/.test(row?.incidentId)
+    && (row.judgeStatus == null || row.judgeStatus === 'NONE')).map(row => row.incidentId)
 }
 
 function userText(event) {
@@ -822,7 +845,15 @@ export function apply(ctx, _config, dependencies = {}) {
     }
   }
   // 角色职责限制不依赖实例是否需要登录。
+  const retiredProviders = new Set(['threat-analysis-automation', 'threat-analysis-delivery'])
   ctx.on('agent/created', ({ agent }) => {
+    if (retiredProviders.has(agent.model?.current()?.provider)) {
+      const native = route => route?.model && route.provider && !retiredProviders.has(route.provider)
+      const route = agent.session.snapshotEvents().findLast(event =>
+        event.type === 'request/header' && native(event.data?.header?.config))?.data.header.config
+        ?? (native(agent.options) ? agent.options : undefined)
+      if (route) agent.model.select(route)
+    }
     if (!restrictionDeferred(agent, true)) restrictAgent(agent)
   })
   ctx.on('agent/pre-step', async ({ agent, messages, step }, next) => {
@@ -841,74 +872,66 @@ export function apply(ctx, _config, dependencies = {}) {
     if (reason !== undefined) ctx.logger?.warn?.(`security guard denied tool=${exec.name} call=${String(exec.callId)} reason=${reason}`)
     return reason
   })
-  const threatStarts = new WeakMap()
-  const scheduledThreats = new WeakMap()
+  const threatTurns = new WeakMap()
   ctx.on('tools/execute', async (exec, next) => {
     const tool = canonicalName(exec.name)
-    if (![pendingTool, THREAT_PREPARE, THREAT_SUBMIT].includes(tool)) return next()
+    if (![THREAT_PENDING, THREAT_PREPARE, THREAT_SUBMIT].includes(tool)) return next()
     const { agent, signal, arguments: args } = exec
     const turn = currentTurn(agent)
-    if (turn?.user.data.source?.kind === 'schedule') {
-      const blocked = () => threatBlocked('本次定时发生项未获准继续，或已到达办理上限。请核对原运行。')
-      const occurrence = scheduledOccurrence(turn.user), session = agent.session
-      const stillCurrent = () => currentTurn(agent)?.user.data.id === occurrence.messageId && !hasQueuedHuman(agent)
-      if (!occurrence || exec.parent || delegationDepth(agent) !== 0 || !session.id || !stillCurrent()) return blocked()
-      let state = scheduledThreats.get(session)
-      if (state?.messageId !== occurrence.messageId) state = undefined
-      if (tool === pendingTool) {
-        if (state || args?.judgeStatus !== 'NONE') return blocked()
-        state = { messageId: occurrence.messageId, phase: 'waiting', candidates: [] }
-        scheduledThreats.set(session, state)
-        let admitted
-        try { admitted = await admitOccurrence(ctx, session.id, occurrence, signal) }
-        catch { signal?.throwIfAborted() }
-        if (!admitted || !stillCurrent()) return blocked()
-        const reply = await next()
-        state.candidates = [...new Set(pendingCandidates(reply))].slice(0, 10)
-        state.phase = 'candidates'
-        return reply
-      }
-      if (tool === THREAT_PREPARE) {
-        if (state?.phase !== 'candidates' || !args?.incident_id || state.candidates[0] !== args.incident_id) return blocked()
-        state.phase = 'stopped'
-        state.candidates.shift()
-        const reply = await next()
-        const value = toolPayload(reply), result = value?.ok === true ? value.result : undefined
-        if (result?.incident_id !== args.incident_id) return reply
-        if (result.status === 'rejected' && result.claim_status === 'rejected'
-          && result.error_code === 409 && result.skip_pending_candidate === true) state.phase = 'candidates'
-        else if (['full', 'fast', 'failure'].includes(result.status) && result.claim_status === 'claimed' && typeof result.run_id === 'string') {
-          state.runId = result.run_id
-          state.phase = 'claimed'
-        }
-        return reply
-      }
-      if (state?.phase !== 'claimed' || args?.run_id !== state.runId
-        || !['result_v2', 'fast', 'failure'].includes(args.outcome?.kind)) return blocked()
-      state.phase = 'stopped'
-      return next()
+    const direct = turn?.user.data.source?.kind === 'user'
+    if (tool === THREAT_PENDING && direct && userText(turn.user).trim() !== ORDERED_THREAT_REQUEST) return next()
+    const missing = () => threatBlocked(tool === THREAT_SUBMIT ? '没有可核对的本轮用户请求，本次未提交研判。'
+      : '没有可核对的本轮用户请求，本次未发起研判。')
+    const queued = () => threatBlocked('收到新的用户消息，请先处理改参或取消。本次未发起研判。')
+    if (!turn || exec.parent || delegationDepth(agent) !== 0) return missing()
+    if (hasQueuedHuman(agent)) return queued()
+    const { session } = agent
+    let state = threatTurns.get(session)
+    if (state?.turn !== turn.boundary.seq || state?.message !== turn.user.data.id) {
+      const authorization = direct ? Promise.resolve({ kind: 'direct' })
+        : Promise.resolve().then(() => ctx.get?.('businessRuntime')?.authorizeCurrentRequest?.(session.id, turn.user.data, signal))
+      state = { turn: turn.boundary.seq, message: turn.user.data.id, authorization, seen: new Set(), phase: 'new' }
+      threatTurns.set(session, state)
+    }
+    const request = await state.authorization
+    const current = currentTurn(agent)
+    if (!request || current?.user.data.id !== state.message || current.boundary.seq !== state.turn) return missing()
+    if (hasQueuedHuman(agent)) return queued()
+    const ordered = (request.kind === 'direct' ? userText(turn.user) : request.text)?.trim() === ORDERED_THREAT_REQUEST
+    const blocked = () => threatBlocked('请按本轮待研判清单顺序办理一件事件，并核对原运行。')
+    if (tool === THREAT_PENDING) {
+      if (!ordered) return next()
+      if (state.phase !== 'new' || args?.judgeStatus !== 'NONE') return blocked()
+      state.phase = 'waiting'
+      const reply = await next()
+      state.candidates = [...new Set(pendingCandidates(reply))].slice(0, 10)
+      state.phase = 'candidates'
+      return reply
     }
     if (tool === THREAT_SUBMIT) {
-      const message = threatSubmissionBlock(exec, canonicalName)
+      if (ordered && (state.phase !== 'claimed' || args?.run_id !== state.runId)) return blocked()
+      const message = threatSubmissionBlock(exec, canonicalName, turn)
       return message ? threatBlocked(message) : next()
     }
-    if (tool !== THREAT_PREPARE) return next()
-    const human = turn?.user.data.source?.kind === 'user' ? turn : undefined
-    const session = agent.session
-    const previous = threatStarts.get(session)
-    const seen = previous?.seq === human?.boundary.seq ? previous?.seen ?? new Set() : new Set()
-    const id = exec.arguments?.incident_id
-    let message
-    if (!human || exec.parent) message = '没有可核对的本轮用户请求，本次未发起研判。'
-    else if (seen.has(id)) message = '本轮已尝试认领该事件，请核对原运行。'
-    else if (seen.size >= 10) message = '本轮最多研判 10 件，请先核对已受理事件。'
-    else if (hasQueuedHuman(agent)) {
-      message = '收到新的用户消息，请先处理改参或取消。本次未发起研判。'
+    const id = args?.incident_id
+    if (state.seen.has(id)) return threatBlocked('本轮已尝试认领该事件，请核对原运行。')
+    if (state.seen.size >= 10) return threatBlocked('本轮最多研判 10 件，请先核对已受理事件。')
+    if (ordered && (state.phase !== 'candidates' || state.candidates[0] !== id || !id)) return blocked()
+    state.seen.add(id)
+    if (!ordered) return next()
+    state.phase = 'stopped'
+    state.candidates.shift()
+    const reply = await next()
+    const value = toolPayload(reply)
+    const result = value?.ok === true ? value.result : undefined
+    if (result?.incident_id !== id) return reply
+    if (result.status === 'rejected' && result.claim_status === 'rejected'
+      && result.error_code === 409 && result.skip_pending_candidate === true) state.phase = 'candidates'
+    else if (['full', 'fast', 'failure'].includes(result.status) && result.claim_status === 'claimed' && typeof result.run_id === 'string') {
+      state.runId = result.run_id
+      state.phase = 'claimed'
     }
-    if (message) return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
-    seen.add(id)
-    threatStarts.set(session, { seq: human.boundary.seq, seen })
-    return next()
+    return reply
   })
   const faultStarts = new WeakMap()
   ctx.on('tools/execute', async (exec, next) => {

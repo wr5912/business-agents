@@ -176,9 +176,6 @@
         maxDepth: 1
         agentPreset: security-operations-response-planning
 
-    - id: threat-schedule-retirement
-      name: /opt/dsh-managed/threat-schedule-retirement.mjs
-
     - id: threat-report-download
       name: /opt/dsh-managed/threat-report-download.mjs
 

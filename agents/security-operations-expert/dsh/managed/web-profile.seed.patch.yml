@@ -147,13 +147,14 @@
           - get_composition_details
       - id: threat-analysis-runtime
         serverName: threat-analysis-runtime
-        description: 威胁事件权威状态与研判资源的只读平台连接
+        description: 威胁事件候选列表与权威状态的只读平台连接
         enabled: true
         url: /mcp/groups/threat-analysis-runtime/v2
         headers: []
         tools:
           mode: selected
-          names: []
+          names:
+          - get_correlate_incident
       groups: []
       # 纳管底层来源仅供高层入口核对。
       sharedToken: ''

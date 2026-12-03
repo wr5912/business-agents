@@ -111,7 +111,7 @@ parent_direct_tools:
       - mcp__threat-compositions__get_composition_artifact
       - mcp__threat-compositions__get_composition_details
   threat-readonly-resources:
-    policy-response: get_correlate_incident
+    threat-analysis-runtime: get_correlate_incident
     emergency-action: get_correlate_incident_judgements
   delegates:
     - delegate_fault_analysis
