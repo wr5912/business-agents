@@ -14,8 +14,15 @@ const GROUP = 'threat-compositions'
 const SUBMIT = 'submit_threat_judgement'
 const HISTORY = 'get_threat_judgement_report'
 const ARTIFACT = 'get_composition_artifact'
-const RUN = /^run-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
+const RUN_ID = /run-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}/
+const RUN = new RegExp(`^${RUN_ID.source}$`)
+const PUBLIC_RUN_IDS = new RegExp(RUN_ID.source, 'giu')
+const RUN_LABELS = ['failed_run_id', 'run_id', '运行号', '运行编号', '提交运行']
+const PUBLIC_RUN_LABELS = new RegExp(RUN_LABELS.join('|'), 'giu')
+const labelPrefixes = RUN_LABELS.flatMap(label => Array.from({ length: label.length - 1 }, (_, i) => label.slice(0, i + 1)))
+const PARTIAL_INTERNAL_ID = new RegExp(`(?:run-[a-f0-9-]{0,35}|${labelPrefixes.join('|')})$`, 'iu')
 const INCIDENT = /^INC-\d{8}-\d{6}$/
+const THREAT_REQUEST = /\bINC-\d{8}-\d{6}\b|威胁(?:事件|研判)/iu
 const SHA256 = /^[0-9a-f]{64}$/
 const JUDGEMENT = /^(?!\.{1,2}$)[^\s\x00-\x1f\x7f/\\?#%]+$/u
 const LIMIT = 1024 * 1024
@@ -330,6 +337,32 @@ const historyFailure = ({ status, summary } = {}) => {
 const asText = text => [{ type: 'text', text }]
 const unknownReport = '本次报告状态未知，未提供附件。请按事件编号核对原研判记录。'
 
+const publicText = text => text.replace(PUBLIC_RUN_IDS, '（内部编号已省略）')
+  .replace(PUBLIC_RUN_LABELS, label => label === '提交运行' ? '提交回执' : '回执')
+
+async function* publicAssistantText(stream) {
+  const partial = new Map()
+  for await (const chunk of stream) {
+    if (chunk.type === 'text-delta') {
+      const text = publicText((partial.get(chunk.index) ?? '') + chunk.text)
+      // 标识可能跨多个模型分片；只保留可能尚未收全的尾部。
+      const split = text.search(PARTIAL_INTERNAL_ID)
+      partial.set(chunk.index, split < 0 ? '' : text.slice(split))
+      const ready = split < 0 ? text : text.slice(0, split)
+      if (ready) yield { ...chunk, text: ready }
+      continue
+    }
+    if (chunk.type === 'block-end' && chunk.block.type === 'text') {
+      const tail = partial.get(chunk.index)
+      if (tail) yield { type: 'text-delta', index: chunk.index, text: tail }
+      partial.delete(chunk.index)
+      yield { ...chunk, block: { ...chunk.block, text: publicText(chunk.block.text) } }
+      continue
+    }
+    yield chunk
+  }
+}
+
 function executionFailure(operation, error) {
   const code = error?.info?.code
   if (operation === SUBMIT) {
@@ -366,6 +399,30 @@ function registerDelivery(ctx) {
   const pendingFiles = new WeakMap()
   let pipeline
   const operationOf = exec => actual(exec, SUBMIT) ? SUBMIT : actual(exec, HISTORY) ? HISTORY : undefined
+
+  const active = new Map()
+  ctx.on('agent/pre-step', ({ agent, turn, signal }, next) => {
+    if (agent.session.header.agentPreset === 'security-operations-expert' && !agent.session.header.delegationDepth) {
+      active.set(agent.id, { session: agent.session, turn, signal })
+    }
+    return next()
+  })
+  ctx.on('agent/disposed', ({ agent }) => active.delete(agent.id))
+  ctx.on('llm/stream', (request, next) => {
+    const step = active.get(request.sessionId)
+    if (!step || request.purpose || step.signal !== request.signal) return next()
+    const events = step.session.snapshotEvents()
+    const start = events.findLast(event => event.type === 'turn/start')
+    if (start?.data.turn !== step.turn) return next()
+    const names = new Set(['prepare_threat_evidence', SUBMIT, HISTORY, 'get_composition_run', 'get_composition_details']
+      .map(resolveTool).filter(Boolean))
+    const inThreatTurn = events.some(event => event.seq > start.seq && (
+      (event.type === 'tool/call' && event.data.turn === step.turn && names.has(event.data.name))
+      || (event.type === 'user/message' && ['user', 'schedule'].includes(event.data.source?.kind)
+        && event.data.content?.some(block => block.type === 'text' && THREAT_REQUEST.test(block.text)))
+    ))
+    return inThreatTurn ? publicAssistantText(next()) : next()
+  })
 
   // 正文只允许本插件按本次调用核验后的制品 ID 在原生执行管线内取回。普通模型调用（包括程序子调用）不能读正文。
   ctx.tools.guard(exec => {

@@ -58,8 +58,8 @@ async function fixture(t, options = {}) {
   const ctx = new Context(), controller = new AbortController()
   const calls = [], nativeResults = [], routes = []
   let session
-  const publishUser = (id, kind) => session.append('user/message', {
-    role: 'user', id, source: { kind }, content: [{ type: 'text', text: '固定测试请求' }],
+  const publishUser = (id, kind, text = '固定测试请求') => session.append('user/message', {
+    role: 'user', id, source: { kind }, content: [{ type: 'text', text }],
   }, { surfaceOp: 'append' })
   let targetDigest = 'a'.repeat(64)
   const groupResolver = { resolveTool(id, raw) {
@@ -146,7 +146,19 @@ async function fixture(t, options = {}) {
   })
   return { agent, calls, nativeResults, attachments: ctx.get('attachments'), get presented() {
     return session.snapshotEvents().filter(event => event.type === 'deliverables/presented').map(event => event.data)
-  }, home, routes, async execute(raw, args, extra = {}) {
+  }, home, routes, async stream(chunks, { turn = 1, purpose, userText } = {}) {
+    if (userText) {
+      session.append('turn/start', { turn })
+      publishUser('fixture-chat-request', 'user', userText)
+    }
+    const signal = controller.signal
+    await ctx.waterfall('agent/pre-step', { agent, turn, step: 2, signal }, async () => ({ kind: 'enter', messages: [] }))
+    const streamed = []
+    for await (const chunk of ctx.waterfall('llm/stream', { sessionId: agent.id, purpose, signal }, async function* () {
+      yield* chunks
+    })) streamed.push(chunk)
+    return streamed
+  }, async execute(raw, args, extra = {}) {
     const name = extra.name ?? named(raw)
     const scopeSignal = controller.signal
     const turn = 1, step = 1, callId = extra.callId ?? 'tool-fixture-1'
@@ -275,6 +287,31 @@ test('原生提交从同一次运行交付完整报告', async t => {
   assert.match(result.content[0].text, /原件已核验/)
   assert.deepEqual(f.calls.map(call => call.raw), [submit, artifact])
   await assertPresented(f)
+})
+
+test('研判助手消息屏蔽跨分片的内部运行编号，保留后续工具参数和业务编号', async t => {
+  const f = await fixture(t)
+  await f.execute(submit, { run_id: caseRun, outcome: { kind: 'fast' } })
+  const text = `本次 ${incident}，取证 run_id 待复用，提交运行 ${platformRun}。`
+  const tool = { type: 'tool-call-delta', index: 1, argumentsDelta: JSON.stringify({ run_id: caseRun }) }
+  const chunks = [
+    { type: 'block-start', index: 0, blockType: 'text' },
+    ...[...text].map(part => ({ type: 'text-delta', index: 0, text: part })),
+    { type: 'block-end', index: 0, block: { type: 'text', text } },
+    tool,
+    { type: 'finish', reason: { kind: 'tool-calls' } },
+  ]
+  const result = await f.stream(chunks)
+  const visible = result.filter(c => c.type === 'text-delta').map(c => c.text).join('')
+  const expected = `本次 ${incident}，取证 回执 待复用，提交回执 （内部编号已省略）。`
+  assert.equal(visible, expected)
+  assert.equal(result.find(c => c.type === 'block-end').block.text, visible)
+  assert.equal(result.find(c => c.type === 'tool-call-delta'), tool)
+  assert.deepEqual(await f.stream(chunks, { turn: 2 }), chunks)
+  assert.deepEqual(await f.stream(chunks, { purpose: 'auxiliary' }), chunks)
+  const beforeTool = await f.stream(chunks, { turn: 2, userText: `请续办威胁事件 ${incident}` })
+  assert.equal(beforeTool.filter(c => c.type === 'text-delta').map(c => c.text).join(''), expected)
+  assert.deepEqual(await f.stream(chunks, { turn: 3, userText: '请下载上次巡检报告' }), chunks)
 })
 
 test('定时研判仅从守卫已核验的本轮提交交付原报告', async t => {
