@@ -524,6 +524,10 @@
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、Python 复杂度 1 项、Python 未使用声明 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-03'
 - id: C-REV-01
+  path: "agents/security-operations-expert/dsh/managed/threat-judgement/forced_output_contract.py"
+  reason: "独立 Mock Harness 保留原合同，正式合同新增冻结证据端点映射后，既有连续代码在重复检查中被分段计数。限期核对独立装载的复用边界。"
+  expires: '2026-12-15'
+- id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/threat-report-download.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 6 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-03'
