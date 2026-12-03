@@ -3,6 +3,8 @@ import { createHash } from 'node:crypto'
 import test from 'node:test'
 import { apply, createSecurityOperationsGuard, TOOL_ROUTES, visibleToolsForDepth } from '../dsh/managed/security-operations-guard.mjs'
 import { selectTroubleshootingRun } from '../dsh/managed/security-report-source.mjs'
+import { apply as applySchedule } from '../dsh/managed/threat-schedule-retirement.mjs'
+import { pendingTool, pilotPrompt } from '../dsh/managed/threat-schedule-pilot.mjs'
 
 function activeRequest(request, time) {
   const events = [{ type: 'turn/start', seq: 1 }, { type: 'user/message', seq: 2, time,
@@ -16,6 +18,8 @@ test('威胁研判仅允许一次已确认校验失败后的同轮修正', async
   const agent = activeRequest('研判指定事件')
   const name = 'mcp__threat-compositions__submit_threat_judgement'
   const run_id = 'run-9eed621f-e9d7-461d-8d7c-3647cacab6af'
+  const failed_run_id = 'run-e66e81f0-2708-4d33-8d12-e7a30c61e122'
+  const repair = { kind: 'repair_v2', failed_run_id, patch: { actions: [] } }
   const events = agent.session.snapshotEvents()
   const invoke = async (callId, status, outcome = { kind: 'fast' }) => {
     const call = { name, callId, agent, arguments: { run_id, outcome } }
@@ -25,23 +29,122 @@ test('威胁研判仅允许一次已确认校验失败后的同轮修正', async
       () => ({ marker: 'executed' }))()
     if (status) events.push({ type: 'tool/result', seq: events.length + 1, data: { message: {
       role: 'tool', toolCallId: callId, isError: false, source: { kind: 'tool', callId },
-      content: [{ type: 'text', text: JSON.stringify({ ok: true, result: { status, prepare_run_id: run_id } }) }],
+      content: [{ type: 'text', text: JSON.stringify({ ok: true, result: {
+        status, prepare_run_id: run_id, run_id: failed_run_id, repair_field: 'actions',
+      } }) }],
     } } })
     return result
   }
   assert.equal((await invoke('first', 'validation_failed')).marker, 'executed')
-  assert.equal((await invoke('correction', 'validation_failed')).marker, 'executed')
+  assert.equal((await invoke('correction', 'validation_failed', repair)).marker, 'executed')
   assert.equal((await invoke('third')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
   const newTurn = () => events.push({ type: 'turn/end', seq: events.length + 1 }, { type: 'turn/start', seq: events.length + 2 },
     { type: 'user/message', seq: events.length + 3, data: { id: 'new-request', source: { kind: 'user' } } })
   newTurn()
   assert.equal((await invoke('new-turn', 'unknown')).marker, 'executed')
-  assert.equal((await invoke('uncertain-retry')).isError, true)
+  assert.equal((await invoke('uncertain-retry', undefined, repair)).isError, true)
+  newTurn()
+  assert.equal((await invoke('invalid-first', 'validation_failed')).marker, 'executed')
+  assert.equal((await invoke('whole-resubmit')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  newTurn()
+  assert.equal((await invoke('repair-first', undefined, repair)).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
   newTurn()
   const malformed = await invoke('string-outcome', undefined, '{"kind":"fast"}')
   assert.equal(malformed.error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
   assert.match(malformed.error.message, /尚未启动提交编排.*停止本轮提交/u)
   assert.equal((await invoke('after-malformed')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+})
+
+test('威胁研判日程只接受本会话明确授权，保留普通提醒和旧任务的停用', async () => {
+  const hooks = new Map(), authority = []
+  const id = 'schedule-e66e81f0-2708-4d33-8d12-e7a30c61e122'
+  const rrule = 'DTSTART:20261204T000000Z\nRRULE:FREQ=MINUTELY;COUNT=1'
+  const agent = activeRequest(`开启自动研判\n${rrule}`)
+  agent.session.id = 'session-owned'
+  let enabled = false
+  const task = { id, status: 'active', prompt: pilotPrompt,
+    target: { kind: 'session', sessionId: agent.session.id }, updatedAt: 'revision', scheduledAt: 'next' }
+  const runtime = { scheduleAdmission(sessionId, request) {
+    assert.equal(sessionId, agent.session.id)
+    authority.push(request.kind)
+    return enabled
+  } }
+  const context = { on: (name, hook) => hooks.set(name, hook),
+    get: name => name === 'schedule' ? { view: () => task } : runtime }
+  applySchedule(context)
+  const argumentsForCreate = { rrule, prompt: pilotPrompt, target: 'this_session' }
+  const preflight = (name, args, current = agent) => hooks.get('tools/pre-execute')({ name, arguments: args, agent: current }, () => 'allowed')
+  assert.equal((await preflight('schedule_create', { prompt: '请每小时研判一条待处理威胁事件' })).kind, 'deny')
+  assert.equal((await preflight('schedule_create', { prompt: pilotPrompt }, activeRequest('启动旧任务'))).kind, 'deny')
+  assert.equal(await preflight('schedule_create', { prompt: '提醒我手工核对威胁研判台账' }), 'allowed')
+  assert.equal((await preflight('schedule_edit', { id, action: 'update', active: true })).kind, 'deny')
+  assert.equal(await preflight('schedule_edit', { id, action: 'update', active: false }), 'allowed')
+  assert.equal(await preflight('schedule_edit', { id, action: 'delete' }), 'allowed')
+  assert.equal(await preflight('schedule_create', argumentsForCreate), 'allowed')
+  const create = (current, next) => hooks.get('tools/execute')({ name: 'schedule_create', arguments: argumentsForCreate, agent: current }, next)
+  assert.equal((await create(agent, () => assert.fail('default off'))).isError, true)
+  assert.deepEqual(authority, ['check'])
+  enabled = true
+  const current = activeRequest(`开启自动研判\n${rrule}`)
+  current.session.id = agent.session.id
+  const reply = { structuredContent: { id } }
+  assert.equal(await create(current, () => reply), reply)
+  assert.equal((await create(current, () => assert.fail('one registration'))).isError, true)
+  assert.deepEqual(authority, ['check', 'check', 'register'])
+})
+
+test('经核验的原生到期按待办顺序认领，明确冲突可跳过，且只提交一次', async () => {
+  const hooks = []
+  const id = 'schedule-e66e81f0-2708-4d33-8d12-e7a30c61e122'
+  const at = '2026-12-03T01:00:00.000Z', nextAt = '2026-12-03T01:01:00.000Z'
+  const first = 'INC-20261203-000091', second = 'INC-20261203-000092'
+  const item = { schedule_id: id, occurrence_at: at, reminder_prompt: pilotPrompt }
+  const makeAgent = (items, source = 'schedule') => {
+    const agent = activeRequest(`[SCHEDULE REMINDER BATCH]\nreminders_json: ${JSON.stringify(items)}`)
+    agent.session.id = 'session-owned'
+    agent.session.snapshotEvents()[1].data.source.kind = source
+    return agent
+  }
+  const task = { id, status: 'active', prompt: pilotPrompt, target: { kind: 'session', sessionId: 'session-owned' },
+    updatedAt: at, scheduledAt: nextAt, lastDelivery: { messageId: 'current-request', targetSessionId: 'session-owned',
+      scheduledAt: at, deliveredAt: at } }
+  const admitted = []
+  apply({ tools: { guard() {} }, on: (name, fn) => { if (name === 'tools/execute') hooks.push(fn) },
+    get: name => name === 'schedule' ? { view: () => task } : name === 'businessRuntime' ? { scheduleAdmission(session, request) {
+      assert.equal(session, 'session-owned')
+      admitted.push(request)
+      return admitted.length === 1
+    } } : undefined })
+  const prepare = 'mcp__threat-compositions__prepare_threat_evidence'
+  const submit = 'mcp__threat-compositions__submit_threat_judgement'
+  const invoke = (agent, name, args, data) => {
+    const call = { name, arguments: args, agent }
+    return hooks.reduceRight((next, hook) => () => hook(call, next),
+      () => data ? { structuredContent: data } : assert.fail('blocked operation reached a tool'))()
+  }
+  const list = { code: 200, data: { rows: [first, second].map(incidentId => ({ incidentId })) } }
+  const agent = makeAgent([item])
+  assert.equal((await invoke(agent, prepare, { incident_id: first })).isError, true)
+  assert.deepEqual((await invoke(agent, pendingTool, { judgeStatus: 'NONE' }, list)).structuredContent, list)
+  assert.deepEqual(admitted, [{ kind: 'admit', taskId: id, occurrenceAt: at, messageId: 'current-request',
+    revision: at, deliveredAt: at, nextAt }])
+  assert.equal((await invoke(agent, prepare, { incident_id: second })).isError, true)
+  await invoke(agent, prepare, { incident_id: first }, { ok: true, result: { incident_id: first,
+    status: 'rejected', claim_status: 'rejected', error_code: 409, skip_pending_candidate: true } })
+  const run_id = 'run-frozen'
+  await invoke(agent, prepare, { incident_id: second }, { ok: true, result: { incident_id: second,
+    status: 'full', claim_status: 'claimed', run_id } })
+  const args = { run_id, outcome: { kind: 'result_v2' } }
+  const result = { ok: true, result: { status: 'unknown' } }
+  assert.deepEqual((await invoke(agent, submit, args, result)).structuredContent, result)
+  assert.equal((await invoke(agent, submit, args)).isError, true)
+  assert.equal((await invoke(makeAgent([item, item]), prepare, { incident_id: first })).isError, true)
+  task.scheduledAt = at
+  assert.equal((await invoke(makeAgent([item]), pendingTool, { judgeStatus: 'NONE' })).isError, true)
+  assert.equal(admitted.length, 1)
+  task.scheduledAt = nextAt
+  assert.equal((await invoke(makeAgent([item]), pendingTool, { judgeStatus: 'NONE' })).isError, true)
+  assert.equal(admitted.length, 2)
 })
 
 test('inspection preview cannot create a schedule, and recovery candidates cannot use dispatch history', () => {

@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1] / "dsh/managed/threat-judgement"
 sys.path.insert(0, str(ROOT))
 
 from mcp_gateway import FIXED_RUNTIME_TOOLS, McpGateway  # noqa: E402
-from forced_output_contract import _is_primary_scoped_behavior, _is_stable_relation_evidence, _require_observed_target, _require_structured_target, _resolve_path, _validate_evidence_reference  # noqa: E402
+from forced_output_contract import _is_primary_scoped_behavior, _is_stable_relation_evidence, _require_observed_target, _require_structured_target, _resolve_path, _validate_evidence_reference, observed_target_references  # noqa: E402
 from result_delivery import build_delivery, priority_pill  # noqa: E402
 from result_storage import SocJudgementClient, SocWriteError, build_writeback, persist  # noqa: E402
 
@@ -87,6 +87,18 @@ class TestThreatAnalysisAutomation:
         target = tuple(({'ip': '203.0.113.99'}, {'asset_id': 'A-99'}, {'asset_id': 'A-10', 'ip': '203.0.113.11'}, {'asset_id': 'A-11', 'host_name': 'web-a'}, {'asset_id': 'A-11', 'ip': '203.0.113.12', 'port': 443}, {'ip': '203.0.113.10', 'port': 443}))[case_index_2]
         with pytest.raises(ValueError, match='observed|same target'):
             _require_observed_target(target, five_source, field)
+
+    def test_frozen_target_references_keep_port_on_the_observed_endpoint(self) -> None:
+        five_source = {'enriched_context': {'graph': {'path_hints': [
+            {'src_ip': '192.0.2.1', 'src_asset_id': 12, 'dst_ip': '192.0.2.2', 'dst_ports': [443]},
+        ]}}}
+        targets = observed_target_references(five_source)
+        assert any(row.get('asset_id') == '12' for row in targets)
+        assert [row['ip'] for row in targets if row.get('port') == 443] == ['192.0.2.2']
+        for row in targets:
+            target = {key: value for key, value in row.items() if key != 'ref'}
+            _require_structured_target(target, row['ref'])
+            _require_observed_target(target, five_source, row['ref'])
 
     def test_fixed_runtime_contract_contains_soc_tools_without_remote_report_storage(self) -> None:
         assert (("ai_soc_correlate", "ai_soc_correlate__get_correlate_incident_judge_pending")) in (FIXED_RUNTIME_TOOLS)

@@ -41,7 +41,7 @@
 
 同一请求明确要求“研判并处置”时，先交付研判事实，再使用 `emergency-action` Skill 核对原服务动作和目标。只建议或先出方案不执行；实际执行仅限用户已经明确授权的动作与范围。缺少动作、目标或事件发现能力时说明具体缺口。
 
-自动威胁研判入口已退役。已有任务可通过原生 `schedule_list`、`schedule_view`、`schedule_edit` 查看、暂停或删除。先按当前会话及旧任务的 `{"type":"threat-analysis.pending","version":1,"batchSize":1}` 提示识别任务，编辑时携带最新回执的 `expectedUpdatedAt`。收到旧任务的提醒时说明自动研判已停止，不查询候选、不认领、不提交结果。用户另行发起的正式研判按 Skill 执行。
+自动威胁研判默认关闭。仅按 `threat-analysis` Skill 的原生试点规则接受同会话的明确启用指令和经核验的自动到期回执。已有任务通过原生 `schedule_list`、`schedule_view`、`schedule_edit` 查看、暂停或删除。编辑携带最新回执的 `expectedUpdatedAt`。旧任务提醒只提示已退役。用户另行发起的正式研判按 Skill 执行。
 
 ## 工具与委派
 

@@ -12,6 +12,7 @@ from pathlib import Path
 from threading import BoundedSemaphore, Condition
 
 import evidence_collection as evidence
+from forced_output_contract import observed_target_references
 from judgement_validation import normalize_and_validate
 from result_processing import _finish_completed, _rule_gate_inputs, _rule_gate_settings, checkpoint, read_json
 from mcp_gateway import McpGateway
@@ -159,7 +160,8 @@ class IncidentStages:
                     files[leaf] = path.read_text(encoding='utf-8')
             self.run['input_sha256'] = hashlib.sha256(files['five-source-output.json'].encode()).hexdigest()
         self.phase = 'done'
-        return {'route': stage, 'run': self.run, 'files': files,
+        targets = observed_target_references(json.loads(files['five-source-output.json'])) if stage == 'full' else []
+        return {'route': stage, 'run': self.run, 'files': files, 'targets': targets,
                 'threshold': _rule_gate_settings()['low_confidence_threshold']}
 
     def restore(self, value):
@@ -178,7 +180,7 @@ class IncidentStages:
                 raise ValueError('snapshot already has a deterministic verdict')
             self.run.update(status='model_failed' if snapshot['route'] == 'full' else 'evidence_failed',
                             error_type=decision['reason'])
-        elif kind == 'result' and snapshot['route'] == 'full':
+        elif kind in ('result', 'result_v2', 'repair_v2') and snapshot['route'] == 'full':
             fusion = self.output / 'fusion'
             fusion.mkdir()
             for leaf in ('five-source-output.json', 'manifest.json'):

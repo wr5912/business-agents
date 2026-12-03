@@ -245,7 +245,7 @@ def _require_structured_target(value: Any, field: str) -> None:
         raise ValueError(f"{field} requires an ip or asset_id as a machine-readable identifier")
 
 
-def _require_observed_target(value: Mapping[str, Any], five_source: Mapping[str, Any], field: str) -> None:
+def _observed_endpoints(five_source: Mapping[str, Any]):
     snapshot = five_source.get("event_snapshot") or {}
     enriched = five_source.get("enriched_context") or {}
     graph = enriched.get("graph") or {}
@@ -303,6 +303,35 @@ def _require_observed_target(value: Mapping[str, Any], five_source: Mapping[str,
             if ip:
                 targets.append({"ip": ip, "host_name": network.get(f"{side}_host")})
 
+    return targets, ports
+
+
+def observed_target_references(five_source: Mapping[str, Any]) -> list[dict[str, Any]]:
+    targets, ports = _observed_endpoints(five_source)
+    identities = {}
+    for row in targets:
+        target = {key: item for key, item in row.items() if isinstance(item, str) and item.strip()}
+        asset_id = row.get("asset_id")
+        if type(asset_id) is int and asset_id > 0:
+            target["asset_id"] = str(asset_id)
+        if target.get("asset_id") or target.get("ip"):
+            identities[tuple(sorted(target.items()))] = target
+    by_ip: dict[str, list[int]] = {}
+    for ip, port in ports:
+        if re.fullmatch(r"[1-9][0-9]{0,4}", port) and int(port) <= 65535:
+            by_ip.setdefault(ip, []).append(int(port))
+    result = []
+    for _, target in sorted(identities.items()):
+        for port in [None, *sorted(by_ip.get(target.get("ip", ""), []))]:
+            endpoint = {**target, **({"port": port} if port is not None else {})}
+            result.append({"ref": f"T{len(result) + 1:03}", **endpoint})
+            if len(result) == 100:
+                return result
+    return result
+
+
+def _require_observed_target(value: Mapping[str, Any], five_source: Mapping[str, Any], field: str) -> None:
+    targets, ports = _observed_endpoints(five_source)
     matches = [row for row in targets if all(
         str(row.get(key)) == str(item) if key != "host_name"
         else str(row.get(key) or "").casefold() == str(item).casefold()
