@@ -10,6 +10,28 @@ function activeRequest(request, time) {
   return { session: { header: { delegationDepth: 0 }, snapshotEvents: () => events } }
 }
 
+test('精简研判仅为无建议原因补齐空数组', async () => {
+  const hooks = []
+  apply({ tools: { guard() {} }, on: (name, hook) => { if (name === 'tools/execute') hooks.push(hook) } })
+  const decision = { verdict: '可疑' }
+  const reason = { kind: 'data_insufficient', detail: '证据不足以支持处置建议' }
+  for (const [suggestions, expected] of [
+    [{ no_suggestion_reason: reason }, { no_suggestion_reason: reason, items: [] }],
+    [{ no_suggestion_reason: reason, items: null }, { no_suggestion_reason: reason, items: null }],
+    [{ no_suggestion_reason: reason, extra: true }, { no_suggestion_reason: reason, extra: true }],
+  ]) {
+    const call = { name: 'mcp__threat-compositions__submit_threat_judgement', callId: 'submit',
+      agent: activeRequest('研判指定事件'), arguments: {
+        run_id: 'run-9eed621f-e9d7-461d-8d7c-3647cacab6af', outcome: { kind: 'result_v2', decision, suggestions },
+      } }
+    await hooks.reduceRight((next, hook) => () => hook(call, next), () => {
+      assert.equal(call.arguments.outcome.decision, decision)
+      assert.deepEqual(call.arguments.outcome.suggestions, expected)
+      return { isError: false }
+    })()
+  }
+})
+
 test('威胁研判仅允许一次已确认校验失败后的同轮修正', async () => {
   const hooks = []
   apply({ tools: { guard() {} }, on: (name, hook) => { if (name === 'tools/execute') hooks.push(hook) } })

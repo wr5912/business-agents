@@ -77,6 +77,14 @@ async function fixture(t, options = {}) {
     inner.provide('sessionQuery', { readSession() { assert.fail('不读其他会话') } })
     inner.provide('webServer', { register: route => { routes.push(route); return () => {} } })
     inner.provide('connection', { requestRejection() { return 403 } })
+    if (options.admitSchedule) inner.provide('businessRuntime', {
+      registerSessionApiRoute() { return () => {} },
+      authorizeCurrentRequest(sessionId, message) {
+        assert.equal(sessionId, session.id)
+        assert.equal(message.source.kind, 'schedule')
+        return { kind: 'deferred', text: '研判指定事件' }
+      },
+    })
     inner.on('tools/result', (exec, value) => nativeResults.push({ exec, value }))
     inner.tools.guard(exec => exec.name === named(options.denied) ? '测试模拟的原生准入拒绝' : undefined)
     inner.on('tools/execute', (exec, next) => exec.name === named(submit) && options.submitBlocked ? {
@@ -221,6 +229,7 @@ test('编排输入拒绝后沿用原取证纠正一次，回执未知时停在�
   const refused = await f.execute(submit, invalid)
   assert.equal(refused.isError, true)
   assert.match(refused.content[0].text, /\/outcome\/decision\/secondary.*尚未启动提交编排.*纠正/u)
+  assert.doesNotMatch(refused.content[0].text, /\/outcome\/kind/u)
   const receipt = f.agent.session.snapshotEvents().find(event => event.type === 'tool/result')?.data
   assert.equal(receipt?.error?.code, 'THREAT_SUBMIT_INPUT_INVALID')
   const corrected = await f.execute(submit, input, { sameTurn: true, callId: 'corrected' })
@@ -234,6 +243,17 @@ test('编排输入拒绝后沿用原取证纠正一次，回执未知时停在�
   assert.deepEqual(uncertain.calls.map(call => call.raw), [submit])
 })
 
+test('只给无规则建议原因时，原生管线补齐空数组并保留原结论', async t => {
+  const decision = { verdict: '误报' }
+  const no_suggestion_reason = { kind: 'no_rule_issue', detail: '本次未发现规则问题。' }
+  const f = await fixture(t, { submissionGuard: true })
+  const result = await f.execute(submit, { run_id: caseRun,
+    outcome: { kind: 'result_v2', decision, suggestions: { no_suggestion_reason } } })
+  assert.equal(result.isError, false)
+  assert.deepEqual(f.calls[0].args, { run_id: caseRun,
+    outcome: { kind: 'result_v2', decision, suggestions: { no_suggestion_reason, items: [] } } })
+})
+
 test('原生提交从同一次运行交付完整报告', async t => {
   const f = await fixture(t)
   const result = await f.execute(submit, { run_id: caseRun, outcome: { kind: 'fast' } })
@@ -241,6 +261,23 @@ test('原生提交从同一次运行交付完整报告', async t => {
   assert.match(result.content[0].text, /原件已核验/)
   assert.deepEqual(f.calls.map(call => call.raw), [submit, artifact])
   await assertPresented(f)
+})
+
+test('定时研判仅从守卫已核验的本轮提交交付原报告', async t => {
+  const input = { run_id: caseRun, outcome: { kind: 'fast' } }
+  const scheduled = { source: 'schedule' }
+  const f = await fixture(t, { submissionGuard: true, admitSchedule: true })
+  const result = await f.execute(submit, input, scheduled)
+  assert.equal(result.isError, false)
+  assert.match(result.content[0].text, /原件已核验/u)
+  assert.deepEqual(f.calls.map(call => call.raw), [submit, artifact])
+  await assertPresented(f)
+
+  const unverified = await fixture(t, { admitSchedule: true })
+  const rejected = await unverified.execute(submit, input, scheduled)
+  assert.match(rejected.content[0].text, /报告状态未知/u)
+  assert.deepEqual(unverified.calls.map(call => call.raw), [submit])
+  assert.deepEqual(unverified.presented, [])
 })
 
 test('会话文件下载仅发送本会话记录的原始附件', async t => {

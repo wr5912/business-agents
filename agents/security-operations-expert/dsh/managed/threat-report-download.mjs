@@ -4,6 +4,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { isAbsolute, join, resolve } from 'node:path'
 import { runtimeRequire } from './runtime-require.mjs'
+import { isAuthorizedScheduledThreatSubmission } from './security-operations-guard.mjs'
 
 export const name = 'threat-report-download'
 export const inject = ['webServer', 'tools', 'connection']
@@ -162,7 +163,7 @@ function unwrap(value) {
   return value.result
 }
 
-function sourceOf(exec) {
+function sourceOf(exec, operation) {
   const { agent } = exec, session = agent?.session
   if (!session?.id || session.id !== agent.id || session.header?.id !== session.id
     || session.header.agentPreset !== 'security-operations-expert' || (session.header.delegationDepth ?? 0) !== 0
@@ -178,7 +179,8 @@ function sourceOf(exec) {
     || call.data.turn !== start.data.turn || call.data.turn !== step.data.turn || call.data.name !== exec.name) fail()
   const input = events.findLast(event => event.type === 'user/message' && event.seq > start.seq
     && ['user', 'schedule'].includes(event.data.source?.kind))
-  if (input?.data.source.kind !== 'user' || input.data.role !== 'user' || input.seq >= call.seq) fail()
+  if (input?.data.role !== 'user' || input.seq >= call.seq || (input.data.source.kind !== 'user'
+    && (operation !== SUBMIT || !isAuthorizedScheduledThreatSubmission(exec, input.data.id)))) fail()
   const assertCurrent = () => {
     exec.signal.throwIfAborted()
     const current = session.snapshotEvents()
@@ -382,7 +384,7 @@ function registerDelivery(ctx) {
     if (!operation || exec.signal.aborted) return decision
     if (result.isError) return { ...decision, content: asText(executionFailure(operation, result.error)) }
     let runId, source
-    try { source = sourceOf(exec) } catch {
+    try { source = sourceOf(exec, operation) } catch {
       // 调用来源失配时不消费结果、也不暴露原始组回执。
       return { ...decision, content: asText(unknownReport) }
     }

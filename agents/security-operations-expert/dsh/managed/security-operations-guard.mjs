@@ -477,6 +477,11 @@ const THREAT_SUBMIT = 'mcp__threat-compositions__submit_threat_judgement'
 const THREAT_PREPARE = 'mcp__threat-compositions__prepare_threat_evidence'
 const THREAT_OUTCOME_FORMAT = 'THREAT_OUTCOME_FORMAT'
 const THREAT_SUBMIT_INPUT_INVALID = 'THREAT_SUBMIT_INPUT_INVALID'
+const authorizedScheduledSubmissions = new WeakMap()
+
+export function isAuthorizedScheduledThreatSubmission(exec, messageId) {
+  return typeof messageId === 'string' && authorizedScheduledSubmissions.get(exec) === messageId
+}
 
 function threatBlocked(message, code = 'THREAT_SUBMISSION_BLOCKED') {
   return { isError: true, error: { message, info: { code } },
@@ -925,13 +930,25 @@ export function apply(ctx, _config, dependencies = {}) {
       if (ordered && (state.phase !== 'claimed' || args?.run_id !== state.runId)) return blocked()
       const refusal = threatSubmissionBlock(exec, canonicalName, turn)
       if (refusal) return refusal
+      const { outcome } = args
+      const { suggestions } = outcome
+      if (outcome.kind === 'result_v2' && isRecord(suggestions)
+        && Object.keys(suggestions).length === 1 && Object.hasOwn(suggestions, 'no_suggestion_reason')) {
+        exec.arguments = { ...args, outcome: { ...outcome, suggestions: { ...suggestions, items: [] } } }
+      }
+      if (!direct) authorizedScheduledSubmissions.set(exec, turn.user.data.id)
       const reply = await next()
       const message = reply.error?.message
       const prefix = '组合输入无效：'
       // 平台在创建执行记录前完成输入校验，只保留字段路径。
       if (reply.isError && !signal?.aborted && message?.startsWith(prefix)) {
-        const paths = message.slice(prefix.length).matchAll(/(?:^|；)(\/[\w-]+(?:\/[\w-]+)*)(?=[: ])/gu)
-        const fields = [...new Set(Array.from(paths, match => match[1]))]
+        const diagnostics = message.slice(prefix.length).split('；')
+        const concrete = diagnostics.filter(entry => entry !== '/outcome/kind must be equal to constant')
+        const paths = (concrete.length ? concrete : diagnostics).flatMap(entry => {
+          const match = /^(\/[\w-]+(?:\/[\w-]+)*)(?: must have required property '([\w-]+)'|(?=[: ]))/u.exec(entry)
+          return match ? [match[2] ? `${match[1]}/${match[2]}` : match[1]] : []
+        })
+        const fields = [...new Set(paths)]
         const detail = fields.length ? `（${fields.join('、')}）` : ''
         return threatBlocked(`提交参数校验未通过${detail}，尚未启动提交编排。若本轮尚未纠正提交参数，按工具 Schema 用同一取证运行和已有结论纠正一次；否则停止并查询原运行。`, THREAT_SUBMIT_INPUT_INVALID)
       }
