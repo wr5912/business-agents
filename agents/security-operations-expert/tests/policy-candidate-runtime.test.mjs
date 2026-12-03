@@ -7,6 +7,7 @@ const OWNER = 'io.deepseek.dsh/mcp-group-tool'
 const READONLY = 'soc-readonly', POLICY = 'policy-response'
 const GRAPH = 'get_graph_path_query', DETAIL = 'get_soc_asset_by_asset_id', CATALOG = 'get_ingest_dispatch_dispatchable_devices'
 const query = { srcIp: '192.0.2.10', dstIp: '198.51.100.2' }
+const addressQuery = (sourceAddresses = [query.srcIp], destinationAddresses = [query.dstIp]) => ({ sourceAddresses, destinationAddresses })
 const fixedCapability = { configKind: 'ACL', operation: 'ADD' }
 const types = fields => Object.fromEntries(Object.entries(fields).map(([key, type]) => [key, { type }]))
 const discovered = (op, serverId, fields, required, sourceUri) => ({ name: op, inputSchema: { type: 'object', properties: types(fields), required },
@@ -60,7 +61,12 @@ test('原生定义仅注册候选工具；拒绝非法端点、协议、端口�
   assert.deepEqual(inject, ['tools', 'mcpSessionManager'])
   assert.equal(f.tool.name, 'discover_policy_firewalls')
   assert.equal(f.tool.parameters.additionalProperties, false)
-  assert.deepEqual(f.tool.parameters.required, ['srcIp', 'dstIp'])
+  for (const key of ['sourceAddresses', 'destinationAddresses']) {
+    assert.equal(f.tool.parameters.properties[key].type, 'array')
+    assert.deepEqual(f.tool.parameters.properties[key].items, { type: 'string' })
+  }
+  assert.equal(f.tool.parameters.properties.srcIp.type, 'string')
+  assert.equal(f.tool.parameters.properties.dstIp.type, 'string')
   function assertNativeSchema(schema) {
     const supported = ['type', 'properties', 'required', 'additionalProperties', 'items', 'oneOf', 'const', 'enum', 'description']
     for (const key of Object.keys(schema)) assert.ok(supported.includes(key), `DSH 原生 Schema 不支持: ${key}`)
@@ -71,7 +77,10 @@ test('原生定义仅注册候选工具；拒绝非法端点、协议、端口�
   assertNativeSchema(f.tool.parameters)
   assertNativeSchema(f.tool.output.schema)
   for (const args of [{ srcIp: query.srcIp }, { ...query, srcIp: '::1' }, { ...query, dstIp: '192.0.2.256' }, { ...query, port: '443' }, { ...query, port: 0 },
-    { ...query, port: 65536 }, { ...query, protocol: 'tcp / udp' }, { ...query, operation: 'DELETE' }, { ...query, tool: 'preview' }, { ...query, includeNetworkPath: false }]) {
+    { ...query, port: 65536 }, { ...query, protocol: 'tcp / udp' }, { ...query, operation: 'DELETE' }, { ...query, tool: 'preview' }, { ...query, includeNetworkPath: false },
+    { ...addressQuery(), ...query }, { sourceAddresses: [query.srcIp] }, addressQuery([], [query.dstIp]), addressQuery(query.srcIp),
+    addressQuery(['192.0.2.0/33']), addressQuery(['192.0.2.0/024']), addressQuery(['192.0.2.0/24\n']), addressQuery(['192.0.2.0/24/32']),
+    addressQuery(undefined, ['未解析的主机名']), addressQuery(undefined, ['::1/32']), addressQuery(undefined, [{ kind: 'ip', value: query.dstIp }])]) {
     assert.throws(() => f.run(args))
   }
   assert.throws(() => f.tool.execute(query, { ...f.exec, callId: undefined }), /原生工具调用身份/u)
@@ -124,6 +133,39 @@ test('路径不存在、查询失败、没有防火墙、已确认无合格候�
     assert.deepEqual(candidateIds(result), expected)
     assert.deepEqual(detailIds(f), [11, 22])
   }
+})
+
+test('仅单 IP 对查路径；任一侧含 CIDR 或多个地址始终进目录单选', async () => {
+  const one = fixture()
+  assert.equal((await one.run(addressQuery())).status, 'recommended_unique')
+  assert.deepEqual(one.calls[0].args, { ...query, includeNetworkPath: true, includeTrafficEvidence: false })
+  for (const args of [addressQuery(['192.0.2.0/24']), addressQuery(undefined, ['198.51.100.0/24']),
+    addressQuery(['192.0.2.0/24'], ['198.51.100.0/24']), addressQuery(['192.0.2.10/32']),
+    addressQuery(undefined, [query.dstIp, '198.51.100.3'])]) {
+    const f = fixture({ path() { assert.fail('地址范围不应调用路径工具') },
+      directory: template(body([mapping(11), mapping(22), mapping(33, 'ambiguous'), mapping(44, 'ambiguous'), mapping(55)])),
+      details: id => id === 22 ? asset(id, 'offline') : id === 55 ? asset(id, 'online', 'switch') : asset(id) })
+    const result = await f.run(args)
+    assert.equal(result.status, 'fallback_manual')
+    assert.deepEqual(candidateIds(result), ['11'])
+    assert.deepEqual(result.diagnostics.path, { status: 'not_queried', firewallCount: 0, reason: 'address_range_outside_single_ip_contract' })
+    assert.deepEqual(f.calls.map(call => call.operation), [CATALOG, DETAIL, DETAIL, DETAIL])
+    assert.deepEqual(detailIds(f), [11, 22, 55])
+    assert.deepEqual(f.lists, [POLICY, READONLY])
+  }
+})
+
+test('网段目录区分确实没有候选和无法核实；目录不可核实时不发现图工具', async () => {
+  const args = addressQuery(['192.0.2.0/24'])
+  const empty = fixture({ directory: template(body([])) })
+  assert.equal((await empty.run(args)).status, 'no_candidates')
+  assert.deepEqual(empty.calls.map(call => call.operation), [CATALOG])
+  const missing = fixture({ listError: POLICY })
+  const result = await missing.run(args)
+  assert.equal(result.status, 'fallback_unavailable')
+  assert.equal(result.diagnostics.path.status, 'not_queried')
+  assert.deepEqual(missing.lists, [POLICY])
+  assert.deepEqual(missing.calls, [])
 })
 
 test('路径任何待核实项触发人工兜底；只返回已核实在线资产业务标识', async () => {

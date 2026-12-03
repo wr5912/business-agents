@@ -1,3 +1,5 @@
+import { previewTool, confirmTool } from './policy-dispatch-turn.mjs'
+
 export const name = 'policy-preview-failure'
 export const inject = ['mcpSessionManager']
 const snapshotHeading = 'ACL 快照尚不可用'
@@ -84,8 +86,11 @@ function aclDevice(change) {
 function compositionFailure({ args, receipt, isError }) {
   const { result } = receipt
   if (args.aclAdd !== undefined && (args.changes !== undefined || args.taskId !== undefined)) return undefined
-  const changes = args.aclAdd && typeof args.aclAdd === 'object' && !Array.isArray(args.aclAdd)
-    ? [{ deviceId: args.aclAdd.deviceId, configKind: 'ACL', operation: 'ADD' }]
+  const acl = args.aclAdd ?? args.changes
+  const aclObject = acl && typeof acl === 'object' && !Array.isArray(acl)
+  if (aclObject && args.taskId !== undefined) return undefined
+  const changes = aclObject
+    ? [{ deviceId: acl.deviceId, configKind: 'ACL', operation: 'ADD' }]
     : Array.isArray(args.changes) ? args.changes : []
   if (!['preview', 'draft', 'apply'].includes(args.stop)) return undefined
   if (!isError && receipt.ok === true && args.stop === 'apply' && result?.stop === args.stop
@@ -188,6 +193,15 @@ export function policyFailure(events, turn, step, tools) {
   const call = latestReceipt(events, turn, step, tools)
   if (!call) return undefined
   if (tools.composition && call.name === tools.composition) return compositionFailure(call)
+  if (call.name === previewTool) {
+    return compositionFailure({ ...call, args: { stop: 'preview', changes: { deviceId: call.args.deviceId } } })
+  }
+  if (call.name === confirmTool && Object.keys(call.args).length === 0) {
+    const { result } = call.receipt
+    const changes = result?.requestedChanges
+    if (result?.stop !== 'apply' || !Array.isArray(changes) || changes.length !== 1 || !aclDevice(changes[0]) || changes[0].operation !== 'ADD') return
+    return compositionFailure({ ...call, args: { stop: 'apply', changes } })
+  }
   if (tools.positionRules && call.name === tools.positionRules) return positionRulesFailure(call)
   if (tools.taskDetail && call.name === tools.taskDetail && !call.isError && call.receipt.code === 200 && call.receipt.success === true) {
     return executionFailure(call.receipt.data, call.args.id, call.receipt)

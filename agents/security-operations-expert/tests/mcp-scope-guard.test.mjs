@@ -2,6 +2,92 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { apply, createSecurityOperationsGuard } from '../dsh/managed/security-operations-guard.mjs'
 import { apply as applyChildGuard } from '../dsh/managed/security-operations-child-guard.mjs'
+import { runtimeRequire } from '../dsh/managed/runtime-require.mjs'
+
+const rawPolicyActions = [
+  'preview_admin_dispatch_task', 'create_admin_dispatch_task', 'precheck_admin_dispatch_task',
+  'submit_admin_dispatch_task', 'execute_admin_dispatch_task', 'rollback_admin_dispatch_task', 'approve_workflow_task',
+]
+const policyReadNames = [
+  'get_ingest_dispatch_dispatchable_devices', 'get_admin_dispatch_task_policy_configs', 'get_admin_dispatch_task_input_fields',
+  'get_admin_dispatch_task', 'get_admin_dispatch_task_by_id', 'get_admin_dispatch_task_tracking',
+  'dry_run_admin_dispatch_task', 'get_dispatch_task_by_workflow_tracking',
+  'get_workflow_instance_approval_summary', 'get_workflow_task_by_task_id',
+].map(name => `mcp__policy-response__${name}`)
+
+test('策略原始动作的精确拒绝不关闭 policy-response 读取和应急能力', () => {
+  const guard = createSecurityOperationsGuard({ registeredMcp: () => true })
+  const agent = { session: { header: { delegationDepth: 0 } } }
+  const decide = name => guard.decide({ agent, name })
+  for (const raw of rawPolicyActions) {
+    const source = raw === 'approve_workflow_task' ? 'ai-soc-framework' : 'ai-soc-ingest'
+    for (const name of [
+      `mcp__policy-response__${raw}`, `mcp__policy-response__${source}__${raw}`,
+      `mcp__policy-response__mcp__${source}__${raw}`, `mcp__${source}__${raw}`,
+    ]) assert.match(decide(name), /永久禁用/u, name)
+  }
+  for (const name of [...policyReadNames, 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource',
+    'discover_policy_firewalls', 'preview_single_acl_change',
+    'mcp__policy-response-acceptance__policy_change', 'mcp__policy-response-acceptance__emergency_action',
+    'mcp__policy-response__execute_resp_agent_actions', 'mcp__policy-response__get_resp_actions_target_candidates',
+    'mcp__policy-response__get_resp_agent_actions_executions', 'mcp__policy-response__search_graph_assets',
+    'mcp__host-management__sendHmCmdUsingPOST', 'mcp__host-management__sendHmPolicyUsingPOST',
+    'mcp__unrelated-source__approve_workflow_task',
+  ]) assert.equal(decide(name), undefined, name)
+  for (const depth of [1, 2]) {
+    assert.match(guard.decide({ agent: { session: { header: { delegationDepth: depth } } }, name: 'preview_single_acl_change' }), /主 Agent/u)
+  }
+})
+
+test('原生主角色隐藏原始策略；已冻结的旧工具目录也不能派发', async t => {
+  const require = runtimeRequire()
+  const { Context } = require('@deepseek-ai/cordis')
+  const { SystemPrompt } = require('@deepseek-ai/dsh-system-prompt')
+  const { ToolRuntime } = require('@deepseek-ai/dsh-tools')
+  const { apply: applyNative } = require('@deepseek-ai/dsh-tool-executor-native')
+  const { createScope } = require('@deepseek-ai/dsh-scope')
+  const ctx = new Context(), calls = []
+  const aliases = new Map([
+    ['preview_admin_dispatch_task', 'mcp__renamed-policy__preview_admin_dispatch_task'],
+    ['ai-soc-framework__approve_workflow_task', 'mcp__renamed-policy__workflow_approval_fixture'],
+  ])
+  const inherited = [...aliases.values(), policyReadNames[4]]
+  await ctx.plugin({ name: 'policy-guard-native-services', apply(inner) {
+    new SystemPrompt(inner, {})
+    new ToolRuntime(inner)
+    applyNative(inner)
+    inner.provide('mcpSessionManager', { resolveTool: (source, raw) => source === 'policy-response' ? aliases.get(raw) : undefined })
+  } })
+  const agent = { session: { header: { delegationDepth: 0 } } }, other = { session: { header: { delegationDepth: 0 } } }
+  await ctx.plugin({ name: 'policy-guard-native-scopes', inject: ['tools', 'mcpSessionManager'], apply(inner) {
+    for (const name of inherited) inner.tools.register({ name, description: '离线夹具，不访问外部服务',
+      parameters: { type: 'object' }, output: { schema: { type: 'object' }, render: () => [] },
+      execute: () => { calls.push(name); return {} },
+    })
+    const preset = {}, presetScope = createScope(inner, preset)
+    apply(presetScope.ctx)
+    agent.ctx = createScope(inner, agent, { parent: preset }).ctx
+    other.ctx = createScope(inner, other, { parent: {} }).ctx
+  } })
+  t.after(async () => { await ctx.fiber.dispose() })
+  const signal = new AbortController().signal
+  await ctx.serial('agent/created', { agent })
+  const oldSet = await ctx.tools.resolve({ agent, signal, modelSelection: { provider: 'fixture', model: 'fixture' } })
+  t.after(() => oldSet.dispose())
+  for (const name of inherited) assert.ok(oldSet.view(agent).has(name), name)
+  await ctx.waterfall('agent/pre-step', { agent, step: 1, messages: [] }, async () => ({ kind: 'enter', messages: [] }))
+  for (const name of aliases.values()) {
+    assert.equal(ctx.tools.get(name, agent), undefined, '主会话应隐藏原始操作')
+    assert.ok(ctx.tools.get(name, other), '主会话限制不全局影响另一角色')
+  }
+  const call = async (name, caller, toolSet) => (await ctx.tools.execute({ agent: caller, signal, toolSet,
+    calls: [{ id: `fixture-${name}`, name, arguments: '{}' }],
+  })).results[0].result
+  for (const name of aliases.values()) assert.match((await call(name, agent, oldSet)).error.message, /永久禁用/u)
+  assert.deepEqual(calls, [], '即使旧工具目录可解析，Guard 也须发生在执行器派发前')
+  assert.equal((await call(policyReadNames[4], agent)).isError, false, '原任务仍能读取')
+  assert.deepEqual(calls, [policyReadNames[4]])
+})
 
 test('业务 Guard 按实际注册工具隔离角色，每步释放并刷新作用域限制', async () => {
   const resources = ['list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource']

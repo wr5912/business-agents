@@ -24,6 +24,9 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   const patch = yaml.load(readFileSync(new URL('../dsh/managed/security-operations-expert.patch.yml', import.meta.url), 'utf8'), { schema })
   const definitions = new Map(), adapters = new Map(), hooks = new Map(), events = []
   const ctx = { tools: { register: tool => definitions.set(tool.name, tool), guard() {} },
+    mcpSessionManager: { resolveTool: () => undefined },
+    sessionProjections: { register: async () => ({}) },
+    effect() {}, provide() {},
     llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) },
     on(event, hook) {
       const previous = hooks.get(event)
@@ -31,9 +34,9 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
     } }
   const threat = await import('../dsh/managed/threat-analysis.mjs')
   threat.apply(ctx)
-  for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs']) {
+  for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs', 'policy-preview-runtime.mjs']) {
     const plugin = await import(`../dsh/managed/${path}`)
-    plugin.apply(ctx)
+    await plugin.apply(ctx)
   }
   const delegates = patch.flatMap(item => item.insert ?? []).filter(item => item.name === '@deepseek-ai/dsh-tool-subagent').map(item => item.config.toolName)
   const expectedTools = new Set([...matrix.parent_direct_tools.workspace, ...delegates, ...definitions.keys()])

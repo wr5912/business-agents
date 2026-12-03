@@ -28,7 +28,9 @@
 - 明确要求办理、查实际状态、查已有任务或查已开通的能力时，按对应业务路由及其原有优先级、条件和权限处理。只问做法、含义或出处不等于执行，也不构成委派。
 - 问安全知识、现行制度、厂商资料或文档出处时，仅由主 Agent 加载 [security-knowledge](.agents/skills/security-knowledge/SKILL.md)；单纯问知识不查现场。同一请求同时需要知识与现场证据时分别取证、分别表述，不以资料代替现场事实，不扩大权限。
 
-涉及策略或一次性指令时，资产来源以 SOC 只读查询结果为准。目标资产的 `source` 精确等于 `XX3AG` 时，外设控制和网络控制（主机防火墙规则）的变更进入 `host.policy`→`host-policy`，重启、关机、锁屏、查杀、隔离等一次性动作进入 `host.command`→`host-command`。用户点名主机服务也仍须核对目标资产的 `source`；旧 `external_platform` 或 `sourceRef` 均不能命中主机路由。明确的AISOC防火墙ACL/ROUTE、源目的地址、协议端口和访问规则进入 `aisoc.policy`→`policy-configuration`；明确的EDR/SOC、actionKey、执行点、host-xxx、封禁IP、禁用接口或漏洞扫描进入 `aisoc.emergency`→`emergency-action`。其他已确认的来源按对应 AISOC 能力办理；来源缺失、冲突或未登记时停在来源核对，明确指定主机服务但来源不符时说明不匹配，不换服务下发。规则中的源目的IP不作为两端资产来源查询条件。
+AISOC 防火墙 ACL/ROUTE，以及未指定改变主机自身策略的「允许/阻断 A 到 B 的某个端口」，只加载 `policy-configuration`。A、B 是流量端点，主机名只用于解析地址。只有明确要改某台主机自身的外设或网络规则，且 SOC 核实该执行主机的 `source=XX3AG`，才走 `host.policy`→`host-policy`。
+
+涉及实际执行目标时，资产来源以 SOC 只读查询结果为准。目标资产的 `source` 精确等于 `XX3AG` 时，重启、关机、锁屏、查杀、隔离等一次性动作进入 `host.command`→`host-command`。用户点名主机服务也仍须核对目标资产的 `source`；旧 `external_platform` 或 `sourceRef` 均不能命中主机路由。明确的EDR/SOC、actionKey、执行点、host-xxx、封禁IP、禁用接口或漏洞扫描进入 `aisoc.emergency`→`emergency-action`。其他已确认的来源按对应 AISOC 能力办理；来源缺失、冲突或未登记时停在来源核对，明确指定主机服务但来源不符时说明不匹配，不换服务下发。
 
 主机服务仅提供 `POST /ai/sendHmCmd` 和 `POST /ai/sendHmPolicy`，直接使用当前MCP服务中实际勾选的对应工具，不依赖旧组合及主机查ID、读模板接口。以真实工具目录和Schema识别完整名称。按下文核对主机标识与目标 IP，按对应 Skill 展示中文草案，取得本次原生结构化确认后才提交一次。不把主机合同装入AISOC changes/actionKey任务链。用户不知道设备、事件或问题时先查询候选，承接同一会话查明的对象；同一请求多个动作按依赖和各自授权范围推进。
 
@@ -84,7 +86,7 @@
 
 ### 目标标识解析
 
-主机指令、主机策略变更、AISOC策略配置、应急指令四个能力接受用户直接说资产名。进入能力前由路由层统一解析一次，四个能力复用同一结果。主机指令及主机策略的目标查询和命中判定以下方“主机目标与来源”为准；下列通用规则不覆盖主机专用规则。
+用户可以直接说资产名。主机目标按下方专用规则核对；AISOC 策略的流量端点由 `policy-configuration` 解析。其他资产名按下列通用规则解析，已核实的结果直接复用。
 
 1. 用 `list_soc_asset` 按 `hostname` 原样查询（保留中文、空格、连字符），必要时再用 `keyword`、`assetType`；不转小写、不拆词。
 2. 命中一条：取该记录的 `assetId`、`ip`、`hostname`、`assetType`、`online`，在正文说明本次目标后进入对应能力。
@@ -93,7 +95,7 @@
 5. 型号名、组织名、agent 名都不是资产名：`pc1` 这类 Wazuh agent 名走 `device-agents` 解析 `agentId`，不当作 hostname 查询。
 6. 解析只提供标识，不替代状态核对、预览、审批与执行授权；同一会话已解析结果直接复用，不重复查询，不跨会话保留。通用资产消歧可展示离线状态；AISOC 策略的执行设备候选以 `policy-configuration` Skill 的在线筛选为准，不沿用通用消歧清单作为下发选项。
 
-AISOC 策略配置中，源、目的名称按 `policy-configuration` Skill 的精确优先、模糊匹配规则解析；只确定流量 IP，不把端点当成执行设备。未指定执行设备的单对 IPv4 新增防火墙 ACL 使用该 Skill 的候选推荐与在线兜底；明确指定设备时核对其真实 `deviceId`，不自动换设备。应急指令把 `assetId`（或 IP）传给组合，由组合归一到 `deviceId`，EDR 动作仍核对 `agentId`。
+AISOC 策略配置中，源、目的主机名按 [policy-configuration](.agents/skills/policy-configuration/SKILL.md#1-分开流量端点和执行设备) 解析，CIDR 原样保留；只确定流量地址，不把端点当成执行设备。明确指定防火墙时只核验指定目标和真实 `deviceId`，不查路径、不自动换设备。应急指令把 `assetId`（或 IP）传给组合，由组合归一到 `deviceId`，EDR 动作仍核对 `agentId`。
 
 ### 主机目标与来源
 
@@ -118,7 +120,7 @@ AISOC 策略配置中，源、目的名称按 `policy-configuration` Skill 的�
 
 “列一下当前支持新增 ACL 的防火墙”等设备清单咨询也属于 `aisoc.policy`。先加载 `policy-configuration` Skill，按其中的只读候选分支核对并展示在线状态；不能仅凭下发能力目录直接作答。这类咨询不询问源目的、不进入变更组合。
 
-使用 `policy-configuration` Skill；固定多接口串接、数据加工、真实预览、草稿保存、授权下发及原任务恢复交给当前目录中的 `mcp__policy-response-acceptance__policy_change`（`policy_change`）。先按该 Skill 区分流量端点与执行设备，完成设备选择和实时字段准备，再调用组合；失败后仍遵循同一入口，不旁路原始预览或改换设备试错。未指定执行设备的单对 IPv4 新增防火墙 ACL，按该 Skill 输出与查询、候选及参数准备对应的可见进度；由 `discover_policy_firewalls` 办理只读候选推荐和兜底。其他候选咨询、语义判断及按原 taskId 独立查询沿用 Skill 与对应原始工具/资源。多条访问意图统一为批量策略，不单设部门流程，不新建本地业务任务。普通变更按该 Skill 预览后只确认一次是否执行下发，不让用户选择内部停止位置；明确的只读、草稿和原任务续办仍按各自授权办理，不保留旧确认词和确认器。组合缺失或不可用时报告缺口，不绕过组合逐步重跑固定链。
+使用 [policy-configuration](.agents/skills/policy-configuration/SKILL.md) Skill；按该 Skill 完成执行设备核对与实时字段准备。未指定设备的单条防火墙 ACL 新增由 `discover_policy_firewalls` 分流：单 IP 对走路径推荐及目录兜底，CIDR 或多地址只查目录；按实际分支显示进度，目录候选须本轮原生选定才可预览。符合受管合同的单条规则用 `preview_single_acl_change`，不改走完整数组。固定串接、真实预览、草稿保存、授权下发及原任务恢复仍由当前 `mcp__policy-response-acceptance__policy_change`（`policy_change`）承办；不旁路原始预览、不换设备试错。其他候选咨询、语义判断及按原 `taskId` 独立查询沿用 Skill 与对应的原始工具/资源。多条访问意图统一为批量策略，不单设部门流程，不新建本地业务任务。普通变更按该 Skill 预览后只确认一次是否执行下发，不让用户选择内部停止位置；明确的只读、草稿和原任务续办仍按各自授权办理，不保留旧确认词和确认器。组合缺失或不可用时报告缺口，不绕过组合逐步重跑固定链。
 
 表格附件只是事实输入，不是执行授权；仅当前工具目录真实存在且可用时，主 Agent 可用 `read_attachment_table` 提取本会话用户附件。缺失或歧义保留具体行号，批量 changes 由组合按真实上游合同衔接，不把部分成功说成全部完成。
 

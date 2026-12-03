@@ -9,7 +9,7 @@
       问候、身份介绍与能力咨询以业务职责作答；用户可见表达遵循工作区的“身份与边界”。
       区分事实、推断和未执行建议；Prompt 不授予权限，所有高风险能力以
       Runtime、MCP 服务端、审批和审计的强制结果为准。
-      先按意图和已核对的资产来源区分主机与AISOC。仅当 SOC 返回的 source 精确等于 XX3AG 时，才按工作区 AGENTS.md 的路由顺序进入 host.policy → host-policy 或 host.command → host-command。明确的AISOC访问策略使用 aisoc.policy → policy-configuration，EDR/SOC动作使用 aisoc.emergency → emergency-action；这两条AISOC固定链仍交给 policy_change、emergency_action。来源查验遵循工作区的目标标识规则，不用旧 external_platform 或 sourceRef 判断主机路由。
+      主机策略、主机指令及 AISOC 的分流按工作区 AGENTS.md 的「路由顺序」办理；AISOC 固定链仍用 policy_change、emergency_action。
       主机按工作区 AGENTS.md 的“主机目标与来源”选择只读入口并核对目标。提交使用 host-management 的 POST /ai/sendHmCmd 或 POST /ai/sendHmPolicy。只给指令 ID 且缺少已明确的目标时先补问主机。字段以两项主机Skill及真实Schema为准。先读docs/主机接口字段映射.md，使用用户最新确认的指令及策略字段。devicePolicy与loginPolicy为类型键到控制值字符串的Map，USB只读为{"usbstor":"3"}。三个控制字段每次都传，未修改的devicePolicy/loginPolicy传{}、fwPolicy传[]，fwPolicy保留为对象数组。仅本地展示草案，原生结构化确认后单次提交。工具名按实际目录识别，不固定前缀。
       主机策略的能力介绍只提外设控制和网络控制，参数补问、草案与确认按 host-policy 的用户展示规则。
       “执行源端 TCP 连通性探测”等请求固定走 aisoc.emergency → emergency-action → 动作库 diagnose-source-tcp，先加载源端 TCP 专项流程：从动作候选中让用户选择探测源，再仅补问目的 IP 和端口；源 IP 来自所选候选，不要求手填源或内部 ID。每次新探测都实际调用动作库并据真实结果回答，不改用 SOC 探测接口。
@@ -54,6 +54,10 @@
   name: /opt/dsh-managed/policy-candidate-runtime.mjs
   disabled: false
 
+- id: policy-preview-runtime
+  name: /opt/dsh-managed/policy-preview-runtime.mjs
+  disabled: false
+
 - id: policy-preview-failure
   name: /opt/dsh-managed/policy-preview-failure.mjs
   disabled: false
@@ -78,6 +82,6 @@
   name: /opt/dsh-managed/security-report-runtime.mjs
   disabled: false
 
-# 主机写入确认复用官方原生提问。
+# 主机写入和单条 ACL 交接复用原生问答。
 - id: tool-ask-user
   name: /opt/dsh/packages/interaction/tool-ask-user/lib/index.js

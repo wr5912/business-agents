@@ -6,6 +6,8 @@ const toolName = 'mcp__policy-response-acceptance__policy_change'
 const positionRules = 'mcp__policy-response__get_admin_dispatch_task_position_rules'
 const taskDetail = 'mcp__policy-response__get_admin_dispatch_task_by_id'
 const deviceId = 'dev-test-acl'
+const aclBusinessInput = { deviceId, sourceIp: '192.0.2.1', destinationIp: '192.0.2.2', protocol: 'tcp', destinationPort: 443,
+  action: 'permit', enabled: '1', bindingScope: 'global', ruleName: '示例规则', positionMode: 'LAST' }
 const error = '601 ACL 快照不完整：最新采集尚未完成整批校验，当前保留上次成功快照；配置与运行规则不是同源同批次的完整快照，配置与运行规则摘要不一致，请重新完整采集 ... traceId=test-trace'
 
 const previewFailure = (events, turn, step, composition) => policyFailure(events, turn, step, { composition })
@@ -108,12 +110,66 @@ test('草稿或下发请求实际停在 INCOMPLETE 预览时，报告设备侧�
   assert.equal(previewFailure(eventsWith({ ...outcome, stop: 'preview' }, { stop: 'apply' }), 1, 9, toolName), undefined)
 })
 
-test('简化 ACL 预览阻断仍按同设备回执归因，混传或身份漂移不归因', () => {
+test('旧 aclAdd 与 changes 业务对象按同一 ACL/ADD 设备和实际停点归因', () => {
   const outcome = blockedItem({ preview: { success: true, submissionDecision: { status: 'INCOMPLETE', blocked: true } } })
-  const input = { changes: undefined, aclAdd: { deviceId } }
-  assert.match(previewFailure(eventsWith(outcome, input), 1, 9, toolName), /^\*\*设备侧问题 · ACL 规则归一或语义数据不完整\*\*/)
-  for (const invalid of [{ aclAdd: { deviceId } }, { ...input, taskId: '42' }, { ...input, aclAdd: { deviceId: 'dev-other' } }]) {
+  for (const stop of ['preview', 'draft', 'apply']) {
+    const old = previewFailure(eventsWith(outcome, { stop, changes: undefined, aclAdd: { deviceId } }), 1, 9, toolName)
+    const current = previewFailure(eventsWith(outcome, { stop, changes: aclBusinessInput }), 1, 9, toolName)
+    const full = previewFailure(eventsWith(outcome, { stop }), 1, 9, toolName)
+    assert.match(old, /^\*\*设备侧问题 · ACL 规则归一或语义数据不完整\*\*/)
+    assert.match(old, /SOC 预览阶段停止，未保存任务、未下发/)
+    assert.equal(current, full)
+    assert.equal(current, old)
+  }
+  const snapshot = previewFailure(eventsWith(), 1, 9, toolName)
+  assert.match(snapshot, /SOC 预览的快照校验环节停止[\s\S]+traceId `test-trace`，run_id `run-test`$/)
+  assert.equal(previewFailure(eventsWith({}, { changes: aclBusinessInput }), 1, 9, toolName), snapshot)
+})
+
+test('形态混传、设备或操作不一致、停在参数准备时不归因为设备预览失败', () => {
+  const preview = { success: true, submissionDecision: { status: 'INCOMPLETE', blocked: true } }
+  const outcome = blockedItem({ preview })
+  const legacy = { changes: undefined, aclAdd: { deviceId } }
+  const simple = { changes: aclBusinessInput }
+  for (const invalid of [
+    { aclAdd: { deviceId } }, { ...legacy, taskId: '42' }, { ...legacy, aclAdd: { deviceId: 'dev-other' } },
+    { ...simple, aclAdd: { deviceId } }, { ...simple, taskId: '42' },
+    { changes: { ...aclBusinessInput, deviceId: 'dev-other' } },
+    { changes: JSON.stringify(aclBusinessInput) }, { changes: [aclBusinessInput] },
+  ]) {
     assert.equal(previewFailure(eventsWith(outcome, invalid), 1, 9, toolName), undefined)
+  }
+  for (const change of [{ deviceId, configKind: 'ACL', operation: 'MODIFY' }, { deviceId, configKind: 'ROUTE', operation: 'ADD' }]) {
+    assert.equal(previewFailure(eventsWith(blockedItem({ preview, change }), simple), 1, 9, toolName), undefined)
+  }
+  assert.equal(previewFailure(eventsWith({ ...outcome, stage: 'resolve' }, simple), 1, 9, toolName), undefined)
+  const args = { stop: 'preview', ...simple }
+  const receipt = { ok: false, error: { code: 'workflow_failed', message: '策略参数不在当前枚举中：position_mode' } }
+  assert.equal(previewFailure(toolEvents(toolName, args, receipt, true), 1, 9, toolName), undefined)
+})
+
+test('本地单条入口保留组合的设备侧失败原因，不把校验拒绝说成 SOC 故障', () => {
+  const local = 'preview_single_acl_change'
+  const blocked = { ok: true, result: { stop: 'preview', stage: 'preview', proceed: false, run_id: 'run-test',
+    ...blockedItem({ error }) } }
+  const report = policyFailure(toolEvents(local, aclBusinessInput, blocked), 1, 9, {})
+  assert.match(report, /ACL 快照尚不可用/)
+  assert.match(report, /未保存任务、未下发/)
+  const other = { ...aclBusinessInput, deviceId: 'dev-other' }
+  assert.equal(policyFailure(toolEvents(local, other, blocked), 1, 9, {}), undefined)
+  assert.equal(policyFailure(toolEvents(local, aclBusinessInput, { ok: false, error: { message: '字段有误' } }, true), 1, 9, {}), undefined)
+})
+
+test('程序化 apply 保留写前复核的设备归因，不把取消或未知说成设备失败', () => {
+  const name = 'confirm_single_acl_dispatch'
+  const requestedChanges = [{ deviceId, configKind: 'ACL', operation: 'ADD' }]
+  const blocked = { ok: true, result: { stop: 'apply', stage: 'preview', proceed: false, run_id: 'run-apply',
+    requestedChanges, ...blockedItem({ error }) } }
+  const summary = policyFailure(toolEvents(name, {}, blocked), 1, 9, {})
+  assert.match(summary, /ACL 快照尚不可用[\s\S]+未保存任务、未下发[\s\S]+run_id `run-apply`/u)
+  for (const receipt of [{ status: 'cancelled' }, { status: 'dispatch-unknown' },
+    { ...blocked, result: { ...blocked.result, requestedChanges: undefined } }]) {
+    assert.equal(policyFailure(toolEvents(name, {}, receipt), 1, 9, {}), undefined)
   }
 })
 
@@ -139,11 +195,16 @@ test('参考规则查询按采集证据归因，记录实际停点', () => {
 })
 
 test('仅将可信设备目录读取失败报为设备侧依赖问题', () => {
-  const args = { stop: 'preview', changes: [{ deviceId, configKind: 'ACL' }] }
+  const full = { stop: 'preview', changes: [{ deviceId, configKind: 'ACL' }] }
   const message = '依赖工具发现失败；连接=ai-soc-ingest；阶段=discovery；操作=get_ingest_dispatch_dispatchable_devices；MCP调度状态=400；上游原因=fetch failed'
-  const evaluate = message => previewFailure(toolEvents(toolName, args, { ok: false, error: { code: 'workflow_failed', message } }, true), 1, 9, toolName)
-  assert.match(evaluate(message), /^\*\*设备侧问题 · SOC 可下发设备目录查询失败\*\*/)
-  assert.equal(evaluate('执行设备不唯一或不支持下发：待选择'), undefined)
+  const evaluate = (args, message) => previewFailure(toolEvents(toolName, args, { ok: false, error: { code: 'workflow_failed', message } }, true), 1, 9, toolName)
+  const text = evaluate(full, message)
+  assert.match(text, /^\*\*设备侧问题 · SOC 可下发设备目录查询失败\*\*/)
+  assert.match(text, /停在可下发设备目录查询，未进入预览或下发/)
+  for (const args of [full, { stop: 'preview', changes: aclBusinessInput }]) {
+    assert.equal(evaluate(args, message), text)
+    assert.equal(evaluate(args, '执行设备不唯一或不支持下发：待选择'), undefined)
+  }
 })
 
 test('原任务失败按设备执行记录归因，轮询中与异任务记录不报失败', () => {
@@ -168,5 +229,11 @@ test('原任务失败按设备执行记录归因，轮询中与异任务记录�
   assert.equal(detailResponse({ ...data, changes: [{ ...change, configKind: 'SCAN' }] }), undefined)
   assert.equal(detailResponse(data, '43'), undefined)
   const result = { stop: 'apply', stage: 'observed', taskId: 42, detail: data, run_id: 'run-test' }
-  assert.match(previewFailure(eventsWith(result, { stop: 'apply' }), 1, 9, toolName), /SOC 执行结果缺失[\s\S]+run_id `run-test`/)
+  const observed = request => previewFailure(eventsWith(result, { stop: 'apply', ...request }), 1, 9, toolName)
+  const summary = observed()
+  assert.match(summary, /SOC 执行结果缺失[\s\S]+run_id `run-test`/)
+  assert.equal(observed({ changes: aclBusinessInput }), summary)
+  assert.equal(observed({ changes: undefined, taskId: '42' }), summary)
+  assert.equal(observed({ changes: aclBusinessInput, taskId: '42' }), undefined)
+  assert.equal(observed({ changes: { ...aclBusinessInput, deviceId: 'dev-other' } }), undefined)
 })
