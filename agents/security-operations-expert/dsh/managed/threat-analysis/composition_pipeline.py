@@ -9,6 +9,7 @@ import signal
 import sys
 import time
 from pathlib import Path
+from threading import BoundedSemaphore, Condition
 
 import evidence_collection as evidence
 from dsh_runner import (_attach_rule_stage, _finish_completed, _rule_gate_inputs, _rule_gate_settings,
@@ -52,7 +53,7 @@ class CompositionJudgementClient(SocJudgementClient):
 
 
 class IncidentStages:
-    def __init__(self, incident, run_id, root, model, request):
+    def __init__(self, incident, run_id, root, model, request, read_concurrency=1):
         self.output = Path(root) / run_id
         self.output.mkdir(mode=0o700)
         self.run = {'schema_version': '1.0', 'model': None, 'incident_id': incident,
@@ -60,6 +61,7 @@ class IncidentStages:
         self.disposition = {}
         self.config = {'analysisModel': {'baseURL': 'native-model', 'model': model}}
         self.started = time.monotonic()
+        self.read_concurrency = read_concurrency
         self.args = evidence.parse_args(['--incident-id', incident, '--output-dir', str(self.output / 'fusion'),
                                          '--list-timezone', 'Asia/Shanghai'], require_bridge=False)
         self.gateway = McpGateway(bridge_url='native-soc', bridge_key='in-process-only',
@@ -107,7 +109,8 @@ class IncidentStages:
             self.phase = 'enrich'
 
     def enrich(self):
-        evidence.complete_evidence(self.args, self.basic, self.runner, started=self.started)
+        evidence.complete_evidence(self.args, self.basic, self.runner, started=self.started,
+                                   asset_workers=self.read_concurrency)
         self.basic = self.runner = None
         self.ledger()
         self.run['route'] = 'five_source'
@@ -267,14 +270,70 @@ def deadline(_sig, _frame):
     raise TimeoutError('analysis deadline exceeded')
 
 
+class HostRequests:
+    def __init__(self, emit, receive, concurrency):
+        self.emit = emit
+        self.receive = receive
+        self.slots = BoundedSemaphore(concurrency)
+        self.ready = Condition()
+        self.pending = {}
+        self.sequence = 0
+        self.reading = False
+        self.failed = False
+
+    def __call__(self, kind, payload, timeout):
+        with self.slots, self.ready:
+            self.check()
+            self.sequence += 1
+            request_id = self.sequence
+            self.pending[request_id] = None
+            try:
+                self.emit(kind, {'id': request_id, 'payload': payload, 'timeout': timeout})
+                while self.pending[request_id] is None:
+                    self.check()
+                    if self.reading:
+                        self.ready.wait()
+                    else:
+                        self.read_reply()
+                value = self.pending[request_id]
+                if 'error' in value:
+                    raise RuntimeError('host callback failed')
+                return value['response']
+            finally:
+                del self.pending[request_id]
+
+    def check(self):
+        if self.failed:
+            raise RuntimeError('host callback channel failed')
+
+    def read_reply(self):
+        # Only one caller reads stdin. Other callers can still emit and receive their matched replies.
+        self.reading = True
+        self.ready.release()
+        try:
+            reply = self.receive()
+        except BaseException:
+            self.ready.acquire()
+            self.failed = True
+            raise
+        else:
+            self.ready.acquire()
+            request_id = reply.get('id') if isinstance(reply, dict) else None
+            if (type(request_id) is not int or request_id not in self.pending or self.pending[request_id] is not None
+                    or ('response' in reply) == ('error' in reply)):
+                self.failed = True
+                self.check()
+            self.pending[request_id] = reply
+        finally:
+            self.reading = False
+            self.ready.notify_all()
+
+
 def main():
     # 只解析固定节点消息，不从请求接收程序、路径、连接或凭据。
-    import threading
-
     os.umask(0o077)
     signal.signal(signal.SIGALRM, deadline)
     output = sys.stdout
-    lock = threading.Lock()
 
     def emit(kind, payload):
         output.write(json.dumps({'kind': kind, 'value': payload}, ensure_ascii=False, allow_nan=False) + '\n')
@@ -286,26 +345,22 @@ def main():
             raise EOFError('missing bounded host message')
         return json.loads(line)
 
-    def request(kind, payload, timeout):
-        # 基础算法的读取线程共享这一条进程内通道；请求与回执不能串线。
-        with lock:
-            emit(kind, {'payload': payload, 'timeout': timeout})
-            value = receive()
-            if 'error' in value:
-                raise RuntimeError('host callback failed')
-            return value['response']
-
     options = receive()
-    stages = IncidentStages(options['incident_id'], options['run_id'], options['directory'], options['model'], request)
+    concurrency = options['read_concurrency']
+    request = HostRequests(emit, receive, concurrency)
+    stages = IncidentStages(options['incident_id'], options['run_id'], options['directory'], options['model'],
+                            request, concurrency)
     while stages.phase != 'done':
         message = receive()
         try:
-            emit('stage', stages.step(message['phase'], message.get('value')))
+            result = stages.step(message['phase'], message.get('value'))
         except ValueError as error:
             if message['phase'] != 'restore':
                 raise
             emit('stage', {'error': str(error)[:600]})
             break
+        request.check()
+        emit('stage', result)
 
 
 if __name__ == '__main__':

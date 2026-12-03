@@ -200,10 +200,10 @@ class AuditRunner:
         self._counter = 0
         self._lock = threading.Lock()
 
-    def _next_call_id(self, prefix: str = "C") -> str:
+    def next_call_id(self) -> str:
         with self._lock:
             self._counter += 1
-            return f"{prefix}{self._counter:06d}"
+            return f"C{self._counter:06d}"
 
     def call(
         self,
@@ -216,7 +216,7 @@ class AuditRunner:
         domain: str,
         call_id: str | None = None,
     ) -> McpCallResult:
-        current_id = call_id or self._next_call_id()
+        current_id = call_id or self.next_call_id()
         result = self.gateway.invoke(
             call_id=current_id,
             resource=resource,
@@ -603,60 +603,32 @@ def _asset_ids(candidates: Iterable[Mapping[str, Any]]) -> list[str]:
 
 
 def _call_asset_context(
-    runner: AuditRunner, asset_id: str
+    runner: AuditRunner, asset_id: str, pool: ThreadPoolExecutor
 ) -> dict[str, McpCallResult]:
     numeric_id = int(asset_id)
     sources = {"assetId": "event_snapshot.entities explicit incident asset"}
-    return {
-        "detail": runner.call(
-            resource="ai_soc_master",
-            tool="ai_soc_master__get_soc_asset_by_asset_id",
-            purpose="读取锚点资产基本信息",
+    operations = (
+        ("detail", "master", "get_soc_asset_by_asset_id", "读取锚点资产基本信息", "asset"),
+        ("importance", "master", "get_soc_asset_importance", "读取锚点资产重要性", "asset"),
+        ("business_system", "master", "get_soc_asset_biz_systems", "读取锚点资产所属业务系统", "asset"),
+        ("bindings", "ingest", "get_ingest_devices_by_asset_by_asset_id", "读取锚点资产采集绑定", "asset"),
+        ("topology", "graph", "get_graph_enrich_topology_by_asset_id", "读取锚点资产一跳拓扑", "graph"),
+        ("accounts", "graph", "get_graph_identity_asset_accounts", "读取锚点资产关联账户", "graph"),
+    )
+    futures = {}
+    for name, alias, tool, purpose, domain in operations:
+        resource = f"ai_soc_{alias}"
+        futures[name] = pool.submit(
+            runner.call,
+            resource=resource,
+            tool=f"{resource}__{tool}",
+            purpose=purpose,
             arguments={"assetId": numeric_id},
             argument_sources=sources,
-            domain="asset",
-        ),
-        "importance": runner.call(
-            resource="ai_soc_master",
-            tool="ai_soc_master__get_soc_asset_importance",
-            purpose="读取锚点资产重要性",
-            arguments={"assetId": numeric_id},
-            argument_sources=sources,
-            domain="asset",
-        ),
-        "business_system": runner.call(
-            resource="ai_soc_master",
-            tool="ai_soc_master__get_soc_asset_biz_systems",
-            purpose="读取锚点资产所属业务系统",
-            arguments={"assetId": numeric_id},
-            argument_sources=sources,
-            domain="asset",
-        ),
-        "bindings": runner.call(
-            resource="ai_soc_ingest",
-            tool="ai_soc_ingest__get_ingest_devices_by_asset_by_asset_id",
-            purpose="读取锚点资产采集绑定",
-            arguments={"assetId": numeric_id},
-            argument_sources=sources,
-            domain="asset",
-        ),
-        "topology": runner.call(
-            resource="ai_soc_graph",
-            tool="ai_soc_graph__get_graph_enrich_topology_by_asset_id",
-            purpose="读取锚点资产一跳拓扑",
-            arguments={"assetId": numeric_id},
-            argument_sources=sources,
-            domain="graph",
-        ),
-        "accounts": runner.call(
-            resource="ai_soc_graph",
-            tool="ai_soc_graph__get_graph_identity_asset_accounts",
-            purpose="读取锚点资产关联账户",
-            arguments={"assetId": numeric_id},
-            argument_sources=sources,
-            domain="graph",
-        ),
-    }
+            domain=domain,
+            call_id=runner.next_call_id(),
+        )
+    return {name: future.result() for name, future in futures.items()}
 
 
 def _account_name(row: Mapping[str, Any]) -> str | None:
@@ -807,7 +779,7 @@ def collect_basic(args: argparse.Namespace, *, gateway: McpGateway | None = None
     return (incident_result, incident, alert_ids, alert_results, normalized_alerts), runner
 
 
-def complete_evidence(args, basic, runner: AuditRunner, *, started: float) -> Path:
+def complete_evidence(args, basic, runner: AuditRunner, *, started: float, asset_workers: int = 1) -> Path:
     """从本次基础取证继续富化，不再次读取事件、告警或名单。"""
     output_dir = Path(args.output_dir).resolve()
     incident_result, incident, alert_ids, alert_results, normalized_alerts = basic
@@ -828,9 +800,8 @@ def complete_evidence(args, basic, runner: AuditRunner, *, started: float) -> Pa
 
     time_range = derive_effective_time_range(incident, normalized_alerts)
     candidates = extract_incident_entities(incident)
-    asset_calls_by_id: dict[str, dict[str, McpCallResult]] = {}
-    for asset_id in _asset_ids(candidates):
-        asset_calls_by_id[asset_id] = _call_asset_context(runner, asset_id)
+    with ThreadPoolExecutor(max_workers=asset_workers) as pool:
+        asset_calls_by_id = {asset_id: _call_asset_context(runner, asset_id, pool) for asset_id in _asset_ids(candidates)}
     asset_records = [
         _mapping(calls["detail"].data)
         for calls in asset_calls_by_id.values()

@@ -243,10 +243,12 @@ def classify(incident, alerts, whitelist, intel, *, complete, queried_at, now=No
 def collect_lists(runner, *, page_size=200, max_pages=100):
     """并发读取两侧名单；分页未完整读取时禁止提前分类。"""
     queried_at = datetime.now(timezone.utc).isoformat()
+    whitelist_call_id = runner.next_call_id()
 
     def fetch_white():
         result = runner.call(resource='ai_soc_detect', tool='ai_soc_detect__list_detect_whitelist',
-                             purpose='快速分类读取告警白名单', arguments={}, argument_sources={}, domain='fast_classification')
+                             purpose='快速分类读取告警白名单', arguments={}, argument_sources={},
+                             domain='fast_classification', call_id=whitelist_call_id)
         if result.outcome not in SUCCESS or not isinstance(result.data, list):
             raise ValueError('alert whitelist query incomplete')
         return result.data
