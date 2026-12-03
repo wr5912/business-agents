@@ -42,7 +42,7 @@ __export(client_exports, {
   inject: () => inject
 });
 module.exports = __toCommonJS(client_exports);
-var import_react2 = require("react");
+var import_react3 = require("react");
 
 // src/resample.ts
 function resampleLinear(src, srcRate, dstRate) {
@@ -26260,10 +26260,273 @@ ${keywords}`);
   }
 };
 
+// src/talk-button.tsx
+var import_react = require("react");
+
+// src/segmenter.ts
+function splitSentences(chunk) {
+  const sentences = [];
+  let start = 0;
+  const re = /[。！？!?；;…\n]+|\.(?=\s|$)/g;
+  let m;
+  let lastEnd = 0;
+  while ((m = re.exec(chunk)) !== null) {
+    const end = m.index + m[0].length;
+    sentences.push(chunk.slice(start, end));
+    start = end;
+    lastEnd = end;
+  }
+  return { sentences, tail: chunk.slice(lastEnd) };
+}
+
+// src/talk-reply.ts
+async function speakDshTurn({ session, eventSource }, text, reply, markSpoken) {
+  if (reply.signal.aborted) return;
+  const submission = session.beginSubmission({ text, mode: "queue", attachments: [] });
+  const isOwn = (source) => source.kind === "user" && source.rpcId === submission.requestId;
+  let lastDurableSeq = -1;
+  for (const { event } of eventSource.getSnapshot().entries) {
+    if (Number.isInteger(event.seq)) lastDurableSeq = event.seq;
+  }
+  let currentTurn;
+  let ownedTurn;
+  let reconnected = false;
+  const received = /* @__PURE__ */ new Map();
+  let pendingSpeech = "";
+  const flushSpeech = () => {
+    if (!pendingSpeech) return;
+    reply.write(pendingSpeech);
+    pendingSpeech = "";
+  };
+  const appendSpeech = (text2) => {
+    const buffered = pendingSpeech + text2;
+    const periodAtEdge = buffered.endsWith(".");
+    const { sentences, tail } = splitSentences(periodAtEdge ? buffered.slice(0, -1) : buffered);
+    pendingSpeech = periodAtEdge ? tail + "." : tail;
+    if (sentences.length) reply.write(sentences.join(""));
+    if (pendingSpeech.length > 200) flushSpeech();
+  };
+  let settle2;
+  const result = new Promise((resolve) => {
+    settle2 = resolve;
+  });
+  const onAbort = () => {
+    if (ownedTurn !== void 0 && currentTurn === ownedTurn) {
+      void session.cancel().catch(() => {
+      });
+    } else if (ownedTurn === void 0) {
+      const item = session.projections.faceOf("inbox").getSnapshot()?.["next-turn"]?.find(({ source }) => isOwn(source));
+      if (item) void session.updateQueue(item.id, { kind: "remove" }).catch(() => {
+      });
+    }
+    settle2("aborted");
+  };
+  const unsubscribe = eventSource.subscribe(() => {
+    if (reply.signal.aborted) return;
+    const { change } = eventSource.getSnapshot();
+    if (change.kind === "prepend") return;
+    if (change.kind === "replace") reconnected = true;
+    const entries = change.kind === "settle-assistant" ? change.entry ? [change.entry] : [] : change.entries;
+    for (const { event } of entries) {
+      if (event.type !== "assistant/live-chunk") {
+        if (event.seq <= lastDurableSeq) continue;
+        lastDurableSeq = event.seq;
+      }
+      switch (event.type) {
+        case "turn/start":
+          currentTurn = event.data.turn;
+          break;
+        case "user/message":
+          if (isOwn(event.data.source)) ownedTurn = currentTurn;
+          break;
+        case "assistant/live-chunk": {
+          const { turn, step, chunk } = event.data;
+          if (ownedTurn !== turn || reconnected || chunk.type !== "text-delta" || !chunk.text) break;
+          appendSpeech(chunk.text);
+          received.set(step, (received.get(step) ?? "") + chunk.text);
+          break;
+        }
+        case "assistant/message": {
+          const { turn, step, message, interrupted } = event.data;
+          if (ownedTurn !== turn) break;
+          if (message.id) markSpoken?.(message.id);
+          if (interrupted) {
+            pendingSpeech = "";
+            break;
+          }
+          const spoken = received.get(step) ?? "";
+          const committed = message.content.filter((part) => part.type === "text").map((part) => part.text ?? "").join("");
+          if (committed.startsWith(spoken) && committed.length > spoken.length) appendSpeech(committed.slice(spoken.length));
+          flushSpeech();
+          break;
+        }
+        case "turn/end":
+          if (currentTurn === event.data.turn) currentTurn = void 0;
+          if (ownedTurn === event.data.turn) settle2(event.data.reason.kind === "completed" ? "completed" : "failed");
+          break;
+      }
+    }
+  });
+  reply.signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    if (reply.signal.aborted) onAbort();
+    else void session.prompt([{ type: "text", text }], "queue", reply.signal, submission.requestId).then((ack) => {
+      if (!ack.ok) settle2("failed");
+    }, () => settle2("failed"));
+    const reason = await result;
+    if (reason === "completed" && !reply.signal.aborted) {
+      flushSpeech();
+      reply.end();
+    }
+    if (reason === "failed" && !reply.signal.aborted) throw new Error("DSH \u672A\u80FD\u5B8C\u6210\u8FD9\u6B21\u8BED\u97F3\u6D88\u606F");
+  } finally {
+    unsubscribe();
+    reply.signal.removeEventListener("abort", onAbort);
+    submission.abandon();
+  }
+}
+
+// src/talk-button.tsx
+var import_jsx_runtime = require("react/jsx-runtime");
+var status = {
+  idle: "",
+  waking: "",
+  connecting: "\u6B63\u5728\u8FDE\u63A5\u8BED\u97F3",
+  listening: "\u6B63\u5728\u8046\u542C",
+  thinking: "\u52A9\u624B\u6B63\u5728\u5904\u7406",
+  speaking: "\u52A9\u624B\u6B63\u5728\u64AD\u62A5",
+  error: "\u5B9E\u65F6\u8BED\u97F3\u8FDE\u63A5\u5931\u8D25"
+};
+var endpoint = (path) => new URL(`voice-mode/${path}`, document.baseURI).href;
+function TalkButton({ binding, disabled, acquire, markSpoken, renderMic, presentStatus }) {
+  const [profile, setProfile] = (0, import_react.useState)(null);
+  const [state, setState] = (0, import_react.useState)("idle");
+  const [transcript, setTranscript] = (0, import_react.useState)("");
+  const [error62, setError] = (0, import_react.useState)("");
+  const activation = (0, import_react.useRef)(null);
+  const stop = (update = true) => {
+    const active2 = activation.current;
+    if (!active2) return;
+    active2.close ??= Promise.resolve().then(async () => {
+      try {
+        await active2.sdk?.stop();
+      } finally {
+        if (activation.current === active2) activation.current = null;
+        active2.release();
+        if (update) {
+          setState("idle");
+          setTranscript("");
+        }
+      }
+    });
+  };
+  (0, import_react.useEffect)(() => {
+    const ctrl = new AbortController();
+    void fetch(endpoint("config"), { signal: ctrl.signal, cache: "no-store" }).then((response) => response.ok ? response.json() : null).then((config2) => {
+      if (config2?.talkEnabled === true && binding() && !ctrl.signal.aborted) {
+        setProfile(config2.talkOptions ?? { idleTimeoutMs: 45e3 });
+      }
+    }).catch(() => {
+    });
+    const handleVisibility = () => {
+      if (document.hidden) stop();
+    };
+    const handlePageHide = () => stop();
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("pagehide", handlePageHide);
+    return () => {
+      ctrl.abort();
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("pagehide", handlePageHide);
+      stop(false);
+    };
+  }, []);
+  const toggle = async () => {
+    if (activation.current) {
+      stop();
+      return;
+    }
+    if (!profile) return;
+    const currentBinding = binding();
+    if (!currentBinding) return;
+    const release = acquire();
+    if (!release) return;
+    const active2 = { release };
+    activation.current = active2;
+    setError("");
+    setState("connecting");
+    try {
+      const { createDshTalkSession } = await import(endpoint("talk/sdk.mjs"));
+      if (activation.current !== active2 || active2.close) return;
+      const sdk = createDshTalkSession({
+        ...profile,
+        tokenUrl: endpoint("talk/token"),
+        brain: "external",
+        wake: false,
+        interruption: "voice"
+      });
+      active2.sdk = sdk;
+      let triedConnecting = false;
+      const isCurrent = () => activation.current === active2 && !active2.close;
+      sdk.on("state", (next) => {
+        if (!isCurrent()) return;
+        if (next === "connecting") triedConnecting = true;
+        if (next === "waking" && !triedConnecting) return;
+        setState(next);
+        if (next === "idle" || next === "waking" || next === "error") stop();
+      });
+      sdk.on("error", ({ message, recoverable }) => {
+        if (!isCurrent()) return;
+        setError(message);
+        if (!recoverable) stop();
+      });
+      sdk.on("transcript", (event) => {
+        if (isCurrent() && event.role === "user") setTranscript(event.text);
+      });
+      sdk.on("userTurn", (turn) => {
+        if (!isCurrent()) return;
+        setTranscript((current) => current || turn.text);
+        const reply = turn.reply();
+        void speakDshTurn(currentBinding, turn.text, reply, markSpoken).catch((error63) => {
+          if (!isCurrent() || reply.signal.aborted) return;
+          reply.abort();
+          setError(error63 instanceof Error ? error63.message : "\u672A\u80FD\u5B8C\u6210\u8FD9\u6B21\u8BED\u97F3\u6D88\u606F");
+        });
+      });
+      await sdk.start();
+      if (isCurrent()) await sdk.wake();
+    } catch (error63) {
+      if (activation.current !== active2 || active2.close) return;
+      setError(error63 instanceof Error ? error63.message : "\u5B9E\u65F6\u8BED\u97F3\u7EC4\u4EF6\u52A0\u8F7D\u5931\u8D25");
+      stop();
+    }
+  };
+  const enabled = profile !== null && !disabled;
+  const active = state !== "idle";
+  const canInterrupt = state === "thinking" || state === "speaking";
+  (0, import_react.useEffect)(() => {
+    presentStatus(enabled && (active || error62) ? {
+      active,
+      text: error62 || status[state],
+      transcript: active && !error62 ? transcript : "",
+      error: Boolean(error62),
+      exit: () => {
+        if (active) stop();
+        else setError("");
+      },
+      interrupt: canInterrupt ? () => {
+        void activation.current?.sdk?.interrupt();
+      } : void 0
+    } : null);
+  }, [presentStatus, enabled, active, canInterrupt, state, error62, transcript]);
+  (0, import_react.useEffect)(() => () => presentStatus(null), [presentStatus]);
+  return /* @__PURE__ */ (0, import_jsx_runtime.jsx)("div", { "data-dshvm": enabled ? "talk" : void 0, "data-talk-state": enabled ? state : void 0, style: { display: "contents" }, children: renderMic(enabled ? { active, label: active ? "\u7ED3\u675F\u5B9E\u65F6\u5BF9\u8BDD" : "\u5F00\u542F\u5B9E\u65F6\u5BF9\u8BDD", toggle: () => void toggle() } : void 0) });
+}
+
 // src/service-settings.tsx
 var React = __toESM(require("react"), 1);
-var import_react = require("react");
-var import_jsx_runtime = require("react/jsx-runtime");
+var import_react2 = require("react");
+var import_jsx_runtime2 = require("react/jsx-runtime");
 var BASE = "/voice-mode/service-config";
 var fieldStyle = {
   width: "100%",
@@ -26275,19 +26538,19 @@ var fieldStyle = {
   fontSize: 13
 };
 function VoiceServiceSettingsPage() {
-  const [value, setValue] = (0, import_react.useState)(null);
-  const [message, setMessage] = (0, import_react.useState)("\u6B63\u5728\u8BFB\u53D6\u8BED\u97F3\u670D\u52A1\u914D\u7F6E\u2026");
-  const [busy, setBusy] = (0, import_react.useState)(false);
-  const [checking, setChecking] = (0, import_react.useState)(false);
-  const [results, setResults] = (0, import_react.useState)(null);
-  const [sendCommandsText, setSendCommandsText] = (0, import_react.useState)("");
-  const [models, setModels] = (0, import_react.useState)([]);
-  const [modelsError, setModelsError] = (0, import_react.useState)("");
+  const [value, setValue] = (0, import_react2.useState)(null);
+  const [message, setMessage] = (0, import_react2.useState)("\u6B63\u5728\u8BFB\u53D6\u8BED\u97F3\u670D\u52A1\u914D\u7F6E\u2026");
+  const [busy, setBusy] = (0, import_react2.useState)(false);
+  const [checking, setChecking] = (0, import_react2.useState)(false);
+  const [results, setResults] = (0, import_react2.useState)(null);
+  const [sendCommandsText, setSendCommandsText] = (0, import_react2.useState)("");
+  const [models, setModels] = (0, import_react2.useState)([]);
+  const [modelsError, setModelsError] = (0, import_react2.useState)("");
   const resultsRef = React.useRef(null);
-  (0, import_react.useEffect)(() => {
+  (0, import_react2.useEffect)(() => {
     if (results) resultsRef.current?.scrollIntoView({ block: "nearest" });
   }, [results]);
-  (0, import_react.useEffect)(() => {
+  (0, import_react2.useEffect)(() => {
     let alive = true;
     void fetch(new URL("voice-mode/summary-models", document.baseURI)).then(async (res) => {
       if (!res.ok) throw new Error("\u65E0\u6CD5\u8BFB\u53D6\u6A21\u578B");
@@ -26376,18 +26639,18 @@ function VoiceServiceSettingsPage() {
     { key: "ttsCancelUrl", label: "\u8BED\u97F3\u5408\u6210\u53D6\u6D88\u5730\u5740", hint: "\u586B\u5199\u5B8C\u6574\u63A5\u53E3\u5730\u5740\uFF0C{generationId} \u7531\u63D2\u4EF6\u81EA\u52A8\u66FF\u6362\uFF0C\u65E0\u9700\u624B\u586B\u7F16\u53F7\uFF1B\u7559\u7A7A\u65F6\u4EC5\u4E2D\u65AD\u5F53\u524D\u8BF7\u6C42\u3002" },
     { key: "wakeWord", label: "\u5524\u9192\u8BCD", hint: "\u6700\u591A 10 \u4E2A\uFF0C\u7528\u4E2D\u6587\u5206\u53F7\u300C\uFF1B\u300D\u6216\u82F1\u6587\u5206\u53F7\u300C;\u300D\u9694\u5F00\uFF1B\u5E38\u5F00\u5524\u9192\u65F6\u8BF4\u4EFB\u610F\u4E00\u4E2A\u5373\u53EF\u3002\u624B\u52A8\u70B9\u51FB\u9EA6\u514B\u98CE\u65E0\u9700\u8BF4\u5524\u9192\u8BCD\u3002" }
   ];
-  return /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("section", { "data-dshvm-service-settings": "page", style: { maxWidth: 640, padding: "4px 0 32px", color: "var(--dsw-alias-label-primary)" }, children: [
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("h2", { style: { fontSize: 20, margin: "0 0 8px" }, children: "\u8BED\u97F3\u8BBE\u7F6E" }),
-    /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { style: { fontSize: 13, color: "var(--dsw-alias-label-secondary)", lineHeight: 1.6 }, children: "\u914D\u7F6E\u8BED\u97F3\u8BC6\u522B\u4E0E\u5408\u6210\u670D\u52A1\u3002\u56DE\u590D\u64AD\u62A5\u548C\u5F85\u5904\u7406\u4E8B\u9879\u63D0\u9192\u5171\u7528\u5408\u6210\u670D\u52A1\uFF0C\u53EA\u9700\u914D\u7F6E\u4E00\u6B21\u3002" }),
-    value && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(import_jsx_runtime.Fragment, { children: [
-      fields.map(({ key, label, hint }) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", marginTop: 18 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { display: "block", fontSize: 13, fontWeight: 600, marginBottom: 4 }, children: label }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { display: "block", fontSize: 12, color: "var(--dsw-alias-label-tertiary)", marginBottom: 7 }, children: hint }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: fieldStyle, disabled: busy || checking, value: String(value[key]), onChange: (event) => change(key, event.target.value) })
+  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("section", { "data-dshvm-service-settings": "page", style: { maxWidth: 640, padding: "4px 0 32px", color: "var(--dsw-alias-label-primary)" }, children: [
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("h2", { style: { fontSize: 20, margin: "0 0 8px" }, children: "\u8BED\u97F3\u8BBE\u7F6E" }),
+    /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { style: { fontSize: 13, color: "var(--dsw-alias-label-secondary)", lineHeight: 1.6 }, children: "\u914D\u7F6E\u8BED\u97F3\u8BC6\u522B\u4E0E\u5408\u6210\u670D\u52A1\u3002\u56DE\u590D\u64AD\u62A5\u548C\u5F85\u5904\u7406\u4E8B\u9879\u63D0\u9192\u5171\u7528\u5408\u6210\u670D\u52A1\uFF0C\u53EA\u9700\u914D\u7F6E\u4E00\u6B21\u3002" }),
+    value && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
+      fields.map(({ key, label, hint }) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { style: { display: "block", marginTop: 18 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { display: "block", fontSize: 13, fontWeight: 600, marginBottom: 4 }, children: label }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { display: "block", fontSize: 12, color: "var(--dsw-alias-label-tertiary)", marginBottom: 7 }, children: hint }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { style: fieldStyle, disabled: busy || checking, value: String(value[key]), onChange: (event) => change(key, event.target.value) })
       ] }, key)),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", marginTop: 18 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { display: "block", marginBottom: 7 }, children: "\u81EA\u52A8\u64AD\u62A5\u6458\u8981\u5B57\u6570" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { style: { display: "block", marginTop: 18 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { display: "block", marginBottom: 7 }, children: "\u81EA\u52A8\u64AD\u62A5\u6458\u8981\u5B57\u6570" }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
           "input",
           {
             "aria-label": "\u81EA\u52A8\u64AD\u62A5\u6458\u8981\u5B57\u6570",
@@ -26401,11 +26664,11 @@ function VoiceServiceSettingsPage() {
             onChange: (event) => change("summaryLength", Number(event.target.value))
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 12 }, children: "\u9ED8\u8BA4\u7EA6 30 \u5B57\uFF0C\u6309\u6BCF\u6B21\u6A21\u578B\u8C03\u7528\u5DF2\u5B8C\u6210\u7684\u6B63\u6587\u751F\u6210\uFF1B\u5B9E\u9645\u5B57\u6570\u7531\u6A21\u578B\u51B3\u5B9A\u3002" })
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { fontSize: 12 }, children: "\u9ED8\u8BA4\u7EA6 30 \u5B57\uFF0C\u6309\u6BCF\u6B21\u6A21\u578B\u8C03\u7528\u5DF2\u5B8C\u6210\u7684\u6B63\u6587\u751F\u6210\uFF1B\u5B9E\u9645\u5B57\u6570\u7531\u6A21\u578B\u51B3\u5B9A\u3002" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", marginTop: 18 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { display: "block", marginBottom: 7 }, children: "\u6458\u8981\u6A21\u578B" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsxs)(
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { style: { display: "block", marginTop: 18 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { display: "block", marginBottom: 7 }, children: "\u6458\u8981\u6A21\u578B" }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
           "select",
           {
             "aria-label": "\u6458\u8981\u6A21\u578B",
@@ -26414,14 +26677,14 @@ function VoiceServiceSettingsPage() {
             value: value.summaryModel ? JSON.stringify(value.summaryModel) : "",
             onChange: (event) => change("summaryModel", event.target.value ? JSON.parse(event.target.value) : null),
             children: [
-              /* @__PURE__ */ (0, import_jsx_runtime.jsx)("option", { value: "", children: "\u8DDF\u968F\u672C\u6B21\u4E3B\u6A21\u578B" }),
-              value.summaryModel && !models.some((model) => model.provider === value.summaryModel?.provider && model.model === value.summaryModel?.model) && /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("option", { value: JSON.stringify(value.summaryModel), children: [
+              /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("option", { value: "", children: "\u8DDF\u968F\u672C\u6B21\u4E3B\u6A21\u578B" }),
+              value.summaryModel && !models.some((model) => model.provider === value.summaryModel?.provider && model.model === value.summaryModel?.model) && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("option", { value: JSON.stringify(value.summaryModel), children: [
                 value.summaryModel.provider,
                 " / ",
                 value.summaryModel.model,
                 "\uFF08\u5F53\u524D\u914D\u7F6E\uFF09"
               ] }),
-              models.map((model) => /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+              models.map((model) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
                 "option",
                 {
                   value: JSON.stringify({ provider: model.provider, model: model.model }),
@@ -26432,11 +26695,11 @@ function VoiceServiceSettingsPage() {
             ]
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 12 }, children: modelsError || "\u4F7F\u7528 DSH \u5DF2\u914D\u7F6E\u7684\u6A21\u578B\u548C\u51ED\u636E\u3002\u6BCF\u6761\u81EA\u52A8\u64AD\u62A5\u989D\u5916\u8C03\u7528\u4E00\u6B21\u6A21\u578B\u3002" })
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { fontSize: 12 }, children: modelsError || "\u4F7F\u7528 DSH \u5DF2\u914D\u7F6E\u7684\u6A21\u578B\u548C\u51ED\u636E\u3002\u6BCF\u6761\u81EA\u52A8\u64AD\u62A5\u989D\u5916\u8C03\u7528\u4E00\u6B21\u6A21\u578B\u3002" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", marginTop: 18 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { display: "block", marginBottom: 7 }, children: "\u6458\u8981\u63D0\u793A\u8BCD" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { style: { display: "block", marginTop: 18 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { display: "block", marginBottom: 7 }, children: "\u6458\u8981\u63D0\u793A\u8BCD" }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
           "textarea",
           {
             "aria-label": "\u6458\u8981\u63D0\u793A\u8BCD",
@@ -26447,31 +26710,31 @@ function VoiceServiceSettingsPage() {
             onChange: (event) => change("summaryPrompt", event.target.value)
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { fontSize: 12 }, children: "{length} \u4F1A\u66FF\u6362\u4E3A\u4E0A\u9762\u7684\u76EE\u6807\u5B57\u6570\u3002\u4FDD\u5B58\u540E\u7528\u4E8E\u4E0B\u4E00\u6761\u6458\u8981\u3002" })
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { fontSize: 12 }, children: "{length} \u4F1A\u66FF\u6362\u4E3A\u4E0A\u9762\u7684\u76EE\u6807\u5B57\u6570\u3002\u4FDD\u5B58\u540E\u7528\u4E8E\u4E0B\u4E00\u6761\u6458\u8981\u3002" })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "flex", alignItems: "center", gap: 8, marginTop: 20, fontSize: 13 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "checkbox", disabled: busy || checking, checked: value.alwaysListen, onChange: (event) => change("alwaysListen", event.target.checked) }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { style: { display: "flex", alignItems: "center", gap: 8, marginTop: 20, fontSize: 13 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { type: "checkbox", disabled: busy || checking, checked: value.alwaysListen, onChange: (event) => change("alwaysListen", event.target.checked) }),
         "\u5E38\u5F00\u5524\u9192\uFF08",
         value.alwaysListen ? "\u5DF2\u5F00\u542F" : "\u5DF2\u5173\u95ED",
         "\uFF09"
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { style: { margin: "6px 0 0 25px", fontSize: 12, lineHeight: 1.6, color: "var(--dsw-alias-label-tertiary)" }, children: "\u5F00\u542F\u540E\uFF0C\u804A\u5929\u9875\u53EF\u89C1\u65F6\u5728\u6D4F\u89C8\u5668\u672C\u673A\u76D1\u542C\u5524\u9192\u8BCD\uFF0C\u558A\u4E2D\u624D\u542F\u52A8\u8BED\u97F3\u8BC6\u522B\uFF1B\u9996\u6B21\u9700\u5141\u8BB8\u9EA6\u514B\u98CE\u3002\u5173\u95ED\u6216\u5207\u8D70\u9875\u9762\u5373\u505C\u7528\u5F85\u673A\u76D1\u542C\u3002" }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "block", marginTop: 18 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { display: "block", fontSize: 13, fontWeight: 600, marginBottom: 4 }, children: "\u53D1\u9001\u89E6\u53D1\u8BCD" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("span", { style: { display: "block", fontSize: 12, color: "var(--dsw-alias-label-tertiary)", marginBottom: 7 }, children: "\u6700\u591A 10 \u4E2A\uFF0C\u7528\u4E2D\u6587\u5206\u53F7\u300C\uFF1B\u300D\u6216\u82F1\u6587\u5206\u53F7\u300C;\u300D\u9694\u5F00\uFF1B\u5DF2\u6709\u8349\u7A3F\u65F6\u8BF4\u51FA\u4EFB\u4E00\u5B8C\u6574\u77ED\u53E5\u5373\u53EF\u53D1\u9001\u3002\u7559\u7A7A\u5219\u53EA\u4F7F\u7528\u624B\u52A8\u53D1\u9001\u3002" }),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { style: fieldStyle, disabled: busy || checking, value: sendCommandsText, onChange: (event) => {
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { style: { margin: "6px 0 0 25px", fontSize: 12, lineHeight: 1.6, color: "var(--dsw-alias-label-tertiary)" }, children: "\u5F00\u542F\u540E\uFF0C\u804A\u5929\u9875\u53EF\u89C1\u65F6\u5728\u6D4F\u89C8\u5668\u672C\u673A\u76D1\u542C\u5524\u9192\u8BCD\uFF0C\u558A\u4E2D\u624D\u542F\u52A8\u8BED\u97F3\u8BC6\u522B\uFF1B\u9996\u6B21\u9700\u5141\u8BB8\u9EA6\u514B\u98CE\u3002\u5173\u95ED\u6216\u5207\u8D70\u9875\u9762\u5373\u505C\u7528\u5F85\u673A\u76D1\u542C\u3002" }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { style: { display: "block", marginTop: 18 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { display: "block", fontSize: 13, fontWeight: 600, marginBottom: 4 }, children: "\u53D1\u9001\u89E6\u53D1\u8BCD" }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { display: "block", fontSize: 12, color: "var(--dsw-alias-label-tertiary)", marginBottom: 7 }, children: "\u6700\u591A 10 \u4E2A\uFF0C\u7528\u4E2D\u6587\u5206\u53F7\u300C\uFF1B\u300D\u6216\u82F1\u6587\u5206\u53F7\u300C;\u300D\u9694\u5F00\uFF1B\u5DF2\u6709\u8349\u7A3F\u65F6\u8BF4\u51FA\u4EFB\u4E00\u5B8C\u6574\u77ED\u53E5\u5373\u53EF\u53D1\u9001\u3002\u7559\u7A7A\u5219\u53EA\u4F7F\u7528\u624B\u52A8\u53D1\u9001\u3002" }),
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { style: fieldStyle, disabled: busy || checking, value: sendCommandsText, onChange: (event) => {
           setSendCommandsText(event.target.value);
           setResults(null);
         } })
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("label", { style: { display: "flex", alignItems: "center", gap: 8, marginTop: 22, fontSize: 13 }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)("input", { type: "checkbox", disabled: busy || checking, checked: value.approvalVoice, onChange: (event) => change("approvalVoice", event.target.checked) }),
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("label", { style: { display: "flex", alignItems: "center", gap: 8, marginTop: 22, fontSize: 13 }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("input", { type: "checkbox", disabled: busy || checking, checked: value.approvalVoice, onChange: (event) => change("approvalVoice", event.target.checked) }),
         "\u5F85\u5BA1\u6279\u3001\u5F85\u56DE\u7B54\u548C\u8BA1\u5212\u5BA1\u9605\u65F6\u64AD\u653E\u8BED\u97F3\u63D0\u793A\uFF08",
         value.approvalVoice ? "\u5DF2\u5F00\u542F" : "\u5DF2\u5173\u95ED",
         "\uFF09"
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("div", { style: { display: "flex", gap: 10, marginTop: 24, flexWrap: "wrap" }, children: [
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", gap: 10, marginTop: 24, flexWrap: "wrap" }, children: [
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
           "button",
           {
             type: "button",
@@ -26488,7 +26751,7 @@ function VoiceServiceSettingsPage() {
             children: checking ? "\u6B63\u5728\u6D4B\u8BD5\u2026" : "\u6D4B\u8BD5\u8FDE\u63A5"
           }
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
           "button",
           {
             type: "button",
@@ -26506,10 +26769,10 @@ function VoiceServiceSettingsPage() {
           }
         )
       ] }),
-      /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary)", margin: "8px 0 0" }, children: "\u6D4B\u8BD5\u5F53\u524D\u8F93\u5165\u7684\u8BC6\u522B\u4E0E\u5408\u6210\u63A5\u53E3\uFF1B\u53D6\u6D88\u5730\u5740\u53EA\u68C0\u67E5\u683C\u5F0F\uFF0C\u4E0D\u53D1\u9001\u53D6\u6D88\u8BF7\u6C42\u3002\u6D4B\u8BD5\u4E0D\u4F1A\u4FDD\u5B58\u914D\u7F6E\u6216\u64AD\u653E\u58F0\u97F3\u3002" })
+      /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { style: { fontSize: 12, color: "var(--dsw-alias-label-tertiary)", margin: "8px 0 0" }, children: "\u6D4B\u8BD5\u5F53\u524D\u8F93\u5165\u7684\u8BC6\u522B\u4E0E\u5408\u6210\u63A5\u53E3\uFF1B\u53D6\u6D88\u5730\u5740\u53EA\u68C0\u67E5\u683C\u5F0F\uFF0C\u4E0D\u53D1\u9001\u53D6\u6D88\u8BF7\u6C42\u3002\u6D4B\u8BD5\u4E0D\u4F1A\u4FDD\u5B58\u914D\u7F6E\u6216\u64AD\u653E\u58F0\u97F3\u3002" })
     ] }),
-    message && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("p", { role: "status", "aria-live": "polite", style: { fontSize: 13, marginTop: 14 }, children: message }),
-    results && /* @__PURE__ */ (0, import_jsx_runtime.jsx)("ul", { ref: resultsRef, "aria-label": "\u8BED\u97F3\u670D\u52A1\u8FDE\u63A5\u7ED3\u679C", style: { paddingLeft: 18, fontSize: 13, lineHeight: 1.8 }, children: [["stream", "\u6D41\u5F0F\u8BED\u97F3\u8BC6\u522B"], ["batch", "\u6279\u91CF\u8BED\u97F3\u8BC6\u522B"], ["tts", "\u8BED\u97F3\u5408\u6210"]].map(([key, label]) => /* @__PURE__ */ (0, import_jsx_runtime.jsxs)("li", { style: { color: results[key].ok ? "var(--dsw-alias-label-primary)" : "var(--dsw-alias-state-error-primary)" }, children: [
+    message && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("p", { role: "status", "aria-live": "polite", style: { fontSize: 13, marginTop: 14 }, children: message }),
+    results && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("ul", { ref: resultsRef, "aria-label": "\u8BED\u97F3\u670D\u52A1\u8FDE\u63A5\u7ED3\u679C", style: { paddingLeft: 18, fontSize: 13, lineHeight: 1.8 }, children: [["stream", "\u6D41\u5F0F\u8BED\u97F3\u8BC6\u522B"], ["batch", "\u6279\u91CF\u8BED\u97F3\u8BC6\u522B"], ["tts", "\u8BED\u97F3\u5408\u6210"]].map(([key, label]) => /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("li", { style: { color: results[key].ok ? "var(--dsw-alias-label-primary)" : "var(--dsw-alias-state-error-primary)" }, children: [
       label,
       "\uFF1A",
       results[key].ok ? "\u6210\u529F" : "\u5931\u8D25",
@@ -27172,6 +27435,7 @@ __export(util_exports, {
   required: () => required,
   safeExtend: () => safeExtend,
   shallowClone: () => shallowClone,
+  sizeCaps: () => sizeCaps,
   slugify: () => slugify,
   stringifyPrimitive: () => stringifyPrimitive,
   toZod: () => toZod,
@@ -27690,6 +27954,18 @@ function prefixIssues(path, issues) {
 }
 function unwrapMessage(message) {
   return typeof message === "string" ? message : message?.message;
+}
+function sizeCaps(defChecks) {
+  const caps = [];
+  for (const ch of defChecks ?? []) {
+    const d = ch._zod.def;
+    if (!/_(length|size)$|_equals$/.test(d.check))
+      break;
+    const max = d.maximum ?? d.length ?? d.size;
+    if (max >= 0)
+      caps.push([max, ch]);
+  }
+  return caps;
 }
 function attachSchema(issues, start, inst) {
   var _a3;
@@ -29111,7 +29387,7 @@ ${content.join("\n")}
 var version = {
   major: 4,
   minor: 6,
-  patch: 5
+  patch: 6
 };
 
 // node_modules/zod/v4/core/schemas.js
@@ -29867,6 +30143,31 @@ var $ZodDate = /* @__PURE__ */ $constructor("$ZodDate", (inst, def) => {
     return payload;
   };
 });
+function capSize(inst, size) {
+  const caps = sizeCaps(inst._zod.def.checks);
+  if (!caps.length)
+    return;
+  const cap = Math.min(...caps.map((c) => c[0]));
+  const parse3 = inst._zod.parse;
+  inst._zod.parse = (payload, ctx) => {
+    const n = size(payload.value);
+    if (n > cap && !ctx?.skipChecks && ctx?.direction !== "backward") {
+      for (const [max, ch] of sizeCaps(inst._zod.def.checks)) {
+        if (n > max && ch._zod.def.when(payload)) {
+          const start = payload.issues.length;
+          ch._zod.check(payload);
+          payload.issues[start].continue = false;
+          attachSchema(payload.issues, start, inst);
+          return payload;
+        }
+      }
+    }
+    return parse3(payload, ctx);
+  };
+}
+var arraySize = (input2) => Array.isArray(input2) ? input2.length : -1;
+var mapSize = (input2) => input2 instanceof Map ? input2.size : -1;
+var setSize = (input2) => input2 instanceof Set ? input2.size : -1;
 function handleArrayResult(result, final, index) {
   if (result.issues.length) {
     final.issues.push(...prefixIssues(index, result.issues));
@@ -29910,6 +30211,7 @@ var $ZodArray = /* @__PURE__ */ $constructor("$ZodArray", (inst, def) => {
     }
     return payload;
   };
+  capSize(inst, arraySize);
 });
 function handlePropertyResult(result, final, key, input2, optin, optout) {
   const isPresent = key in input2;
@@ -30866,6 +31168,7 @@ var $ZodMap = /* @__PURE__ */ $constructor("$ZodMap", (inst, def) => {
       return Promise.all(proms).then(() => payload);
     return payload;
   };
+  capSize(inst, mapSize);
 });
 function handleMapResult(keyResult, valueResult, final, key, input2, inst, ctx) {
   if (keyResult.issues.length) {
@@ -30932,6 +31235,7 @@ var $ZodSet = /* @__PURE__ */ $constructor("$ZodSet", (inst, def) => {
       return Promise.all(proms).then(() => payload);
     return payload;
   };
+  capSize(inst, setSize);
 });
 function handleSetResult(result, final) {
   if (result.issues.length) {
@@ -40462,9 +40766,15 @@ function generateNullableCheck(doc, ctx, schema, accessor, buildsValue = true) {
   doc.write(`}`);
   return outputVar;
 }
+function generateSizeGate(doc, schema, size) {
+  for (const [max, check2] of sizeCaps(schema._zod.def.checks)) {
+    doc.write(`if (${size} > ${numericOperand(max, check2._zod.def.check)}) return INVALID;`);
+  }
+}
 function generateArrayCheck(doc, ctx, schema, accessor, buildsValue = true) {
   const def = schema._zod.def;
   doc.write(`if (!Array.isArray(${accessor})) return INVALID;`);
+  generateSizeGate(doc, schema, `${accessor}.length`);
   const outputVar = buildsValue ? newVar(ctx) : null;
   const iVar = newVar(ctx);
   const elemVar = newVar(ctx);
@@ -40864,6 +41174,7 @@ function literalPropertyKey(ctx, key) {
 function generateMapCheck(doc, ctx, schema, accessor) {
   const def = schema._zod.def;
   doc.write(`if (!(${accessor} instanceof Map)) return INVALID;`);
+  generateSizeGate(doc, schema, `${accessor}.size`);
   const outputVar = newVar(ctx);
   const kVar = newVar(ctx);
   const valVar = newVar(ctx);
@@ -40880,6 +41191,7 @@ function generateMapCheck(doc, ctx, schema, accessor) {
 function generateSetCheck(doc, ctx, schema, accessor) {
   const def = schema._zod.def;
   doc.write(`if (!(${accessor} instanceof Set)) return INVALID;`);
+  generateSizeGate(doc, schema, `${accessor}.size`);
   const outputVar = newVar(ctx);
   const valVar = newVar(ctx);
   doc.write(`const ${outputVar} = new Set();`);
@@ -46247,7 +46559,7 @@ var TYPERT_REMOTE = {
 };
 
 // src/client.tsx
-var import_jsx_runtime2 = require("react/jsx-runtime");
+var import_jsx_runtime3 = require("react/jsx-runtime");
 var isSpeechTrueCount = 0;
 var interruptFirstAt = 0;
 var isSpeechFalseRun = 0;
@@ -46263,7 +46575,7 @@ var TELEMETRY_VIEW = [
   { stage: "first-tts-chunk", key: "telFirstChunk" },
   { stage: "first-audio-played", key: "telFirstPlayed" }
 ];
-var BUILD_TAG = "0.0.3+ec7c75ec-dirty";
+var BUILD_TAG = "0.0.3+5671e70-dirty";
 var TELEMETRY_FLAG = "dsh-voice-mode.telemetry";
 var telemetryEnabled = typeof localStorage !== "undefined" && localStorage.getItem(TELEMETRY_FLAG) === "1";
 console.log("[dsh-voice] \u63D2\u4EF6\u6784\u5EFA\u7248\u672C\uFF1A" + BUILD_TAG);
@@ -46442,7 +46754,7 @@ function applyVoiceClient(ctx) {
     "plugins.item",
     () => ctx.slots.register(
       { name: "plugins.item", id: "voice-mode", order: 70, label: "\u8BED\u97F3\u6458\u8981\u6027\u64AD\u62A5" },
-      ({ view }) => view === "summary" ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_jsx_runtime2.Fragment, { children: "\u914D\u7F6E\u81EA\u52A8\u64AD\u62A5\u7684\u6458\u8981\u6A21\u578B\u3001\u76EE\u6807\u5B57\u6570\u548C\u63D0\u793A\u8BCD\uFF0C\u4EE5\u53CA\u8BED\u97F3\u8BC6\u522B\u4E0E\u5408\u6210\u670D\u52A1\u3002" }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(VoiceServiceSettingsPage, {})
+      ({ view }) => view === "summary" ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_jsx_runtime3.Fragment, { children: "\u914D\u7F6E\u81EA\u52A8\u64AD\u62A5\u7684\u6458\u8981\u6A21\u578B\u3001\u76EE\u6807\u5B57\u6570\u548C\u63D0\u793A\u8BCD\uFF0C\u4EE5\u53CA\u8BED\u97F3\u8BC6\u522B\u4E0E\u5408\u6210\u670D\u52A1\u3002" }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(VoiceServiceSettingsPage, {})
     )
   );
 }
@@ -46761,6 +47073,8 @@ function createVoiceBus(basePath = BASE_PATH, ctx) {
     notice: null
   };
   const summaryReceivedAt = /* @__PURE__ */ new Map();
+  let talkSessionId = null;
+  const talkMessages = /* @__PURE__ */ new Set();
   const minimumEpoch = /* @__PURE__ */ new Map();
   const listeners = /* @__PURE__ */ new Set();
   const audioListeners = /* @__PURE__ */ new Set();
@@ -46950,6 +47264,7 @@ function createVoiceBus(basePath = BASE_PATH, ctx) {
   };
   const handleVoiceEvent = (frame) => {
     if (frame.type === "speech-summary") {
+      if (frame.sessionId === talkSessionId || talkMessages.has(frame.sourceMessageId)) return;
       if (frame.targetTabId !== TAB_ID || frame.sessionId !== activeSessionId && frame.sessionId !== ui.readSessionId) return;
       ui.playingCaption = frame.text;
       ui.ttsNotice = null;
@@ -47209,6 +47524,8 @@ function createVoiceBus(basePath = BASE_PATH, ctx) {
   const lastFinalSeq = /* @__PURE__ */ new Map();
   const frameBuffers = /* @__PURE__ */ new Map();
   audioListeners.add((frame) => {
+    const manual = ui.manualReadSessionId === frame.sessionId && ui.manualReadMessageId === frame.sourceMessageId;
+    if (!manual && (frame.sessionId === talkSessionId || frame.sourceMessageId && talkMessages.has(frame.sourceMessageId))) return;
     if (frame.targetTabId !== TAB_ID || frame.sessionId !== activeSessionId && frame.sessionId !== ui.readSessionId && frame.sessionId !== ui.visibleSessionId && frame.sessionId !== ui.manualReadSessionId) return;
     if (frame.epoch !== void 0) {
       const minimum = minimumEpoch.get(frame.sessionId) ?? -1;
@@ -47466,6 +47783,21 @@ function createVoiceBus(basePath = BASE_PATH, ctx) {
     unduckAudio() {
       engine.unduck();
     },
+    setTalkSession(sessionId) {
+      talkSessionId = sessionId;
+      if (sessionId) doSkipAudio(sessionId);
+    },
+    markTalkMessage(messageId) {
+      if (talkMessages.size >= 128) {
+        const oldest = talkMessages.values().next().value;
+        if (oldest !== void 0) talkMessages.delete(oldest);
+      }
+      talkMessages.add(messageId);
+    },
+    talkBinding(sessionId) {
+      const binding = ctx?.sessions?.binding?.(sessionId);
+      if (binding?.eventSource && typeof binding.session?.beginSubmission === "function") return binding;
+    },
     cancelTurn(sessionId) {
       try {
         ctx?.sessions?.binding?.(sessionId)?.session.cancel?.();
@@ -47481,7 +47813,7 @@ function createVoiceBus(basePath = BASE_PATH, ctx) {
 }
 var styleInjected = false;
 function useVoiceCss() {
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     if (styleInjected) return;
     styleInjected = true;
     const el = document.createElement("style");
@@ -47515,28 +47847,34 @@ function MicButton({
   useInput,
   inputActions
 }) {
-  const [local, setLocal] = (0, import_react2.useState)("off");
-  const localRef = (0, import_react2.useRef)("off");
-  const sidRef = (0, import_react2.useRef)(sessionId);
-  const engineRef = (0, import_react2.useRef)(null);
-  const wakeRef = (0, import_react2.useRef)(null);
-  const wakeEpochRef = (0, import_react2.useRef)(0);
-  const wakeStartingRef = (0, import_react2.useRef)(false);
-  const wakePlaybackRef = (0, import_react2.useRef)(false);
-  const actionsRef = (0, import_react2.useRef)(inputActions);
-  const partialDraftRef = (0, import_react2.useRef)(null);
-  const submitTimerRef = (0, import_react2.useRef)(null);
-  const autoSendTimerRef = (0, import_react2.useRef)(null);
-  const idleTimerRef = (0, import_react2.useRef)(null);
-  const idleWarnTimerRef = (0, import_react2.useRef)(null);
-  const idleWarnActiveRef = (0, import_react2.useRef)(false);
-  const idleClearErrorRef = (0, import_react2.useRef)(null);
-  const runningRef = (0, import_react2.useRef)(false);
-  const mountedRef = (0, import_react2.useRef)(true);
-  const holdCtrlRef = (0, import_react2.useRef)(false);
-  const manualHoldRef = (0, import_react2.useRef)(false);
-  const breakRef = (0, import_react2.useRef)(null);
-  const pausedForHiddenRef = (0, import_react2.useRef)(false);
+  const talkMic = (0, import_react3.useRef)(null);
+  const presentTalkStatus = (0, import_react3.useCallback)((status2) => {
+    if (!sessionId) return;
+    if (status2) bus.setUi({ talkStatus: { ...status2, sessionId } });
+    else if (bus.ui.talkStatus?.sessionId === sessionId) bus.setUi({ talkStatus: void 0 });
+  }, [bus, sessionId]);
+  const [local, setLocal] = (0, import_react3.useState)("off");
+  const localRef = (0, import_react3.useRef)("off");
+  const sidRef = (0, import_react3.useRef)(sessionId);
+  const engineRef = (0, import_react3.useRef)(null);
+  const wakeRef = (0, import_react3.useRef)(null);
+  const wakeEpochRef = (0, import_react3.useRef)(0);
+  const wakeStartingRef = (0, import_react3.useRef)(false);
+  const wakePlaybackRef = (0, import_react3.useRef)(false);
+  const actionsRef = (0, import_react3.useRef)(inputActions);
+  const partialDraftRef = (0, import_react3.useRef)(null);
+  const submitTimerRef = (0, import_react3.useRef)(null);
+  const autoSendTimerRef = (0, import_react3.useRef)(null);
+  const idleTimerRef = (0, import_react3.useRef)(null);
+  const idleWarnTimerRef = (0, import_react3.useRef)(null);
+  const idleWarnActiveRef = (0, import_react3.useRef)(false);
+  const idleClearErrorRef = (0, import_react3.useRef)(null);
+  const runningRef = (0, import_react3.useRef)(false);
+  const mountedRef = (0, import_react3.useRef)(true);
+  const holdCtrlRef = (0, import_react3.useRef)(false);
+  const manualHoldRef = (0, import_react3.useRef)(false);
+  const breakRef = (0, import_react3.useRef)(null);
+  const pausedForHiddenRef = (0, import_react3.useRef)(false);
   const bootNow = () => bus.ui.boot ?? {
     basePath: "/voice-mode",
     silenceMs: 1500,
@@ -47562,8 +47900,8 @@ function MicButton({
     senseVoice: true
   };
   useVoiceCss();
-  const [, bumpUi] = (0, import_react2.useState)(0);
-  (0, import_react2.useEffect)(
+  const [, bumpUi] = (0, import_react3.useState)(0);
+  (0, import_react3.useEffect)(
     () => bus.subscribe(() => {
       bumpUi((t2) => t2 + 1);
       const playing = bus.ui.playing;
@@ -47629,11 +47967,11 @@ function MicButton({
     return transfer ? wake?.stream ?? null : null;
   };
   const startWakeStandby = async (knownConfig) => {
-    if (wakeRef.current || wakeStartingRef.current || !mountedRef.current || document.hidden || localRef.current !== "off") return;
+    if (talkMic.current || wakeRef.current || wakeStartingRef.current || !mountedRef.current || document.hidden || localRef.current !== "off") return;
     const cfg = knownConfig ?? await fetchConfig();
     const wakeWords = splitWakeWords(cfg.wakeWord);
     if (!cfg.alwaysListen || !wakeWords.length || cfg.mode !== "toggle") return;
-    if (wakeRef.current || wakeStartingRef.current || !mountedRef.current || document.hidden || localRef.current !== "off") return;
+    if (talkMic.current || wakeRef.current || wakeStartingRef.current || !mountedRef.current || document.hidden || localRef.current !== "off") return;
     const epoch = ++wakeEpochRef.current;
     wakeStartingRef.current = true;
     bus.setUi({ wakeStatus: "loading", error: null });
@@ -47719,7 +48057,7 @@ function MicButton({
       }
     }, idleMs);
   };
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     return bus.subscribe(() => {
       const sid = sidRef.current;
       if (localRef.current !== "on") return;
@@ -47820,7 +48158,7 @@ function MicButton({
   };
   const enterMode = async (microphone) => {
     const sid = sidRef.current;
-    if (!sid || localRef.current !== "off") {
+    if (!sid || talkMic.current || localRef.current !== "off") {
       microphone?.getTracks().forEach((track) => track.stop());
       return;
     }
@@ -48114,7 +48452,7 @@ function MicButton({
       void startWakeStandby();
     }
   };
-  const toggleGuardRef = (0, import_react2.useRef)(0);
+  const toggleGuardRef = (0, import_react3.useRef)(0);
   const toggle = () => {
     const now = Date.now();
     if (now - toggleGuardRef.current < 2e3) return;
@@ -48122,17 +48460,17 @@ function MicButton({
     if (localRef.current === "on") void exitModeRef.current("manual");
     else if (localRef.current === "off") void enterMode();
   };
-  const toggleRef = (0, import_react2.useRef)(toggle);
+  const toggleRef = (0, import_react3.useRef)(toggle);
   toggleRef.current = toggle;
-  const exitModeRef = (0, import_react2.useRef)(exitMode);
+  const exitModeRef = (0, import_react3.useRef)(exitMode);
   exitModeRef.current = exitMode;
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     actionsRef.current = inputActions;
   }, [inputActions]);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     sidRef.current = sessionId;
   }, [sessionId]);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     const onConfigSaved = () => {
       stopWakeStandby();
       void startWakeStandby();
@@ -48140,9 +48478,9 @@ function MicButton({
     window.addEventListener("dshvm-config-saved", onConfigSaved);
     return () => window.removeEventListener("dshvm-config-saved", onConfigSaved);
   }, []);
-  const autoResumeTriedForRef = (0, import_react2.useRef)(null);
-  const autoResumeHintTimerRef = (0, import_react2.useRef)(null);
-  (0, import_react2.useEffect)(() => {
+  const autoResumeTriedForRef = (0, import_react3.useRef)(null);
+  const autoResumeHintTimerRef = (0, import_react3.useRef)(null);
+  (0, import_react3.useEffect)(() => {
     const sid = sessionId;
     if (!sid || sid === autoResumeTriedForRef.current) return;
     autoResumeTriedForRef.current = sid;
@@ -48173,10 +48511,10 @@ function MicButton({
     })();
   }, [sessionId]);
   const runningSel = useSession ? useSession((s) => s === void 0 ? void 0 : s.running) : void 0;
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     runningRef.current = runningSel === true;
   }, [runningSel]);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -48202,7 +48540,7 @@ function MicButton({
       }
     };
   }, []);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     let ctrlTimer = null;
     let ctrlHoldStart = 0;
     let otherKeyDuringCtrl = false;
@@ -48287,7 +48625,7 @@ function MicButton({
       cancelCtrl();
     };
   }, []);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     const onInput = (e) => {
       const t2 = e.target;
       if (!(t2 instanceof HTMLTextAreaElement)) return;
@@ -48297,7 +48635,7 @@ function MicButton({
     window.addEventListener("input", onInput, true);
     return () => window.removeEventListener("input", onInput, true);
   }, []);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     const onKeyDown = (e) => {
       if (e.key !== "Escape") return;
       if (localRef.current !== "on" || bootNow().mode !== "hold") return;
@@ -48334,7 +48672,7 @@ function MicButton({
       document.removeEventListener("visibilitychange", onVisibility);
     };
   }, [bus]);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     return bus.subscribe(() => {
       const sid = sidRef.current;
       if (localRef.current === "pending" || localRef.current === "on") {
@@ -48352,24 +48690,24 @@ function MicButton({
   const busy = bus.ui.state === "transcribing" || bus.ui.state === "loading-model";
   const holdMode = bootNow().mode === "hold";
   const liveDraft = useInput ? useInput((s) => s?.draft ?? "") : "";
-  const draftRef = (0, import_react2.useRef)("");
+  const draftRef = (0, import_react3.useRef)("");
   draftRef.current = liveDraft;
   const livePhase = useInput ? useInput((s) => s?.phase ?? "") : "";
-  const phaseRef = (0, import_react2.useRef)("");
+  const phaseRef = (0, import_react3.useRef)("");
   phaseRef.current = livePhase;
-  const [holding, setHolding] = (0, import_react2.useState)(false);
+  const [holding, setHolding] = (0, import_react3.useState)(false);
   const label = on ? busy ? t("recognizing") : holdMode ? holding ? t("releaseToSend") : t("holdToTalk") : bus.ui.state === "wake" ? t("sayWake").replace("{wake}", bus.ui.wakeWord || t("wakeWord")) : t("voiceDetected") : local === "pending" ? t("entering") : t("voiceBtn");
-  const holdPtrRef = (0, import_react2.useRef)(null);
-  const toggleHoldRef = (0, import_react2.useRef)(false);
-  const suppressClickUntilRef = (0, import_react2.useRef)(0);
-  const breakTimerRef = (0, import_react2.useRef)(null);
+  const holdPtrRef = (0, import_react3.useRef)(null);
+  const toggleHoldRef = (0, import_react3.useRef)(false);
+  const suppressClickUntilRef = (0, import_react3.useRef)(0);
+  const breakTimerRef = (0, import_react3.useRef)(null);
   const clearBreakTimer = () => {
     if (breakTimerRef.current !== null) {
       clearTimeout(breakTimerRef.current);
       breakTimerRef.current = null;
     }
   };
-  const selectGuardRef = (0, import_react2.useRef)(null);
+  const selectGuardRef = (0, import_react3.useRef)(null);
   const unlockSelection = () => {
     const off = selectGuardRef.current;
     if (!off) return;
@@ -48402,9 +48740,9 @@ function MicButton({
       window.removeEventListener("pointercancel", release, true);
     };
   };
-  (0, import_react2.useEffect)(() => unlockSelection, []);
-  const btnRef = (0, import_react2.useRef)(null);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => unlockSelection, []);
+  const btnRef = (0, import_react3.useRef)(null);
+  (0, import_react3.useEffect)(() => {
     const el = btnRef.current;
     if (!el) return;
     const onTouchStart = (ev) => {
@@ -48494,42 +48832,47 @@ function MicButton({
     setHolding(false);
     engineRef.current?.endHeld(true);
   };
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+  const renderMic = (talk) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
     "button",
     {
+      type: "button",
       onClick: (e) => {
+        if (talk) {
+          talk.toggle();
+          return;
+        }
         if (Date.now() < suppressClickUntilRef.current) return;
         if (holdMode) {
           if (e.detail !== 0) return;
         }
         toggle();
       },
-      onPointerDown,
-      onPointerMove,
-      onPointerUp,
-      onPointerCancel,
+      onPointerDown: talk ? void 0 : onPointerDown,
+      onPointerMove: talk ? void 0 : onPointerMove,
+      onPointerUp: talk ? void 0 : onPointerUp,
+      onPointerCancel: talk ? void 0 : onPointerCancel,
       onContextMenu: (e) => e.preventDefault(),
       ref: btnRef,
       "data-dshvm": "mic",
       "data-dshvm-wake": wakeStandby ? "on" : wakeLoading ? "loading" : "off",
       "data-dshvm-draft": liveDraft.trim() ? "text" : "empty",
-      "aria-label": on ? t("ariaActive") : wakeStandby ? "\u5E38\u5F00\u5524\u9192\u5F85\u673A\u4E2D\uFF0C\u70B9\u51FB\u76F4\u63A5\u8BED\u97F3\u8F93\u5165" : t("ariaEnter"),
+      "aria-label": talk?.label ?? (on ? t("ariaActive") : wakeStandby ? "\u5E38\u5F00\u5524\u9192\u5F85\u673A\u4E2D\uFF0C\u70B9\u51FB\u76F4\u63A5\u8BED\u97F3\u8F93\u5165" : t("ariaEnter")),
       "aria-description": wakeStandby ? "\u8BF4\u51FA\u5DF2\u914D\u7F6E\u7684\u4EFB\u4E00\u5524\u9192\u8BCD\uFF0C\u6216\u70B9\u51FB\u76F4\u63A5\u8BED\u97F3\u8F93\u5165" : label,
-      "aria-pressed": on,
-      title: on ? holdMode ? t("titleHold") : t("titleToggle") : wakeStandby ? "\u5E38\u5F00\u5524\u9192\u5F85\u673A\u4E2D\uFF1B\u70B9\u51FB\u76F4\u63A5\u8BED\u97F3\u8F93\u5165" : wakeLoading ? "\u6B63\u5728\u542F\u52A8\u5E38\u5F00\u5524\u9192" : t("titleEnter"),
+      "aria-pressed": talk?.active ?? on,
+      title: talk?.label ?? (on ? holdMode ? t("titleHold") : t("titleToggle") : wakeStandby ? "\u5E38\u5F00\u5524\u9192\u5F85\u673A\u4E2D\uFF1B\u70B9\u51FB\u76F4\u63A5\u8BED\u97F3\u8F93\u5165" : wakeLoading ? "\u6B63\u5728\u542F\u52A8\u5E38\u5F00\u5524\u9192" : t("titleEnter")),
       style: {
-        border: holding ? "1px solid rgba(248, 81, 73, 0.6)" : on ? holdMode ? "1px solid rgba(88, 166, 255, 0.45)" : "1px solid rgba(63, 185, 80, 0.45)" : wakeStandby ? "1px solid rgba(63, 185, 80, 0.7)" : wakeLoading ? "1px solid rgba(88, 166, 255, 0.45)" : "1px solid transparent",
-        background: holding ? "rgba(248, 81, 73, 0.2)" : on ? holdMode ? "rgba(88, 166, 255, 0.16)" : "rgba(63, 185, 80, 0.16)" : wakeStandby ? "rgba(63, 185, 80, 0.16)" : local === "pending" || wakeLoading ? "rgba(88, 166, 255, 0.14)" : "color-mix(in srgb, currentColor 7%, transparent)",
+        border: holding ? "1px solid rgba(248, 81, 73, 0.6)" : on ? holdMode ? "1px solid rgba(88, 166, 255, 0.45)" : "1px solid rgba(63, 185, 80, 0.45)" : wakeStandby || talk?.active ? "1px solid rgba(63, 185, 80, 0.7)" : wakeLoading ? "1px solid rgba(88, 166, 255, 0.45)" : "1px solid transparent",
+        background: holding ? "rgba(248, 81, 73, 0.2)" : on ? holdMode ? "rgba(88, 166, 255, 0.16)" : "rgba(63, 185, 80, 0.16)" : wakeStandby || talk?.active ? "rgba(63, 185, 80, 0.16)" : local === "pending" || wakeLoading ? "rgba(88, 166, 255, 0.14)" : "color-mix(in srgb, currentColor 7%, transparent)",
         cursor: "pointer",
         width: 36,
         height: 36,
         padding: 0,
         borderRadius: 999,
-        display: !on && local !== "pending" && liveDraft.trim() ? "none" : "flex",
+        display: !on && !talk?.active && local !== "pending" && liveDraft.trim() ? "none" : "flex",
         alignItems: "center",
         justifyContent: "center",
         flex: "none",
-        color: holding ? "var(--dsw-alias-state-error-primary)" : on || wakeStandby ? "var(--dsw-alias-brand-primary)" : "var(--dsw-alias-label-primary)",
+        color: holding ? "var(--dsw-alias-state-error-primary)" : on || wakeStandby || talk?.active ? "var(--dsw-alias-brand-primary)" : "var(--dsw-alias-label-primary)",
         // 批 H 任务 3：toggle 模式「语音中」绿字加深（#3fb950 → #2ea043）+ fontWeight:600 双保险，
         // 浅色主题下与浅绿底 (rgba 63,185,80,.16) 对比度 ≥ 4.5:1（WCAG AA 文本级）。
         fontWeight: on && !holdMode ? 600 : void 0,
@@ -48542,23 +48885,49 @@ function MicButton({
         WebkitTouchCallout: "none"
         // iOS 长按弹出「拷贝/选择」菜单
       },
-      children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("svg", { viewBox: "0 0 24 24", width: 20, height: 20, fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("rect", { x: "9", y: "2", width: "6", height: "12", rx: "3", fill: wakeStandby ? "currentColor" : "none", stroke: wakeStandby ? "none" : "currentColor" }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8" }),
-        wakeStandby && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { "data-dshvm-wake-glyph": "on", d: "M3 7.5c-1.3 2.5-1.3 6.5 0 9" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { "data-dshvm-wake-glyph": "on", d: "M21 7.5c1.3 2.5 1.3 6.5 0 9" })
+      children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("svg", { viewBox: "0 0 24 24", width: 20, height: 20, fill: "none", stroke: "currentColor", strokeWidth: "1.8", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("rect", { x: "9", y: "2", width: "6", height: "12", rx: "3", fill: wakeStandby ? "currentColor" : "none", stroke: wakeStandby ? "none" : "currentColor" }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("path", { d: "M5 10v1a7 7 0 0 0 14 0v-1M12 18v4M8 22h8" }),
+        wakeStandby && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("path", { "data-dshvm-wake-glyph": "on", d: "M3 7.5c-1.3 2.5-1.3 6.5 0 9" }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("path", { "data-dshvm-wake-glyph": "on", d: "M21 7.5c1.3 2.5 1.3 6.5 0 9" })
         ] })
       ] })
     }
   );
+  if (!sessionId) return renderMic();
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
+    TalkButton,
+    {
+      binding: () => bus.talkBinding(sessionId),
+      disabled: local !== "off" || wakeStandby || wakeLoading || holdMode,
+      markSpoken: (id) => bus.markTalkMessage(id),
+      renderMic,
+      presentStatus: presentTalkStatus,
+      acquire: () => {
+        if (localRef.current !== "off" || talkMic.current) return void 0;
+        const owner = Symbol();
+        talkMic.current = owner;
+        stopWakeStandby();
+        bus.setTalkSession(sessionId);
+        return () => {
+          if (talkMic.current !== owner) return;
+          talkMic.current = null;
+          bus.setTalkSession(null);
+          if (!mountedRef.current) return;
+          void startWakeStandby();
+        };
+      }
+    },
+    sessionId
+  );
 }
 function SpeakerButton({ bus, sessionId }) {
-  const [snapshot, setSnapshot] = (0, import_react2.useState)(() => ({ active: bus.activeSessionId, ui: bus.ui }));
-  (0, import_react2.useEffect)(() => bus.subscribe(setSnapshot), [bus]);
-  if (!sessionId) return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_jsx_runtime2.Fragment, {});
+  const [snapshot, setSnapshot] = (0, import_react3.useState)(() => ({ active: bus.activeSessionId, ui: bus.ui }));
+  (0, import_react3.useEffect)(() => bus.subscribe(setSnapshot), [bus]);
+  if (!sessionId) return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_jsx_runtime3.Fragment, {});
   const enabled = snapshot.ui.readSessionId === sessionId;
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
     "button",
     {
       type: "button",
@@ -48582,28 +48951,28 @@ function SpeakerButton({ bus, sessionId }) {
         color: enabled ? "var(--dsw-alias-brand-primary)" : "var(--dsw-alias-label-primary)",
         background: enabled ? "color-mix(in srgb, currentColor 8%, transparent)" : "transparent"
       },
-      children: /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("svg", { width: "19", height: "19", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.75", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "M11.5 5.5 7 9H4.5a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1H7l4.5 3.5v-13Z" }),
-        enabled ? /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "M15.5 9a4.5 4.5 0 0 1 0 6" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "M18 6.5a8 8 0 0 1 0 11" })
-        ] }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "m16.5 9.5 5 5" }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "m21.5 9.5-5 5" })
+      children: /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("svg", { width: "19", height: "19", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.75", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("path", { d: "M11.5 5.5 7 9H4.5a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1H7l4.5 3.5v-13Z" }),
+        enabled ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("path", { d: "M15.5 9a4.5 4.5 0 0 1 0 6" }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("path", { d: "M18 6.5a8 8 0 0 1 0 11" })
+        ] }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("path", { d: "m16.5 9.5 5 5" }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("path", { d: "m21.5 9.5-5 5" })
         ] })
       ] })
     }
   );
 }
 function ReplySpeakerButton({ bus, sessionId, messageId }) {
-  const [reading, setReading] = (0, import_react2.useState)(() => ({ sessionId: bus.ui.manualReadSessionId, messageId: bus.ui.manualReadMessageId }));
-  const [pending, setPending] = (0, import_react2.useState)(false);
-  (0, import_react2.useEffect)(() => bus.subscribe(({ ui }) => {
+  const [reading, setReading] = (0, import_react3.useState)(() => ({ sessionId: bus.ui.manualReadSessionId, messageId: bus.ui.manualReadMessageId }));
+  const [pending, setPending] = (0, import_react3.useState)(false);
+  (0, import_react3.useEffect)(() => bus.subscribe(({ ui }) => {
     setReading((prev) => prev.sessionId === ui.manualReadSessionId && prev.messageId === ui.manualReadMessageId ? prev : { sessionId: ui.manualReadSessionId, messageId: ui.manualReadMessageId });
   }), [bus]);
-  if (!sessionId || !messageId) return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_jsx_runtime2.Fragment, {});
+  if (!sessionId || !messageId) return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_jsx_runtime3.Fragment, {});
   const active = reading.sessionId === sessionId && reading.messageId === messageId;
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
     "button",
     {
       type: "button",
@@ -48631,24 +49000,24 @@ function ReplySpeakerButton({ bus, sessionId, messageId }) {
         cursor: "pointer",
         color: active ? "var(--dsw-alias-brand-primary)" : "var(--dsw-alias-label-secondary)"
       },
-      children: /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("svg", { width: "18", height: "18", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.75", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: active ? /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("rect", { x: "7", y: "7", width: "10", height: "10", rx: "1.5" }) : /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(import_jsx_runtime2.Fragment, { children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "M11.5 5.5 7 9H4.5a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1H7l4.5 3.5v-13Z" }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "M15.5 9a4.5 4.5 0 0 1 0 6" }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("path", { d: "M18 6.5a8 8 0 0 1 0 11" })
+      children: /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("svg", { width: "18", height: "18", viewBox: "0 0 24 24", fill: "none", stroke: "currentColor", strokeWidth: "1.75", strokeLinecap: "round", strokeLinejoin: "round", "aria-hidden": "true", children: active ? /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("rect", { x: "7", y: "7", width: "10", height: "10", rx: "1.5" }) : /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("path", { d: "M11.5 5.5 7 9H4.5a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1H7l4.5 3.5v-13Z" }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("path", { d: "M15.5 9a4.5 4.5 0 0 1 0 6" }),
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("path", { d: "M18 6.5a8 8 0 0 1 0 11" })
       ] }) })
     }
   );
 }
 function ApprovalWatcher({ bus, sessionId, useSessionStatus }) {
   const item = useSessionStatus((snapshot) => sessionId ? snapshot.get(sessionId)?.pendingInteraction : void 0);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     if (!sessionId) return;
     bus.setVisibleSession(sessionId);
     return () => {
       if (bus.ui.visibleSessionId === sessionId) bus.setVisibleSession(null);
     };
   }, [bus, sessionId]);
-  (0, import_react2.useEffect)(() => {
+  (0, import_react3.useEffect)(() => {
     if (!sessionId || !item) return;
     void fetch(new URL(`${BASE_PATH.slice(1)}/announce`, document.baseURI), {
       method: "POST",
@@ -48661,33 +49030,34 @@ function ApprovalWatcher({ bus, sessionId, useSessionStatus }) {
       bus.setUi({ error: "\u5BA1\u6279\u8BED\u97F3\u63D0\u793A\u5931\u8D25\uFF0C\u8BF7\u68C0\u67E5\u63D2\u4EF6\u670D\u52A1\u3002" });
     });
   }, [bus, sessionId, item?.key, item?.kind, item?.toolName]);
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_jsx_runtime2.Fragment, {});
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_jsx_runtime3.Fragment, {});
 }
 function VoiceStatusBar({ bus, sessionId }) {
-  const [b, setB] = (0, import_react2.useState)(() => ({ active: bus.activeSessionId, ui: bus.ui }));
-  const [elapsedSec, setElapsedSec] = (0, import_react2.useState)(0);
-  (0, import_react2.useEffect)(() => {
+  const [b, setB] = (0, import_react3.useState)(() => ({ active: bus.activeSessionId, ui: bus.ui }));
+  const talk = b.ui.talkStatus?.sessionId === sessionId ? b.ui.talkStatus : void 0;
+  const isActive = talk?.active ?? b.active === sessionId;
+  const [elapsedSec, setElapsedSec] = (0, import_react3.useState)(0);
+  (0, import_react3.useEffect)(() => {
     return bus.subscribe(setB);
   }, [bus]);
-  (0, import_react2.useEffect)(() => {
-    if (b.active !== sessionId) {
+  (0, import_react3.useEffect)(() => {
+    if (!isActive) {
       setElapsedSec(0);
       return;
     }
     const id = setInterval(() => setElapsedSec((s) => s + 1), 1e3);
     return () => clearInterval(id);
-  }, [b.active, sessionId]);
-  const isActive = b.active === sessionId;
-  if (!isActive) {
-    if (sessionId !== b.ui.visibleSessionId || b.ui.readSessionId !== sessionId && !b.ui.error && !b.ui.ttsNotice && !b.ui.playing && b.ui.wakeStatus === "off") return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_jsx_runtime2.Fragment, {});
-    return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("div", { role: "status", "aria-live": "polite", style: { boxSizing: "border-box", width: "100%", maxWidth: "var(--dsh-composer-card-max-width)", marginInline: "auto", padding: "6px 10px", fontSize: 12, color: b.ui.error ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: b.ui.error ?? b.ui.ttsNotice ?? (b.ui.playing ? "\u6B63\u5728\u64AD\u62A5\u2026" : b.ui.wakeStatus === "loading" ? "\u6B63\u5728\u52A0\u8F7D\u672C\u5730\u5524\u9192\u6A21\u578B\u2026" : b.ui.wakeStatus === "on" ? `\u5E38\u5F00\u5524\u9192\u4E2D \xB7 \u8BF4\u300C${splitWakeWords(b.ui.wakeWord).join("\u300D\u6216\u300C")}\u300D\u5F00\u59CB\uFF1B\u70B9\u51FB\u9EA6\u514B\u98CE\u53EF\u76F4\u63A5\u8F93\u5165` : "\u540E\u7EED\u56DE\u590D\u81EA\u52A8\u64AD\u62A5\u5DF2\u5F00\u542F") });
+  }, [isActive, sessionId]);
+  if (!isActive && !talk) {
+    if (sessionId !== b.ui.visibleSessionId || b.ui.readSessionId !== sessionId && !b.ui.error && !b.ui.ttsNotice && !b.ui.playing && b.ui.wakeStatus === "off") return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_jsx_runtime3.Fragment, {});
+    return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("div", { role: "status", "aria-live": "polite", style: { boxSizing: "border-box", width: "100%", maxWidth: "var(--dsh-composer-card-max-width)", marginInline: "auto", padding: "6px 10px", fontSize: 12, color: b.ui.error ? "var(--dsw-alias-state-error-primary)" : "var(--dsw-alias-label-secondary)" }, children: b.ui.error ?? b.ui.ttsNotice ?? (b.ui.playing ? "\u6B63\u5728\u64AD\u62A5\u2026" : b.ui.wakeStatus === "loading" ? "\u6B63\u5728\u52A0\u8F7D\u672C\u5730\u5524\u9192\u6A21\u578B\u2026" : b.ui.wakeStatus === "on" ? `\u5E38\u5F00\u5524\u9192\u4E2D \xB7 \u8BF4\u300C${splitWakeWords(b.ui.wakeWord).join("\u300D\u6216\u300C")}\u300D\u5F00\u59CB\uFF1B\u70B9\u51FB\u9EA6\u514B\u98CE\u53EF\u76F4\u63A5\u8F93\u5165` : "\u540E\u7EED\u56DE\u590D\u81EA\u52A8\u64AD\u62A5\u5DF2\u5F00\u542F") });
   }
   const stateText = b.ui.state === "loading-model" ? t("loadingModel") : b.ui.state === "transcribing" ? t("recognizing") : b.ui.state === "wake" ? t("sayWake").replace("{wake}", b.ui.wakeWord || t("wakeWord")) : b.ui.state === "speech" ? b.ui.mode === "hold" ? t("holdDots") : t("listening") : b.ui.playing ? t("reading") : b.ui.turn === "agent-speaking" ? t("thinking") : b.ui.mode === "hold" ? t("barHold") : t("barListening");
-  const bars = Array.from({ length: WAVE_BARS }, (_, i) => b.ui.levels[i] ?? 0);
-  const botBars = Array.from({ length: WAVE_BARS }, (_, i) => b.ui.botLevels[i] ?? 0);
+  const bars = Array.from({ length: WAVE_BARS }, (_, i) => talk ? 0 : b.ui.levels[i] ?? 0);
+  const botBars = talk ? [] : Array.from({ length: WAVE_BARS }, (_, i) => b.ui.botLevels[i] ?? 0);
   const telParts = [];
   const fmt = (ms) => ms >= 1e3 ? `${(ms / 1e3).toFixed(2)}s` : `${Math.round(ms)}ms`;
-  const tel = b.ui.telemetry;
+  const tel = talk ? null : b.ui.telemetry;
   if (tel) {
     for (let i = 1; i < TELEMETRY_VIEW.length; i++) {
       const cur = tel[TELEMETRY_VIEW[i].stage];
@@ -48699,18 +49069,20 @@ function VoiceStatusBar({ bus, sessionId }) {
     const end = tel["first-audio-played"];
     if (begin !== void 0 && end !== void 0) telParts.push(`${t("telTotal")} ${fmt(end - begin)}`);
   }
-  if (b.ui.interruptConfirmMs !== void 0) {
+  if (!talk && b.ui.interruptConfirmMs !== void 0) {
     telParts.push(`${t("interruptConfirm")} ${fmt(b.ui.interruptConfirmMs)}`);
   }
-  if (telemetryEnabled && b.ui.echoLevels) {
+  if (!talk && telemetryEnabled && b.ui.echoLevels) {
     const el = b.ui.echoLevels;
     telParts.push(
       `AEC delay=${Math.round(b.ui.echoDelayMs ?? 0)}ms floor=${el.floorRms.toFixed(4)} resid=${el.residualRms.toFixed(4)}`
     );
   }
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+  const actionStyle = { border: "none", background: "transparent", color: "#8b949e", cursor: "pointer", fontSize: 12, flexShrink: 0 };
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
     "div",
     {
+      "data-dshvm": talk ? "talk-status" : void 0,
       style: {
         display: "flex",
         flexDirection: "column",
@@ -48729,8 +49101,8 @@ function VoiceStatusBar({ bus, sessionId }) {
         animation: "dshvm-fadein 0.2s ease"
       },
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
-          botBars.some((v) => v > 0) && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("div", { style: { display: "flex", alignItems: "center", gap: 8 }, children: [
+          botBars.some((v) => v > 0) && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
             "span",
             {
               title: t("botLevelsHint"),
@@ -48741,7 +49113,7 @@ function VoiceStatusBar({ bus, sessionId }) {
                 height: 14,
                 flexShrink: 0
               },
-              children: botBars.map((v, i) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+              children: botBars.map((v, i) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
                 "span",
                 {
                   className: "dshvm-bar-bot",
@@ -48755,7 +49127,7 @@ function VoiceStatusBar({ bus, sessionId }) {
               ))
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { display: "inline-flex", alignItems: "flex-end", gap: 2, height: 14, flexShrink: 0 }, children: bars.map((v, i) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { style: { display: "inline-flex", alignItems: "flex-end", gap: 2, height: 14, flexShrink: 0 }, children: bars.map((v, i) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
             "span",
             {
               className: "dshvm-bar",
@@ -48767,8 +49139,14 @@ function VoiceStatusBar({ bus, sessionId }) {
             },
             i
           )) }),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flexGrow: 1 }, children: b.ui.error ? b.ui.error : b.ui.notice ? b.ui.notice : b.ui.idleWarn ? t("idleWarn30s") : b.ui.state === "loading-model" || b.ui.model ? b.ui.model ? `${t("loadingModel")} ${b.ui.model.file} ${b.ui.model.percent}%` : stateText : b.ui.playing || b.ui.turn === "agent-speaking" ? stateText : b.ui.state === "wake" && b.ui.partial ? `${stateText} \xB7 ${b.ui.partial}` : b.ui.partial ? b.ui.partial : b.ui.ttsNotice ? b.ui.ttsNotice : stateText }),
-          b.ui.isSpeech === true && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { role: talk ? talk.error ? "alert" : "status" : void 0, style: { overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap", flexGrow: 1 }, children: talk ? /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(import_jsx_runtime3.Fragment, { children: [
+            talk.text,
+            talk.transcript && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)("span", { "data-dshvm": "talk-transcript", children: [
+              " \xB7 ",
+              talk.transcript
+            ] })
+          ] }) : b.ui.error ? b.ui.error : b.ui.notice ? b.ui.notice : b.ui.idleWarn ? t("idleWarn30s") : b.ui.state === "loading-model" || b.ui.model ? b.ui.model ? `${t("loadingModel")} ${b.ui.model.file} ${b.ui.model.percent}%` : stateText : b.ui.playing || b.ui.turn === "agent-speaking" ? stateText : b.ui.state === "wake" && b.ui.partial ? `${stateText} \xB7 ${b.ui.partial}` : b.ui.partial ? b.ui.partial : b.ui.ttsNotice ? b.ui.ttsNotice : stateText }),
+          !talk && b.ui.isSpeech === true && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
             "span",
             {
               title: t("vadDetected"),
@@ -48785,7 +49163,7 @@ function VoiceStatusBar({ bus, sessionId }) {
               children: t("vadDetected")
             }
           ),
-          elapsedSec > 0 && /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+          elapsedSec > 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
             "span",
             {
               title: t("elapsedHint"),
@@ -48806,7 +49184,7 @@ function VoiceStatusBar({ bus, sessionId }) {
               ]
             }
           ),
-          b.ui.aecOff === true && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+          !talk && b.ui.aecOff === true && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
             "span",
             {
               title: b.ui.bargeInDetectFallback ? t("bargeInDetectFallback") : t("aecOffHint"),
@@ -48823,25 +49201,12 @@ function VoiceStatusBar({ bus, sessionId }) {
               children: b.ui.bargeInDetectFallback ? t("bargeInDetectFallback") : t("aecOff")
             }
           ),
-          /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
-            "button",
-            {
-              onClick: () => {
-                void bus.exit(sessionId);
-              },
-              style: {
-                border: "none",
-                background: "transparent",
-                color: "#8b949e",
-                cursor: "pointer",
-                fontSize: 12,
-                flexShrink: 0
-              },
-              children: t("exit")
-            }
-          )
+          talk?.interrupt && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { type: "button", onClick: talk.interrupt, style: actionStyle, children: "\u6253\u65AD" }),
+          /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("button", { type: "button", onClick: talk ? talk.exit : () => {
+            void bus.exit(sessionId);
+          }, style: actionStyle, children: t("exit") })
         ] }),
-        telParts.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        telParts.length > 0 && /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
           "div",
           {
             style: {
@@ -48860,12 +49225,12 @@ function VoiceStatusBar({ bus, sessionId }) {
   );
 }
 function VoiceOverlay({ bus }) {
-  const [b, setB] = (0, import_react2.useState)(() => ({ active: bus.activeSessionId, ui: bus.ui }));
-  (0, import_react2.useEffect)(() => {
+  const [b, setB] = (0, import_react3.useState)(() => ({ active: bus.activeSessionId, ui: bus.ui }));
+  (0, import_react3.useEffect)(() => {
     return bus.subscribe(setB);
   }, [bus]);
-  if (!b.ui.playing) return /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(import_jsx_runtime2.Fragment, {});
-  return /* @__PURE__ */ (0, import_jsx_runtime2.jsxs)(
+  if (!b.ui.playing) return /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(import_jsx_runtime3.Fragment, {});
+  return /* @__PURE__ */ (0, import_jsx_runtime3.jsxs)(
     "div",
     {
       role: "status",
@@ -48906,7 +49271,7 @@ function VoiceOverlay({ bus }) {
         animation: "dshvm-fadein 0.25s ease"
       },
       children: [
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)("span", { style: { display: "inline-flex", alignItems: "flex-end", gap: 2, height: 12, flexShrink: 0 }, children: [0, 1, 2].map((i) => /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)("span", { style: { display: "inline-flex", alignItems: "flex-end", gap: 2, height: 12, flexShrink: 0 }, children: [0, 1, 2].map((i) => /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
           "span",
           {
             style: {
@@ -48920,7 +49285,7 @@ function VoiceOverlay({ bus }) {
           },
           i
         )) }),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
           "span",
           {
             className: "dshvm-caption",
@@ -48937,7 +49302,7 @@ function VoiceOverlay({ bus }) {
           },
           b.ui.playingCaption ?? "idle"
         ),
-        /* @__PURE__ */ (0, import_jsx_runtime2.jsx)(
+        /* @__PURE__ */ (0, import_jsx_runtime3.jsx)(
           "button",
           {
             onClick: () => bus.skipAudio(),
