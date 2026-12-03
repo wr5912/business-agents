@@ -1,4 +1,4 @@
-"""经本轮 MCP bridge 完成 SOC 状态写回，报告制品保留在本地运行目录。"""
+"""认领本次 SOC 研判，生成提交正文并核验本地报告。"""
 from __future__ import annotations
 
 import copy
@@ -67,27 +67,18 @@ class SocWriteError(RuntimeError):
 
 
 class SocJudgementClient:
-    TOOLS = {
-        'claim': 'ai_soc_correlate__create_incident_judgement_claim',
-        'result': 'ai_soc_correlate__update_incident_judgement_result',
-    }
-
     def __init__(self, gateway, output):
         self.gateway = gateway
         self.output = Path(output)
 
-    def invoke(self, operation, arguments):
-        name = self.TOOLS[operation]
-        self.output.mkdir(parents=True, exist_ok=True)
-        request = self.output / f'soc-{operation}-request.json'
-        try:
-            with request.open('x' if operation == 'result' else 'w', encoding='utf-8') as handle:
-                handle.write(json.dumps(arguments, ensure_ascii=False, indent=2) + '\n')
-        except FileExistsError as error:
-            raise SocWriteError(error_type='TerminalRequestAlreadyStarted') from error
+    def claim(self, incident_id):
+        arguments = {'incidentId': incident_id}
+        (self.output / 'soc-claim-request.json').write_text(
+            json.dumps(arguments, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         response = self.gateway.invoke_trusted(
-            resource='ai_soc_correlate', tool_name=name, arguments=arguments)
-        (self.output / f'soc-{operation}-response.json').write_text(
+            resource='ai_soc_correlate',
+            tool_name='ai_soc_correlate__create_incident_judgement_claim', arguments=arguments)
+        (self.output / 'soc-claim-response.json').write_text(
             json.dumps(response, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
         if not isinstance(response, dict):
             raise SocWriteError()
@@ -96,26 +87,10 @@ class SocJudgementClient:
             code = inner.get('code', response.get('status_code')) if isinstance(inner, dict) else response.get('status_code')
             message = inner.get('msg') or inner.get('message') if isinstance(inner, dict) else None
             raise SocWriteError(code, response.get('error_type'), message if isinstance(message, str) else None)
-        return extract_result_data(response)
-
-    def claim(self, incident_id):
-        data = self.invoke('claim', {'incidentId': incident_id})
+        data = extract_result_data(response)
         if not isinstance(data, dict) or not isinstance(data.get('judgementId'), str) or not data['judgementId']:
             raise ValueError('SOC claim missing judgementId')
         return data
-
-    def write(self, judgement_id, body):
-        identity = {'judgement_id': judgement_id, 'attempts': 1}
-        try:
-            data = self.invoke('result', {'judgementId': judgement_id, 'body': body})
-            return {**identity, 'status': 'saved', 'replayed': isinstance(data, dict) and data.get('replayed') is True}
-        except SocWriteError as error:
-            code = error.code
-            return {**identity, 'status': 'failed' if code in (400, 401, 403, 404, 409, 422) else 'unknown',
-                    'error_type': error.error_type or 'SocWriteError',
-                    **({'code': code} if isinstance(code, int) else {})}
-        except Exception as error:
-            return {**identity, 'status': 'unknown', 'error_type': type(error).__name__}
 
 
 def persist(run, report_html, gateway):

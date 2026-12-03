@@ -14,7 +14,7 @@ from threading import BoundedSemaphore, Condition
 import evidence_collection as evidence
 from forced_output_contract import observed_target_references
 from judgement_validation import normalize_and_validate
-from result_processing import _finish_completed, _rule_gate_inputs, _rule_gate_settings, checkpoint, read_json
+from result_processing import _rule_gate_inputs, _rule_gate_settings, checkpoint, finish_delivery, read_json, render_completed
 from mcp_gateway import McpGateway
 from result_delivery import failure_markdown
 from result_storage import SocJudgementClient, SocWriteError
@@ -46,6 +46,7 @@ class IncidentStages:
         self.client = SocJudgementClient(self.gateway, self.output)
         self.phase = 'claim'
         self.basic = None
+        self.rendered = None
 
     def claim(self):
         self.disposition['claim_status'] = 'unknown'
@@ -94,8 +95,9 @@ class IncidentStages:
     def write(self):
         if self.run['status'] != 'completed':
             raise ValueError('incomplete judgement requires composition failure path')
-        _finish_completed(self.run, self.output, self.client, self.gateway)
+        self.rendered = render_completed(self.run, self.output, self.gateway)
         self.phase = 'finish'
+        return {'writeback': self.rendered.get('writeback')}
 
     def report(self):
         descriptor = self.run.get('delivery', {}).get('storage', {}).get('report', {})
@@ -106,7 +108,9 @@ class IncidentStages:
             raise ValueError('report changed after save')
         return raw.decode('utf-8', errors='strict')
 
-    def finish(self):
+    def finish(self, value):
+        if self.rendered:
+            finish_delivery(self.run, self.output, self.rendered, value.get('summary'))
         if self.disposition['claim_status'] != 'claimed':
             markdown = failure_markdown({**self.run, **self.disposition}) if self.disposition['claim_status'] == 'rejected' else (
                 '认领结果未知，未继续取证或回写。请按本次运行核验，不重新认领。\n')
@@ -194,15 +198,16 @@ class IncidentStages:
             return self.restore(value)
         if phase != self.phase or phase == 'done':
             raise ValueError('stage does not follow the bound incident state')
+        rendered = None
         if phase == 'claim':
             self.claim()
         elif phase == 'finish':
-            return self.finish()
+            return self.finish(value or {})
         else:
-            self.process(phase)
+            rendered = self.process(phase)
         checkpoint(self.output, self.run)
         return {'phase': self.phase, 'identity': {k: self.run[k] for k in ('incident_id', 'run_id', 'judgement_id') if k in self.run},
-                'claim_status': self.disposition['claim_status']}
+                'claim_status': self.disposition['claim_status'], **(rendered or {})}
 
     def process(self, phase):
         handler = {'basic': self.collect_basic, 'enrich': self.enrich, 'write': self.write}[phase]
@@ -213,7 +218,7 @@ class IncidentStages:
                     if remaining <= 0:
                         raise TimeoutError('analysis deadline exceeded')
                     signal.alarm(remaining)
-                handler()
+                return handler()
         except Exception as error:
             if phase not in ('basic', 'enrich'):
                 raise

@@ -100,10 +100,9 @@ class TestThreatAnalysisAutomation:
             _require_structured_target(target, row['ref'])
             _require_observed_target(target, five_source, row['ref'])
 
-    def test_worker_fixed_runtime_contract_contains_only_claim_and_success_result(self) -> None:
+    def test_worker_fixed_runtime_contract_contains_only_claim(self) -> None:
         assert FIXED_RUNTIME_TOOLS == {
             ("ai_soc_correlate", "ai_soc_correlate__create_incident_judgement_claim"),
-            ("ai_soc_correlate", "ai_soc_correlate__update_incident_judgement_result"),
         }
 
     def test_gateway_sends_legacy_contract_to_authorized_run_bridge(self) -> None:
@@ -182,21 +181,6 @@ class TestThreatAnalysisAutomation:
             resource="ai_soc_correlate",
             tool_name="ai_soc_correlate__create_incident_judgement_claim",
             arguments={"incidentId": "INC-20261010-000001"},
-        )
-
-    def test_soc_write_does_not_redispatch_after_a_lost_receipt(self, tmp_path) -> None:
-        gateway = MagicMock()
-        gateway.invoke_trusted.side_effect = TimeoutError()
-        client = SocJudgementClient(gateway, tmp_path)
-        body = {"runId": "run-test"}
-        state = client.write("judgement-test", body)
-        assert state["status"] == "unknown"
-        assert state["attempts"] == 1
-        assert client.write("judgement-test", body)["error_type"] == "TerminalRequestAlreadyStarted"
-        gateway.invoke_trusted.assert_called_once_with(
-            resource="ai_soc_correlate",
-            tool_name="ai_soc_correlate__update_incident_judgement_result",
-            arguments={"judgementId": "judgement-test", "body": body},
         )
 
     def test_report_retains_local_bytes_and_failure_is_non_blocking(self) -> None:

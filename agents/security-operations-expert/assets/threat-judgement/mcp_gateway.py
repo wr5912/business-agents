@@ -17,7 +17,6 @@ from fusion_contract import CallOutcome
 FIXED_RUNTIME_TOOLS = frozenset(
     {
         ("ai_soc_correlate", "ai_soc_correlate__create_incident_judgement_claim"),
-        ("ai_soc_correlate", "ai_soc_correlate__update_incident_judgement_result"),
     }
 )
 
