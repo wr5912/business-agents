@@ -331,7 +331,9 @@ window.__ModuleLoader__.load({
           if (props.inConversationBody === true) {
             const resource = receipt.resources?.report;
             const inline = receipt.presentation?.renderer === 'dsh-ui-html' && receipt.status === 'static'
-              && /data-fault-report-actions="embedded-v1"/.test(receipt.html || '')
+              && receipt.presentation.schema === 'fault-chat/v1' && receipt.presentation.readonly === true
+              && receipt.presentation.run_id === receipt.source.run_id
+              && /data-fault-report-actions="embedded-v1"|<meta name="fault-report-layout" content="2026-12-01">/u.test(receipt.html || '')
               && resource?.session_id === receipt.session_id && resource.file_path === receipt.file_path
               && resource.sha256 === receipt.sha256 && resource.bytes === receipt.bytes;
             if (receipt.kind === 'inspection' || inline) return null;

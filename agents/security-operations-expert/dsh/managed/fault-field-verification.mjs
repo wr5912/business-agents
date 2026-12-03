@@ -3,16 +3,24 @@ import { isIPv4 } from 'node:net'
 import { displayBusinessTime, injectJsonData } from './business-html.mjs'
 import { observeInstanceEndpoint, observeInstanceListener } from './fault-endpoint-probe.mjs'
 import { accessOutcome, endpointEvidenceLine } from './fault-endpoint-observations.mjs'
+import { deviceOfflineRequest, offlinePathEndpoints, requestedIps } from './cross-module-evidence.mjs'
 
 const island = /(<script id="fault-presentation-data" type="application\/json">)([\s\S]*?)(<\/script>)/u
 const sha256 = value => createHash('sha256').update(value).digest('hex')
 const checkId = { source: 'source-reachability', target: 'target-reachability' }
+const usableAddress = ip => isIPv4(ip ?? '') && !/^(?:0\.|127\.|169\.254\.)/u.test(ip) && Number(ip.split('.')[0]) < 224
+function observationTime(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/u.test(value)) return NaN
+  const local = value.slice(0, 19)
+  const date = new Date(local + 'Z')
+  return Number.isFinite(date.getTime()) && date.toISOString().slice(0, 19) === local ? Date.parse(value) : NaN
+}
 
 function verifiedAddress(detail, side) {
   const endpoint = detail.input?.[side]
   const identity = detail.endpoint_identities?.[side]
   const ip = endpoint?.ip
-  if (!isIPv4(ip ?? '') || /^(?:0\.|127\.|169\.254\.)/u.test(ip) || Number(ip.split('.')[0]) >= 224) return null
+  if (!usableAddress(ip)) return null
   if (!identity) return endpoint.assetId === undefined ? ip : null
   if (identity.status === 'resolved' && identity.selected?.ip === ip) return ip
   return identity.status === 'not_found' && identity.requested?.ip === ip && endpoint.assetId === undefined
@@ -21,9 +29,74 @@ function verifiedAddress(detail, side) {
 
 export function accessEvidenceScope(request, detail) {
   if (detail?.scope?.time?.query_window || detail?.input?.from || detail?.input?.to
-    || /(?:只|仅)(?:查询|查看|读取|使用|依据|分析|核对|查|看)\s*(?:(?:(?:已有|现有|历史)的?)?(?:记录|日志|证据)|SOC\b)|只读查历史/u.test(request)) return 'records'
-  if (/(?:不要|别|禁止|暂不|无需|先不|不)\s*(?:发起|发|做|进行|执行|开展)?\s*(?:任何)?\s*(?:主动)?\s*(?:单点)?\s*(?:探测|Ping\b|TCP\s*建连测试)/iu.test(request)) return 'passive'
+    || /(?:只(?:能|允许)?|仅(?:限|允许)?)\s*(?:(?:查询|查看|读取|使用|依据|分析|核对|查阅|查|看|用|基于|根据|按)\s*)?(?:(?:已有|现有|历史)的?\s*)?(?:记录|日志|证据|SOC\b)|只读查历史/iu.test(request)) return 'records'
+  if (/(?:不要|别|禁止|暂不|无需|不用|先不|不)\s*(?:(?:从当前节点|从实例侧|在实例侧|发起|发|做|进行|执行|开展|任何|主动|单点)\s*)*(?:探测|探查|发包|Ping\b|ICMP\b|TCP\s*建连测试)/iu.test(request)) return 'passive'
   return 'diagnostic'
+}
+
+function sameRunItems(detail) {
+  return Array.isArray(detail.items) ? detail.items.filter(item => item?.run_id === detail.run_id) : []
+}
+
+const accessDenied = value => /\b(?:401|403|UNAUTHORIZED|FORBIDDEN)\b|权限拒绝|SOC\s*认证.{0,3}失败/iu
+  .test(typeof value === 'object' && value !== null ? [value.reason, value.message, value.error, value.error_code].join(' ') : value)
+
+function offlineAddress(detail, request, expected, items) {
+  const input = detail.input?.asset
+  const target = input?.ip
+  const asset = detail.scope?.asset
+  if (!usableAddress(target) || !expected?.asset || expected.asset.ip !== target
+    || expected.observer && expected.observer.ip !== detail.input?.observer?.ip
+    || detail.identity_blocker || detail.authentication_blocker || detail.diagnostic_loop?.blocker?.kind === 'soc-authentication'
+    || detail.gaps?.some(accessDenied) || items.some(item => accessDenied(item)
+      || item.request_attempts?.some(attempt => accessDenied(attempt) || [401, 403].includes(Number(attempt?.http_status))))) return
+  const addresses = requestedIps(request)
+  const observer = offlinePathEndpoints(request).source
+  if (observer && /(?:只|仅)(?:允许|能)?\s*(?:从|用|以)/u.test(request)) return
+  if (addresses.some(ip => ip !== target && (ip !== observer || ip !== detail.input?.observer?.ip))) return
+  const resolution = items.findLast(item => item.check === 'resolve' && item.execution_status === 'completed')
+  if (asset?.ip === target && Number.isSafeInteger(asset.assetId) && asset.assetId > 0
+    && (input.assetId === undefined || input.assetId === asset.assetId)
+    && (expected.asset.assetId === undefined || expected.asset.assetId === asset.assetId)
+    && (!resolution || resolution.ready === true && resolution.exact_matches?.asset === 1)) return target
+  if (!asset && addresses.includes(target) && input.assetId === undefined && expected.asset.assetId === undefined && !detail.input?.observer
+    && resolution?.ready === false && resolution.exact_matches?.asset === 0 && resolution.exact_matches?.observer === 0) return target
+}
+
+export function planDeviceOfflineChecks(detail, request, expected) {
+  if (detail?.kind !== 'device-offline' || !deviceOfflineRequest(request) || accessEvidenceScope(request, detail) !== 'diagnostic') return []
+  const items = sameRunItems(detail)
+  const target = offlineAddress(detail, request, expected, items)
+  if (!target) return []
+  const states = items.filter(item => item.check === 'soc-state' && item.execution_status === 'completed'
+    && item.assetId === detail.scope?.asset?.assetId && (item.ip === undefined || item.ip === target))
+  const labels = states.map(item => {
+    const state = String(item.reported_state ?? item.evidence?.online ?? item.online).toUpperCase()
+    if (['ONLINE', 'TRUE', '在线'].includes(state)) return 'online'
+    if (['OFFLINE', 'FALSE', '离线'].includes(state)) return 'offline'
+    return 'unknown'
+  })
+  const requestedAt = observationTime(detail.scope?.time?.observation_requested_at)
+  const generatedAt = observationTime(detail.generated_at)
+  const upper = Number.isFinite(requestedAt) && Number.isFinite(generatedAt) ? Math.max(requestedAt, generatedAt)
+    : Number.isFinite(requestedAt) ? requestedAt : Date.now()
+  const lower = (Number.isFinite(requestedAt) ? requestedAt : upper) - 10 * 60_000
+  const recent = value => {
+    const time = observationTime(value)
+    return time >= lower && time <= upper
+  }
+  const signals = states.flatMap(item => item.stateEvidence?.signals ?? item.evidence?.stateEvidence?.signals ?? [])
+    .filter(signal => signal?.validity === 'VALID' && recent(signal.observedAt)).map(signal => signal.supportsOnline)
+  const conflict = (labels.includes('online') || signals.includes(true)) && (labels.includes('offline') || signals.includes(false))
+    || states.some(item => item.conflicts?.length || item.gaps?.some(gap => /冲突|不一致/u.test(gap?.reason ?? gap)))
+    || detail.causes?.some(cause => cause?.status === 'conflict')
+  if (!conflict && labels.length && labels.every(label => label === 'online')
+    && (states.some(item => recent(item.observed_at)) || signals.includes(true))) return []
+  const reason = conflict ? 'SOC 当前状态证据有冲突'
+    : labels.includes('offline') ? 'SOC 记录设备离线'
+      : !states.length ? 'SOC 未取得设备状态'
+        : labels.includes('unknown') ? 'SOC 设备状态缺失或不明确' : 'SOC 缺少可核的当前状态观测'
+  return [{ check: 'device-reachability', tool: 'instance-icmp', target, reason }]
 }
 
 export function faultContinuationIntent(request) {
@@ -35,22 +108,14 @@ export function faultContinuationIntent(request) {
   if (/^(?:\d{1,5}\s*就是(?:服务端口|所在服务)[，,]\s*)?(?:请|帮我)?\s*继续(?:排故|排查)(?:这条连接)?$/u.test(text)) return 'continue'
 }
 
-export function planFaultSupplement(detail, intent, request, originalRequest) {
+export function planFaultSupplement(detail, intent, request, originalRequest, expected = detail.input) {
   const originalScope = accessEvidenceScope(originalRequest, detail)
   const currentScope = accessEvidenceScope(request, detail)
   if (originalScope === 'records' || currentScope === 'records') return []
   if (intent === 'retest' && (originalScope !== 'diagnostic' || currentScope !== 'diagnostic')) return []
   if (detail.kind === 'device-offline' && intent === 'retest') {
-    const asset = detail.scope?.asset
-    const target = detail.input?.asset?.ip
-    const resolution = detail.items?.find(item => item.run_id === detail.run_id && item.check === 'resolve'
-      && item.execution_status === 'completed')
-    const addressOnly = !asset && detail.input?.asset?.assetId === undefined && !detail.input?.observer
-      && resolution?.ready === false && resolution.exact_matches?.asset === 0 && resolution.exact_matches?.observer === 0
-    if (!isIPv4(target ?? '') || /^(?:0\.|127\.|169\.254\.)/u.test(target) || Number(target.split('.')[0]) >= 224
-      || !addressOnly && (target !== asset?.ip || !asset?.assetId) || detail.identity_blocker
-      || detail.gaps?.some(gap => /\b(?:401|403)\b|权限拒绝|SOC认证/u.test(gap?.reason ?? gap?.message ?? gap))) return []
-    return [{ check: 'device-reachability', tool: 'instance-icmp', target, reason: '从当前节点复测原设备地址' }]
+    const target = offlineAddress(detail, originalRequest, expected, sameRunItems(detail))
+    return target ? [{ check: 'device-reachability', tool: 'instance-icmp', target, reason: '从当前节点复测原设备地址' }] : []
   }
   if (intent === 'retest') return planAccessChecks(detail, request)
   if (intent === 'listener') {
@@ -156,7 +221,8 @@ export async function runAccessChecks(plan, signal, nodeIp) {
     } catch {
       signal?.throwIfAborted()
       observation = tool === 'local-listener' ? { state: 'query_failed', target_ip: target, target_port: port }
-        : { outcome: 'execution_failed', target, ...(port !== undefined && { port }) }
+        : { outcome: 'execution_failed', target, observedAt: new Date().toISOString(), ...(port !== undefined && { port }),
+            ...(isIPv4(nodeIp ?? '') && { observer: { nodeIp } }) }
     }
     return { check, tool, reason, observation }
   }))
@@ -167,23 +233,36 @@ export function supportsAccessChecks(html) {
   return !!body && Array.isArray(JSON.parse(body)?.report?.field_checks)
 }
 
-export function mergeAccessChecks(html, chat, runId, fieldChecks, { scope = 'diagnostic', review } = {}) {
+export function mergeAccessChecks(html, chat, runId, fieldChecks, { kind = 'business-access', scope = 'diagnostic', review } = {}) {
   const inject = (original, limit) => {
     const match = original.match(island)
     if (!match) throw new Error('同次排故产物缺少证据入口')
     const model = JSON.parse(match[2])
-    if (model.report?.run_id !== runId || model.report.kind !== 'business-access' || model.report.field_checks?.length !== 0
+    if (model.report?.run_id !== runId || model.report.kind !== kind || model.report.field_checks?.length !== 0
       || model.report.access_read_only || model.report.access_no_probe
       || scope === 'records' && fieldChecks.length
       || scope === 'passive' && fieldChecks.some(row => row.tool !== 'local-listener')) {
       throw new Error('现场实测与原排故运行不一致')
+    }
+    if (kind === 'device-offline') {
+      const [row] = fieldChecks
+      const seen = row?.observation
+      const target = model.report.input?.asset?.ip
+      if (fieldChecks.length !== 1 || scope !== 'diagnostic' || review || row.check !== 'device-reachability'
+        || row.tool !== 'instance-icmp' || !usableAddress(target) || seen?.target !== target
+        || model.report.scope?.asset && model.report.scope.asset.ip !== target
+        || !['reply', 'no_reply', 'execution_failed'].includes(seen.outcome)
+        || !Number.isFinite(observationTime(seen.observedAt))
+        || seen.startedAt !== undefined && !(observationTime(seen.startedAt) <= observationTime(seen.observedAt))) {
+        throw new Error('现场实测与原排故运行不一致')
+      }
     }
     model.report.field_checks = fieldChecks
     if (scope === 'diagnostic' && review) {
       const { rawReceipt, ...summary } = review
       model.report.live_review = { ...summary, ...(rawReceipt && { receipt: { content: rawReceipt } }) }
     }
-    const verdict = accessOutcome(fieldChecks)
+    const verdict = kind === 'business-access' && accessOutcome(fieldChecks)
     if (verdict) model.report.endpoint_outcome = verdict
     if (scope === 'records') model.report.access_read_only = true
     if (scope === 'passive') model.report.access_no_probe = true
@@ -191,7 +270,8 @@ export function mergeAccessChecks(html, chat, runId, fieldChecks, { scope = 'dia
     const render = () => injectJsonData(document, '__ACCESS_EVIDENCE__', model)
     let merged = render()
     if (Buffer.byteLength(merged) > limit) {
-      model.receipts = model.receipts.map(receipt => ({ id: receipt.id, text: '', truncated: true }))
+      model.receipts = model.receipts.map(({ id, operation, address, startedAt }) =>
+        ({ id, operation, address, startedAt, text: '', truncated: true }))
       if (model.report.live_review?.receipt) model.report.live_review.receipt = { text: '', truncated: true }
       merged = render()
       if (Buffer.byteLength(merged) > limit) throw new Error('现场实测结果超出聊天报告限额')

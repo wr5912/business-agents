@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { createServer } from 'node:net'
 import { networkInterfaces, tmpdir } from 'node:os'
@@ -31,7 +31,7 @@ async function fixture(t, kind = 'inspection', options = {}) {
   const events = [
     { seq: 0, time: 0, type: 'turn/start', data: { turn: 1 } },
     { seq: 1, time: 1, type: 'user/message', data: { id: 'request-source', role: 'user', source: { kind: options.sourceKind ?? 'user' }, content: [{ type: 'text', text: options.request ?? '导出本次原HTML报告' }] } },
-    { seq: 2, time: 2, type: 'tool/call', data: { callId: 'start-source', name: name(start), arguments: '{}', turn: 1, step: 1 } },
+    { seq: 2, time: 2, type: 'tool/call', data: { callId: 'start-source', name: name(start), arguments: JSON.stringify(options.startArgs ?? {}), turn: 1, step: 1 } },
     { seq: 3, time: 3, type: 'tool/result', data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'start-source',
       source: { kind: 'tool', callId: 'start-source' }, content: [{ type: 'text', text: JSON.stringify({ run_id: runId, composition_id: workflow, workflow, status: options.states ? 'accepted' : 'completed' }) }] } } },
   ]
@@ -114,13 +114,15 @@ async function fixture(t, kind = 'inspection', options = {}) {
           execution.deferContext({ id: `context-${raw}`, role: 'user', source: { kind: 'plugin', plugin: 'report-fixture' },
             content: [{ type: 'text', text: '固定只读产物回执' }] })
           if (options.fail === raw) return { isError: true, content: [{ type: 'text', text: options.failureMessage ?? '固定读取失败' }] }
-          const body = options.fieldReport ? `<!doctype html><html><script id="fault-presentation-data" type="application/json">${JSON.stringify({ report: { kind: 'business-access', run_id: runId, field_checks: [] }, receipts: [] })}</script></html>` : html
+          const detail = options.summaryDetail ?? { kind: inspectionKind, run_id: runId, status: 'incomplete', checks: {} }
+          const body = options.fieldReport ? `<!doctype html><html><script id="fault-presentation-data" type="application/json">${JSON.stringify({ report: {
+            kind: faultKind, run_id: runId, field_checks: [], input: detail.input, scope: detail.scope,
+          }, receipts: [] })}</script></html>` : html
           const bodyBytes = Buffer.byteLength(body)
           const artifact = { id: 'report', filename: 'original-report.html', contentType: 'text/html; charset=utf-8', bytes: bodyBytes + (options.wrongBytes ? 1 : 0) }
           const chat = { ...artifact, id: 'chat', filename: 'original-report-chat.html' }
-          const detail = options.summaryDetail ?? { kind: inspectionKind, run_id: runId, status: 'incomplete', checks: {} }
           const detailBody = JSON.stringify(detail)
-          const inspectionDetail = { id: 'details', filename: options.fieldReport ? 'business-access-details.json' : 'original-details.json', contentType: 'application/json',
+          const inspectionDetail = { id: 'details', filename: options.fieldReport ? `${faultKind}-details.json` : 'original-details.json', contentType: 'application/json',
              bytes: Buffer.byteLength(detailBody) + (options.wrongDetailsBytes ? 1 : 0) }
           const status = raw === 'get_composition_run' && options.states?.shift()
           if (status instanceof Error) throw status
@@ -487,6 +489,83 @@ async function collectAccessStage(f, expectedSuccess = true) {
   return result
 }
 
+test('设备离线诊断在同次原生报告中交付单点 ICMP 结果，下载沿用该附件', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'secops-offline-ping-'))
+  const ping = join(directory, 'ping')
+  writeFileSync(ping, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$0.calls"\nexit 0\n', { mode: 0o700 })
+  const path = process.env.PATH
+  process.env.PATH = `${directory}:${path}`
+  t.after(() => {
+    process.env.PATH = path
+    rmSync(directory, { recursive: true, force: true })
+  })
+  const ip = '192.0.2.189'
+  const input = { asset: { ip } }
+  const detail = { kind: 'device-offline', run_id: runId, input, scope: { asset: { ip, assetId: 3 } },
+    unified_conclusion: { runId, rootCause: { statusCode: 'UNKNOWN' } },
+    items: [
+      { run_id: runId, check: 'resolve', execution_status: 'completed', ready: true, exact_matches: { asset: 1, observer: 0 } },
+      { run_id: runId, check: 'soc-state', execution_status: 'completed', assetId: 3, reported_state: 'OFFLINE' },
+    ] }
+  const f = await fixture(t, 'fault', { faultKind: detail.kind, startArgs: input, fieldReport: true, nativeGroup: true, chat: true,
+    summaryDetail: detail, request: `帮我排查 ${ip} 为什么不在线` })
+  const evidence = await collectAccessStage(f)
+  assert.equal(evidence.value.field_checks.length, 1)
+  const [check] = evidence.value.field_checks
+  assert.equal(check.check, 'device-reachability')
+  assert.equal(check.tool, 'instance-icmp')
+  assert.equal(check.observation.target, ip)
+  assert.equal(check.observation.outcome, 'reply')
+  assert.ok(Number.isFinite(Date.parse(check.observation.observedAt)))
+
+  const call = (await f.step(3)).find(chunk => chunk.block?.type === 'tool-call').block
+  const batch = await f.execute(JSON.parse(call.arguments), call.name, call.id)
+  const result = batch.results[0].result
+  assert.equal(result.isError, false, JSON.stringify(result.error))
+  assert.equal(batch.concluded, true)
+  for (const body of [f.saved[0].data.toString(), result.value.presentation.html]) {
+    const model = JSON.parse(body.match(/<script id="fault-presentation-data" type="application\/json">([\s\S]*?)<\/script>/u)[1])
+    assert.deepEqual(model.report.field_checks, [check])
+    assert.equal(model.report.endpoint_outcome, undefined)
+  }
+  f.events.push(
+    { seq: 6, type: 'tool/call', data: { turn: 1, step: 3, callId: call.id, name: call.name, arguments: call.arguments } },
+    { seq: 7, type: 'tool/result', data: { turn: 1, step: 3, meta: result.value, message: { role: 'tool',
+      toolCallId: call.id, source: { kind: 'tool', callId: call.id }, isError: false, content: result.content } } },
+    { seq: 8, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    { seq: 9, type: 'turn/start', data: { turn: 2 } },
+    { seq: 10, type: 'user/message', data: { id: 'continue-request', role: 'user', source: { kind: 'user' },
+      content: [{ type: 'text', text: '继续排故' }] } },
+  )
+  const continuation = (await f.step(1, [f.events.at(-1).data], 2)).find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.equal(continuation?.name, 'export_security_report')
+  assert.equal(JSON.parse(continuation.arguments).view, 'supplement')
+  const continued = (await f.execute(JSON.parse(continuation.arguments), continuation.name, continuation.id)).results[0].result
+  assert.equal(continued.isError, false, JSON.stringify(continued.error))
+  assert.match(continued.value.summary_text, /同次已取得的现场证据.*收到地址响应/su)
+  assert.equal(readFileSync(`${ping}.calls`, 'utf8'), `-4 -n -c 1 -W 2 ${ip}\n`)
+
+  f.events.push(
+    { seq: 11, type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } },
+    { seq: 12, type: 'turn/start', data: { turn: 3 } },
+    { seq: 13, type: 'user/message', data: { id: 'download-request', role: 'user', source: { kind: 'user' },
+      content: [{ type: 'text', text: '下载刚才的排故报告' }] } },
+  )
+  const reads = f.readCalls.length
+  const reused = (await f.execute({ kind: 'fault', attachment_id: result.value.attachment_id })).results[0].result
+  assert.equal(reused.isError, false, JSON.stringify(reused.error))
+  assert.equal(reused.value.attachment_id, result.value.attachment_id)
+  assert.equal(f.readCalls.length, reads)
+  assert.equal(f.saved.length, 1)
+  assert.equal(readFileSync(`${ping}.calls`, 'utf8'), `-4 -n -c 1 -W 2 ${ip}\n`)
+
+  const readOnly = await fixture(t, 'fault', { faultKind: detail.kind, startArgs: input, fieldReport: true, nativeGroup: true, chat: true,
+    summaryDetail: detail, request: `排查 ${ip} 为什么离线，只查已有记录` })
+  const records = await collectAccessStage(readOnly)
+  assert.deepEqual(records.value.field_checks, [])
+  assert.equal(readFileSync(`${ping}.calls`, 'utf8'), `-4 -n -c 1 -W 2 ${ip}\n`)
+})
+
 test('受管排故保存含本机实测的统一报告，同轮不重复探测', async t => {
   const ip = Object.values(networkInterfaces()).flat().find(entry => entry?.family === 'IPv4' && !entry.internal)?.address
   assert.ok(ip, '需要一个真实本机 IPv4 执行监听验收')
@@ -760,6 +839,42 @@ test('排故状态读取停止后，继续排故只接续同一Run', async t => 
   assert.equal(f.events.filter(event => event.type === 'tool/call' && event.data.name.endsWith('diagnose_business_access')).length, 1)
 })
 
+test('现场取证等待超时后自动接续一次原 Run，再交付含本次证据的报告', async t => {
+  const request = '只读排查 192.0.2.3 访问 192.0.2.44 的 TCP/8080 为什么不通，只查已有记录'
+  const detail = { kind: 'business-access', run_id: runId,
+    input: { source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port: 8080 } }
+  const f = await fixture(t, 'fault', { nativeGroup: true, chat: true, fieldReport: true, summaryDetail: detail, request })
+  const nextCall = async step => (await f.step(step)).find(chunk => chunk.block?.type === 'tool-call')?.block
+  const record = (call, step, content, isError) => {
+    const seq = f.events.at(-1).seq
+    f.events.push(
+      { seq: seq + 1, type: 'tool/call', data: { turn: 1, step, callId: call.id, name: call.name, arguments: call.arguments } },
+      { seq: seq + 2, type: 'tool/result', data: { turn: 1, step, message: { role: 'tool', toolCallId: call.id,
+        source: { kind: 'tool', callId: call.id }, isError, content } } },
+    )
+  }
+  const initial = await nextCall(2)
+  assert.equal(initial.name, 'collect_secops_access_evidence')
+  record(initial, 2, [{ type: 'text', text: 'Error: 排故仍在执行，可回复“继续排故”查询原运行。' }], true)
+  const resumed = await nextCall(3)
+  assert.equal(resumed.name, initial.name)
+  assert.notEqual(resumed.id, initial.id)
+  assert.deepEqual(JSON.parse(resumed.arguments), { run_id: runId })
+  const collected = (await f.execute(JSON.parse(resumed.arguments), resumed.name, resumed.id)).results[0].result
+  assert.equal(collected.isError, false, JSON.stringify(collected.error))
+  assert.deepEqual(collected.value.field_checks, [], '只查记录的约束在续查时继续生效')
+  record(resumed, 3, collected.content, false)
+  const exported = await nextCall(4)
+  assert.equal(exported.name, 'export_security_report')
+  const result = (await f.execute(JSON.parse(exported.arguments), exported.name, exported.id)).results[0].result
+  assert.equal(result.isError, false, JSON.stringify(result.error))
+  assert.equal(result.value.source.run_id, runId)
+  assert.equal(result.value.access_checks_integrated, true)
+  assert.equal(result.value.source.details_sha256, collected.value.details_sha256)
+  assert.ok(f.readCalls.every(call => call.args.run_id === runId))
+  assert.equal(f.events.filter(event => event.type === 'tool/call' && event.data.name.endsWith('diagnose_business_access')).length, 1)
+})
+
 test('故障原运行执行中、失败或缺报告时只读状态，拒绝保存', async t => {
   for (const [label, options] of [
     ['执行中', { states: ['running'] }],
@@ -961,13 +1076,15 @@ test('实例仅有回查工具时，首轮明确交代各入口未装载', async
 })
 
 test('明确指定一个 IP 排查离线时直接进入只读诊断，不补猜观察点', async t => {
-  const f = await fixture(t, 'fault', { faultKind: 'device-offline', request: '帮我排查 192.0.2.189 为什么不在线' })
-  f.events.splice(2)
-  const reply = await f.step(1, [f.events[1].data])
-  const call = reply.find(chunk => chunk.block?.type === 'tool-call')?.block
-  assert.equal(call.name, 'mcp__troubleshooting-compositions__diagnose_device_offline')
-  assert.deepEqual(JSON.parse(call.arguments), { asset: { ip: '192.0.2.189' } })
-  assert.deepEqual(f.readCalls, [])
+  for (const request of ['帮我排查 192.0.2.189 为什么不在线', '帮我查一下为什么 192.0.2.189 离线']) {
+    const f = await fixture(t, 'fault', { faultKind: 'device-offline', request })
+    f.events.splice(2)
+    const reply = await f.step(1, [f.events[1].data])
+    const call = reply.find(chunk => chunk.block?.type === 'tool-call')?.block
+    assert.equal(call?.name, 'mcp__troubleshooting-compositions__diagnose_device_offline')
+    assert.deepEqual(JSON.parse(call.arguments), { asset: { ip: '192.0.2.189' } })
+    assert.deepEqual(f.readCalls, [])
+  }
 })
 
 test('原生访问 Run 已核实后，即使输入不是固定排故句式也进入同次现场补证', async t => {

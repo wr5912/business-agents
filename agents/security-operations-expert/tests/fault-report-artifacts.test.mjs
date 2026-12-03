@@ -50,6 +50,25 @@ test('live findings are shared by the chat and printable report of the same run'
   assert.throws(() => mergeAccessChecks(report.body, { html: chat.body }, 'another-run', observations), /不一致/u)
 })
 
+test('设备离线报告只接收同次同地址且有观测时间的 ICMP 证据', () => {
+  const kind = 'device-offline'
+  const ip = '192.0.2.21'
+  const render = createFaultReportArtifacts(template, templateSource)
+  const [report, , chat] = render({ ...fixture(kind), input: { asset: { ip } }, scope: { asset: { ip, assetId: 12 } } })
+  const row = { check: 'device-reachability', tool: 'instance-icmp', reason: 'SOC 记录设备离线',
+    observation: { outcome: 'no_reply', target: ip, observedAt: '2026-12-01T12:30:00+08:00',
+      observer: { nodeIp: '192.0.2.3' } } }
+  const merge = observations => mergeAccessChecks(report.body, { html: chat.body }, runId, observations, { kind })
+  const merged = merge([row])
+  for (const html of [merged.html, merged.chat.html]) {
+    assert.deepEqual(presentation(html).report.field_checks, [row])
+    assert.equal(presentation(html).report.endpoint_outcome, undefined)
+  }
+  for (const change of [{ target: '192.0.2.22' }, { observedAt: '某个时刻' }, { outcome: 'offline' }]) {
+    assert.throws(() => merge([{ ...row, observation: { ...row.observation, ...change } }]), /不一致/u)
+  }
+})
+
 test('发布接线可从同一业务快照取得两个排故组合的规范模板来源', () => {
   const described = describeFaultReportTemplate(template, templateSource.commit)
   assert.equal(FAULT_REPORT_TEMPLATE_PATH, path)
@@ -111,6 +130,8 @@ test('聊天只摘录长回执，原始报告保留全文和相同的诊断结�
   const render = createFaultReportArtifacts(template, templateSource)
   const result = fixture('business-access')
   result.raw_receipts[0].raw.note = '回执记录'.repeat(30_000)
+  result.raw_receipts[0].operation = 'get_soc_asset_by_asset_id'
+  result.raw_receipts[0].started_at = '2026-11-26T01:02:00Z'
   result.unified_conclusion = { incidentSummary: '已取得部分证据，原因待核查' }
   const [report, , chat] = render(result)
   const reportModel = presentation(report.body)
@@ -125,6 +146,8 @@ test('聊天只摘录长回执，原始报告保留全文和相同的诊断结�
   const review = { origin: 'original', state: 'confirmed',
     event: { observer: '192.0.2.10', rule: 'rule-2' }, rawReceipt }
   const delivered = mergeAccessChecks(report.body, { html: chat.body }, runId, [], { review })
+  assert.equal(presentation(delivered.chat.html).receipts[0].operation, 'get_soc_asset_by_asset_id')
+  assert.equal(presentation(delivered.chat.html).receipts[0].startedAt, '2026-11-26T01:02:00Z')
   const { receipt: reportReceipt, ...reportReview } = presentation(delivered.html).report.live_review
   const { receipt: chatReceipt, ...chatReview } = presentation(delivered.chat.html).report.live_review
   assert.deepEqual(reportReceipt.content, rawReceipt)
