@@ -25,12 +25,15 @@ test('威胁研判仅允许一次已确认校验失败后的同轮修正', async
       data: { callId, name, arguments: JSON.stringify(call.arguments) } })
     const result = await hooks.reduceRight((next, hook) => () => hook(call, next),
       () => ({ marker: 'executed' }))()
-    if (status) events.push({ type: 'tool/result', seq: events.length + 1, data: { message: {
-      role: 'tool', toolCallId: callId, isError: false, source: { kind: 'tool', callId },
-      content: [{ type: 'text', text: JSON.stringify({ ok: true, result: {
-        status, prepare_run_id: run_id, run_id: failed_run_id, repair_field: 'actions',
-      } }) }],
-    } } })
+    if (result.isError || status) events.push({ type: 'tool/result', seq: events.length + 1, data: {
+      ...(result.isError ? { error: { code: result.error.info.code } } : {}),
+      message: {
+        role: 'tool', toolCallId: callId, isError: Boolean(result.isError), source: { kind: 'tool', callId },
+        content: result.content ?? [{ type: 'text', text: JSON.stringify({ ok: true, result: {
+          status, prepare_run_id: run_id, run_id: failed_run_id, repair_field: 'actions',
+        } }) }],
+      },
+    } })
     return result
   }
   assert.equal((await invoke('first', 'validation_failed')).marker, 'executed')
@@ -47,10 +50,16 @@ test('威胁研判仅允许一次已确认校验失败后的同轮修正', async
   newTurn()
   assert.equal((await invoke('repair-first', undefined, repair)).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
   newTurn()
-  const malformed = await invoke('string-outcome', undefined, '{"kind":"fast"}')
-  assert.equal(malformed.error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
-  assert.match(malformed.error.message, /尚未启动提交编排.*停止本轮提交/u)
-  assert.equal((await invoke('after-malformed')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  const malformed = await invoke('string-outcome', undefined, '{"kind":"fast"')
+  assert.equal(malformed.error?.info?.code, 'THREAT_OUTCOME_FORMAT')
+  assert.match(malformed.error.message, /JSON 对象.*尚未启动提交编排/u)
+  assert.equal((await invoke('object-outcome', 'validation_failed')).marker, 'executed')
+  assert.equal((await invoke('field-repair', 'validation_failed', repair)).marker, 'executed')
+  assert.equal((await invoke('after-repair')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  newTurn()
+  await invoke('first-malformed', undefined, '{"kind":"fast"')
+  assert.equal((await invoke('second-malformed', undefined, '{}')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  assert.equal((await invoke('after-two-malformed')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
 })
 
 test('已核验的请求共用待办选案、同案提交与停止规则', async () => {

@@ -331,7 +331,7 @@ const unknownReport = '本次报告状态未知，未提供附件；请核对同
 function executionFailure(operation, error) {
   const code = error?.info?.code
   if (operation === SUBMIT) {
-    if (code === 'THREAT_SUBMISSION_BLOCKED') return error.message
+    if (code === 'THREAT_SUBMISSION_BLOCKED' || code === 'THREAT_OUTCOME_FORMAT') return error.message
     if (code === 'INVALID_ARGS' || error?.message?.startsWith('组合输入无效：')) {
       return '提交参数校验未通过，尚未启动提交编排。请停止本轮提交，保留原取证记录和已有结论。'
     }

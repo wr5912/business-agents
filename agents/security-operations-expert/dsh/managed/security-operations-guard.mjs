@@ -474,16 +474,17 @@ const THREAT_PENDING = 'mcp__threat-analysis-runtime__get_correlate_incident'
 const ORDERED_THREAT_REQUEST = '按待研判队列顺序办理一件威胁事件'
 const THREAT_SUBMIT = 'mcp__threat-compositions__submit_threat_judgement'
 const THREAT_PREPARE = 'mcp__threat-compositions__prepare_threat_evidence'
+const THREAT_OUTCOME_FORMAT = 'THREAT_OUTCOME_FORMAT'
 
-function threatBlocked(message) {
-  return { isError: true, error: { message, info: { code: 'THREAT_SUBMISSION_BLOCKED' } },
+function threatBlocked(message, code = 'THREAT_SUBMISSION_BLOCKED') {
+  return { isError: true, error: { message, info: { code } },
     content: [{ type: 'text', text: message }] }
 }
 
 function threatSubmissionBlock(exec, canonicalName, turn) {
   const { run_id: run, outcome } = exec.arguments ?? {}
-  if (typeof run !== 'string' || !run || !outcome || typeof outcome !== 'object' || Array.isArray(outcome)) {
-    return '提交参数校验未通过，尚未启动提交编排。请停止本轮提交，保留原取证记录和已有结论。'
+  if (typeof run !== 'string' || !run) {
+    return threatBlocked('缺少原取证运行号，尚未启动提交编排。请停止本轮提交，保留原取证记录和已有结论。')
   }
   const current = turn.events.find(event => event.type === 'tool/call' && event.data.callId === exec.callId)
   const past = turn.events.filter(event => event.seq > turn.user.seq && (!current || event.seq < current.seq))
@@ -494,12 +495,20 @@ function threatSubmissionBlock(exec, canonicalName, turn) {
       return (typeof args === 'string' ? JSON.parse(args) : args)?.run_id === run
     } catch { return false }
   })
-  if (!prior.length && outcome.kind !== 'repair_v2') return
-  if (prior.length > 1) return '本轮已尝试提交及修正，请报告实际停点并查询原提交运行。'
-  const first = prior[0]
-  const receipt = first && past.find(event => event.type === 'tool/result' && event.seq > first.seq
-    && event.data.message?.source?.kind === 'tool' && event.data.message.source.callId === first.data.callId
-    && event.data.message.toolCallId === first.data.callId)?.data.message
+  const receiptOf = call => call && past.find(event => event.type === 'tool/result' && event.seq > call.seq
+    && event.data.message?.role === 'tool' && event.data.message.source?.kind === 'tool'
+    && event.data.message.source.callId === call.data.callId && event.data.message.toolCallId === call.data.callId)?.data
+  if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)) {
+    return prior.length
+      ? threatBlocked('本轮提交参数仍无效，请停止提交并核对原运行。')
+      : threatBlocked('outcome 必须是 JSON 对象，尚未启动提交编排。请使用同一取证运行和已有结论，按工具 Schema 纠正参数后再提交一次。', THREAT_OUTCOME_FORMAT)
+  }
+  // 首次调用被本地格式守卫挡下时，后续对象提交才是首次编排请求。
+  const first = receiptOf(prior[0])
+  const attempts = first?.message.isError === true && first.error?.code === THREAT_OUTCOME_FORMAT ? prior.slice(1) : prior
+  if (!attempts.length && outcome.kind !== 'repair_v2') return
+  if (attempts.length > 1) return threatBlocked('本轮已尝试提交及修正，请报告实际停点并查询原提交运行。')
+  const receipt = receiptOf(attempts[0])?.message
   if (outcome.kind === 'repair_v2' && receipt?.role === 'tool' && !receipt.isError) {
     try {
       const value = JSON.parse(textOf(receipt))
@@ -511,7 +520,7 @@ function threatSubmissionBlock(exec, canonicalName, turn) {
         && Object.keys(patch).length === 1 && Object.hasOwn(patch, result.repair_field)) return
     } catch { /* 只有明确的校验回执才可修正。 */ }
   }
-  return '修正须匹配本轮同案校验回执的运行和允许字段，请查询原运行。'
+  return threatBlocked('修正须匹配本轮同案校验回执的运行和允许字段，请查询原运行。')
 }
 
 function toolPayload(reply) {
@@ -910,8 +919,7 @@ export function apply(ctx, _config, dependencies = {}) {
     }
     if (tool === THREAT_SUBMIT) {
       if (ordered && (state.phase !== 'claimed' || args?.run_id !== state.runId)) return blocked()
-      const message = threatSubmissionBlock(exec, canonicalName, turn)
-      return message ? threatBlocked(message) : next()
+      return threatSubmissionBlock(exec, canonicalName, turn) ?? next()
     }
     const id = args?.incident_id
     if (state.seen.has(id)) return threatBlocked('本轮已尝试认领该事件，请核对原运行。')

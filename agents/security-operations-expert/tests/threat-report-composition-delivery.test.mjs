@@ -80,7 +80,7 @@ async function fixture(t, options = {}) {
     inner.on('tools/result', (exec, value) => nativeResults.push({ exec, value }))
     inner.tools.guard(exec => exec.name === named(options.denied) ? '测试模拟的原生准入拒绝' : undefined)
     inner.on('tools/execute', (exec, next) => exec.name === named(submit) && options.submitBlocked ? {
-      isError: true, error: { message: options.submitBlocked, info: { code: 'THREAT_SUBMISSION_BLOCKED' } },
+      isError: true, error: { message: options.submitBlocked, info: { code: options.submitBlockedCode ?? 'THREAT_SUBMISSION_BLOCKED' } },
       content: [{ type: 'text', text: options.submitBlocked }],
     } : next())
     const response = (raw, args, exec) => {
@@ -194,6 +194,18 @@ test('原生交付保留提交守卫的明确停点，未派发编排', async t 
   assert.equal(result.isError, true)
   assert.equal(result.content[0].text, submitBlocked)
   assert.deepEqual(f.calls, [])
+})
+
+test('原生交付保留未派发的格式纠正回执', async t => {
+  const submitBlocked = 'outcome 必须是 JSON 对象，尚未启动提交编排。请纠正参数后再提交一次。'
+  const f = await fixture(t, { submitBlocked, submitBlockedCode: 'THREAT_OUTCOME_FORMAT' })
+  const result = await f.execute(submit, { run_id: caseRun, outcome: '{"kind":"result_v2"' })
+  assert.equal(result.isError, true)
+  assert.equal(result.content[0].text, submitBlocked)
+  assert.deepEqual(f.calls, [])
+  const receipt = f.agent.session.snapshotEvents().find(event => event.type === 'tool/result')?.data
+  assert.equal(receipt?.error?.code, 'THREAT_OUTCOME_FORMAT')
+  assert.equal(receipt?.message.isError, true)
 })
 
 test('原生提交从同一次运行交付完整报告', async t => {
