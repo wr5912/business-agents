@@ -86,7 +86,7 @@ test('已核验的请求共用待办选案、同案提交与停止规则', async
       admissions++
       if (session === 'session-owned') return { kind: 'deferred', text: message.content[0].text }
     } } : undefined })
-  const pending = 'mcp__threat-analysis-runtime__get_correlate_incident'
+  const pending = 'mcp__threat-compositions__get_correlate_incident'
   const prepare = 'mcp__threat-compositions__prepare_threat_evidence'
   const submit = 'mcp__threat-compositions__submit_threat_judgement'
   const invoke = (agent, name, args, data) => {

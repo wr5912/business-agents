@@ -38,12 +38,12 @@ test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', 
   assert.equal(declaration.name, 'file:///opt/harness-native-mcp/index.mjs')
   const { config } = declaration
   const groupIds = ['policy-response', 'emergency-action', 'policy-response-acceptance', 'xx-device-acceptance', 'host-management', 'asset-management', 'soc-readonly',
-    'inspection-compositions', 'troubleshooting-compositions', 'threat-compositions', 'threat-analysis-runtime']
+    'inspection-compositions', 'troubleshooting-compositions', 'threat-compositions']
   const relativeUrls = new Map(groupIds.map(id => [id, `/mcp/groups/${id}/v2`]))
   const sourceUrls = () => new Map(config.servers.filter(server => relativeUrls.has(server.id)).map(server => [server.id, server.url]))
   assert.deepEqual(sourceUrls(), relativeUrls)
   const openApiSources = config.servers.filter(server => server.enabled && server.specUrl)
-  assert.equal(openApiSources.length, 2)
+  assert.deepEqual(openApiSources.map(server => server.id), ['ai-soc-master'])
   assert.ok(openApiSources.every(server => !server.url && server.tools.mode === 'all'))
   assert.equal(config.groups.some(group => group.id === 'threat-analysis-runtime'), false)
   const server = id => config.servers.find(item => item.id === id)
@@ -51,15 +51,13 @@ test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', 
   assert.equal(history.enabled, true)
   assert.equal(history.serverName, 'emergency-action')
   assert.deepEqual(history.tools, { mode: 'selected', names: [] })
-  const candidates = server('threat-analysis-runtime')
-  assert.equal(candidates.enabled, true)
-  assert.equal(candidates.serverName, 'threat-analysis-runtime')
-  assert.deepEqual(candidates.tools, { mode: 'selected', names: ['get_correlate_incident'] })
+  assert.equal(server('threat-analysis-runtime'), undefined)
+  assert.equal(server('ai-soc-correlate'), undefined)
   const threat = server('threat-compositions')
   assert.equal(threat.enabled, true)
   assert.equal(threat.serverName, 'threat-compositions')
   assert.deepEqual(threat.tools, { mode: 'selected', names: [
-    'prepare_threat_evidence', 'submit_threat_judgement', 'get_threat_judgement_report', 'get_composition_run', 'get_composition_artifact', 'get_composition_details',
+    'get_correlate_incident', 'prepare_threat_evidence', 'submit_threat_judgement', 'get_threat_judgement_report', 'get_composition_run', 'get_composition_artifact', 'get_composition_details',
   ] })
   assert.equal(server('threat-schedule'), undefined)
   const matrix = load(readFileSync(new URL('../dsh/managed/role-tool-matrix.yaml', import.meta.url), 'utf8'))
@@ -68,11 +66,11 @@ test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', 
   assert.deepEqual(matrix.parent_direct_tools.mcp['threat-compositions'], TOOL_ROUTES.threatAnalysis)
   assert.ok(TOOL_ROUTES.deniedThreatWrites.every(name => matrix.denied_mcp_tools.includes(name)))
   assert.deepEqual(matrix.parent_direct_tools['threat-readonly-resources'], {
-    'threat-analysis-runtime': 'get_correlate_incident', 'emergency-action': 'get_correlate_incident_judgements',
+    'threat-compositions': 'get_correlate_incident_judgements',
   })
   assert.ok(!TOOL_ROUTES.policyResponse.includes('mcp__policy-response__get_correlate_incident'))
   const skill = readFileSync(new URL('../dsh/workspace/.agents/skills/threat-analysis/SKILL.md', import.meta.url), 'utf8')
-  assert.match(skill, /\| 查询威胁事件或待研判候选 \| `threat-analysis-runtime`[^\n]+`get_correlate_incident`[^\n]+`judgeStatus: "NONE"`/u)
+  assert.match(skill, /\| 查询威胁事件或待研判候选 \| `threat-compositions`[^\n]+`get_correlate_incident`[^\n]+`judgeStatus: "NONE"`/u)
   const patch = load(readFileSync(new URL('../dsh/managed/security-operations-expert.patch.yml', import.meta.url), 'utf8'),
     { schema: DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: value => value })) })
   const plugins = patch.flatMap(item => item.insert ?? [])

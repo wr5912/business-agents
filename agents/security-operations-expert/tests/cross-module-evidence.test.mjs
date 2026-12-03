@@ -446,13 +446,13 @@ test('an explicit threat event yields an authenticated target, and only a matchi
   f.user(`帮我核对事件 ${requested} 的目标设备是否已纳管`)
   const readCalls = [], registered = new Map()
   const manager = { resolveTool: actual,
-    groupUrl(group) { assert.equal(group, 'threat-analysis-runtime'); return 'https://example.invalid/mcp/groups/threat-analysis-runtime/v2' },
-    groupFetch(group, session) { assert.equal(group, 'threat-analysis-runtime'); assert.equal(session, 'local-fixture'); return 'authorized-fetch' },
+    groupUrl(group) { assert.equal(group, 'threat-compositions'); return 'https://example.invalid/mcp/groups/threat-compositions/v2' },
+    groupFetch(group, session) { assert.equal(group, 'threat-compositions'); assert.equal(session, 'local-fixture'); return 'authorized-fetch' },
   }
   f.agent.session.id = f.agent.id
   apply({ tools: { register(tool) { registered.set(tool.name, tool) }, guard() {} }, mcpSessionManager: manager, on() {} }, {}, {
     async createIncidentReader({ groupUrl, fetch }) {
-      assert.equal(groupUrl, 'https://example.invalid/mcp/groups/threat-analysis-runtime/v2')
+      assert.equal(groupUrl, 'https://example.invalid/mcp/groups/threat-compositions/v2')
       assert.equal(fetch, 'authorized-fetch')
       return { targetDigest: 'a'.repeat(64), async read(id) {
         readCalls.push(id)

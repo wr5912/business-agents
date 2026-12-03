@@ -137,6 +137,7 @@ export const TOOL_ROUTES = Object.freeze({
     'mcp__sec-ops__get_event_by_id',
   ]),
   threatAnalysis: Object.freeze([
+    'mcp__threat-compositions__get_correlate_incident',
     'mcp__threat-compositions__prepare_threat_evidence',
     'mcp__threat-compositions__submit_threat_judgement',
     'mcp__threat-compositions__get_threat_judgement_report',
@@ -148,7 +149,7 @@ export const TOOL_ROUTES = Object.freeze({
     'delegate_fault_analysis',
     'delegate_response_planning',
   ]),
-  deniedThreatWrites: Object.freeze(['ai-soc-correlate', 'threat-analysis-runtime'].flatMap(source => [
+  deniedThreatWrites: Object.freeze(['ai-soc-correlate', 'threat-compositions'].flatMap(source => [
     'create_incident_judgement_claim',
     'update_incident_judgement_result',
     'create_correlate_incident_judgement_fail',
@@ -470,7 +471,7 @@ function hasQueuedHuman(agent) {
   return [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])].some(item => item?.source?.kind === 'user')
 }
 
-const THREAT_PENDING = 'mcp__threat-analysis-runtime__get_correlate_incident'
+const THREAT_PENDING = 'mcp__threat-compositions__get_correlate_incident'
 const ORDERED_THREAT_REQUEST = '按待研判队列顺序办理一件威胁事件'
 const THREAT_SUBMIT = 'mcp__threat-compositions__submit_threat_judgement'
 const THREAT_PREPARE = 'mcp__threat-compositions__prepare_threat_evidence'
@@ -768,7 +769,7 @@ export function apply(ctx, _config, dependencies = {}) {
     'inventory-gap': ({ events }, agent) => inventoryGapHandoff(events, resolveEvidenceTool(agent)),
     'asset-background': ({ events }, agent) => assetOnboardingBackground(events, agent.id),
     [THREAT_INVENTORY_TARGET]: ({ events }, agent, { signal }) => readThreatInventoryTarget(events, async incidentId => {
-      const manager = ctx.mcpSessionManager, group = 'threat-analysis-runtime'
+      const manager = ctx.mcpSessionManager, group = 'threat-compositions'
       const sessionId = agent.session?.id
       if (!sessionId || typeof manager?.groupUrl !== 'function' || typeof manager?.groupFetch !== 'function') throw Error('incident source unavailable')
       const open = dependencies.createIncidentReader ?? (await import('./threat-incident-reader.mjs')).createIncidentResourceReader

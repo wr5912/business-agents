@@ -283,12 +283,12 @@ test('现行取证和提交只使相关卡片缓存失效，下次仍按权威�
   const time = Date.now()
   const version = new Map([[idA, 1], [idB, 1]])
   const reads = []
-  const target = 'http://fixture.invalid/mcp/groups/threat-analysis-runtime/v2'
+  const target = 'http://fixture.invalid/mcp/groups/threat-compositions/v2'
   const fixtureTransport = () => assert.fail('定向测试不得访问网络')
   ctx.mcpSessionManager = {
     resolveTool(group, raw) { assert.equal(group, 'threat-compositions'); return bindings.get(raw) },
-    groupUrl(group) { assert.equal(group, 'threat-analysis-runtime'); return target },
-    groupFetch(group) { assert.equal(group, 'threat-analysis-runtime'); return fixtureTransport },
+    groupUrl(group) { assert.equal(group, 'threat-compositions'); return target },
+    groupFetch(group) { assert.equal(group, 'threat-compositions'); return fixtureTransport },
   }
   await start('admin', { async createIncidentResourceReader(options) {
     assert.equal(options.groupUrl, target)
@@ -336,10 +336,10 @@ test('现行取证和提交只使相关卡片缓存失效，下次仍按权威�
 test('展开通知使用当前 MCP 资源读取研判状态', async t => {
   const { notificationEvents, ctx, start, invoke } = createOverviewFixture(t)
   const incidentId = 'INC-20261121-000001'
-  const uri = 'mcp-group:/threat-analysis-runtime/ai-soc-correlate/t/incident'
+  const uri = 'mcp-group:/threat-compositions/ai-soc-correlate/t/incident'
   const targetKey = 'io.deepseek.dsh/mcp-group-target'
   const digest = 'a'.repeat(64)
-  const target = 'http://fixture.invalid/mcp/groups/threat-analysis-runtime/v2'
+  const target = 'http://fixture.invalid/mcp/groups/threat-compositions/v2'
   ctx.mcpSessionManager = {
     groupUrl: () => target,
     groupFetch: () => async (url, options) => {

@@ -6,7 +6,7 @@ const { UriTemplate } = runtimeRequire('@modelcontextprotocol/client')
 
 async function defaultClientFactory(options) {
   const { Client, StreamableHTTPClientTransport } = runtimeRequire('@modelcontextprotocol/client')
-  const client = new Client({ name: 'threat-analysis-runtime', version: '0.1.0' }, { versionNegotiation: { mode: 'auto' } })
+  const client = new Client({ name: 'threat-compositions', version: '0.1.0' }, { versionNegotiation: { mode: 'auto' } })
   const transport = new StreamableHTTPClientTransport(new URL(options.groupUrl), {
     fetch: options.fetch,
   })

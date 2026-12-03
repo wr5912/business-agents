@@ -24,7 +24,7 @@ icons:
 
 ## 威胁事件卡片
 
-通知由 `security-operations-expert.patch.yml` 的 `nats` 配置订阅。`dsh/workspace/deployment.env.example` 提供通知配置模板；独立包在 `config/deployment.env` 设置 `SECURITY_NOTIFICATIONS_NATS_URL`、`SECURITY_NOTIFICATIONS_SUBJECTS`（逗号分隔多个主题）和 `SECURITY_NOTIFICATIONS_USER_NAME`，随后执行 `./dsh-dev up --replace`。接收用户默认 `admin`，留空也使用默认值，须与消息中的 `userNames` 一致；该设置用于免登录实例，需要登录时仍按当前登录用户筛选。通知订阅和研判状态读取使用不同协议：前者连接 NATS，后者使用原生 MCP 连接 `threat-analysis-runtime`。导出时该 MCP 分组绑定当前平台地址；现场更换平台可通过 `./dsh-dev configure` 修改连接，无需内置组合执行器。
+通知由 `security-operations-expert.patch.yml` 的 `nats` 配置订阅。`dsh/workspace/deployment.env.example` 提供通知配置模板；独立包在 `config/deployment.env` 设置 `SECURITY_NOTIFICATIONS_NATS_URL`、`SECURITY_NOTIFICATIONS_SUBJECTS`（逗号分隔多个主题）和 `SECURITY_NOTIFICATIONS_USER_NAME`，随后执行 `./dsh-dev up --replace`。接收用户默认 `admin`，留空也使用默认值，须与消息中的 `userNames` 一致；该设置用于免登录实例，需要登录时仍按当前登录用户筛选。通知订阅和研判状态读取使用不同协议：前者连接 NATS，后者使用原生 MCP 连接 `threat-compositions`。导出时该 MCP 分组绑定当前平台地址；现场更换平台可通过 `./dsh-dev configure` 修改连接，无需内置组合执行器。
 
 同一威胁事件只显示一张卡片，以事件 ID 作为稳定标识；活动、状态、研判完成通知合并到原卡片，批量通知拆分到各事件。最新通知优先，缺失的事件名称、描述和链接从历史单事件通知补充。消息总数和未读数按合并后的卡片计算。原始通知记录保留，不因显示合并而删除。
 

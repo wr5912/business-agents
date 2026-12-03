@@ -539,7 +539,7 @@ export async function apply(ctx, config = {}, dependencies = {}) {
           const ids = [...new Set(body.incidentIds)]
           if (ids.some(id => !visible.has(id))) { sendJson(res, 404, { error: 'incident not found' }); return }
           const runtime = businessRuntime ?? ctx.mcpSessionManager
-          const groupId = config.runtimeGroupId ?? 'threat-analysis-runtime'
+          const groupId = config.runtimeGroupId ?? THREAT_GROUP
           if (!runtime?.groupUrl || !runtime?.groupFetch) throw new Error('trusted incident transport unavailable')
           const groupUrl = runtime.groupUrl(groupId)
           const scope = JSON.stringify([userKey, runtime.binding, groupId, groupUrl])

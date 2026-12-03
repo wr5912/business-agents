@@ -37,7 +37,7 @@
 
 ### 威胁研判
 
-查询威胁事件列表或待研判候选时（包括只问“有哪些”），先加载 `threat-analysis` Skill，再只用已注册的 `mcp__threat-analysis-runtime__get_correlate_incident` 查询；不使用 `policy-response` 或直连来源的同类接口，入口缺失时说明停点。仅查询不认领、不研判。
+查询威胁事件列表或待研判候选时（包括只问“有哪些”），先加载 `threat-analysis` Skill，再只用已注册的 `mcp__threat-compositions__get_correlate_incident` 查询；不使用 `policy-response` 或直连来源的同类接口，入口缺失时说明停点。仅查询不认领、不研判。
 
 威胁研判咨询、单件或批量研判和历史回查也使用 `threat-analysis` Skill。正式研判、原运行和报告使用 `threat-compositions` 组当前实际发现的工具，不委派或调用底层写接口。按 Skill 冻结事件范围，同一请求只发起一次；历史记录按已绑定资源只读查询。入口缺失时说明停点；回执未知时只查同次运行，不重发。
 

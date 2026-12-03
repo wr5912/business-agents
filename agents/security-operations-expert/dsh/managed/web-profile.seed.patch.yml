@@ -83,18 +83,6 @@
         tools:
           mode: all
           names: []
-      - id: ai-soc-correlate
-        serverName: ai-soc-correlate
-        description: SOC 关联/研判读取（应急处置资源）
-        enabled: true
-        specUrl: http://172.16.138.223:18085/v3/api-docs/mcp
-        apiKey: ''
-        authType: credential
-        authHeader: X-API-Key
-        headers: []
-        tools:
-          mode: all
-          names: []
       - id: ai-soc-master
         serverName: ai-soc-master
         description: SOC Master 资产发现与纳管动作（asset-management组唯一来源）
@@ -132,29 +120,20 @@
           - get_composition_details
       - id: threat-compositions
         serverName: threat-compositions
-        description: 手工威胁研判及原运行和报告回查
+        description: 威胁事件查询、认领取证、研判交付及报告回查
         enabled: true
         url: /mcp/groups/threat-compositions/v2
         headers: []
         tools:
           mode: selected
           names:
+          - get_correlate_incident
           - prepare_threat_evidence
           - submit_threat_judgement
           - get_threat_judgement_report
           - get_composition_run
           - get_composition_artifact
           - get_composition_details
-      - id: threat-analysis-runtime
-        serverName: threat-analysis-runtime
-        description: 威胁事件候选列表与权威状态的只读平台连接
-        enabled: true
-        url: /mcp/groups/threat-analysis-runtime/v2
-        headers: []
-        tools:
-          mode: selected
-          names:
-          - get_correlate_incident
       groups: []
       # 纳管底层来源仅供高层入口核对。
       sharedToken: ''
