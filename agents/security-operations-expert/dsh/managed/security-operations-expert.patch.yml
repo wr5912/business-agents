@@ -132,7 +132,6 @@
           hero: ""
           mainAgent: ""
           childAgents:
-            delegate_threat_analysis: ""
             delegate_fault_analysis: ""
             delegate_response_planning: ""
           employees:

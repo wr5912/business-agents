@@ -11,7 +11,6 @@ icons:
   hero: https://example.org/icons/brand.png
   mainAgent: https://example.org/icons/main.png
   childAgents:
-    delegate_threat_analysis: https://example.org/icons/threat.png
     delegate_fault_analysis: https://example.org/icons/fault.png
     delegate_response_planning: https://example.org/icons/response.png
   employees:

@@ -12,4 +12,4 @@ description: "依据用户材料开展防御性安全调查；先发现真实告
 
 当前没有知识库检索服务。相关能力不可用时直接说明，不用文件、网络、策略或巡检工具代替。真实处置、规则变更和响应执行均不在本 Skill 范围内。
 
-明确 SOC 事件 ID 的威胁研判使用 `threat-analysis` Skill 和 `delegate_threat_analysis`，不归入故障分析。
+明确 SOC 事件 ID 的威胁研判转用 `threat-analysis` Skill，由当前会话取证、研判、提交。
