@@ -13,7 +13,6 @@ from __future__ import annotations
 import copy
 import json
 import time
-import threading
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -195,12 +194,10 @@ class AuditRunner:
         self.ledger: list[dict[str, Any]] = []
         self.domain_calls: dict[str, list[McpCallResult]] = defaultdict(list)
         self._counter = 0
-        self._lock = threading.Lock()
 
     def next_call_id(self) -> str:
-        with self._lock:
-            self._counter += 1
-            return f"C{self._counter:06d}"
+        self._counter += 1
+        return f"C{self._counter:06d}"
 
     def call(
         self,
@@ -233,9 +230,8 @@ class AuditRunner:
             output_domain=domain,
             raw_response_file=result.raw_response_file,
         )
-        with self._lock:
-            self.ledger.append(row)
-            self.domain_calls[domain].append(result)
+        self.ledger.append(row)
+        self.domain_calls[domain].append(result)
         return result
 
     def collect_alert_replies(self, alert_ids: list[str]) -> list[McpCallResult]:

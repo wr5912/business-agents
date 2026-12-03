@@ -9,9 +9,9 @@ import signal
 import sys
 import time
 from pathlib import Path
-from threading import BoundedSemaphore, Condition
 
 import evidence_collection as evidence
+from fast_classification import LIST_PAGE_SIZE
 from forced_output_contract import observed_target_references
 from incident_scope import extract_incident_entities
 from judgement_validation import normalize_and_validate
@@ -43,7 +43,7 @@ class IncidentStages:
         self.runner = evidence.AuditRunner(self.gateway)
         self.discovery = evidence.plan_alerts(self.args, self.runner)
         self.phase = 'basic'
-        return {'alert_ids': self.discovery[2]}
+        return {'alert_ids': self.discovery[2], 'intel_page_size': LIST_PAGE_SIZE}
 
     def collect_basic(self):
         self.basic = evidence.collect_basic(self.args, self.runner, self.discovery)
@@ -203,65 +203,6 @@ def deadline(_sig, _frame):
     raise TimeoutError('analysis deadline exceeded')
 
 
-class HostRequests:
-    def __init__(self, emit, receive, concurrency):
-        self.emit = emit
-        self.receive = receive
-        self.slots = BoundedSemaphore(concurrency)
-        self.ready = Condition()
-        self.pending = {}
-        self.sequence = 0
-        self.reading = False
-        self.failed = False
-
-    def __call__(self, kind, payload, timeout):
-        with self.slots, self.ready:
-            self.check()
-            self.sequence += 1
-            request_id = self.sequence
-            self.pending[request_id] = None
-            try:
-                self.emit(kind, {'id': request_id, 'payload': payload, 'timeout': timeout})
-                while self.pending[request_id] is None:
-                    self.check()
-                    if self.reading:
-                        self.ready.wait()
-                    else:
-                        self.read_reply()
-                value = self.pending[request_id]
-                if 'error' in value:
-                    raise RuntimeError('host callback failed')
-                return value['response']
-            finally:
-                del self.pending[request_id]
-
-    def check(self):
-        if self.failed:
-            raise RuntimeError('host callback channel failed')
-
-    def read_reply(self):
-        # Only one caller reads stdin. Other callers can still emit and receive their matched replies.
-        self.reading = True
-        self.ready.release()
-        try:
-            reply = self.receive()
-        except BaseException:
-            self.ready.acquire()
-            self.failed = True
-            raise
-        else:
-            self.ready.acquire()
-            request_id = reply.get('id') if isinstance(reply, dict) else None
-            if (type(request_id) is not int or request_id not in self.pending or self.pending[request_id] is not None
-                    or ('response' in reply) == ('error' in reply)):
-                self.failed = True
-                self.check()
-            self.pending[request_id] = reply
-        finally:
-            self.reading = False
-            self.ready.notify_all()
-
-
 def main():
     # 只解析固定节点消息，不从请求接收程序、路径、连接或凭据。
     os.umask(0o077)
@@ -278,9 +219,29 @@ def main():
             raise EOFError('missing bounded host message')
         return json.loads(line)
 
+    sequence = 0
+    channel_failed = False
+
+    def request(kind, payload, timeout):
+        nonlocal sequence, channel_failed
+        if channel_failed:
+            raise RuntimeError('host callback channel failed')
+        sequence += 1
+        try:
+            emit(kind, {'id': sequence, 'payload': payload, 'timeout': timeout})
+            reply = receive()
+            request_id = reply.get('id') if isinstance(reply, dict) else None
+            if (type(request_id) is not int or request_id != sequence
+                    or ('response' in reply) == ('error' in reply)):
+                raise ValueError('invalid host callback frame')
+        except BaseException:
+            channel_failed = True
+            raise
+        if 'error' in reply:
+            raise RuntimeError('host callback failed')
+        return reply['response']
+
     options = receive()
-    concurrency = options['read_concurrency']
-    request = HostRequests(emit, receive, concurrency)
     stages = IncidentStages(options['incident_id'], options['run_id'], options['directory'], request)
     while stages.phase != 'done':
         message = receive()
@@ -291,7 +252,8 @@ def main():
                 raise
             emit('stage', {'error': str(error)[:600]})
             break
-        request.check()
+        if channel_failed:
+            break
         emit('stage', result)
 
 

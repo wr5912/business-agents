@@ -4,7 +4,6 @@ from __future__ import annotations
 import ipaddress
 import json
 import re
-from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from urllib.parse import urlsplit, urlunsplit
 from zoneinfo import ZoneInfo
@@ -240,15 +239,17 @@ def classify(incident, alerts, whitelist, intel, *, complete, queried_at, now=No
     return {'verdict': '真实告警' if True in sides else '误报', 'matches': matches}
 
 
-def collect_lists(runner, *, page_size=200, max_pages=100):
-    """并发读取两侧名单；分页未完整读取时禁止提前分类。"""
+LIST_PAGE_SIZE = 200
+
+
+def collect_lists(runner, *, page_size=LIST_PAGE_SIZE, max_pages=100):
+    """使用编排读取的名单首页，分页完整后才允许分类。"""
     queried_at = datetime.now(timezone.utc).isoformat()
-    whitelist_call_id = runner.next_call_id()
 
     def fetch_white():
         result = runner.call(resource='ai_soc_detect', tool='ai_soc_detect__list_detect_whitelist',
                              purpose='快速分类读取告警白名单', arguments={}, argument_sources={},
-                             domain='fast_classification', call_id=whitelist_call_id)
+                             domain='fast_classification')
         if result.outcome not in SUCCESS or not isinstance(result.data, list):
             raise ValueError('alert whitelist query incomplete')
         return result.data
@@ -278,12 +279,10 @@ def collect_lists(runner, *, page_size=200, max_pages=100):
         raise ValueError('threat intel page limit reached')
 
     values, errors = {}, []
-    with ThreadPoolExecutor(max_workers=2) as pool:
-        futures = {name: pool.submit(fn) for name, fn in [('whitelist', fetch_white), ('intel', fetch_intel)]}
-        for name, future in futures.items():
-            try:
-                values[name] = future.result()
-            except Exception as exc:
-                # 异常文本可能携带凭据或远端响应，仅记录类型。
-                errors.append({'source': name, 'error_type': type(exc).__name__})
+    for name, fetch in [('whitelist', fetch_white), ('intel', fetch_intel)]:
+        try:
+            values[name] = fetch()
+        except Exception as exc:
+            # 异常文本可能携带凭据或远端响应，仅记录类型。
+            errors.append({'source': name, 'error_type': type(exc).__name__})
     return values.get('whitelist', []), values.get('intel', []), {'complete': not errors, 'errors': errors, 'queried_at': queried_at}
