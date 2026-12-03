@@ -13,10 +13,10 @@ from unittest.mock import MagicMock, patch
 ROOT = Path(__file__).resolve().parents[1] / "assets/threat-judgement"
 sys.path.insert(0, str(ROOT))
 
-from mcp_gateway import FIXED_RUNTIME_TOOLS, McpGateway  # noqa: E402
+from mcp_gateway import McpGateway  # noqa: E402
 from forced_output_contract import _is_primary_scoped_behavior, _is_stable_relation_evidence, _require_observed_target, _require_structured_target, _resolve_path, _validate_evidence_reference, observed_target_references  # noqa: E402
 from result_delivery import build_delivery, priority_pill  # noqa: E402
-from result_storage import SocJudgementClient, SocWriteError, build_writeback, persist  # noqa: E402
+from result_storage import build_writeback, persist  # noqa: E402
 
 
 class TestThreatAnalysisAutomation:
@@ -100,11 +100,6 @@ class TestThreatAnalysisAutomation:
             _require_structured_target(target, row['ref'])
             _require_observed_target(target, five_source, row['ref'])
 
-    def test_worker_fixed_runtime_contract_contains_only_claim(self) -> None:
-        assert FIXED_RUNTIME_TOOLS == {
-            ("ai_soc_correlate", "ai_soc_correlate__create_incident_judgement_claim"),
-        }
-
     def test_gateway_sends_legacy_contract_to_authorized_run_bridge(self) -> None:
         class Response:
             def __enter__(self):
@@ -143,45 +138,22 @@ class TestThreatAnalysisAutomation:
             }) == (json.loads(request.data))
         assert ("INC-20261010-000001") == (result.data["incidentId"])
 
-    def test_gateway_keeps_fixed_runtime_gate(self) -> None:
+    @pytest.mark.parametrize("name", [
+        "create_incident_judgement_claim", "update_incident_judgement_result",
+        "create_correlate_incident_judgement_fail",
+    ])
+    def test_python_gateway_cannot_write_soc_state(self, name) -> None:
+        transport = MagicMock()
         gateway = McpGateway(
             bridge_url="http://127.0.0.1:3000/run-bridge",
             bridge_key="test-run-key",
             raw_directory=Path("/unused"),
-            transport=MagicMock(return_value={
-                "status": "success", "status_code": 200, "result": {"data": {}},
-            }),
+            transport=transport,
         )
         with pytest.raises(PermissionError):
-            gateway.invoke(
-                call_id="C000001",
-                resource="ai_soc_correlate",
-                tool_name="ai_soc_correlate__create_incident_judgement_claim",
-                arguments={"incidentId": "INC-20261010-000001"},
-            )
-        with pytest.raises(PermissionError):
-            gateway.invoke_trusted(
-                resource="report-write", tool_name="unselected_write", arguments={},
-            )
-
-    def test_claim_conflict_preserves_409_for_batch_skip(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            gateway = MagicMock()
-            client = SocJudgementClient(gateway, directory)
-            response = {
-                "status": "error",
-                "status_code": 409,
-                "result": {"code": "409", "msg": "claim conflict"},
-            }
-            gateway.invoke_trusted.return_value = response
-            with pytest.raises(SocWriteError) as raised:
-                client.claim("INC-20261010-000001")
-        assert ("409") == (raised.value.code)
-        gateway.invoke_trusted.assert_called_once_with(
-            resource="ai_soc_correlate",
-            tool_name="ai_soc_correlate__create_incident_judgement_claim",
-            arguments={"incidentId": "INC-20261010-000001"},
-        )
+            gateway.invoke(call_id="C000001", resource="ai_soc_correlate",
+                           tool_name=f"ai_soc_correlate__{name}", arguments={})
+        transport.assert_not_called()
 
     def test_report_retains_local_bytes_and_failure_is_non_blocking(self) -> None:
         run = {"run_id": "run-11111111-1111-4111-8111-111111111111",
@@ -209,4 +181,4 @@ class TestThreatAnalysisAutomation:
             assert (html) == (report.read_text(encoding="utf-8"))
             report.unlink()
             assert ("FileNotFoundError") == (persist(run, html, gateway)["report"]["error_type"])
-        gateway.invoke_trusted.assert_not_called()
+        gateway.invoke.assert_not_called()

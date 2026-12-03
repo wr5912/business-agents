@@ -1,4 +1,4 @@
-"""认领本次 SOC 研判，生成提交正文并核验本地报告。"""
+"""生成 SOC 提交正文并核验本地报告。"""
 from __future__ import annotations
 
 import copy
@@ -8,9 +8,6 @@ import os
 import re
 import stat
 from pathlib import Path
-
-from mcp_gateway import classify_response, extract_result_data
-from fusion_contract import CallOutcome
 
 LIMIT = 1048576
 VALIDATION_STATUSES = {'passed', 'passed_with_warnings', 'failed', 'not_applicable_fast_classification'}
@@ -56,41 +53,6 @@ def build_writeback(run, report_html):
     if run.get('model'):
         body['model'] = run['model']
     return body
-
-
-class SocWriteError(RuntimeError):
-    def __init__(self, code=None, error_type=None, business_message=None):
-        super().__init__('SOC judgement MCP request failed')
-        self.code = code
-        self.error_type = error_type
-        self.business_message = business_message
-
-
-class SocJudgementClient:
-    def __init__(self, gateway, output):
-        self.gateway = gateway
-        self.output = Path(output)
-
-    def claim(self, incident_id):
-        arguments = {'incidentId': incident_id}
-        (self.output / 'soc-claim-request.json').write_text(
-            json.dumps(arguments, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-        response = self.gateway.invoke_trusted(
-            resource='ai_soc_correlate',
-            tool_name='ai_soc_correlate__create_incident_judgement_claim', arguments=arguments)
-        (self.output / 'soc-claim-response.json').write_text(
-            json.dumps(response, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
-        if not isinstance(response, dict):
-            raise SocWriteError()
-        if classify_response(response) not in (CallOutcome.SUCCESS_WITH_DATA, CallOutcome.SUCCESS_EMPTY):
-            inner = response.get('result')
-            code = inner.get('code', response.get('status_code')) if isinstance(inner, dict) else response.get('status_code')
-            message = inner.get('msg') or inner.get('message') if isinstance(inner, dict) else None
-            raise SocWriteError(code, response.get('error_type'), message if isinstance(message, str) else None)
-        data = extract_result_data(response)
-        if not isinstance(data, dict) or not isinstance(data.get('judgementId'), str) or not data['judgementId']:
-            raise ValueError('SOC claim missing judgementId')
-        return data
 
 
 def persist(run, report_html, gateway):

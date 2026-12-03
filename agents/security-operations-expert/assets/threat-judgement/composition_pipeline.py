@@ -16,17 +16,8 @@ from forced_output_contract import observed_target_references
 from judgement_validation import normalize_and_validate
 from result_processing import _rule_gate_inputs, _rule_gate_settings, checkpoint, finish_delivery, read_json, render_completed
 from mcp_gateway import McpGateway
-from result_delivery import failure_markdown
-from result_storage import SocJudgementClient, SocWriteError
 from rule_response import RuleError
 from rule_validation import validate_suggestions
-
-
-def judgement_code(error):
-    if not isinstance(error, SocWriteError):
-        return None
-    code = str(error.code)
-    return int(code) if code in ('400', '401', '403', '404', '409', '422') else None
 
 
 class IncidentStages:
@@ -34,8 +25,7 @@ class IncidentStages:
         self.output = Path(root) / run_id
         self.output.mkdir(mode=0o700)
         self.run = {'schema_version': '1.0', 'model': None, 'incident_id': incident,
-                    'run_id': run_id, 'report_revision': 1, 'status': 'claim_failed', 'llm_invoked': False}
-        self.disposition = {}
+                    'run_id': run_id, 'report_revision': 1, 'status': 'evidence_failed', 'llm_invoked': False}
         self.started = time.monotonic()
         self.read_concurrency = read_concurrency
         self.args = evidence.parse_args(['--incident-id', incident, '--output-dir', str(self.output / 'fusion'),
@@ -43,31 +33,9 @@ class IncidentStages:
         self.gateway = McpGateway(bridge_url='native-soc', bridge_key='in-process-only',
                                   raw_directory=self.output / 'fusion' / 'raw',
                                   transport=lambda _url, payload, timeout: request('soc', payload, timeout))
-        self.client = SocJudgementClient(self.gateway, self.output)
-        self.phase = 'claim'
+        self.phase = 'bind'
         self.basic = None
         self.rendered = None
-
-    def claim(self):
-        self.disposition['claim_status'] = 'unknown'
-        try:
-            claim = self.client.claim(self.run['incident_id'])
-            if claim.get('incidentId', self.run['incident_id']) != self.run['incident_id']:
-                raise ValueError('claim incident mismatch')
-            judgement = claim['judgementId']
-            if not judgement.strip() or len(judgement) > 160 or any(ord(c) < 32 or c in '/\\' for c in judgement):
-                raise ValueError('invalid judgement identity')
-            self.run.update(judgement_id=judgement, status='evidence_failed')
-            self.disposition['claim_status'] = 'claimed'
-        except SocWriteError as error:
-            code = judgement_code(error)
-            if code is not None:
-                self.disposition.update(claim_status='rejected', error_code=code, skip_pending_candidate=code == 409)
-                self.run['business_message'] = error.business_message
-        except Exception as error:
-            self.disposition['error_type'] = type(error).__name__
-        self.phase = 'basic' if self.disposition['claim_status'] == 'claimed' else 'finish'
-        return self.phase
 
     def ledger(self):
         rows = read_json(self.output / 'fusion' / 'call-ledger.audit.json')
@@ -111,13 +79,8 @@ class IncidentStages:
     def finish(self, value):
         if self.rendered:
             finish_delivery(self.run, self.output, self.rendered, value.get('summary'))
-        if self.disposition['claim_status'] != 'claimed':
-            markdown = failure_markdown({**self.run, **self.disposition}) if self.disposition['claim_status'] == 'rejected' else (
-                '认领结果未知，未继续取证或回写。请按本次运行核验，不重新认领。\n')
-            self.run['delivery'] = {'status': 'not_generated', 'markdown': markdown}
         self.phase = 'done'
-        run = {**self.run, **self.disposition}
-        run.pop('business_message', None)  # 仅交付已渲染的业务说明，不透传上游正文。
+        run = {**self.run, 'claim_status': 'claimed'}
         try:
             report = self.report()
         except (OSError, ValueError):
@@ -143,9 +106,9 @@ class IncidentStages:
     def restore(self, value):
         snapshot = value['snapshot']
         run = snapshot['run']
-        if self.phase != 'claim' or any(run[key] != self.run[key] for key in ('incident_id', 'run_id')):
+        if self.phase != 'bind' or any(run[key] != self.run[key] for key in ('incident_id', 'run_id')):
             raise ValueError('snapshot identity mismatch')
-        self.run, self.disposition = run, {'claim_status': 'claimed'}
+        self.run = run
         decision = value['outcome']
         kind = decision['kind']
         if kind == 'fast':
@@ -199,15 +162,16 @@ class IncidentStages:
         if phase != self.phase or phase == 'done':
             raise ValueError('stage does not follow the bound incident state')
         rendered = None
-        if phase == 'claim':
-            self.claim()
+        if phase == 'bind':
+            self.run['judgement_id'] = value['judgement_id']
+            self.phase = 'basic'
         elif phase == 'finish':
             return self.finish(value or {})
         else:
             rendered = self.process(phase)
         checkpoint(self.output, self.run)
         return {'phase': self.phase, 'identity': {k: self.run[k] for k in ('incident_id', 'run_id', 'judgement_id') if k in self.run},
-                'claim_status': self.disposition['claim_status'], **(rendered or {})}
+                **(rendered or {})}
 
     def process(self, phase):
         handler = {'basic': self.collect_basic, 'enrich': self.enrich, 'write': self.write}[phase]

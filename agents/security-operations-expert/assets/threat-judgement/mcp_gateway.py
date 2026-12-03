@@ -13,12 +13,11 @@ from typing import Any, Callable, Mapping
 from fusion_contract import CallOutcome
 
 
-# 状态入口保留固定 allowlist；取证路由由 Node bridge 动态映射并预检。
-FIXED_RUNTIME_TOOLS = frozenset(
-    {
-        ("ai_soc_correlate", "ai_soc_correlate__create_incident_judgement_claim"),
-    }
-)
+STATE_TOOLS = frozenset({
+    "ai_soc_correlate__create_incident_judgement_claim",
+    "ai_soc_correlate__update_incident_judgement_result",
+    "ai_soc_correlate__create_correlate_incident_judgement_fail",
+})
 
 
 @dataclass(frozen=True)
@@ -190,20 +189,6 @@ class McpGateway:
             "error_type": "NON_OBJECT_RESPONSE",
         }
 
-    def invoke_trusted(
-        self,
-        *,
-        resource: str,
-        tool_name: str,
-        arguments: Mapping[str, Any],
-        timeout: int = 30,
-    ) -> Mapping[str, Any]:
-        """调用固定流程显式允许的状态工具，不扩大只读取证入口。"""
-
-        if (resource, tool_name) not in FIXED_RUNTIME_TOOLS:
-            raise PermissionError(f"tool did not pass fixed runtime gate: {tool_name}")
-        return self._invoke_bridge(resource, tool_name, arguments, timeout)
-
     def invoke(
         self,
         *,
@@ -212,8 +197,8 @@ class McpGateway:
         tool_name: str,
         arguments: Mapping[str, Any],
     ) -> McpCallResult:
-        if (resource, tool_name) in FIXED_RUNTIME_TOOLS:
-            raise PermissionError(f"fixed runtime tool requires trusted entry: {tool_name}")
+        if tool_name in STATE_TOOLS:
+            raise PermissionError(f"SOC state is owned by the composition: {tool_name}")
         started = time.monotonic()
         response = self._invoke_bridge(resource, tool_name, arguments)
         latency_ms = round((time.monotonic() - started) * 1000)
