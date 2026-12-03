@@ -17,7 +17,7 @@ from judgement_validation import normalize_and_validate
 from result_processing import _finish_completed, _rule_gate_inputs, _rule_gate_settings, checkpoint, read_json
 from mcp_gateway import McpGateway
 from result_delivery import failure_markdown
-from result_storage import (SocJudgementClient, SocWriteError, build_failure_writeback)
+from result_storage import SocJudgementClient, SocWriteError
 from rule_response import RuleError
 from rule_validation import validate_suggestions
 
@@ -27,29 +27,6 @@ def judgement_code(error):
         return None
     code = str(error.code)
     return int(code) if code in ('400', '401', '403', '404', '409', '422') else None
-
-
-class CompositionJudgementClient(SocJudgementClient):
-    """终态请求只发一次；传输异常不能转成业务拒绝或再次写入。"""
-
-    def invoke(self, operation, arguments):
-        if operation != 'claim':
-            for terminal in ('result', 'fail'):
-                if (self.output / f'soc-{terminal}-request.json').exists():
-                    raise SocWriteError(error_type='TerminalRequestAlreadyStarted')
-        return super().invoke(operation, arguments)
-
-    def write(self, operation, judgement_id, body):
-        try:
-            data = self.invoke(operation, {'judgementId': judgement_id, 'body': body})
-            return {'status': 'saved', 'judgement_id': judgement_id, 'attempts': 1,
-                    'replayed': isinstance(data, dict) and data.get('replayed') is True}
-        except Exception as error:
-            code = error.code if isinstance(error, SocWriteError) else None
-            return {'status': 'failed' if code in (400, 401, 403, 404, 409, 422) else 'unknown',
-                    'error_type': error.error_type or 'SocWriteError' if isinstance(error, SocWriteError) else type(error).__name__,
-                    'judgement_id': judgement_id, 'attempts': 1,
-                    **({'code': code} if isinstance(code, int) else {})}
 
 
 class IncidentStages:
@@ -66,7 +43,7 @@ class IncidentStages:
         self.gateway = McpGateway(bridge_url='native-soc', bridge_key='in-process-only',
                                   raw_directory=self.output / 'fusion' / 'raw',
                                   transport=lambda _url, payload, timeout: request('soc', payload, timeout))
-        self.client = CompositionJudgementClient(self.gateway, self.output)
+        self.client = SocJudgementClient(self.gateway, self.output)
         self.phase = 'claim'
         self.basic = None
 
@@ -115,14 +92,9 @@ class IncidentStages:
         self.phase = 'full'
 
     def write(self):
-        if self.run['status'] == 'completed':
-            _finish_completed(self.run, self.output, self.client, self.gateway)
-        else:
-            delivery = {'status': 'not_generated', 'markdown': failure_markdown(self.run)}
-            state = self.client.write('fail', self.run['judgement_id'], build_failure_writeback(self.run))
-            message = {'saved': '已保存', 'failed': '保存失败', 'unknown': '结果未知，待核验'}[state['status']]
-            delivery.update(storage={'summary': state}, markdown=delivery['markdown'] + '\nSOC 失败状态回写：' + message + '\n')
-            self.run['delivery'] = delivery
+        if self.run['status'] != 'completed':
+            raise ValueError('incomplete judgement requires composition failure path')
+        _finish_completed(self.run, self.output, self.client, self.gateway)
         self.phase = 'finish'
 
     def report(self):
@@ -175,11 +147,6 @@ class IncidentStages:
         if kind == 'fast':
             if snapshot['route'] != 'fast':
                 raise ValueError('snapshot has no deterministic verdict')
-        elif kind == 'failure':
-            if snapshot['route'] not in ('failure', 'full'):
-                raise ValueError('snapshot already has a deterministic verdict')
-            self.run.update(status='model_failed' if snapshot['route'] == 'full' else 'evidence_failed',
-                            error_type=decision['reason'])
         elif kind in ('result', 'result_v2', 'repair_v2') and snapshot['route'] == 'full':
             fusion = self.output / 'fusion'
             fusion.mkdir()

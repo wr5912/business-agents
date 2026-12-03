@@ -16,10 +16,8 @@ from fusion_contract import CallOutcome
 # 状态入口保留固定 allowlist；取证路由由 Node bridge 动态映射并预检。
 FIXED_RUNTIME_TOOLS = frozenset(
     {
-        ("ai_soc_correlate", "ai_soc_correlate__get_correlate_incident_judge_pending"),
         ("ai_soc_correlate", "ai_soc_correlate__create_incident_judgement_claim"),
         ("ai_soc_correlate", "ai_soc_correlate__update_incident_judgement_result"),
-        ("ai_soc_correlate", "ai_soc_correlate__create_correlate_incident_judgement_fail"),
     }
 )
 

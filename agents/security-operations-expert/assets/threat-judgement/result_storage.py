@@ -67,12 +67,9 @@ class SocWriteError(RuntimeError):
 
 
 class SocJudgementClient:
-    # 与只读取证入口分开，只能读取待研判列表并执行三个已确认的写入工具。
     TOOLS = {
-        'pending': 'ai_soc_correlate__get_correlate_incident_judge_pending',
         'claim': 'ai_soc_correlate__create_incident_judgement_claim',
         'result': 'ai_soc_correlate__update_incident_judgement_result',
-        'fail': 'ai_soc_correlate__create_correlate_incident_judgement_fail',
     }
 
     def __init__(self, gateway, output):
@@ -81,10 +78,13 @@ class SocJudgementClient:
 
     def invoke(self, operation, arguments):
         name = self.TOOLS[operation]
-        # 请求在网络调用前保存；同一 judgementId/runId 可用原请求重试，不重跑研判。
         self.output.mkdir(parents=True, exist_ok=True)
-        (self.output / f'soc-{operation}-request.json').write_text(
-            json.dumps(arguments, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        request = self.output / f'soc-{operation}-request.json'
+        try:
+            with request.open('x' if operation == 'result' else 'w', encoding='utf-8') as handle:
+                handle.write(json.dumps(arguments, ensure_ascii=False, indent=2) + '\n')
+        except FileExistsError as error:
+            raise SocWriteError(error_type='TerminalRequestAlreadyStarted') from error
         response = self.gateway.invoke_trusted(
             resource='ai_soc_correlate', tool_name=name, arguments=arguments)
         (self.output / f'soc-{operation}-response.json').write_text(
@@ -104,37 +104,18 @@ class SocJudgementClient:
             raise ValueError('SOC claim missing judgementId')
         return data
 
-    def pending(self, page_size=10):
-        if isinstance(page_size, bool) or not isinstance(page_size, int) or not 1 <= page_size <= 100:
-            raise ValueError('pending page size must be between 1 and 100')
-        return self.invoke('pending', {'pageNum': 1, 'pageSize': page_size,
-                                       'previewPriority': False})
-
-    def write(self, operation, judgement_id, body):
-        error = None
-        for attempt in range(1, 3):
-            try:
-                data = self.invoke(operation, {'judgementId': judgement_id, 'body': body})
-                # judgementId/runId 保持不变，响应丢失时可由 SOC 幂等重放。
-                return {'status': 'saved', 'judgement_id': judgement_id, 'attempts': attempt,
-                        'replayed': isinstance(data, dict) and data.get('replayed') is True}
-            except Exception as caught:
-                error = caught
-        state = {'status': 'failed', 'error_type': type(error).__name__, 'attempts': 2}
-        if isinstance(error, SocWriteError):
-            state['code'] = error.code
-        return state
-
-
-def build_failure_writeback(run):
-    # 只传阶段与错误类别，避免异常文本带出连接凭据；详细证据留在本地运行目录。
-    body = {'runId': run['run_id'], 'errorType': run.get('error_type', run['status']),
-            'error': f"{run['status']}: {run.get('error_type', 'no deliverable result')}",
-            'resultJson': copy.deepcopy({k: v for k, v in run.items() if k != 'delivery'}),
-            'agentName': 'threat-analysis'}
-    if run.get('model'):
-        body['model'] = run['model']
-    return body
+    def write(self, judgement_id, body):
+        identity = {'judgement_id': judgement_id, 'attempts': 1}
+        try:
+            data = self.invoke('result', {'judgementId': judgement_id, 'body': body})
+            return {**identity, 'status': 'saved', 'replayed': isinstance(data, dict) and data.get('replayed') is True}
+        except SocWriteError as error:
+            code = error.code
+            return {**identity, 'status': 'failed' if code in (400, 401, 403, 404, 409, 422) else 'unknown',
+                    'error_type': error.error_type or 'SocWriteError',
+                    **({'code': code} if isinstance(code, int) else {})}
+        except Exception as error:
+            return {**identity, 'status': 'unknown', 'error_type': type(error).__name__}
 
 
 def persist(run, report_html, gateway):

@@ -81,7 +81,7 @@ def _reuse_terminal_result(result, output):
 
 def _write_summary(client, result, body):
     if result.get('route') != 'five_source':
-        return client.write('result', result['judgement_id'], body)
+        return client.write(result['judgement_id'], body)
     if _terminal_started(client.output):
         return {'status': 'unknown', 'judgement_id': result['judgement_id'], 'attempts': 1,
                 'error_type': 'TerminalRequestAlreadyStarted'}

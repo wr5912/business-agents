@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 from pathlib import Path
-from unittest.mock import MagicMock, call, patch
+from unittest.mock import MagicMock, patch
 
 
 ROOT = Path(__file__).resolve().parents[1] / "assets/threat-judgement"
@@ -100,9 +100,11 @@ class TestThreatAnalysisAutomation:
             _require_structured_target(target, row['ref'])
             _require_observed_target(target, five_source, row['ref'])
 
-    def test_fixed_runtime_contract_contains_soc_tools_without_remote_report_storage(self) -> None:
-        assert (("ai_soc_correlate", "ai_soc_correlate__get_correlate_incident_judge_pending")) in (FIXED_RUNTIME_TOOLS)
-        assert (("report-write", "save_persistence_result")) not in (FIXED_RUNTIME_TOOLS)
+    def test_worker_fixed_runtime_contract_contains_only_claim_and_success_result(self) -> None:
+        assert FIXED_RUNTIME_TOOLS == {
+            ("ai_soc_correlate", "ai_soc_correlate__create_incident_judgement_claim"),
+            ("ai_soc_correlate", "ai_soc_correlate__update_incident_judgement_result"),
+        }
 
     def test_gateway_sends_legacy_contract_to_authorized_run_bridge(self) -> None:
         class Response:
@@ -182,25 +184,20 @@ class TestThreatAnalysisAutomation:
             arguments={"incidentId": "INC-20261010-000001"},
         )
 
-    def test_soc_write_retries_once_with_same_judgement_and_body(self) -> None:
-        client = SocJudgementClient.__new__(SocJudgementClient)
+    def test_soc_write_does_not_redispatch_after_a_lost_receipt(self, tmp_path) -> None:
+        gateway = MagicMock()
+        gateway.invoke_trusted.side_effect = TimeoutError()
+        client = SocJudgementClient(gateway, tmp_path)
         body = {"runId": "run-test"}
-        with patch.object(
-            client, "invoke", side_effect=[TimeoutError(), {"replayed": True}]
-        ) as invoke:
-            state = client.write("result", "judgement-test", body)
-
-        assert ("saved") == (state["status"])
-        assert (2) == (state["attempts"])
-        assert (state["replayed"])
-        assert ([
-                call(
-                    "result", {"judgementId": "judgement-test", "body": body}
-                ),
-                call(
-                    "result", {"judgementId": "judgement-test", "body": body}
-                ),
-            ]) == (invoke.call_args_list)
+        state = client.write("judgement-test", body)
+        assert state["status"] == "unknown"
+        assert state["attempts"] == 1
+        assert client.write("judgement-test", body)["error_type"] == "TerminalRequestAlreadyStarted"
+        gateway.invoke_trusted.assert_called_once_with(
+            resource="ai_soc_correlate",
+            tool_name="ai_soc_correlate__update_incident_judgement_result",
+            arguments={"judgementId": "judgement-test", "body": body},
+        )
 
     def test_report_retains_local_bytes_and_failure_is_non_blocking(self) -> None:
         run = {"run_id": "run-11111111-1111-4111-8111-111111111111",
