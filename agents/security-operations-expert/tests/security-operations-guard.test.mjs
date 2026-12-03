@@ -170,7 +170,7 @@ test('主会话的 Skill 切换不阻断已注册 MCP、定时任务及用户后
   for (const action of ['update', 'delete']) assert.equal(decide('schedule_edit', { id: 'schedule-task', action }), undefined)
   assert.ok(decide('schedule_update'))
   assert.ok(decide('schedule_delete'))
-  assert.equal(decide('analyze_pending_threat_incidents'), undefined)
+  assert.match(decide('analyze_pending_threat_incidents'), /被拒绝/)
   assert.ok(decide('mcp__unknown__write'))
 })
 

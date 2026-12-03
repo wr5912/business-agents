@@ -5,21 +5,18 @@ import hashlib
 import json
 import sys
 import tempfile
-import time
 
 from pathlib import Path
 from unittest.mock import MagicMock, call, patch
 
 
-ROOT = Path(__file__).resolve().parents[1] / "dsh/managed/threat-analysis"
+ROOT = Path(__file__).resolve().parents[1] / "dsh/managed/threat-judgement"
 sys.path.insert(0, str(ROOT))
 
 from mcp_gateway import FIXED_RUNTIME_TOOLS, McpGateway  # noqa: E402
-from model_inference import extract_json_output  # noqa: E402
 from forced_output_contract import _is_primary_scoped_behavior, _is_stable_relation_evidence, _require_observed_target, _require_structured_target, _resolve_path, _validate_evidence_reference  # noqa: E402
 from result_delivery import build_delivery, priority_pill  # noqa: E402
 from result_storage import SocJudgementClient, SocWriteError, build_writeback, persist  # noqa: E402
-import dsh_runner  # noqa: E402
 
 
 class TestThreatAnalysisAutomation:
@@ -91,40 +88,6 @@ class TestThreatAnalysisAutomation:
         with pytest.raises(ValueError, match='observed|same target'):
             _require_observed_target(target, five_source, field)
 
-    @pytest.mark.parametrize('case_index_1', range(2))
-    def test_cancel_cleanup_does_not_contradict_an_already_started_terminal_write(self, case_index_1) -> None:
-        run_id = 'run-11111111-1111-4111-8111-111111111111'
-        operation = tuple(('result', 'fail'))[case_index_1]
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / run_id
-            output.mkdir()
-            dsh_runner.checkpoint(output, {'run_id': run_id, 'incident_id': 'INC-20261015-000001', 'judgement_id': 'judge-basic', 'status': 'evidence_failed'})
-            (output / f'soc-{operation}-request.json').write_text('{}', encoding='utf-8')
-            with patch.object(dsh_runner, 'build_gateway') as gateway:
-                result = dsh_runner.cleanup(run_id, directory, {})
-                repeated = dsh_runner.cleanup(run_id, directory, {})
-            gateway.assert_not_called()
-            assert 'unknown' == result['delivery']['status']
-            assert result == repeated
-
-    def test_cancel_cleanup_recovers_claim_response_and_reuses_original_identity(self) -> None:
-        run_id = "run-11111111-1111-4111-8111-111111111111"
-        with tempfile.TemporaryDirectory() as directory:
-            output = Path(directory) / run_id
-            output.mkdir()
-            (output / "soc-claim-request.json").write_text(json.dumps({"incidentId": "INC-20261015-000001"}), encoding="utf-8")
-            (output / "soc-claim-response.json").write_text(json.dumps({"status": "success", "status_code": 200,
-                "result": {"code": 200, "data": {"judgementId": "judge-basic"}}}), encoding="utf-8")
-            client = MagicMock()
-            client.write.return_value = {"status": "saved"}
-            with patch.object(dsh_runner, "build_gateway"), patch.object(dsh_runner, "SocJudgementClient", return_value=client):
-                result = dsh_runner.cleanup(run_id, directory, {})
-                repeated = dsh_runner.cleanup(run_id, directory, {})
-            client.write.assert_called_once()
-            assert (("fail", "judge-basic")) == (client.write.call_args.args[:2])
-            assert (run_id) == (client.write.call_args.args[2]["runId"])
-            assert (result) == (repeated)
-
     def test_fixed_runtime_contract_contains_soc_tools_without_remote_report_storage(self) -> None:
         assert (("ai_soc_correlate", "ai_soc_correlate__get_correlate_incident_judge_pending")) in (FIXED_RUNTIME_TOOLS)
         assert (("report-write", "save_persistence_result")) not in (FIXED_RUNTIME_TOOLS)
@@ -187,30 +150,6 @@ class TestThreatAnalysisAutomation:
             gateway.invoke_trusted(
                 resource="report-write", tool_name="unselected_write", arguments={},
             )
-
-    def test_pending_uses_first_page_and_bounded_page_size(self) -> None:
-        client = SocJudgementClient.__new__(SocJudgementClient)
-        expected = {"rows": [{"incidentId": "INC-20261010-000001"}], "total": 1}
-        with patch.object(client, "invoke", return_value=expected) as invoke:
-            assert (expected) == (client.pending())
-            invoke.assert_called_once_with("pending", {"pageNum": 1, "pageSize": 10, "previewPriority": False})
-            invoke.reset_mock()
-            assert (expected) == (client.pending(100))
-        invoke.assert_called_once_with(
-            "pending", {"pageNum": 1, "pageSize": 100, "previewPriority": False}
-        )
-        for invalid in (True, 0, 101):
-            with pytest.raises(ValueError):
-                client.pending(invalid)
-
-    def test_pending_preserves_soc_error_type_and_status(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            with patch.object(dsh_runner, "build_gateway"), patch.object(
-                dsh_runner, "SocJudgementClient"
-            ) as client_type:
-                client_type.return_value.pending.side_effect = SocWriteError(503, "SOCTransport")
-                result = dsh_runner.pending(directory, {})
-        assert ({"type": "SOCTransport", "status_code": 503}) == (result["error"])
 
     def test_claim_conflict_preserves_409_for_batch_skip(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -278,48 +217,3 @@ class TestThreatAnalysisAutomation:
             report.unlink()
             assert ("FileNotFoundError") == (persist(run, html, gateway)["report"]["error_type"])
         gateway.invoke_trusted.assert_not_called()
-
-    def test_model_output_accepts_only_raw_json_or_complete_json_fence(self) -> None:
-        def response(content: str) -> dict:
-            return {"choices": [{"message": {"content": content}}]}
-
-        expected = {"verdict": "可疑"}
-        raw = json.dumps(expected, ensure_ascii=False)
-        assert (expected) == (extract_json_output(response(raw)))
-        assert (expected) == (extract_json_output(response(f"```json\n{raw}\n```")))
-        for invalid in (f"说明\n```json\n{raw}\n```", f"```JSON\n{raw}\n```"):
-            with pytest.raises(json.JSONDecodeError):
-                extract_json_output(response(invalid))
-
-    @pytest.mark.skipif(not (hasattr(dsh_runner.signal, "SIGALRM")), reason="requires SIGALRM")
-    def test_analysis_deadline_still_writes_soc_failure(self) -> None:
-        with tempfile.TemporaryDirectory() as directory:
-            gateway = MagicMock()
-            client = MagicMock()
-            client.claim.return_value = {"judgementId": "judgement-test"}
-            client.write.return_value = {"status": "saved"}
-            with (
-                patch.object(dsh_runner, "ANALYSIS_TIMEOUT_SECONDS", 1),
-                patch.object(dsh_runner, "build_gateway", return_value=gateway),
-                patch.object(dsh_runner, "SocJudgementClient", return_value=client) as client_type,
-                patch.object(dsh_runner.evidence_collection, "parse_args", return_value=object()),
-                patch.object(
-                    dsh_runner.evidence_collection, "run",
-                    side_effect=lambda _args, **_kwargs: time.sleep(2),
-                ) as run_evidence,
-            ):
-                result = dsh_runner.analyze(
-                    "INC-20261010-000001",
-                    directory,
-                    {"connections": {"runtime": {
-                        "bridgeUrl": "http://127.0.0.1:3000/run-bridge",
-                        "bridgeKey": "test-run-key",
-                    }}},
-                )
-
-        assert ("evidence_failed") == (result["status"])
-        assert ("TimeoutError") == (result["error_type"])
-        assert ("saved") == (result["delivery"]["storage"]["summary"]["status"])
-        assert ("fail") == (client.write.call_args.args[0])
-        assert (gateway) is (client_type.call_args.args[0])
-        assert (gateway) is (run_evidence.call_args.kwargs["gateway"])

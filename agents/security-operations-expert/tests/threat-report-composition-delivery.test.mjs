@@ -20,16 +20,15 @@ const { SessionStore } = require('@deepseek-ai/dsh-session')
 const { LocalAttachmentStore } = require('@deepseek-ai/dsh-attachment-local')
 
 const group = 'threat-compositions'
-const start = 'analyze_threat_incident', batch = 'analyze_pending_threat_incidents', history = 'get_threat_judgement_report'
+const history = 'get_threat_judgement_report'
 const submit = 'submit_threat_judgement'
-const state = 'get_composition_run', details = 'get_composition_details', artifact = 'get_composition_artifact'
-const rawNames = [start, submit, history, state, details, artifact]
+const artifact = 'get_composition_artifact'
+const rawNames = [submit, history, artifact]
 // 模型可见名故意不等于约定前缀，只有固定组的 resolver 可以将它和操作绑定。
-const named = raw => raw === batch ? raw : `mcp__verified_report_binding__${raw}`
+const named = raw => `mcp__verified_report_binding__${raw}`
 const platformRun = 'run-3d0d49a6-89ea-4b00-bf9b-40715c4f6236'
 const caseRun = 'run-50404856-b22d-431f-a12e-c1116081e1a9'
-const caseRun2 = 'run-9b64178c-4bdc-44ed-a9c9-192deb40b75e'
-const incident = 'INC-20261130-000001', incident2 = 'INC-20261130-000002'
+const incident = 'INC-20261130-000001'
 const type = 'text/html; charset=utf-8'
 const html = '\ufeff<!doctype html>\r\n<html><body>固定原件 · 不透出正文🚩</body></html>\r\n'
 const bodyBytes = Buffer.from(html)
@@ -44,18 +43,8 @@ const row = { incident_id: incident, run_id: caseRun, judgement_id: 'judgement-f
     storage: { summary: { status: 'unknown' }, report: { status: 'saved' } },
     markdown: `${fixedMarkdown}\n\n**报告下载：** [废止的按钮](<https://fixture.invalid/should-not-use>)` }, report: descriptor }
 const analysis = { run_id: platformRun, status: 'completed', complete: true, results: [row] }
-const engine = { run_id: platformRun, engine: 'workflow', composition_id: 'threat-analysis', workflow: 'threat-analysis' }
-const summary = { ...engine, status: 'completed', result: { status: 'completed', complete: true }, detail_nodes: { root: ['root'] },
-  detail: { tool: details, run_id: platformRun, node_id: 'root', offset: 0, limit: 50 },
-  artifacts: [{ id: descriptor.id, filename: descriptor.filename, contentType: type, bytes: descriptor.bytes }] }
-const detailPage = { run_id: platformRun, node_id: 'root', offset: 0, limit: 1, total: 1, items: [analysis] }
 const historical = { run_id: platformRun, incident_id: incident, judgement_id: 'history-record-01', status: 'completed', complete: true,
   summary: { artifact_id: 'report', filename: 'threat-judgement-report.html', content_type: type, bytes: bodyBytes.length, sha256 } }
-const scheduled = { schema_version: '1.1', run_id: platformRun, status: 'completed', requested: 1, found: 2, attempted: 1,
-  completed: 1, skipped_claim_rejected: 1, failed: 0, stopped_reason: 'drained', results: [
-    { incident_id: incident2, run_id: caseRun2, status: 'skipped_claim_rejected', claim_status: 'rejected' }, row,
-  ] }
-
 async function fixture(t, options = {}) {
   const tempRoot = await realpath(tmpdir())
   const home = await mkdtemp(join(tempRoot, 'threat-native-report-'))
@@ -96,10 +85,7 @@ async function fixture(t, options = {}) {
     } : next())
     const response = (raw, args, exec) => {
       calls.push({ raw, args, exec })
-      if (raw === start) return options.accepted ?? { ...engine, status: 'accepted', input: args, nodes: {}, artifacts: [] }
-      if (raw === submit) return { ...analysis, prepare_run_id: caseRun }
-      if (raw === state) return options.status?.(exec, calls) ?? summary
-      if (raw === details) return options.details ?? detailPage
+      if (raw === submit) return options.submission ?? { ...analysis, prepare_run_id: caseRun }
       if (raw === history) return options.history ?? historical
       if (raw === artifact) {
         if (options.abortArtifact) controller.abort()
@@ -124,15 +110,9 @@ async function fixture(t, options = {}) {
         return options.textOnly === raw ? { content } : { structuredContent: receipt, content }
       },
     }))
-    inner.tools.register({ name: batch, [Symbol.for('security-operations.threat-schedule-tool')]: options.markedBatch !== false,
-      description: '固定定时回执', parameters: { type: 'object' },
-      output: { schema: { type: 'object' }, render: () => [{ type: 'text', text: '原定时摘要' }],
-        presentationMeta: (_args, value) => ({ threat_analysis_batch: value }) },
-      async execute(args, exec) { calls.push({ raw: batch, args, exec }); return options.batchResult ?? scheduled },
-    }, { when: () => options.batchAdmitted !== false })
-    inner.tools.register(createMcpToolDefinition(inner, { name: `mcp__${group}__${start}`, rawName: start,
+    inner.tools.register(createMcpToolDefinition(inner, { name: `mcp__${group}__${submit}`, rawName: submit,
       description: '同名非绑定夹具', inputSchema: { type: 'object' }, async call(args) {
-        const result = { ok: true, result: { ...engine, status: 'accepted', input: args } }
+        const result = { ok: true, result: { ...analysis, prepare_run_id: args.run_id } }
         return { structuredContent: result, content: [{ type: 'text', text: JSON.stringify(result) }] }
       } }))
   } })
@@ -140,7 +120,7 @@ async function fixture(t, options = {}) {
   const scope = createScope(ctx, agent)
   agent.ctx = scope.ctx
   const plugin = await ctx.plugin({ name: 'threat-report-test', inject,
-    apply(inner) { return apply(inner, {}, { maxPolls: options.maxPolls ?? 3, async sleep(_ms, _value, { signal }) { signal.throwIfAborted() } }) } })
+    apply(inner) { return apply(inner) } })
   t.after(async () => {
     try { await plugin.dispose(); await scope.dispose(); await services.dispose(); await ctx.fiber.dispose() }
     finally {
@@ -161,7 +141,7 @@ async function fixture(t, options = {}) {
     if (!extra.noSource) {
       session.append('turn/start', { turn })
       session.append('step/start', { turn, step })
-      publishUser('fixture-request', extra.source ?? (raw === batch ? 'schedule' : 'user'))
+      publishUser('fixture-request', extra.source ?? 'user')
     }
     const toolSet = await ctx.tools.resolve({ agent, signal: scopeSignal, modelSelection: { provider: 'offline', model: 'fixture' } })
     try {
@@ -269,38 +249,6 @@ test('会话文件下载仅发送本会话记录的原始附件', async t => {
   assert.equal(missing.bytes, undefined)
 })
 
-test('原生工具管线：accepted 回查原平台 Run，补根节点明细，原生附件留在当前会话且字节不变', async t => {
-  const f = await fixture(t, { status: (_exec, calls) => calls.filter(call => call.raw === state).length === 1
-    ? { ...summary, status: 'running', artifacts: [] } : summary, textOnly: details })
-  const result = await f.execute(start, args)
-  assert.equal(result.isError, false)
-  assert.ok(result.content[0].text.includes(fixedMarkdown))
-  assert.match(result.content[0].text, /业务校验：已通过，有提示；研判结果回写：是否保存未知；原件已核验/)
-  assert.match(result.content[0].text, /处置建议（未执行，不构成授权）[\s\S]*资产 ID asset-fixture，IP 192\.0\.2\.10，端口 443。依据：同次研判有资产记录/)
-  assertNoHtml(result)
-  assert.deepEqual(f.calls.map(call => call.raw), [start, state, state, details, artifact])
-  assert.deepEqual(f.calls.slice(1).map(call => call.args), [
-    { run_id: platformRun }, { run_id: platformRun }, { run_id: platformRun, node_id: 'root', offset: 0, limit: 1 },
-    { run_id: platformRun, artifactId: descriptor.id },
-  ])
-  assert(f.calls.slice(1).every(call => call.exec.parent === f.calls[0].exec.token && call.exec.agent === f.agent
-    && call.exec.rootCallId === f.calls[0].exec.rootCallId))
-  const readResult = f.nativeResults.find(result => result.exec.name === named(artifact)).value
-  assert.deepEqual(readResult.content, [{ type: 'text', text: '已处理原研判报告制品读取回执。' }])
-  await assertPresented(f)
-})
-
-test('原生工具管线：固定定时桥同一父 Run 直接读报告，不按案内标识回查或重跑', async t => {
-  const f = await fixture(t)
-  const result = await f.execute(batch, { batch_size: 1 })
-  assert.equal(result.isError, false)
-  assert.match(result.content[0].text, /自动威胁研判批次/)
-  assert.match(result.content[0].text, /认领被拒，已跳过/)
-  assertNoHtml(result)
-  assert.deepEqual(f.calls.map(call => [call.raw, call.args]), [[batch, { batch_size: 1 }], [artifact, { run_id: platformRun, artifactId: descriptor.id }]])
-  await assertPresented(f)
-})
-
 test('原生工具管线：历史完整回执只取原 HTML，保留文件名、BOM 和 CRLF', async t => {
   const f = await fixture(t)
   const result = await f.execute(history, { ...args, judgement_id: historical.judgement_id })
@@ -310,39 +258,6 @@ test('原生工具管线：历史完整回执只取原 HTML，保留文件名、
   assert.deepEqual(f.calls.map(call => [call.raw, call.args]), [[history, { ...args, judgement_id: historical.judgement_id }],
     [artifact, { run_id: platformRun, artifactId: 'report' }]])
   await assertPresented(f, historical.summary.filename)
-})
-
-for (const [name, options, last] of [
-  ['缺少实际根明细工具', { missing: details }, state],
-  ['读回权限拒绝', { denied: state }, start],
-  ['错平台运行', { status: () => ({ ...summary, run_id: caseRun2 }) }, state],
-  ['跨节点或缺页', { details: { ...detailPage, total: 2 } }, details],
-  ['案内 run 冒充父平台 Run', { details: { ...detailPage, items: [{ ...analysis, results: [{ ...row, run_id: platformRun }] }] } }, details],
-  ['请求范围错位', { details: { ...detailPage, items: [{ ...analysis, results: [{ ...row, incident_id: incident2 }] }] } }, details],
-  ['描述大小与清单冲突', { status: () => ({ ...summary, artifacts: [{ ...summary.artifacts[0], bytes: 1 }] }) }, details],
-  ['返回正文被改写', { body: { filename: descriptor.filename, contentType: type, body: html.replace('🚩', '🚨') } }, artifact],
-  ['返回正文截断', { body: { filename: descriptor.filename, contentType: type, body: html.slice(0, -4) } }, artifact],
-  ['组来源中途变化', { changeTarget: true }, artifact],
-  ['会话在读回中收到新请求', { newRequest: true }, artifact],
-]) test(`原生权限与固定夹具：${name}时不交付、不重研判`, async t => {
-  const f = await fixture(t, options)
-  const result = await f.execute(start, args)
-  assert.equal(result.isError, false)
-  assert.match(result.content[0].text, /报告状态未知|回读或会话附件未核验|归档未核验/)
-  assertNoHtml(result)
-  assert.equal(f.calls.at(-1).raw, last)
-  assert.equal(f.calls.filter(call => call.raw === start).length, 1)
-  assert.deepEqual(f.presented, [])
-})
-
-test('原生工具管线：未尝试项不要求案内 ID，其他成功项继续交付', async t => {
-  const disposition = { ...analysis, status: 'partial', complete: false, results: [row,
-    { incident_id: incident2, status: 'failed', claim_status: 'not_attempted' }] }
-  const f = await fixture(t, { details: { ...detailPage, items: [disposition] } })
-  const result = await f.execute(start, { incident_ids: [incident, incident2] })
-  assert.match(result.content[0].text, new RegExp(`${incident2}：未尝试研判；未交付新报告`))
-  assertNoHtml(result)
-  await assertPresented(f)
 })
 
 test('原生工具管线：历史报告超过 64 KiB 时仍原样交付', async t => {
@@ -357,32 +272,9 @@ test('原生工具管线：历史报告超过 64 KiB 时仍原样交付', async 
   await assertPresented(f, historical.summary.filename, bytes)
 })
 
-for (const [error, expected] of [
-  ['当前运行环境未装载固定研判模型及操作目录；未认领事件', /固定研判模型或操作目录未装载，本次未认领事件/],
-  ['同一研判模型未在当前服务登记；未认领事件', /未核实原研判模型及推理档位，本次未认领事件/],
-  ['本轮已发起过研判。请核对原运行，不能再次认领或改领。', /请核对原运行，不能再次认领或改领/],
-  ['连接在接收回执时超时；未认领事件', /是否认领未知/],
-]) test(`原生 isError：仅按可信预检停点标记未认领（${error}）`, async t => {
-  const f = await fixture(t, { mcpError: raw => raw === start ? error : undefined })
-  const result = await f.execute(start, args)
-  assert.equal(result.isError, true)
-  assert.match(result.content[0].text, expected)
-  assertNoHtml(result)
-  assert.deepEqual(f.calls.map(call => call.raw), [start])
-  assert.deepEqual(f.presented, [])
-})
-
-test('原生工具管线：查询次数有限；失败与未知不触发第二次研判', async t => {
-  const f = await fixture(t, { status: () => ({ ...summary, status: 'running', artifacts: [] }), maxPolls: 2 })
-  const result = await f.execute(start, args)
-  assert.match(result.content[0].text, /报告状态未知/)
-  assert.deepEqual(f.calls.map(call => call.raw), [start, state, state])
-  assert.deepEqual(f.presented, [])
-})
-
 test('原生工具管线：取消、错会话来源，不保留交付记录', async t => {
   const f = await fixture(t, { abortArtifact: true })
-  const result = await f.execute(start, args)
+  const result = await f.execute(submit, { run_id: caseRun, outcome: { kind: 'fast' } })
   assert.equal(result.isError, true)
   assertNoHtml(result)
   assert.deepEqual(f.presented, [])
@@ -399,24 +291,16 @@ test('原生权限：直接调用制品受拒，不阻断其他来源的同名�
 
 test('只按真实注册来源：拼写相符的未绑定别名不触发回查', async t => {
   const f = await fixture(t)
-  await f.execute(start, args, { name: `mcp__${group}__${start}` })
+  await f.execute(submit, { run_id: caseRun, outcome: { kind: 'fast' } }, { name: `mcp__${group}__${submit}` })
   assert.deepEqual(f.calls, [])
   assert.deepEqual(f.presented, [])
 })
 
 test('根会话限制：没有本轮真实调用锚点，不读取制品', async t => {
   const f = await fixture(t)
-  const result = await f.execute(start, args, { noSource: true })
+  const result = await f.execute(submit, { run_id: caseRun, outcome: { kind: 'fast' } }, { noSource: true })
   assert.match(result.content[0].text, /报告状态未知/)
-  assert.deepEqual(f.calls.map(call => call.raw), [start])
-  assert.deepEqual(f.presented, [])
-})
-
-test('原生定时桥未生成平台 Run 时保留该桥的实际停点，不进行回查', async t => {
-  const f = await fixture(t, { batchResult: { schema_version: '1.1', status: 'blocked', stopped_reason: 'trusted_transport_unavailable', results: [] } })
-  const result = await f.execute(batch, { batch_size: 1 })
-  assert.equal(result.content[0].text, '原定时摘要')
-  assert.deepEqual(f.calls.map(call => call.raw), [batch])
+  assert.deepEqual(f.calls.map(call => call.raw), [submit])
   assert.deepEqual(f.presented, [])
 })
 
@@ -452,13 +336,5 @@ for (const [fields, status, wording] of [
   assert.match(result.content[0].text, /未提供附件，也未发起研判/)
   assert.doesNotMatch(result.content[0].text, /不应显示的模拟内部消息/)
   assert.deepEqual(f.calls.map(call => call.raw), [history])
-  assert.deepEqual(f.presented, [])
-})
-
-test('原生定时注册条件未被覆盖；未接纳的批次不能执行', async t => {
-  const f = await fixture(t, { batchAdmitted: false })
-  const result = await f.execute(batch, { batch_size: 1 })
-  assert.equal(result.isError, true)
-  assert.deepEqual(f.calls, [])
   assert.deepEqual(f.presented, [])
 })

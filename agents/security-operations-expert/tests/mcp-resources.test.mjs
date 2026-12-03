@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 import { runtimeRequire } from '../dsh/managed/runtime-require.mjs'
 import { TOOL_ROUTES } from '../dsh/managed/security-operations-guard.mjs'
+import { apply as retireThreatSchedules } from '../dsh/managed/threat-schedule-retirement.mjs'
 
 const require = runtimeRequire()
 
@@ -14,8 +15,7 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   const definitions = new Map(), conditions = new Map(), adapters = new Map()
   const ctx = { tools: { register(tool, options) { definitions.set(tool.name, tool); conditions.set(tool.name, options?.when) }, guard() {} },
     llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) }, on() {} }
-  const threat = await import('../dsh/managed/threat-analysis.mjs')
-  threat.apply(ctx)
+  retireThreatSchedules(ctx)
   for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs']) {
     const plugin = await import(`../dsh/managed/${path}`)
     plugin.apply(ctx)
@@ -27,13 +27,29 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   assert.deepEqual(matrix.roles['threat-analysis'].tools, [])
   const expectedTools = new Set([...matrix.parent_direct_tools.workspace, ...delegates, ...definitions.keys()])
   assert.deepEqual(new Set(matrix.runtime_capabilities.local_tools), expectedTools)
-  assert.deepEqual(threat.TOOL_ROUTES.tools, ['analyze_pending_threat_incidents'])
   assert.equal(definitions.has('analyze_threat_incident'), false)
-  const tool = definitions.get('analyze_pending_threat_incidents')
-  assert.equal(tool[Symbol.for('security-operations.threat-schedule-tool')], true)
-  assert.equal(conditions.get(tool.name)({ agent: {}, signal: new AbortController().signal }), false)
+  assert.equal(definitions.has('analyze_pending_threat_incidents'), false)
   assert.deepEqual(matrix.runtime_capabilities.local_model_routes, [])
   assert.equal(adapters.size, 0)
+})
+
+test('停用旧研判日程的创建与恢复，保留查看、暂停和其他日程', async () => {
+  const handlers = new Map()
+  const prompt = JSON.stringify({ type: 'threat-analysis.pending', version: 1, batchSize: 1 })
+  retireThreatSchedules({
+    on: (event, handler) => handlers.set(event, handler),
+    schedule: { view: async ({ id }) => ({ prompt: id === 'legacy' ? prompt : '提醒我巡检' }) },
+  })
+  const signal = new AbortController().signal
+  const decide = (name, args) => handlers.get('tools/pre-execute')({ name, arguments: args, signal }, () => 'allowed')
+  assert.equal((await decide('schedule_create', { prompt })).kind, 'deny')
+  const edit = (id, options) => decide('schedule_edit', { action: 'update', id, ...options })
+  assert.equal((await edit('legacy', { active: true })).kind, 'deny')
+  assert.equal((await edit('legacy', { rrule: 'FREQ=DAILY' })).kind, 'deny')
+  assert.equal(await edit('legacy', { active: false }), 'allowed')
+  assert.equal(await edit('other', { active: true }), 'allowed')
+  assert.equal(await decide('schedule_edit', { action: 'delete', id: 'legacy' }), 'allowed')
+  assert.equal(await decide('schedule_view', { id: 'legacy' }), 'allowed')
 })
 
 test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', () => {
@@ -76,5 +92,5 @@ test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', 
     { schema: DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: value => value })) })
   const plugins = patch.flatMap(item => item.insert ?? [])
   assert.ok(plugins.some(item => item.id === 'preset-security-operations-threat-analysis'))
-  assert.equal(plugins.find(item => item.id === 'security-operations-delegate-threat-analysis').disabled, true)
+  assert.ok(!plugins.some(item => item.id === 'security-operations-delegate-threat-analysis'))
 })

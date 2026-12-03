@@ -145,7 +145,6 @@ export const TOOL_ROUTES = Object.freeze({
     'mcp__threat-compositions__get_composition_artifact',
     'mcp__threat-compositions__get_composition_details',
   ]),
-  threatAutomation: Object.freeze(['analyze_pending_threat_incidents']),
   delegates: Object.freeze([
     'delegate_fault_analysis',
     'delegate_response_planning',
@@ -184,7 +183,6 @@ const ROOT_VISIBLE_TOOLS = Object.freeze([
   ...TOOL_ROUTES.inspection,
   ...TOOL_ROUTES.troubleshooting,
   ...TOOL_ROUTES.threatAnalysis,
-  ...TOOL_ROUTES.threatAutomation,
   ...TOOL_ROUTES.delegates,
 ])
 const CHILD_VISIBLE_TOOLS = Object.freeze([
@@ -678,10 +676,6 @@ export function createSecurityOperationsGuard(options = {}) {
       if (!registeredMcp(exec, tool)) return '当前会话未注册所需的威胁研判编排工具'
       return undefined
     }
-    if (TOOL_ROUTES.threatAutomation.includes(tool)) {
-      if (depth !== 0) return '自动威胁研判只允许主 Agent 的受信 Schedule 桥调用'
-      return undefined
-    }
 
     // 根会话普通MCP能力由真实绑定目录和DSH原生权限决定；不另维护新来源工具名名单。
     // 上面的旧SOC禁止接口及专用子角色边界仍优先判定。
@@ -730,7 +724,7 @@ export function apply(ctx, _config, dependencies = {}) {
       const manager = ctx.mcpSessionManager, group = 'threat-analysis-runtime'
       const sessionId = agent.session?.id
       if (!sessionId || typeof manager?.groupUrl !== 'function' || typeof manager?.groupFetch !== 'function') throw Error('incident source unavailable')
-      const open = dependencies.createIncidentReader ?? (await import('./threat-analysis/mcp-group-bridge.mjs')).createIncidentResourceReader
+      const open = dependencies.createIncidentReader ?? (await import('./threat-incident-reader.mjs')).createIncidentResourceReader
       const reader = await open({ groupUrl: manager.groupUrl(group), fetch: manager.groupFetch(group, sessionId), signal })
       try { return { value: await reader.read(incidentId), digest: reader.targetDigest } }
       finally { await reader.close() }

@@ -3,7 +3,6 @@ import { open, realpath } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { isAbsolute, join, resolve } from 'node:path'
-import { setTimeout as delay } from 'node:timers/promises'
 import { runtimeRequire } from './runtime-require.mjs'
 
 export const name = 'threat-report-download'
@@ -11,13 +10,8 @@ export const inject = ['webServer', 'tools', 'connection']
 export const REPORT_ROUTE = '/api/threat-analysis/reports'
 export const SESSION_REPORT_ROUTE = '/api/threat-analysis/session-report'
 const GROUP = 'threat-compositions'
-const START = 'analyze_threat_incident'
 const SUBMIT = 'submit_threat_judgement'
-const BATCH = 'analyze_pending_threat_incidents'
-const SCHEDULE_TOOL = Symbol.for('security-operations.threat-schedule-tool')
 const HISTORY = 'get_threat_judgement_report'
-const STATE = 'get_composition_run'
-const DETAILS = 'get_composition_details'
 const ARTIFACT = 'get_composition_artifact'
 const RUN = /^run-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/
 const INCIDENT = /^INC-\d{8}-\d{6}$/
@@ -25,9 +19,7 @@ const SHA256 = /^[0-9a-f]{64}$/
 const JUDGEMENT = /^(?!\.{1,2}$)[^\s\x00-\x1f\x7f/\\?#%]+$/u
 const LIMIT = 1024 * 1024
 const MIME = 'text/html; charset=utf-8'
-const pending = new Set(['accepted', 'queued', 'pending', 'running', 'in_progress'])
 const verdicts = new Set(['真实告警', '误报', '可疑', '疑似', '不确定', '证据不足'])
-const terminalRuns = new Map([['failed', '执行失败'], ['interrupted', '已中断'], ['aborted', '已中止'], ['cancelled', '已取消']])
 const validationLabels = new Map([['passed', '已通过'], ['passed_with_warnings', '已通过，有提示'], ['failed', '未通过，需人工复核'],
   ['not_applicable_fast_classification', '快速研判不适用']])
 const writebackLabels = new Map([['saved', '已确认保存'], ['failed', '保存失败'], ['unknown', '是否保存未知'], ['not_configured', '未配置']])
@@ -160,28 +152,14 @@ export function createSessionReportHandler(sessionQuery, attachments) {
   }
 }
 
-function unwrap(value, format = 'mcp') {
+function unwrap(value) {
   if (!record(value) || value.isError === true) fail()
-  if (format === 'mcp') {
-    if (record(value.structuredContent)) value = value.structuredContent
-    else if (Array.isArray(value.content) && value.content.length === 1 && value.content[0]?.type === 'text') {
-      value = JSON.parse(value.content[0].text)
-    } else fail()
-    if (!record(value) || value.ok !== true) fail()
-    value = value.result
-  } else if (Object.hasOwn(value, 'ok')) {
-    if (value.ok !== true) fail()
-    value = value.result
-  }
-  if (!record(value) || value.isError === true) fail()
-  return value
-}
-
-function requestedIncidents(args) {
-  const ids = Object.hasOwn(args ?? {}, 'incident_id') ? [args.incident_id] : args?.incident_ids
-  if (!record(args) || Object.keys(args).length !== 1 || !Array.isArray(ids) || !ids.length || ids.length > 10
-    || !ids.every(id => valid(INCIDENT, id))) fail()
-  return [...new Set(ids)]
+  if (record(value.structuredContent)) value = value.structuredContent
+  else if (Array.isArray(value.content) && value.content.length === 1 && value.content[0]?.type === 'text') {
+    value = JSON.parse(value.content[0].text)
+  } else fail()
+  if (!record(value) || value.ok !== true || !record(value.result) || value.result.isError === true) fail()
+  return value.result
 }
 
 function sourceOf(exec) {
@@ -198,10 +176,9 @@ function sourceOf(exec) {
   if (!start || end?.seq >= start.seq || step?.type !== 'step/start' || step.seq <= start.seq
     || calls.length !== 1 || call.seq <= step.seq || call.data.step !== step.data.step
     || call.data.turn !== start.data.turn || call.data.turn !== step.data.turn || call.data.name !== exec.name) fail()
-  const kind = exec.name === BATCH ? 'schedule' : 'user'
   const input = events.findLast(event => event.type === 'user/message' && event.seq > start.seq
     && ['user', 'schedule'].includes(event.data.source?.kind))
-  if (input?.data.source.kind !== kind || input.data.role !== 'user' || input.seq >= call.seq) fail()
+  if (input?.data.source.kind !== 'user' || input.data.role !== 'user' || input.seq >= call.seq) fail()
   const assertCurrent = () => {
     exec.signal.throwIfAborted()
     const current = session.snapshotEvents()
@@ -211,46 +188,6 @@ function sourceOf(exec) {
         && ['user', 'schedule'].includes(event.data.source?.kind))) fail()
   }
   return { session, call, assertCurrent }
-}
-
-function inScope(value, ids) {
-  if (!Array.isArray(value) || value.length !== ids.length || !ids.every((id, index) => id === value[index])) fail()
-}
-
-async function analyzeResult(accepted, ids, read, waiting) {
-  const runId = accepted.run_id
-  expectAnalysisRun(accepted, runId)
-  inScope(requestedIncidents(accepted.input), ids)
-  let state = accepted, reads = 0, consecutiveFailures = 0
-  while (pending.has(state.status)) {
-    if (reads >= waiting.maxPolls) fail()
-    if (reads > 0) await waiting.sleep(Math.min(1000 * 2 ** Math.min(reads - 1, 4), 15_000), undefined, { signal: waiting.signal })
-    reads++
-    try {
-      state = await read(STATE, { run_id: runId }, waiting.signal)
-      consecutiveFailures = 0
-    } catch (error) {
-      waiting.signal.throwIfAborted()
-      if (error?.message !== 'ThreatReportReadFailed' || ++consecutiveFailures >= 3) throw error
-    }
-    expectAnalysisRun(state, runId)
-  }
-  if (terminalRuns.has(state.status)) return { terminal: terminalRuns.get(state.status) }
-  if (state.status !== 'completed' || !Array.isArray(state.artifacts)) fail()
-  if (Array.isArray(state.result?.results)) return { value: state.result, artifacts: state.artifacts }
-  // 默认运行回执不含逐事件结果；只沿原 Run 声明的根明细读取一条已归档的终态对象。
-  const detail = state.detail
-  if (detail?.tool !== DETAILS || detail.run_id !== runId || detail.node_id !== 'root'
-    || !Array.isArray(state.detail_nodes?.root) || !state.detail_nodes.root.includes(detail.node_id)) fail()
-  const page = await read(DETAILS, { run_id: runId, node_id: detail.node_id, offset: 0, limit: 1 }, waiting.signal)
-  if (page.run_id !== runId || page.node_id !== detail.node_id || page.offset !== 0 || page.limit !== 1
-    || page.total !== 1 || !Array.isArray(page.items) || page.items.length !== 1) fail()
-  return { value: page.items[0], artifacts: state.artifacts }
-}
-
-function expectAnalysisRun(value, runId) {
-  if (value.run_id !== runId || value.engine !== 'workflow' || value.composition_id !== 'threat-analysis'
-    || value.workflow !== 'threat-analysis') fail()
 }
 
 function expectHistory(value, args) {
@@ -269,35 +206,22 @@ function resultRows(value, operation, args, runId) {
     return [{ incident_id: value.incident_id, status: 'completed', report: { id: summary.artifact_id,
       filename: summary.filename, contentType: summary.content_type, bytes: summary.bytes, sha256: summary.sha256 } }]
   }
-  const manual = operation === START || operation === SUBMIT
-  if (!['completed', 'failed', ...(manual ? ['partial', 'unknown'] : [])].includes(value.status)
-    || !Array.isArray(value.results) || value.results.length > (manual ? 10 : 100)
-    || value.results.some(row => !record(row) || !valid(INCIDENT, row.incident_id) || typeof row.status !== 'string'
-      || (row.run_id !== undefined ? !valid(RUN, row.run_id) || row.run_id === runId
-        : row.status === 'completed' || manual && row.claim_status !== 'not_attempted')
-      || manual && !['claimed', 'rejected', 'unknown', 'not_attempted'].includes(row.claim_status))) fail()
-  if (operation === START) inScope(value.results.map(row => row.incident_id), requestedIncidents(args))
-  if (operation === SUBMIT && (value.prepare_run_id !== args.run_id || value.results.length !== 1
-    || value.results[0].run_id !== args.run_id)) fail()
-  for (const key of ['incident_id', 'run_id']) {
-    const entries = value.results.map(row => row[key]).filter(item => item !== undefined)
-    if (new Set(entries).size !== entries.length) fail()
-  }
+  if (!['completed', 'failed', 'partial', 'unknown'].includes(value.status) || value.prepare_run_id !== args.run_id
+    || !Array.isArray(value.results) || value.results.length !== 1) fail()
+  const [row] = value.results
+  if (!record(row) || !valid(INCIDENT, row.incident_id) || typeof row.status !== 'string'
+    || !valid(RUN, row.run_id) || row.run_id === runId || row.run_id !== args.run_id
+    || !['claimed', 'rejected', 'unknown', 'not_attempted'].includes(row.claim_status)) fail()
   return value.results
 }
 
-function reportDescriptor(row, operation, artifacts) {
+function reportDescriptor(row, operation) {
   const descriptor = row.report
   if (!record(descriptor)) fail()
   if (operation !== HISTORY && (descriptor.id !== `report-${row.run_id}`
     || descriptor.filename !== `${row.incident_id}-${row.run_id}.html`)) fail()
   if (![MIME, 'text/html'].includes(descriptor.contentType) || !Number.isSafeInteger(descriptor.bytes)
     || descriptor.bytes < 1 || descriptor.bytes > LIMIT || !valid(SHA256, descriptor.sha256)) fail()
-  if (artifacts !== undefined) {
-    const matching = artifacts.filter(artifact => artifact?.id === descriptor.id)
-    if (matching.length !== 1 || ['filename', 'contentType', 'bytes'].some(key => matching[0][key] !== descriptor[key])
-      || matching[0].sha256 !== undefined && matching[0].sha256 !== descriptor.sha256) fail()
-  }
   return descriptor
 }
 
@@ -414,25 +338,12 @@ function executionFailure(operation, error) {
     return '未取得可核对的提交回执。请停止本轮提交并核对原取证与提交运行。'
   }
   if (['ABORTED_BEFORE_DISPATCH', 'APPROVAL_REJECTED', 'APPROVAL_CANCELLED', 'APPROVAL_UNAVAILABLE', 'INVALID_ARGS', 'UNKNOWN_TOOL'].includes(code)) {
-    return operation === HISTORY ? '历史报告查询未发出，未提供附件。' : '本次未发出研判调用，未认领事件，也未生成报告。'
+    return '历史报告查询未发出，未提供附件。'
   }
-  // 原生 MCP 桥不保留 isError 的 structuredContent；只识别固定准备阶段的明确回执，不从任意错误文本猜是否认领。
-  if (operation === START) {
-    const message = error?.message ?? ''
-    if (['没有可核对的本轮用户请求，本次未发起研判。', '本轮已发起过研判。请核对原运行，不能再次认领或改领。',
-      '收到新的用户消息，请先处理改参或取消。本次未发起研判。'].includes(message)) return message
-    if (message === '当前运行环境未装载固定研判模型及操作目录；未认领事件') return '固定研判模型或操作目录未装载，本次未认领事件。'
-    if (['未核实威胁研判的原生模型配置；未认领事件', '同一研判模型未在当前服务登记；未认领事件'].includes(message)) {
-      return '未核实原研判模型及推理档位，本次未认领事件。'
-    }
-    if (message === '研判来源在预检时变化；未认领事件') return '预检期间研判来源发生变化，本次未认领事件。'
-    if (/^不可核实当前研判操作：[a-z][a-z0-9_]{0,120}；未认领事件$/u.test(message)) return '本次预检未核实必需的研判操作，未认领事件。'
-    if (message === '当前待运行组合过多，请稍后提交；本次未创建运行') return '运行队列已满，本次未创建运行，未认领事件。'
-  }
-  return operation === HISTORY ? '未取得可核对的历史报告查询回执，未提供附件。' : `研判调用未取得可核对回执，是否认领未知。${unknownReport}`
+  return '未取得可核对的历史报告查询回执，未提供附件。'
 }
 
-export function apply(ctx, _config, dependencies = {}) {
+export function apply(ctx) {
   const home = process.env.DSH_HOME
   if (!home) throw new Error('MissingReportHome')
   // 仅兼容历史回执里的既有按钮；新报告不会写入此路由的存储，也不生成下载地址。
@@ -442,18 +353,17 @@ export function apply(ctx, _config, dependencies = {}) {
     inner.effect(() => inner.get('businessRuntime').registerSessionApiRoute(SESSION_REPORT_ROUTE,
       createSessionReportHandler(inner.get('sessionQuery'), inner.get('attachments'))))
   })
-  ctx.inject(['mcpSessionManager'], inner => registerDelivery(inner, dependencies))
+  ctx.inject(['mcpSessionManager'], inner => registerDelivery(inner))
 }
 
-function registerDelivery(ctx, dependencies) {
+function registerDelivery(ctx) {
   const resolveTool = raw => ctx.mcpSessionManager.resolveTool?.(GROUP, raw)
   const admitted = exec => ctx.tools.get(exec.name, exec.agent, exec.toolSet)
   const actual = (exec, raw) => resolveTool(raw) === exec.name && !!admitted(exec)
   const allowedArtifacts = new Map()
   const pendingFiles = new WeakMap()
   let pipeline
-  const operationOf = exec => exec.name === BATCH && admitted(exec)?.[SCHEDULE_TOOL] === true ? BATCH
-    : actual(exec, SUBMIT) ? SUBMIT : actual(exec, START) ? START : actual(exec, HISTORY) ? HISTORY : undefined
+  const operationOf = exec => actual(exec, SUBMIT) ? SUBMIT : actual(exec, HISTORY) ? HISTORY : undefined
 
   // 正文只允许本插件按本次调用核验后的制品 ID 在原生执行管线内取回。普通模型调用（包括程序子调用）不能读正文。
   ctx.tools.guard(exec => {
@@ -468,7 +378,6 @@ function registerDelivery(ctx, dependencies) {
     const decision = await next()
     if (decision.kind !== 'accept' || Object.hasOwn(decision, 'value')) return decision
     if (allowedArtifacts.has(exec.callId)) return { ...decision, content: asText('已处理原研判报告制品读取回执。') }
-    // 定时工具仍由受信 Schedule 桥注册与授权；这里只处理它自己的回执。
     const operation = operationOf(exec)
     if (!operation || exec.signal.aborted) return decision
     let runId, source
@@ -478,61 +387,46 @@ function registerDelivery(ctx, dependencies) {
     }
     if (result.isError) return { ...decision, content: asText(executionFailure(operation, result.error)) }
     try {
-      const root = unwrap(result.value, operation === BATCH ? 'local' : 'mcp')
-      // 跳过、阻塞等未创建 Run 的定时状态继续由原定时工具交付。
-      if (operation === BATCH && root.run_id === undefined) return decision
-      if (operation === SUBMIT && !root.results) return decision
-      if (!valid(RUN, root.run_id)) fail()
-      runId = root.run_id
+      const value = unwrap(result.value)
+      if (operation === SUBMIT && !value.results) return decision
+      if (!valid(RUN, value.run_id)) fail()
+      runId = value.run_id
       const groupDigest = () => ctx.mcpSessionManager.currentGroup?.(GROUP, 2)?.targetDigest
       const originalDigest = groupDigest()
-      const definitions = new Map([STATE, DETAILS, ARTIFACT].map(raw => {
-        const registered = resolveTool(raw)
-        return [raw, [registered, registered && ctx.tools.get(registered, exec.agent, exec.toolSet)]]
-      }))
+      const registered = resolveTool(ARTIFACT)
+      const definition = registered && ctx.tools.get(registered, exec.agent, exec.toolSet)
       const assertCurrent = () => {
         source.assertCurrent()
         if (groupDigest() !== originalDigest || operationOf(exec) !== operation) fail()
       }
-      const read = async (raw, args, deadline = exec.signal) => {
+      const readReport = async artifactId => {
         assertCurrent()
-        deadline.throwIfAborted()
-        const binding = definitions.get(raw)
-        if (!binding?.[1] || binding[0] !== resolveTool(raw) || binding[1] !== ctx.tools.get(binding[0], exec.agent, exec.toolSet)) fail()
+        if (!definition || registered !== resolveTool(ARTIFACT) || definition !== ctx.tools.get(registered, exec.agent, exec.toolSet)) fail()
         const callId = `threat-report:${randomUUID()}`
-        const signal = AbortSignal.any([deadline, AbortSignal.timeout(30_000)])
-        if (raw === ARTIFACT) allowedArtifacts.set(callId, { parent: exec.token, agent: exec.agent, runId: args.run_id, artifactId: args.artifactId })
+        const args = { run_id: runId, artifactId }
+        const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(30_000)])
+        allowedArtifacts.set(callId, { parent: exec.token, agent: exec.agent, runId, artifactId })
         try {
           if (!pipeline) {
             const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline')
             pipeline = new ToolExecutionPipeline(ctx)
           }
-          const prepared = await pipeline.prepare({ name: binding[0], arguments: args, callId,
+          const prepared = await pipeline.prepare({ name: registered, arguments: args, callId,
             agent: exec.agent, toolSet: exec.toolSet, rootCallId: exec.rootCallId, parent: exec.token, signal })
           const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
           const response = await pipeline.complete(prepared.exec, outcome)
           assertCurrent()
           signal.throwIfAborted()
-          if (binding[0] !== resolveTool(raw) || binding[1] !== ctx.tools.get(binding[0], exec.agent, exec.toolSet)) fail()
-          if (response.isError) {
-            if (raw === STATE && /^(?:(?:Type)?Error:\s*)?fetch failed(?::|$)/i.test(response.error?.message ?? '')) {
-              throw new Error('ThreatReportReadFailed')
-            }
-            fail()
-          }
-          // 不转送 nested additionalContexts；MCP 正文只在本函数的执行局部中使用。
+          if (response.isError || registered !== resolveTool(ARTIFACT) || definition !== ctx.tools.get(registered, exec.agent, exec.toolSet)) fail()
           return unwrap(response.value)
         } finally { allowedArtifacts.delete(callId) }
       }
-      const waiting = { maxPolls: dependencies.maxPolls ?? 160, sleep: dependencies.sleep ?? delay,
-        signal: AbortSignal.any([exec.signal, AbortSignal.timeout(37 * 60_000)]) }
-      const header = operation === BATCH ? '自动威胁研判批次' : operation === HISTORY ? '历史威胁报告' : '本次威胁研判'
+      const header = operation === HISTORY ? '历史威胁报告' : '本次威胁研判'
       const title = `${header} · 平台运行 ${runId}`
-      const show = message => ({ ...decision, content: asText(`${title}\n\n${message}`) })
-      const { value, artifacts, terminal } = operation === START ? await analyzeResult(root, requestedIncidents(exec.arguments), read, waiting)
-        : { value: root, artifacts: undefined }
+      const show = message => ({ ...decision, content: asText(`${title}
+
+${message}`) })
       assertCurrent()
-      if (terminal) return show(`原运行${terminal}，未取得可核验的报告；不重新研判。`)
       if (operation === HISTORY) {
         expectHistory(value, exec.arguments)
         if (['not_found', 'blocked', 'failed'].includes(value.status) && value.complete === false) {
@@ -560,13 +454,13 @@ function registerDelivery(ctx, dependencies) {
         let recommendations = recommendationMarkdown(matched, qualifies(row) && ['passed', 'passed_with_warnings'].includes(check))
         if (Buffer.byteLength(recommendations, 'utf8') > summaryBudget) recommendations = '处置建议超过本轮展示预算，原建议仍留在原运行。'
         summaryBudget = Math.max(0, summaryBudget - Buffer.byteLength(recommendations, 'utf8'))
-        if (qualifies(row) && (operation !== BATCH || value.status === 'completed')) {
+        if (qualifies(row)) {
           let descriptor
           try {
             assertCurrent()
-            descriptor = reportDescriptor(row, operation, artifacts)
+            descriptor = reportDescriptor(row, operation)
             if (typeof store?.saveFile !== 'function' || typeof store?.fileHostPath !== 'function') fail()
-            const artifact = await read(ARTIFACT, { run_id: runId, artifactId: descriptor.id })
+            const artifact = await readReport(descriptor.id)
             const data = verifiedBytes(artifact, descriptor, runId)
             assertCurrent()
             const ref = await store.saveFile({ name: descriptor.filename, data })
@@ -585,10 +479,6 @@ function registerDelivery(ctx, dependencies) {
       }
       assertCurrent()
       if (files.length) pendingFiles.set(exec, { source, files, assertCurrent })
-      if (!lines.length) lines.push(value.status === 'completed' && value.stopped_reason === 'empty'
-        ? '已核对的待研判首页无记录，未运行研判。'
-        : operation === BATCH && value.status === 'failed' ? '待研判事件读取失败，本批未认领事件。'
-          : '未取得可核对的事件结果，未交付报告。')
       return show(lines.join('\n\n'))
     } catch {
       return { ...decision, content: asText(`${unknownReport}${runId ? `\n平台运行：${runId}` : ''}`) }

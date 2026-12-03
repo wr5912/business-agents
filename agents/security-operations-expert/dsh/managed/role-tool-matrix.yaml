@@ -116,8 +116,6 @@ parent_direct_tools:
   delegates:
     - delegate_fault_analysis
     - delegate_response_planning
-  threat-automation:
-    - analyze_pending_threat_incidents
 denied_mcp_tools:
   - mcp__troubleshooting__list_troubleshooting_playbooks
   - mcp__troubleshooting__start_diagnosis
@@ -151,7 +149,6 @@ runtime_capabilities:
     - resolve_secops_asset_targets
     - export_security_report
     - collect_secops_access_evidence
-    - analyze_pending_threat_incidents
     - delegate_fault_analysis
     - delegate_response_planning
   # 定时工具只在原生 Schedule 首步接纳，不注册本地模型路由。

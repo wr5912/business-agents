@@ -12,9 +12,8 @@ from pathlib import Path
 from threading import BoundedSemaphore, Condition
 
 import evidence_collection as evidence
-from dsh_runner import (_attach_rule_stage, _finish_completed, _rule_gate_inputs, _rule_gate_settings,
-                        checkpoint, infer_complete, read_json)
-from model_inference import normalize_and_validate
+from judgement_validation import normalize_and_validate
+from result_processing import _finish_completed, _rule_gate_inputs, _rule_gate_settings, checkpoint, read_json
 from mcp_gateway import McpGateway
 from result_delivery import failure_markdown
 from result_storage import (SocJudgementClient, SocWriteError, build_failure_writeback)
@@ -53,13 +52,12 @@ class CompositionJudgementClient(SocJudgementClient):
 
 
 class IncidentStages:
-    def __init__(self, incident, run_id, root, model, request, read_concurrency=1):
+    def __init__(self, incident, run_id, root, request, read_concurrency=1):
         self.output = Path(root) / run_id
         self.output.mkdir(mode=0o700)
         self.run = {'schema_version': '1.0', 'model': None, 'incident_id': incident,
                     'run_id': run_id, 'report_revision': 1, 'status': 'claim_failed', 'llm_invoked': False}
         self.disposition = {}
-        self.config = {'analysisModel': {'baseURL': 'native-model', 'model': model}}
         self.started = time.monotonic()
         self.read_concurrency = read_concurrency
         self.args = evidence.parse_args(['--incident-id', incident, '--output-dir', str(self.output / 'fusion'),
@@ -68,7 +66,6 @@ class IncidentStages:
                                   raw_directory=self.output / 'fusion' / 'raw',
                                   transport=lambda _url, payload, timeout: request('soc', payload, timeout))
         self.client = CompositionJudgementClient(self.gateway, self.output)
-        self.model = lambda _url, payload, _key, timeout: request('model', payload, timeout)
         self.phase = 'claim'
         self.basic = None
 
@@ -114,15 +111,7 @@ class IncidentStages:
         self.basic = self.runner = None
         self.ledger()
         self.run['route'] = 'five_source'
-        self.phase = 'infer'
-
-    def infer(self):
-        infer_complete(self.run, self.output, self.config, transport=self.model)
-        self.phase = 'rules'
-
-    def rules(self):
-        _attach_rule_stage(self.run, self.output, self.config, transport=self.model)
-        self.phase = 'write'
+        self.phase = 'full'
 
     def write(self):
         if self.run['status'] == 'completed':
@@ -161,7 +150,7 @@ class IncidentStages:
         return {'phase': self.phase, 'result': run, 'report_html': report}
 
     def freeze(self):
-        stage = {'infer': 'full', 'write': 'fast' if self.run['status'] == 'completed' else 'failure'}[self.phase]
+        stage = {'full': 'full', 'write': 'fast' if self.run['status'] == 'completed' else 'failure'}[self.phase]
         files = {}
         if stage == 'full':
             for leaf in ('five-source-output.json', 'manifest.json'):
@@ -247,21 +236,20 @@ class IncidentStages:
                 'claim_status': self.disposition['claim_status']}
 
     def process(self, phase):
-        handler = {'basic': self.collect_basic, 'enrich': self.enrich, 'infer': self.infer,
-                   'rules': self.rules, 'write': self.write}[phase]
+        handler = {'basic': self.collect_basic, 'enrich': self.enrich, 'write': self.write}[phase]
         try:
             with contextlib.redirect_stdout(sys.stderr):
-                if phase in ('basic', 'enrich', 'infer'):
+                if phase in ('basic', 'enrich'):
                     remaining = int(1800 - (time.monotonic() - self.started))
                     if remaining <= 0:
                         raise TimeoutError('analysis deadline exceeded')
                     signal.alarm(remaining)
                 handler()
         except Exception as error:
-            if phase not in ('basic', 'enrich', 'infer'):
+            if phase not in ('basic', 'enrich'):
                 raise
             self.run['error_type'] = type(error).__name__
-            self.phase = 'rules' if phase == 'infer' else 'write'
+            self.phase = 'write'
         finally:
             signal.alarm(0)
 
@@ -348,7 +336,7 @@ def main():
     options = receive()
     concurrency = options['read_concurrency']
     request = HostRequests(emit, receive, concurrency)
-    stages = IncidentStages(options['incident_id'], options['run_id'], options['directory'], options['model'],
+    stages = IncidentStages(options['incident_id'], options['run_id'], options['directory'],
                             request, concurrency)
     while stages.phase != 'done':
         message = receive()

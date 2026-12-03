@@ -2,7 +2,6 @@ import assert from 'node:assert/strict'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { build } from 'esbuild'
-import * as threatDelivery from '../../threat-analysis.mjs'
 
 const sourcePath = fileURLToPath(new URL('../src/speech-summary.ts', import.meta.url))
 const compiled = await build({ entryPoints: [sourcePath], bundle: true, write: false, platform: 'node', format: 'esm', logLevel: 'silent' })
@@ -21,37 +20,11 @@ const waitFor = async check => {
 }
 const job = (source, settings = SUMMARY_DEFAULTS) => ({ sessionId: 'basic-session', sourceMessageId: 'basic-delivery', turn: 1, step: 2, targetTabId: 'basic-tab', ...source, settings })
 
-async function delivered() {
+test('历史固定正文仍可按原生路由独立生成摘要', async () => {
   const history = [header('previous-native', 'old-model'), header('selected-native', 'current-model')]
-  const hooks = new Map()
-  const agent = { id: 'basic-session', session: { snapshotEvents: () => history } }
-  const ctx = { on: (name, hook) => hooks.set(name, hook), tools: { register() {} },
-    userQuestions: { ask: () => assert.fail('已持久化的固定交付无需发起交互') },
-    llm: { registerAdapter() {} } }
-  threatDelivery.apply(ctx)
-  history.push({ type: 'tool/result', data: { turn: 1, meta: { threat_analysis: { delivery: { markdown: text } } } } })
-  const signal = new AbortController().signal
-  const native = { provider: 'selected-native', model: 'current-model' }
-  const route = await hooks.get('agent/request')({ agent, turn: 1, step: 2, signal }, async () => native)
-  assert.deepEqual(route, native)
-  history.push(header(route.provider, route.model))
-  const stream = hooks.get('llm/stream')
-  const request = { ...route, sessionId: agent.id, signal }
-  const chunks = []
-  for await (const chunk of stream(request, () => assert.fail('固定交付无需再次请求模型'))) chunks.push(chunk)
-  assert.equal(chunks.at(-1).reason.kind, 'stop', '固定正文必须真实完成后才能摘要')
-  assert.equal(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), text)
-  const fallback = Symbol('后续请求继续走原生模型')
-  assert.equal(stream(request, () => fallback), fallback)
-  const event = message(route.provider, route.model, chunks)
-  history.push(event)
-  return { history, event, stream }
-}
-
-test('固定正文经中间件一次性交付，摘要沿用原生路由和独立请求', async () => {
-  const { history, event, stream } = await delivered()
+  const event = message('threat-analysis-delivery', 'fixed-summary')
   const requests = [], emitted = [], spoken = []
-  const queue = new SpeechSummaryQueue(options => stream(options, async function* () {
+  const queue = new SpeechSummaryQueue(async function* (options) {
     requests.push(options)
     assert.equal(options.provider, 'selected-native')
     assert.equal(options.model, 'current-model')
@@ -61,7 +34,7 @@ test('固定正文经中间件一次性交付，摘要沿用原生路由和独�
     assert.equal(options.messages[0].content[0].text, text)
     yield { type: 'text-delta', text: '巡检已完成，结果待查看。' }
     yield finish
-  }), value => emitted.push(value), (...args) => spoken.push(args), () => assert.fail('固定交付后的原生摘要失败'))
+  }, value => emitted.push(value), (...args) => spoken.push(args), () => assert.fail('固定交付后的原生摘要失败'))
   try {
     const source = summarySource(event, history)
     assert.deepEqual(source, { text, provider: 'selected-native', model: 'current-model' })

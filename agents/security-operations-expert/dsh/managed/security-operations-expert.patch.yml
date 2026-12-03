@@ -177,29 +177,11 @@
         maxDepth: 1
         agentPreset: security-operations-response-planning
 
-    # 定时桥只接纳原生投递，不使用普通分组连接或本地研判执行器。
-    - id: threat-analysis
-      name: /opt/dsh-managed/threat-analysis.mjs
+    - id: threat-schedule-retirement
+      name: /opt/dsh-managed/threat-schedule-retirement.mjs
 
     - id: threat-report-download
       name: /opt/dsh-managed/threat-report-download.mjs
-
-    # 已有会话保留角色标识；新研判不注册专用委派工具。
-    - id: security-operations-delegate-threat-analysis
-      name: '@deepseek-ai/dsh-tool-subagent'
-      disabled: true
-      config:
-        provider: spawn
-        toolName: delegate_threat_analysis
-        enableRunInBackground: false
-        backgroundMode: one-shot
-        maxDepth: 1
-        agentPreset: security-operations-threat-analysis
-        agentOptions: !!js >-
-          (process.env.THREAT_ANALYSIS_MODEL_PROVIDER || process.env.THREAT_ANALYSIS_MODEL)
-            ? { provider: process.env.THREAT_ANALYSIS_MODEL_PROVIDER, model: process.env.THREAT_ANALYSIS_MODEL,
-                ...(process.env.THREAT_ANALYSIS_REASONING_EFFORT ? { reasoningEffort: process.env.THREAT_ANALYSIS_REASONING_EFFORT } : {}) }
-            : undefined
 
     # 继承附件源码但暂不启用；完成会话身份、解压配额和输出边界验证后再单独启用。
     - id: attachment-reader-runtime
