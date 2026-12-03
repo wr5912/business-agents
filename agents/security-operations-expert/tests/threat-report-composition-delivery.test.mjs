@@ -180,6 +180,7 @@ async function assertPresented(f, filename = descriptor.filename, original = bod
   const result = events.find(event => event.type === 'tool/result' && event.data.message.toolCallId === saved.callId)
   assert.ok(result && !result.data.message.isError, '同一会话有真实成功的原生工具结果')
   assertNoHtml(result.data.message)
+  assert.doesNotMatch(JSON.stringify(result.data.message.content), /平台运行|run-[0-9a-f-]{36}/iu)
   assert.equal(events.filter(event => event.type === 'tool/call').length, 1, '内部只读回查不成为模型/会话工具调用')
 }
 
@@ -370,7 +371,7 @@ test('原生权限：直接调用制品受拒，不阻断其他来源的同名�
   const f = await fixture(t)
   const result = await f.execute(artifact, { run_id: platformRun, artifactId: descriptor.id })
   assert.equal(result.isError, true)
-  assert.match(result.content[0].text, /不能直接读取正文/)
+  assert.match(result.content[0].text, /请按事件和研判记录查看报告/)
   assert.deepEqual(f.calls, [])
   assert.deepEqual(f.presented, [])
 })

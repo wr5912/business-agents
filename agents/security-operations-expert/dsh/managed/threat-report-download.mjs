@@ -263,7 +263,7 @@ function summaryMarkdown(row, limit) {
   // 保留固定流程的中文研判摘要，不传播旧下载入口或原 HTML；超预算时不截取 Markdown 片段。
   if (typeof text !== 'string' || !text.trim() || !text.isWellFormed() || /<!doctype\s+html\b|<\s*\/?html\b/iu.test(text)) return ''
   const body = text.replace(/^\s*\*\*报告下载：\*\*.*$/gmu, '').replace(/^\s*```soc-threat-report\s*\n[^\n]*\n```\s*$/gmu, '').trim()
-  if (Buffer.byteLength(body, 'utf8') > limit) return '编排摘要超过本轮展示预算，原摘要仍留在原运行。'
+  if (Buffer.byteLength(body, 'utf8') > limit) return '编排摘要超过本轮展示预算，请查看正式报告。'
   return body
 }
 
@@ -328,7 +328,7 @@ const historyFailure = ({ status, summary } = {}) => {
 }
 
 const asText = text => [{ type: 'text', text }]
-const unknownReport = '本次报告状态未知，未提供附件；请核对同一平台运行，不重新研判。'
+const unknownReport = '本次报告状态未知，未提供附件。请按事件编号核对原研判记录。'
 
 function executionFailure(operation, error) {
   const code = error?.info?.code
@@ -337,7 +337,7 @@ function executionFailure(operation, error) {
     if (code === 'INVALID_ARGS' || error?.message?.startsWith('组合输入无效：')) {
       return '提交参数校验未通过，尚未启动提交编排。请停止本轮提交，保留原取证记录和已有结论。'
     }
-    return '未取得可核对的提交回执。请停止本轮提交并核对原取证与提交运行。'
+    return '未取得可核对的提交回执。请停止本轮提交，按事件编号核对原研判记录。'
   }
   if (['ABORTED_BEFORE_DISPATCH', 'APPROVAL_REJECTED', 'APPROVAL_CANCELLED', 'APPROVAL_UNAVAILABLE', 'INVALID_ARGS', 'UNKNOWN_TOOL'].includes(code)) {
     return '历史报告查询未发出，未提供附件。'
@@ -373,7 +373,7 @@ function registerDelivery(ctx) {
     const permit = allowedArtifacts.get(exec.callId)
     if (permit && permit.parent === exec.parent && permit.agent === exec.agent && permit.runId === exec.arguments?.run_id
       && permit.artifactId === exec.arguments?.artifactId) return
-    return '完整研判报告由原生交付自动提取，不能直接读取正文。请只按本会话原运行查询。'
+    return '完整研判报告由原生交付自动提取。请按事件和研判记录查看报告。'
   })
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
@@ -424,8 +424,7 @@ function registerDelivery(ctx) {
         } finally { allowedArtifacts.delete(callId) }
       }
       const header = operation === HISTORY ? '历史威胁报告' : '本次威胁研判'
-      const title = `${header} · 平台运行 ${runId}`
-      const show = message => ({ ...decision, content: asText(`${title}
+      const show = message => ({ ...decision, content: asText(`${header}
 
 ${message}`) })
       assertCurrent()
@@ -441,7 +440,6 @@ ${message}`) })
       let summaryBudget = MAX_SUMMARY_BYTES
       for (const row of rows) {
         let message = `- ${row.incident_id}：${operation === HISTORY ? '已找到指定历史研判记录' : rowStatus(row)}`
-        if (row.run_id) message += `（案内标识 ${row.run_id}）`
         const delivery = operation === HISTORY ? '' : summaryMarkdown(row, summaryBudget)
         summaryBudget = Math.max(0, summaryBudget - Buffer.byteLength(delivery, 'utf8'))
         const summary = row.delivery?.summary
@@ -454,7 +452,7 @@ ${message}`) })
         }
         const check = validationStatus(row, matched)
         let recommendations = recommendationMarkdown(matched, qualifies(row) && ['passed', 'passed_with_warnings'].includes(check))
-        if (Buffer.byteLength(recommendations, 'utf8') > summaryBudget) recommendations = '处置建议超过本轮展示预算，原建议仍留在原运行。'
+        if (Buffer.byteLength(recommendations, 'utf8') > summaryBudget) recommendations = '处置建议超过本轮展示预算，请查看正式报告。'
         summaryBudget = Math.max(0, summaryBudget - Buffer.byteLength(recommendations, 'utf8'))
         if (qualifies(row)) {
           let descriptor
@@ -483,7 +481,7 @@ ${message}`) })
       if (files.length) pendingFiles.set(exec, { source, files, assertCurrent })
       return show(lines.join('\n\n'))
     } catch {
-      return { ...decision, content: asText(`${unknownReport}${runId ? `\n平台运行：${runId}` : ''}`) }
+      return { ...decision, content: asText(unknownReport) }
     }
   }, { prepend: true })
 

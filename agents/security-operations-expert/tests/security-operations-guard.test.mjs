@@ -72,6 +72,9 @@ test('威胁研判仅允许一次已确认校验失败后的同轮修正', async
   newTurn()
   assert.equal((await invoke('repair-first', undefined, repair)).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
   newTurn()
+  assert.equal((await invoke('serialized-outcome', 'validation_failed', '{"kind":"fast"}')).marker, 'executed')
+  assert.equal((await invoke('serialized-repair', 'validation_failed', JSON.stringify(repair))).marker, 'executed')
+  newTurn()
   const malformed = await invoke('string-outcome', undefined, '{"kind":"fast"')
   assert.equal(malformed.error?.info?.code, 'THREAT_OUTCOME_FORMAT')
   assert.match(malformed.error.message, /JSON 对象.*尚未启动提交编排/u)
@@ -80,7 +83,7 @@ test('威胁研判仅允许一次已确认校验失败后的同轮修正', async
   assert.equal((await invoke('after-repair')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
   newTurn()
   await invoke('first-malformed', undefined, '{"kind":"fast"')
-  assert.equal((await invoke('second-malformed', undefined, '{}')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  assert.equal((await invoke('second-malformed', undefined, '[]')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
   assert.equal((await invoke('after-two-malformed')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
 })
 
@@ -121,17 +124,18 @@ test('已核验的请求共用待办选案、同案提交与停止规则', async
       events.push({ type: 'tool/result', seq: events.length + 1, data: { message: {
         toolCallId: callId, content: [{ type: 'text', text: JSON.stringify(data) }],
       } } })
-      return { structuredContent: data }
+      const content = [{ type: 'text', text: JSON.stringify(data) }]
+      return data.body ? { content, structuredContent: { contents: content } } : { structuredContent: data }
     })()
   }
   assert.equal((await invoke(rejected, prepare, { incident_id: first })).isError, true)
-  const list = { code: 200, data: { rows: [first, second].map(incidentId => ({ incidentId })) } }
+  const list = { body: { code: 200, data: { rows: [first, second].map(incidentId => ({ incidentId, judgeStatus: 'NEW' })) } } }
   const listArgs = { judgeStatus: 'NONE' }
   const readonly = makeAgent('user', '待研判威胁事件有哪些')
-  assert.deepEqual((await invoke(readonly, pending, listArgs, list)).structuredContent, list)
+  assert.deepEqual(JSON.parse((await invoke(readonly, pending, listArgs, list)).content[0].text), list)
   assert.equal(admissions, 1)
   for (const agent of [authorized, makeAgent('user')]) {
-    assert.deepEqual((await invoke(agent, pending, { judgeStatus: 'NONE' }, list)).structuredContent, list)
+    assert.deepEqual(JSON.parse((await invoke(agent, pending, listArgs, list)).content[0].text), list)
     assert.equal((await invoke(agent, prepare, { incident_id: second })).isError, true)
     await invoke(agent, prepare, { incident_id: first }, { ok: true, result: { incident_id: first,
       status: 'rejected', claim_status: 'rejected', error_code: 409, skip_pending_candidate: true } })
@@ -377,7 +381,7 @@ test('同一轮每件事件只认领一次，仍可认领其他事件或查询�
   assert.match(unrelated.error?.message ?? '', /未指定该事件/u)
   assert.deepEqual(dispatched, [])
   const first = run(request, dispatch(firstId))
-  assert.match((await run({ ...request, callId: 'retry' }, dispatch(firstId))).error.message, /核对原运行/u)
+  assert.match((await run({ ...request, callId: 'retry' }, dispatch(firstId))).error.message, /受理状态待核实/u)
   assert.equal(await first, 'receipt')
   assert.equal(await run({ ...request, callId: 'second', arguments: { incident_id: secondId } }, dispatch(secondId)), 'receipt')
   assert.deepEqual(dispatched, [firstId, secondId])
@@ -385,6 +389,22 @@ test('同一轮每件事件只认领一次，仍可认领其他事件或查询�
   events.push({ type: 'turn/end', seq: 3 }, { type: 'turn/start', seq: 4 }, { ...events[1], seq: 5 })
   assert.equal(await run({ ...request, callId: 'new-request' }, dispatch(firstId)), 'receipt')
   assert.deepEqual(dispatched, [firstId, secondId, firstId])
+})
+
+test('取证在运行前被拒绝时，重复调用报告实际停点', async () => {
+  const hooks = []
+  apply({ tools: { guard() {} }, mcpSessionManager: { resolveTool: (group, tool) => `mcp__${group}__${tool}` },
+    on: (name, hook) => { if (name === 'tools/execute') hooks.push(hook) } })
+  const incident = 'INC-20261010-000001'
+  const request = { agent: activeRequest(`请研判 ${incident}`), arguments: { incident_id: incident },
+    name: 'mcp__threat-compositions__prepare_threat_evidence', callId: 'first' }
+  const run = (exec, next) => hooks.reduceRight((continuation, hook) => () => hook(exec, continuation), next)()
+  const rejected = await run(request, () => ({ isError: true,
+    content: [{ type: 'text', text: 'Error: 固定组合实现已变化或来源不明，请恢复对应实现或重新预览' }] }))
+  assert.match(rejected.error?.message ?? '', /尚未启动取证/u)
+  const duplicate = await run({ ...request, callId: 'retry' }, () => assert.fail('重复派发取证'))
+  assert.equal(duplicate.error?.message, rejected.error.message)
+  assert.doesNotMatch(duplicate.error.message, /原运行|运行号/u)
 })
 
 test('同一用户请求只启动一个排故 Run，重复调用不覆盖原报告来源', async () => {

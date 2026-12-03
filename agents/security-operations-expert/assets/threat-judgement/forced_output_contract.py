@@ -62,7 +62,8 @@ _FACT_DECLARATION_MARKERS = (
 )
 _PATH_TOKEN = re.compile(r"([^.\[\]]+)|\[(\d+)\]")
 _DOTTED_ARRAY_INDEX = re.compile(r"\.(\d+)(?=\.|\[|$)")
-_BARE_ENTITY_REF = re.compile(r"(?<![A-Za-z0-9_])E\d+(?![A-Za-z0-9_])")
+# 投影生成的 E1-SEG-001 是活动段编号，不能作为实体引用替换。
+_BARE_ENTITY_REF = re.compile(r"(?<![A-Za-z0-9_])E\d+(?![A-Za-z0-9_]|-SEG-\d{3}(?![A-Za-z0-9_-]))")
 _EDR_SEGMENT_PATH = re.compile(
     r"^(assets|entities)\[(\d+)\]\.activity_segments\[(\d+)\]\.(.+)$"
 )

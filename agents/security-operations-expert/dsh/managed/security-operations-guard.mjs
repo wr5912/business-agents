@@ -492,7 +492,7 @@ function threatBlocked(message, code = 'THREAT_SUBMISSION_BLOCKED') {
 function threatSubmissionBlock(exec, canonicalName, turn) {
   const { run_id: run, outcome } = exec.arguments ?? {}
   if (typeof run !== 'string' || !run) {
-    return threatBlocked('缺少原取证运行号，尚未启动提交编排。请停止本轮提交，保留原取证记录和已有结论。')
+    return threatBlocked('缺少本案取证回执，尚未启动提交。请停止本轮提交，按事件编号说明当前进度。')
   }
   const current = turn.events.find(event => event.type === 'tool/call' && event.data.callId === exec.callId)
   const past = turn.events.filter(event => event.seq > turn.user.seq && (!current || event.seq < current.seq))
@@ -508,15 +508,15 @@ function threatSubmissionBlock(exec, canonicalName, turn) {
     && event.data.message.source.callId === call.data.callId && event.data.message.toolCallId === call.data.callId)?.data
   if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)) {
     return prior.length
-      ? threatBlocked('本轮提交参数仍无效，请停止提交并核对原运行。')
-      : threatBlocked('outcome 必须是 JSON 对象，尚未启动提交编排。请使用同一取证运行和已有结论，按工具 Schema 纠正参数后再提交一次。', THREAT_OUTCOME_FORMAT)
+      ? threatBlocked('本轮提交参数仍无效，请停止提交，按事件编号说明当前进度。')
+      : threatBlocked('outcome 必须是 JSON 对象，尚未启动提交编排。请沿用本案取证回执和已有结论，按工具 Schema 纠正一次。', THREAT_OUTCOME_FORMAT)
   }
   // 只有首个调用的原生回执明确表示编排未启动，才允许纠正一次。
   const first = receiptOf(prior[0])
   const attempts = first?.message.isError === true && [THREAT_OUTCOME_FORMAT, THREAT_SUBMIT_INPUT_INVALID].includes(first.error?.code)
     ? prior.slice(1) : prior
   if (!attempts.length && outcome.kind !== 'repair_v2') return
-  if (attempts.length > 1) return threatBlocked('本轮已尝试提交及修正，请报告实际停点并查询原提交运行。')
+  if (attempts.length > 1) return threatBlocked('本轮已尝试提交及修正。请停止提交，按事件编号说明当前进度。')
   const receipt = receiptOf(attempts[0])?.message
   if (outcome.kind === 'repair_v2' && receipt?.role === 'tool' && !receipt.isError) {
     try {
@@ -529,24 +529,26 @@ function threatSubmissionBlock(exec, canonicalName, turn) {
         && Object.keys(patch).length === 1 && Object.hasOwn(patch, result.repair_field)) return
     } catch { /* 只有明确的校验回执才可修正。 */ }
   }
-  return threatBlocked('修正须匹配本轮同案校验回执的运行和允许字段，请查询原运行。')
+  return threatBlocked('修正须匹配本轮同案校验回执及允许字段。请停止提交，按事件编号说明当前进度。')
 }
 
 function toolPayload(reply) {
   if (!reply || reply.isError || reply.error) return
   try {
-    return reply.structuredContent ?? JSON.parse(reply.content?.filter(block => block.type === 'text').map(block => block.text).join(''))
+    if (reply.structuredContent && !Array.isArray(reply.structuredContent.contents)) return reply.structuredContent
+    return JSON.parse(reply.content?.filter(block => block.type === 'text').map(block => block.text).join(''))
   } catch { return }
 }
 
 function pendingCandidates(reply) {
-  const value = toolPayload(reply)
+  const payload = toolPayload(reply)
+  const value = payload?.body ?? payload
   if (Number(value?.code) !== 200 || value._truncated || value.data?._truncated) return []
   const data = value.data
   const rows = Array.isArray(data) ? data : data?.records ?? data?.items ?? data?.list ?? data?.content ?? data?.rows
   if (!Array.isArray(rows)) return []
   return rows.filter(row => /^INC-\d{8}-\d{6}$/.test(row?.incidentId)
-    && (row.judgeStatus == null || row.judgeStatus === 'NONE')).map(row => row.incidentId)
+    && (row.judgeStatus == null || ['NONE', 'NEW'].includes(row.judgeStatus))).map(row => row.incidentId)
 }
 
 function userText(event) {
@@ -908,7 +910,7 @@ export function apply(ctx, _config, dependencies = {}) {
     if (state?.turn !== turn.boundary.seq || state?.message !== turn.user.data.id) {
       const authorization = direct ? Promise.resolve({ kind: 'direct' })
         : Promise.resolve().then(() => ctx.get?.('businessRuntime')?.authorizeCurrentRequest?.(session.id, turn.user.data, signal))
-      state = { turn: turn.boundary.seq, message: turn.user.data.id, authorization, seen: new Set(), phase: 'new' }
+      state = { turn: turn.boundary.seq, message: turn.user.data.id, authorization, seen: new Map(), phase: 'new' }
       threatTurns.set(session, state)
     }
     const request = await state.authorization
@@ -917,7 +919,7 @@ export function apply(ctx, _config, dependencies = {}) {
     if (hasQueuedHuman(agent)) return queued()
     const requestText = request.kind === 'direct' ? userText(turn.user) : request.text
     const ordered = requestText?.trim() === ORDERED_THREAT_REQUEST
-    const blocked = () => threatBlocked('请按本轮待研判清单顺序办理一件事件，并核对原运行。')
+    const blocked = () => threatBlocked('请按本轮待研判清单及实际回执办理一件事件。')
     if (tool === THREAT_PENDING) {
       if (!ordered) return next()
       if (state.phase !== 'new' || args?.judgeStatus !== 'NONE') return blocked()
@@ -929,10 +931,22 @@ export function apply(ctx, _config, dependencies = {}) {
     }
     if (tool === THREAT_SUBMIT) {
       if (ordered && (state.phase !== 'claimed' || args?.run_id !== state.runId)) return blocked()
+      let outcome = args?.outcome
+      if (typeof outcome === 'string') {
+        try {
+          const parsed = JSON.parse(outcome)
+          if (isRecord(parsed)) {
+            outcome = parsed
+            exec.arguments = { ...args, outcome }
+          }
+        } catch {
+          // 由原守卫处理无法解码的参数。
+        }
+      }
       const refusal = threatSubmissionBlock(exec, canonicalName, turn)
       if (refusal) return refusal
-      if (args.outcome.kind === 'result_v2') {
-        const outcome = { ...args.outcome }
+      if (outcome.kind === 'result_v2') {
+        outcome = { ...outcome }
         const { suggestions } = outcome
         if (Array.isArray(outcome.claims) && isDeepStrictEqual(outcome.claims, outcome.decision?.claims)) {
           delete outcome.claims
@@ -956,21 +970,29 @@ export function apply(ctx, _config, dependencies = {}) {
         })
         const fields = [...new Set(paths)]
         const detail = fields.length ? `（${fields.join('、')}）` : ''
-        return threatBlocked(`提交参数校验未通过${detail}，尚未启动提交编排。若本轮尚未纠正提交参数，按工具 Schema 用同一取证运行和已有结论纠正一次；否则停止并查询原运行。`, THREAT_SUBMIT_INPUT_INVALID)
+        return threatBlocked(`提交参数校验未通过${detail}，尚未启动提交编排。首次失败时沿用本案取证回执和已有结论，按工具 Schema 纠正一次。再次失败时停止提交并报告当前进度。`, THREAT_SUBMIT_INPUT_INVALID)
       }
       return reply
     }
     const id = args?.incident_id
     const specified = requestText?.match(/\bINC-\d{8}-\d{6}\b/gu)
     if (specified && !specified.includes(id)) return threatBlocked('本轮用户请求未指定该事件，本次未认领。')
-    if (state.seen.has(id)) return threatBlocked('本轮已尝试认领该事件，请核对原运行。')
+    if (state.seen.has(id)) return state.seen.get(id) ?? threatBlocked('本轮已请求该事件取证。请依据实际回执确认受理状态，受理状态待核实时按事件编号说明。')
     if (state.seen.size >= 10) return threatBlocked('本轮最多研判 10 件，请先核对已受理事件。')
     if (ordered && (state.phase !== 'candidates' || state.candidates[0] !== id || !id)) return blocked()
-    state.seen.add(id)
-    if (!ordered) return next()
-    state.phase = 'stopped'
-    state.candidates.shift()
+    state.seen.set(id, undefined)
+    if (ordered) {
+      state.phase = 'stopped'
+      state.candidates.shift()
+    }
     const reply = await next()
+    const error = reply?.error?.message ?? reply?.content?.find(block => block.type === 'text')?.text
+    if (reply?.isError && /^(?:Error: )?固定组合(?:实现已变化|合同摘要不一致)/u.test(error ?? '')) {
+      const stopped = threatBlocked(`事件 ${id} 的编排版本校验未通过，尚未启动取证。请按事件编号报告停点并结束该事件。`, 'THREAT_PREPARE_NOT_STARTED')
+      state.seen.set(id, stopped)
+      return stopped
+    }
+    if (!ordered) return reply
     const value = toolPayload(reply)
     const result = value?.ok === true ? value.result : undefined
     if (result?.incident_id !== id) return reply

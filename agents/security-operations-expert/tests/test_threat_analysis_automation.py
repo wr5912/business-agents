@@ -14,12 +14,22 @@ ROOT = Path(__file__).resolve().parents[1] / "assets/threat-judgement"
 sys.path.insert(0, str(ROOT))
 
 from mcp_gateway import McpGateway  # noqa: E402
+from entity_references import normalize_entity_references  # noqa: E402
 from forced_output_contract import _is_primary_scoped_behavior, _is_stable_relation_evidence, _require_observed_target, _require_structured_target, _resolve_path, _validate_evidence_reference, observed_target_references  # noqa: E402
 from result_delivery import build_delivery, priority_pill  # noqa: E402
 from result_storage import build_writeback, persist  # noqa: E402
 
 
 class TestThreatAnalysisAutomation:
+    def test_activity_segment_id_is_distinct_from_entity_reference(self) -> None:
+        evidence = {'event_snapshot': {'entities': [{'entity_ref': 'E1', 'entity_display': 'host-a'}]}}
+        fact = '活动段 E1-SEG-001 记录到系统账户。'
+        output = {'verified_facts': [{'fact': fact}]}
+        normalized, _ = normalize_entity_references(output, evidence)
+        assert normalized == output
+        with pytest.raises(ValueError, match='ambiguous entity reference'):
+            normalize_entity_references({'verified_facts': [{'fact': 'E1 记录到系统账户。'}]}, evidence)
+
     @pytest.mark.parametrize('case_index_1', range(5))
     def test_evidence_array_paths_resolve_both_model_notations(self, case_index_1) -> None:
         payload = {'enriched_context': {'edr_detail': {'entities': [{'activity_segments': [{'processes': [{'cmdline': 'first'}, {'cmdline': 'observed'}]}]}]}}}
