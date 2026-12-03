@@ -14,7 +14,6 @@ import copy
 import json
 import time
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -45,7 +44,6 @@ from incident_scope import (
     deduplicate_records,
     derive_effective_time_range,
     expand_related_entities,
-    extract_incident_entities,
     select_records,
 )
 from mcp_gateway import McpCallResult, McpGateway
@@ -578,7 +576,7 @@ def calculate_completeness(
     }
 
 
-def _asset_ids(candidates: Iterable[Mapping[str, Any]]) -> list[str]:
+def incident_asset_ids(candidates: Iterable[Mapping[str, Any]]) -> list[str]:
     return sorted(
         {
             str(row["value"])
@@ -589,9 +587,7 @@ def _asset_ids(candidates: Iterable[Mapping[str, Any]]) -> list[str]:
     )
 
 
-def _call_asset_context(
-    runner: AuditRunner, asset_id: str, pool: ThreadPoolExecutor
-) -> dict[str, McpCallResult]:
+def _call_asset_context(runner: AuditRunner, asset_id: str) -> dict[str, McpCallResult]:
     numeric_id = int(asset_id)
     sources = {"assetId": "event_snapshot.entities explicit incident asset"}
     operations = (
@@ -602,20 +598,18 @@ def _call_asset_context(
         ("topology", "graph", "get_graph_enrich_topology_by_asset_id", "读取锚点资产一跳拓扑", "graph"),
         ("accounts", "graph", "get_graph_identity_asset_accounts", "读取锚点资产关联账户", "graph"),
     )
-    futures = {}
+    replies = {}
     for name, alias, tool, purpose, domain in operations:
         resource = f"ai_soc_{alias}"
-        futures[name] = pool.submit(
-            runner.call,
+        replies[name] = runner.call(
             resource=resource,
             tool=f"{resource}__{tool}",
             purpose=purpose,
             arguments={"assetId": numeric_id},
             argument_sources=sources,
             domain=domain,
-            call_id=runner.next_call_id(),
         )
-    return {name: future.result() for name, future in futures.items()}
+    return replies
 
 
 def _account_name(row: Mapping[str, Any]) -> str | None:
@@ -779,7 +773,7 @@ def collect_basic(args: EvidenceSettings, runner: AuditRunner, discovery):
     return incident_result, incident, alert_ids, alert_results, normalized_alerts
 
 
-def complete_evidence(args, basic, runner: AuditRunner, *, started: float, asset_workers: int = 1) -> Path:
+def complete_evidence(args, basic, runner: AuditRunner, *, started: float, candidates) -> Path:
     """从本次基础取证继续富化，不再次读取事件、告警或名单。"""
     output_dir = Path(args.output_dir).resolve()
     incident_result, incident, alert_ids, alert_results, normalized_alerts = basic
@@ -799,9 +793,7 @@ def complete_evidence(args, basic, runner: AuditRunner, *, started: float, asset
     )
 
     time_range = derive_effective_time_range(incident, normalized_alerts)
-    candidates = extract_incident_entities(incident)
-    with ThreadPoolExecutor(max_workers=asset_workers) as pool:
-        asset_calls_by_id = {asset_id: _call_asset_context(runner, asset_id, pool) for asset_id in _asset_ids(candidates)}
+    asset_calls_by_id = {asset_id: _call_asset_context(runner, asset_id) for asset_id in incident_asset_ids(candidates)}
     asset_records = [
         _mapping(calls["detail"].data)
         for calls in asset_calls_by_id.values()

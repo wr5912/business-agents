@@ -13,6 +13,7 @@ from threading import BoundedSemaphore, Condition
 
 import evidence_collection as evidence
 from forced_output_contract import observed_target_references
+from incident_scope import extract_incident_entities
 from judgement_validation import normalize_and_validate
 from result_processing import _rule_gate_inputs, _rule_gate_settings, checkpoint, finish_delivery, read_json, render_completed
 from mcp_gateway import McpGateway
@@ -21,13 +22,12 @@ from rule_validation import validate_suggestions
 
 
 class IncidentStages:
-    def __init__(self, incident, run_id, root, request, read_concurrency=1):
+    def __init__(self, incident, run_id, root, request):
         self.output = Path(root) / run_id
         self.output.mkdir(mode=0o700)
         self.run = {'schema_version': '1.0', 'model': None, 'incident_id': incident,
                     'run_id': run_id, 'report_revision': 1, 'status': 'evidence_failed', 'llm_invoked': False}
         self.started = time.monotonic()
-        self.read_concurrency = read_concurrency
         self.args = evidence.EvidenceSettings(incident, self.output / 'fusion')
         self.gateway = McpGateway(raw_directory=self.output / 'fusion' / 'raw',
                                   transport=lambda payload, timeout: request('soc', payload, timeout))
@@ -56,10 +56,12 @@ class IncidentStages:
             self.phase = 'write'
         else:
             self.phase = 'enrich'
+            self.asset_candidates = extract_incident_entities(self.basic[1])
+            return {'asset_ids': [int(asset_id) for asset_id in evidence.incident_asset_ids(self.asset_candidates)]}
 
     def enrich(self):
         evidence.complete_evidence(self.args, self.basic, self.runner, started=self.started,
-                                   asset_workers=self.read_concurrency)
+                                   candidates=self.asset_candidates)
         self.basic = self.runner = None
         self.ledger()
         self.run['route'] = 'five_source'
@@ -279,8 +281,7 @@ def main():
     options = receive()
     concurrency = options['read_concurrency']
     request = HostRequests(emit, receive, concurrency)
-    stages = IncidentStages(options['incident_id'], options['run_id'], options['directory'],
-                            request, concurrency)
+    stages = IncidentStages(options['incident_id'], options['run_id'], options['directory'], request)
     while stages.phase != 'done':
         message = receive()
         try:
