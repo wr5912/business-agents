@@ -943,6 +943,20 @@ export function apply(ctx, _config, dependencies = {}) {
     const text = userText(turn.user).trim()
     // Only the business entry text is recognised here. Platform verifies the native source and its payload.
     const direct = turn.user.data.source.kind === 'user'
+    if (direct && /继续|恢复|续办/u.test(text) && text.includes('研判')) {
+      const incidents = new Set(text.match(/\bINC-\d{8}-\d{6}\b/gu))
+      if (incidents.size === 1) {
+        const [id] = incidents
+        const delivery = turn.events.findLast(event => event.seq > turn.user.seq && event.type === 'deliverables/presented'
+          && event.data.files?.some(file => file.threatReport?.name?.startsWith(`${id}-`)))
+        const submit = delivery && turn.events.find(event => event.seq > turn.user.seq && event.seq < delivery.seq
+          && event.type === 'tool/call' && event.data.callId === delivery.data.callId && canonicalName(event.data.name) === THREAT_SUBMIT)
+        const receipt = submit && turn.events.find(event => event.seq > delivery.seq && event.type === 'tool/result'
+          && event.data.message?.toolCallId === delivery.data.callId && !event.data.message.isError)
+        const shown = textOf(receipt?.data.message)
+        if (shown.startsWith('本次威胁研判\n\n')) return blocksStream([{ type: 'text', text: shown }])
+      }
+    }
     if (direct ? text !== ORDERED_THREAT_REQUEST && !specifiedThreatIncident(text) : !text.includes(ORDERED_THREAT_REQUEST)) return next()
     const say = text => blocksStream([{ type: 'text', text }])
     return (async function* () {

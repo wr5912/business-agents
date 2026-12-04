@@ -125,6 +125,34 @@ test('同一待办入口直接调用真实工具，未获授权或空队列时�
   assert.deepEqual(restrictions, [])
 })
 
+test('同案续办交付原件后直接回显已成功的提交回执', async () => {
+  const id = 'INC-20261203-000091'
+  const agent = activeRequest(`继续研判事件 ${id}，沿用原取证。`)
+  agent.session.id = 'resumed-threat'
+  const events = agent.session.snapshotEvents()
+  events[0].data = { turn: 1 }
+  const hooks = new Map(), signal = new AbortController().signal
+  apply({ tools: { guard() {}, get() {} }, on(name, hook) { hooks.set(name, hook) } })
+  await hooks.get('agent/pre-step')({ agent, messages: [], step: 1, turn: 1, signal }, () => {})
+  const request = { sessionId: agent.session.id, signal }
+  const shown = '本次威胁研判\n\n已完成 SOC 回写，原件已核验。'
+  const tool = { type: 'tool/call', seq: 3, data: { name: 'mcp__threat-compositions__list_incident_judgements', callId: 'submission' } }
+  events.push(tool, { type: 'deliverables/presented', seq: 4, data: {
+    callId: 'submission', files: [{ threatReport: { name: `${id}-JDG-123.html` } }],
+  } }, { type: 'tool/result', seq: 5, data: {
+    message: { toolCallId: 'submission', isError: false, content: [{ type: 'text', text: shown }] },
+  } })
+  const run = async () => {
+    const blocks = []
+    const native = async function* () { yield { type: 'block-end', block: { type: 'text', text: 'native' } } }
+    for await (const item of hooks.get('llm/stream')(request, native)) if (item.type === 'block-end') blocks.push(item.block.text)
+    return blocks
+  }
+  assert.deepEqual(await run(), ['native'])
+  tool.data.name = 'mcp__threat-compositions__submit_threat_judgement'
+  assert.deepEqual(await run(), [shown])
+})
+
 test('精简研判补齐空建议并最多保留两条高优先级处置建议', async () => {
   const hooks = []
   apply({ tools: { guard() {} }, on: (name, hook) => { if (name === 'tools/execute') hooks.push(hook) } })
