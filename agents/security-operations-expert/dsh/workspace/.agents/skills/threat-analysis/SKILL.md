@@ -85,7 +85,9 @@ confidence_score 表示当前 verdict 的可信程度，不是恶意概率。综
 
 - `facts` 优先保留能支撑结论的 3～5 条，每条用本案 `evidence_references` 中的 `ref` 及观察摘要 `text`。每个 `ref` 最多出现一次，硬上限 8 条。用证据中的主机名、IP 或资产编号指代实体，避免使用 `E1` 一类内部引用。编排填入事实编号和来源。
 - `claims` 只写获支持的事实或直接行为。`counter` 只写直接冲突的事实。均引用本案已有证据编号，编排填入来源字段及原值。
-- `path` 记录已观察到的攻击或可疑行为。`refs` 只使用同案冻结的证据编号，编排会补齐路径事实。`facts` 和 `path` 合计最多用八个不同的证据编号。可疑和真实告警至少有一个路径节点。误报省略路径。真实告警必填 1～3 项 `next_steps`，填写基于现有证据需重点监测的后续行为。其他结论省略 `next_steps`。
+- `path` 记录已观察到的攻击或可疑行为。可疑和真实告警至少有一个路径节点。误报省略路径。
+- `chain_stage` 填同案证据所支持的攻击链当前阶段，无法确认时填 `null`。`attack_stage` 是对事件的总体阶段判断。`chain_support_refs` 填支持攻击链判断的同案冻结证据编号，允许引用路径以外的关键证据，无适用证据时填 `[]`。编排复用同一编号对应的事实。`facts`、`path` 和 `chain_support_refs` 合计最多用八个不同的证据编号。
+- 真实告警必填 1～3 项 `next_steps`，填写基于现有证据需重点监测的后续行为。其他结论省略 `next_steps`。
 - `actions` 最多 2 条，每条使用本案 `target_references` 中的 `target_ref`。端口随端点编号带入，选择与观察相符的端点。缺少匹配目标时省略该条。说明建议动作、依据及风险。`priority` 为 P1、P2 或 P3。证据只支持核查时只建议核查。
 - `summary` 用 2～3 句解释决定性证据、直接反向事实及主要缺口。`verdict`、`primary_result`、`confidence_score` 与不确定性保持一致。
 
@@ -101,6 +103,8 @@ confidence_score 表示当前 verdict 的可信程度，不是恶意概率。综
   "claims": [{"claim": "证据支持的主张", "refs": ["R001"], "weight": 0.0}],
   "counter": [{"claim": "受影响的主张", "fact": "直接冲突的事实", "ref": "R002"}],
   "path": [{"description": "已观察行为", "refs": ["R001"]}],
+  "chain_stage": "已观察行为能够确认的当前阶段",
+  "chain_support_refs": ["R001", "R002"],
   "next_steps": [{"technique": "Txxxx", "technique_name": "ATT&CK 技术名称", "description": "可能的下一步"}],
   "actions": [{"target_ref": "T001", "action": "建议动作", "priority": "P2", "reason": "观察到的事实与风险"}]
 }
