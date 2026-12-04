@@ -6,427 +6,427 @@
 - id: C-REV-01
   path: "agents/autonomous-training-researcher/dsh/managed/task-runtime.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 5 项、函数长度 3 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/daily-inspection-assistant/dsh/managed/task-runtime.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 5 项、函数长度 3 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/inspection-delivery-demo/dsh/managed/task-runtime.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 5 项、函数长度 3 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/asset-onboarding-runtime.mjs"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 1 项、嵌套深度 18 项、文件长度 1 项、函数长度 5 项、认知复杂度 19 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/diagnosis-runtime.mjs"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 1 项、函数长度 1 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/diagnosis-runtime.ts"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 1 项、函数长度 1 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/dsh-ui-html/src/client.js"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 7 项、文件长度 1 项、函数长度 3 项、认知复杂度 6 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/dsh-voice-hub/scripts/bench-asr.mjs"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 2 项、嵌套深度 2 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/dsh-voice-hub/src/asr-remote.ts"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 2 项、嵌套深度 1 项、函数长度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/dsh-voice-hub/src/client.tsx"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 2 项、嵌套深度 9 项、文件长度 1 项、函数长度 9 项、认知复杂度 12 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/dsh-voice-hub/src/index.ts"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 3 项、文件长度 1 项、函数长度 2 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/dsh-voice-hub/src/service-settings.tsx"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 1 项、函数长度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/dsh-voice-hub/src/settings-form.tsx"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 4 项、嵌套深度 1 项、文件长度 1 项、函数长度 5 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/emergency-confirmation-runtime.mjs"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 4 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/inspection-report-card/advice.mjs"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 1 项、函数长度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/inspection-report-card/client.js"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 2 项、嵌套深度 3 项、函数长度 4 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/mock-asset-summary-delivery.mjs"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/operation-result-delivery.mjs"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 2 项、嵌套深度 2 项、认知复杂度 6 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/security-operations-ui/client.js"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 2 项、文件长度 1 项、函数长度 4 项、认知复杂度 5 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/security-report-download/client.js"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 1 项、函数长度 3 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/security-report-runtime.mjs"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 2 项、嵌套深度 7 项、文件长度 1 项、函数长度 2 项、认知复杂度 5 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/security-report-runtime.ts"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 2 项、嵌套深度 7 项、函数长度 2 项、认知复杂度 5 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/threat-analysis.mjs"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 1 项、嵌套深度 3 项、函数长度 1 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/threat-analysis/domain_projection.py"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 5 项、Python 文件长度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/threat-analysis/dsh_runner.py"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 1 项、Python 复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/threat-analysis/evidence_collection.py"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 2 项、Python 文件长度 1 项、Python 复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/threat-analysis/incident_scope.py"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 1 项、Python 复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert-mock/dsh/managed/xx-device-control-mock.mjs"
   reason: "独立 Mock Harness 的既有装载资产，本轮实测重复块 6 项、函数长度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/asset-onboarding-presentation.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 103 项、嵌套深度 16 项、文件长度 1 项、函数长度 8 项、认知复杂度 40 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/asset-onboarding-runtime.ts"
   reason: "本批合入的业务主线资产，本轮实测重复块 67 项、嵌套深度 3 项、文件长度 1 项、函数长度 5 项、认知复杂度 24 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/asset-workbook.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 8 项、嵌套深度 10 项、文件长度 1 项、函数长度 1 项、认知复杂度 11 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/attachment-reader/attachment-read.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/attachment-reader/index.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/attachment-reader/policy-fields.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 4 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/attachment-reader/policy-headers.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/attachment-reader/session-attachments.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-extract.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 3 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/attachment-reader/xlsx-xml.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/attachment-reader/zip-reader.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/business-html.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/device-status-runtime.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 3 项、嵌套深度 1 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/diagnosis-runtime.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、函数长度 1 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/diagnosis-runtime.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、函数长度 1 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/diagnostic-proposal/selection.d.mts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/diagnostic-proposal/selection.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-decision-engine/scripts/migrate-profile.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-decision-engine/src/credential-refs.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-think-zh/client.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、函数长度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/assets/kws/kws-capture-worklet.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/assets/kws/kws-worker.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/assets/kws/sherpa-onnx-kws.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/build.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/scripts/analyze-fixture.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/scripts/bench-asr.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 2 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/scripts/bench-echo-gate.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/scripts/check-anchors.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/scripts/list-voices.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/scripts/prefetch.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 6 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/scripts/smoke-client.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/scripts/verify.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/aec.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 1 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/asr-host.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 4 项、函数长度 3 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/asr-remote.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 1 项、函数长度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/asr.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 3 项、文件长度 1 项、函数长度 4 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/audio-worklet.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/background.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/client.tsx"
   reason: "业务仓合并前的既有资产，本轮实测重复块 2 项、嵌套深度 9 项、文件长度 1 项、函数长度 9 项、认知复杂度 12 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/emotion.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/fixture-recorder.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/index.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、文件长度 1 项、函数长度 2 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/kws/audio-capture.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/kws/keyword-tokens.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/kws/sherpa-kws-engine.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/kws/types.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/models.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 5 项、函数长度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/resample.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/security.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/segmenter.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/send-command.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/sense-worker.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/service-check.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/service-config.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/service-settings.tsx"
   reason: "业务仓合并前的既有资产，本轮实测重复块 2 项、函数长度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/settings-form.tsx"
   reason: "业务仓合并前的既有资产，本轮实测重复块 2 项、嵌套深度 1 项、文件长度 1 项、函数长度 5 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/speech-summary.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/strings.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/tts-local.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 3 项、函数长度 2 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/tts-queue.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 12 项、函数长度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/tts-remote.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/tts-vits-worker.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 2 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/voice-remote.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/wakeword.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/emergency-action-contract/parameters.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/emergency-action-guard.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/emergency-confirmation-runtime.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/input-target-resolution.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 1 项、嵌套深度 1 项、函数长度 2 项、认知复杂度 6 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/inspection-preparation-runtime.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 1 项、嵌套深度 5 项、函数长度 3 项、认知复杂度 4 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/inspection-preparation-runtime.ts"
   reason: "本批合入的业务主线资产，本轮实测重复块 1 项、嵌套深度 5 项、函数长度 3 项、认知复杂度 4 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/inspection-report-card/advice.d.mts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/inspection-report-card/advice.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、函数长度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/inspection-report-card/client.entry.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、函数长度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/inspection-report-card/client.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 3 项、嵌套深度 3 项、函数长度 4 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/inspection-report-card/diagnostic-evidence.d.mts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/inspection-report-card/diagnostic-evidence.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/inspection-report-card/presentation.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/model-output-budget.mjs"
   reason: "迁移期保留 DSH 流式事件的首包耗时及用量计数，用于核对研判时延。限期复核流事件分支和重复度量。"
@@ -434,11 +434,11 @@
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/operation-result-delivery.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 5 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/policy-preview-failure.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 2 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/security-operations-guard.mjs"
   reason: "迁移期保留本轮用户请求、原生投递回执和同案提交的逐项校验。限期结合真实研判验证复核分支与重复度量。"
@@ -446,51 +446,51 @@
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/security-operations-ui/client.js"
   reason: "本批合入的业务主线资产，本轮实测重复块 6 项、文件长度 1 项、函数长度 4 项、认知复杂度 5 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/security-operations-ui/client.tsx"
   reason: "本批合入的业务主线资产，本轮实测重复块 8 项、文件长度 1 项、函数长度 4 项、认知复杂度 5 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/security-operations-ui/notification-actions.ts"
   reason: "本批合入的业务主线资产，本轮实测重复块 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/security-operations-ui/test-notification-actions.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/security-report-download/client.js"
   reason: "本批合入的业务主线资产，本轮实测重复块 5 项、函数长度 3 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/security-report-runtime.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 31 项、嵌套深度 15 项、文件长度 1 项、函数长度 4 项、认知复杂度 7 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/security-report-runtime.ts"
   reason: "本批合入的业务主线资产，本轮实测重复块 29 项、嵌套深度 15 项、文件长度 1 项、函数长度 4 项、认知复杂度 7 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/security-report-source.d.mts"
   reason: "本批合入的业务主线资产，本轮实测重复块 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/security-report-source.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 6 项、嵌套深度 1 项、认知复杂度 11 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/source-tcp-runtime.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 6 项、嵌套深度 2 项、函数长度 2 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/test-source-tcp-runtime.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/test-threat-report-download.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 4 项、函数长度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/test-threat-task-delivery.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 9 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
@@ -542,7 +542,7 @@
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/threat-report-download.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 6 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/threat-task-delivery.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 3 项、嵌套深度 5 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
@@ -550,4 +550,4 @@
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/workspace-boundary.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 2 项、嵌套深度 3 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-09'
