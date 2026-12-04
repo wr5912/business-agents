@@ -4,15 +4,15 @@
     "unmapped-rule": 0
   },
   "C-REV-01": {
-    "max-depth": 134,
-    "max-lines": 3,
-    "max-lines-per-function": 54,
-    "sonarjs/cognitive-complexity": 116,
+    "max-depth": 25,
+    "max-lines": 0,
+    "max-lines-per-function": 12,
+    "sonarjs/cognitive-complexity": 23,
     "floating-promise": 0,
-    "duplicate-blocks": 37,
-    "ruff-complexity": 11,
+    "duplicate-blocks": 7,
+    "ruff-complexity": 2,
     "python-file-lines": 0,
-    "unused-python": 1,
+    "unused-python": 0,
     "unused-js-files": 0,
     "unused-js-exports": 0,
     "unused-js-dependencies": 0

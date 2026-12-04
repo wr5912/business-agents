@@ -42,7 +42,3 @@ agents:
   path: agents/security-operations-expert
   status: active
   evaluation_path: agents/security-operations-expert/evaluation.md
-- agent_id: security-operations-expert-mock
-  path: agents/security-operations-expert-mock
-  status: active
-  evaluation_path: agents/security-operations-expert-mock/evaluation.md
