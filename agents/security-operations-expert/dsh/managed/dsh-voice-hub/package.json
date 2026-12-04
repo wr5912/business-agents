@@ -105,11 +105,13 @@
         "package-lock.json",
         "src",
         "tsconfig.json",
-        "tsconfig.client.json"
+        "tsconfig.client.json",
+        "vendor/talk-sdk-web-0.1.1.tgz"
       ],
       "outputs": [
         "lib/index.js",
         "lib/client.js",
+        "lib/talk-sdk.mjs",
         "lib/msedge-tts.cjs",
         "lib/sense-worker.mjs",
         "lib/tts-vits-worker.cjs",
