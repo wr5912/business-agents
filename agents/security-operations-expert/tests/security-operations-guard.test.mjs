@@ -21,6 +21,8 @@ test('同一待办入口直接调用真实工具，未获授权或空队列时�
   events[0].data = { turn: 1 }
   const step = { agent, messages: [], step: 1, turn: 1, signal }
   const request = { sessionId: agent.session.id, signal, tools: [{ name: prepare }] }
+  const restrictions = []
+  agent.ctx = { tools: { restrict(filter) { restrictions.push(filter); return () => restrictions.pop() } } }
   let admitted = false
   apply({ tools: { guard() {}, get() {} }, mcpSessionManager: { resolveTool: (source, name) => `mcp__${source}__${name}` }, on(name, hook) {
     if (name === 'tools/execute') executors.push(hook)
@@ -85,12 +87,17 @@ test('同一待办入口直接调用真实工具，未获授权或空队列时�
   } } }))()
   const skill = await stream()
   assert.equal(skill.name, 'skill')
+  await executors.reduceRight((next, hook) => () => hook({ name: 'skill', arguments: { name: 'threat-analysis' }, agent, signal }, next),
+    () => ({ isError: false }))()
+  assert.deepEqual(restrictions, [{ allow: [submit] }])
   events.push({ type: 'tool/call', seq: 11, data: { name: skill.name, callId: skill.id } },
     { type: 'tool/result', seq: 12, data: { message: { toolCallId: skill.id, isError: false } } })
   let modelCalls = 0
   const invoke = hooks.get('llm/stream')(Object.freeze({ ...request }), async function* () { modelCalls++ })
   for await (const _chunk of invoke) assert.fail('预期由原生模型接续')
   assert.equal(modelCalls, 1)
+  hooks.get('session/event')(agent.session, { type: 'turn/end' })
+  assert.deepEqual(restrictions, [])
 })
 
 test('精简研判仅为无建议原因补齐空数组', async () => {
@@ -161,6 +168,7 @@ test('威胁研判仅允许一次已确认校验失败后的同轮修正', async
   const malformed = await invoke('string-outcome', undefined, '{"kind":"fast"')
   assert.equal(malformed.error?.info?.code, 'THREAT_OUTCOME_FORMAT')
   assert.match(malformed.error.message, /JSON 对象.*尚未启动提交编排/u)
+  assert.match(malformed.error.message, /重新构造.*outcome.*decision.*同案/u)
   assert.equal((await invoke('object-outcome', 'validation_failed')).marker, 'executed')
   assert.equal((await invoke('field-repair', 'validation_failed', repair)).marker, 'executed')
   assert.equal((await invoke('after-repair')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')

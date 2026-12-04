@@ -517,7 +517,7 @@ function threatSubmissionBlock(exec, canonicalName, turn) {
   if (!outcome || typeof outcome !== 'object' || Array.isArray(outcome)) {
     return prior.length
       ? threatBlocked('本轮提交参数仍无效，请停止提交，按事件编号说明当前进度。')
-      : threatBlocked('outcome 必须是 JSON 对象，尚未启动提交编排。请沿用本案取证回执和已有结论，按工具 Schema 纠正一次。', THREAT_OUTCOME_FORMAT)
+      : threatBlocked('outcome 必须是 JSON 对象，尚未启动提交编排。请重新构造调用：outcome 为对象，decision 也为对象。沿用同案取证和已有判断，只带必填判断、支撑结论的证据编号及必要的不确定性；省略其余可选字段。请勿重发原字符串，只纠正一次。', THREAT_OUTCOME_FORMAT)
   }
   // 只有首个调用的原生回执明确表示编排未启动，才允许纠正一次。
   const first = receiptOf(prior[0])
@@ -901,6 +901,12 @@ export function apply(ctx, _config, dependencies = {}) {
     if (activeSteps.get(agent.session.id)?.agent === agent) activeSteps.delete(agent.session.id)
   })
   const threatTurns = new WeakMap()
+  ctx.on('session/event', (session, event) => {
+    if (event.type !== 'turn/end') return
+    const state = threatTurns.get(session)
+    state?.unrestrict?.()
+    if (state) state.unrestrict = undefined
+  })
   const stateFor = ({ session }, turn, signal) => {
     let state = threatTurns.get(session)
     if (state?.turn !== turn.boundary.seq || state?.message !== turn.user.data.id) {
@@ -982,6 +988,18 @@ export function apply(ctx, _config, dependencies = {}) {
   })
   ctx.on('tools/execute', async (exec, next) => {
     const tool = canonicalName(exec.name)
+    if (tool === 'skill' && exec.arguments?.name === 'threat-analysis' && !exec.parent) {
+      const state = exec.agent && threatTurns.get(exec.agent.session)
+      const reply = await next()
+      if (state?.allowed === 'skill' && state.mode === 'full' && !reply?.isError && !state.unrestrict) {
+        const submit = actualName(THREAT_SUBMIT)
+        if (submit) {
+          try { state.unrestrict = exec.agent.ctx?.tools?.restrict({ allow: [submit] }) }
+          catch (error) { ctx.logger?.warn?.(`unable to restrict threat model tools: ${error.message}`) }
+        }
+      }
+      return reply
+    }
     if (tool !== THREAT_PREPARE && tool !== THREAT_SUBMIT) return next()
     const { agent, signal, arguments: args } = exec
     const turn = currentTurn(agent)
@@ -1015,7 +1033,10 @@ export function apply(ctx, _config, dependencies = {}) {
         }
       }
       const refusal = threatSubmissionBlock(exec, canonicalName, turn)
-      if (refusal) return refusal
+      if (refusal) {
+        if (single) state.stopReason = `事件 ${state.incidentId} 已在 SOC 认领。${refusal.error.message}`
+        return refusal
+      }
       if (outcome.kind === 'result_v2') {
         outcome = { ...outcome }
         const { suggestions } = outcome

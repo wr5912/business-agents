@@ -28,7 +28,11 @@ description: "用于 SOC 威胁研判咨询、事件候选查询、单件或批�
 3. **按取证回执研判。** `status=full` 时，按本 Skill 的「五源研判输入与输出」使用当前会话模型和该次返回的 `evidence` 形成结构化基础结果。证据只来自本次冻结快照。若基础结果置信度严格低于 `low_confidence_threshold`，再按规范评估最多两条自然语言规则优化建议。名单快判 `status=fast` 直接使用冻结名单结论，跳过模型研判和规则建议。`status=failure` 表示已认领但证据不足。`empty`、`select_failed`、`rejected` 或 `unknown` 按同案回执交付当前状态，必要时按事件编号核对 SOC。
 4. **用同一会话提交。** 使用原取证 `run_id` 调用 `submit_threat_judgement`，把 `outcome` 作为 JSON 对象传入。五源结果的 `outcome` 为 `{kind:"result_v2", decision, suggestions?}`。编排从原取证读取证据指纹、事件身份和引用原值，生成报告并回写 SOC。名单快判提交 `{kind:"fast"}`。已认领但无法完成时，提交 `{kind:"failure", reason:"EvidenceUnavailable"}`，或按实际原因用 `ModelUnavailable`、`NoValidJudgement`。规则建议只归档到原研判。
 
-   `outcome` 和其中的 `decision` 都用原生对象，不给对象套引号。`claims` 只填在 `decision.claims`。可选字段没有值时省略，不传 `null`。只有回执明确说提交编排尚未启动且允许纠正时，才用同一取证 `run_id` 和已有结论按提示纠正参数并再提交一次。
+   `outcome` 和其中的 `decision` 都用原生对象。`claims` 只填在 `decision.claims`。优先提交决定性证据，每项事实或主张一句话。空的可选字段直接省略。收到格式拒绝后，用同一取证引用和原判断重新构造原生参数，只纠正一次。下面是仅含必填字段的调用形状。实际使用时填本案的结论、置信度和支撑证据。
+
+   ```json
+   {"run_id":"原取证回执中的值","outcome":{"kind":"result_v2","decision":{"verdict":"误报","primary_result":"证据不足","confidence_score":0.4,"summary":"用本案结论和决定性依据替换"}}}
+   ```
 
    编排在本轮返回同案 `validation_failed` 和 `repair_field` 时，使用相同取证 `run_id` 提交一次 `{kind:"repair_v2", failed_run_id, patch}`。`failed_run_id` 使用本轮校验失败回执中的提交引用，`patch` 只含回执指定的字段。若该字段是 `decision`，用同案证据修正相互关联的判断，并在 `patch.decision` 中提交完整的精简结论。其他字段由编排从原回执复用。其余参数拒绝、守卫拦截、超时、回执不明或纠正后仍失败时，说明失败阶段、回执给出的具体原因和已确认的 SOC 状态，保留原取证和已有结论。用户在后续轮次要求继续时，先按事件 ID 确认同案 SOC 记录尚无结论，再用已有结论与原取证提交 `result_v2`，只改原回执指出的问题。禁止跨轮重复使用之前的校验修正回执。
 
