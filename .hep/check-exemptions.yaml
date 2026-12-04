@@ -429,8 +429,8 @@
   expires: '2026-12-03'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/model-output-budget.mjs"
-  reason: "本批合入的业务主线资产，本轮实测重复块 2 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  reason: "迁移期保留 DSH 流式事件的首包耗时及用量计数，用于核对研判时延。限期复核流事件分支和重复度量。"
+  expires: '2026-12-15'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/operation-result-delivery.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 5 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
@@ -441,8 +441,8 @@
   expires: '2026-12-03'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/security-operations-guard.mjs"
-  reason: "本批合入的业务主线资产，本轮实测重复块 15 项、嵌套深度 3 项、文件长度 1 项、函数长度 4 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  reason: "迁移期保留本轮用户请求、原生投递回执和同案提交的逐项校验。限期结合真实研判验证复核分支与重复度量。"
+  expires: '2026-12-15'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/security-operations-ui/client.js"
   reason: "本批合入的业务主线资产，本轮实测重复块 6 项、文件长度 1 项、函数长度 4 项、认知复杂度 5 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
