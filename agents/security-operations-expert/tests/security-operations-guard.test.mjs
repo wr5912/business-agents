@@ -98,11 +98,34 @@ test('同一待办入口直接调用真实工具，未获授权或空队列时�
   for await (const _chunk of invoke) assert.fail('预期由原生模型接续')
   assert.equal(modelCalls, 1)
   assert.ok(guards.some(guard => guard({ name: artifact, agent }) === '本轮只允许调用待研判流程的当前环节'))
+  const submitReply = async (callId, outcome, result) => {
+    const args = { run_id, outcome }
+    events.push({ type: 'tool/call', seq: events.at(-1).seq + 1,
+      data: { callId, name: submit, arguments: JSON.stringify(args) } })
+    const reply = await executors.reduceRight((next, hook) => () => hook({
+      name: submit, arguments: args, callId, agent, signal,
+    }, next), () => ({ structuredContent: { ok: true, result } }))()
+    events.push({ type: 'tool/result', seq: events.at(-1).seq + 1, data: {
+      error: reply.error?.info, message: { role: 'tool', toolCallId: callId, source: { kind: 'tool', callId },
+        isError: Boolean(reply.isError), content: reply.content ?? [{ type: 'text', text: JSON.stringify(reply.structuredContent) }] },
+    } })
+    return reply
+  }
+  await submitReply('malformed', '{"kind":"result_v2"', {})
+  await submitReply('original', { kind: 'result_v2' }, {
+    status: 'validation_failed', prepare_run_id: run_id, run_id: 'failed-run', repair_field: 'facts', error: '事实引用不完整',
+  })
+  for await (const _chunk of hooks.get('llm/stream')(Object.freeze({ ...request }), async function* () { modelCalls++ })) assert.fail()
+  assert.equal(modelCalls, 2)
+  await submitReply('repair', { kind: 'repair_v2', failed_run_id: 'failed-run', patch: { facts: [] } }, {
+    status: 'validation_failed', prepare_run_id: run_id, error: '证据原值无法核对',
+  })
+  assert.match((await stream()).text, /已在 SOC 认领.*未发起结果回写.*证据原值无法核对.*原取证保留/u)
   hooks.get('session/event')(agent.session, { type: 'turn/end' })
   assert.deepEqual(restrictions, [])
 })
 
-test('精简研判仅为无建议原因补齐空数组', async () => {
+test('精简研判补齐空建议并最多保留两条高优先级处置建议', async () => {
   const hooks = []
   apply({ tools: { guard() {} }, on: (name, hook) => { if (name === 'tools/execute') hooks.push(hook) } })
   const decision = { verdict: '可疑' }
@@ -117,11 +140,29 @@ test('精简研判仅为无建议原因补齐空数组', async () => {
         run_id: 'run-9eed621f-e9d7-461d-8d7c-3647cacab6af', outcome: { kind: 'result_v2', decision, suggestions },
       } }
     await hooks.reduceRight((next, hook) => () => hook(call, next), () => {
-      assert.equal(call.arguments.outcome.decision, decision)
+      assert.deepEqual(call.arguments.outcome.decision, decision)
       assert.deepEqual(call.arguments.outcome.suggestions, expected)
       return { isError: false }
     })()
   }
+  const actions = ['P2', 'P3', 'P1', 'P2'].map((priority, index) => ({
+    priority, target_ref: `T00${index + 1}`, action: '核查进程', reason: '冻结证据记录了异常行为',
+  }))
+  const facts = Array.from({ length: 9 }, (_, index) => ({ ref: `R00${index + 1}`, text: `观察 ${index + 1}` }))
+  const path = [{ description: '主机观察', refs: ['R009', 'R011'] }]
+  const call = { name: 'mcp__threat-compositions__submit_threat_judgement', callId: 'submit',
+    agent: activeRequest('研判指定事件'), arguments: {
+      run_id: 'run-9eed621f-e9d7-461d-8d7c-3647cacab6af',
+      outcome: { kind: 'result_v2', decision: { ...decision, actions, facts, path, secondary: { type: '侦察' } } },
+    } }
+  await hooks.reduceRight((next, hook) => () => hook(call, next), () => {
+    assert.deepEqual(call.arguments.outcome.decision, {
+      ...decision, actions: [actions[2], actions[0]], facts: [...facts.slice(0, 6), facts[8]], path,
+    })
+    assert.equal(actions.length, 4)
+    assert.equal(facts.length, 9)
+    return { isError: false }
+  })()
 })
 
 test('威胁研判仅允许一次已确认校验失败后的同轮修正', async () => {
@@ -138,7 +179,7 @@ test('威胁研判仅允许一次已确认校验失败后的同轮修正', async
     events.push({ type: 'tool/call', seq: events.length + 1,
       data: { callId, name, arguments: JSON.stringify(call.arguments) } })
     const result = await hooks.reduceRight((next, hook) => () => hook(call, next),
-      () => ({ marker: 'executed' }))()
+      () => ({ marker: 'executed', outcome: call.arguments.outcome }))()
     if (result.isError || status) events.push({ type: 'tool/result', seq: events.length + 1, data: {
       ...(result.isError ? { error: { code: result.error.info.code } } : {}),
       message: {
@@ -161,6 +202,11 @@ test('威胁研判仅允许一次已确认校验失败后的同轮修正', async
   newTurn()
   assert.equal((await invoke('invalid-first', 'validation_failed')).marker, 'executed')
   assert.equal((await invoke('whole-resubmit')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  newTurn()
+  assert.equal((await invoke('invalid-decision', 'validation_failed')).marker, 'executed')
+  const whole = { kind: 'result_v2', decision: { verdict: '可疑', actions: [] } }
+  assert.deepEqual((await invoke('projected-repair', 'validation_failed', whole)).outcome, repair)
+  assert.equal((await invoke('replayed-repair', 'validation_failed', whole)).isError, true)
   newTurn()
   assert.equal((await invoke('repair-first', undefined, repair)).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
   newTurn()

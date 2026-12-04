@@ -527,15 +527,28 @@ function threatSubmissionBlock(exec, canonicalName, turn) {
   if (!attempts.length && outcome.kind !== 'repair_v2') return
   if (attempts.length > 1) return threatBlocked('本轮已尝试提交及修正。请停止提交，按事件编号说明当前进度。')
   const receipt = receiptOf(attempts[0])?.message
-  if (outcome.kind === 'repair_v2' && receipt?.role === 'tool' && !receipt.isError) {
+  if (receipt?.role === 'tool' && !receipt.isError) {
     try {
       const value = JSON.parse(textOf(receipt))
       const result = value.result
-      const patch = outcome.patch
       if (value.ok === true && result?.status === 'validation_failed' && result.prepare_run_id === run
-        && typeof result.run_id === 'string' && result.run_id === outcome.failed_run_id
-        && typeof result.repair_field === 'string' && patch && typeof patch === 'object' && !Array.isArray(patch)
-        && Object.keys(patch).length === 1 && Object.hasOwn(patch, result.repair_field)) return
+        && typeof result.run_id === 'string' && typeof result.repair_field === 'string') {
+        const field = result.repair_field
+        const patch = outcome.patch
+        if (outcome.kind === 'repair_v2' && result.run_id === outcome.failed_run_id && isRecord(patch)
+          && Object.keys(patch).length === 1 && Object.hasOwn(patch, field)) return
+        if (outcome.kind === 'result_v2') {
+          const source = ['decision', 'suggestions'].includes(field) ? outcome : outcome.decision
+          const changed = isRecord(source) && Object.hasOwn(source, field) ? source[field] : undefined
+          if (changed !== undefined) {
+            // 编排从原回执恢复其他字段，整份重发只取本轮明确允许修正的字段。
+            exec.arguments = { ...exec.arguments, outcome: {
+              kind: 'repair_v2', failed_run_id: result.run_id, patch: { [field]: changed },
+            } }
+            return
+          }
+        }
+      }
     } catch { /* 只有明确的校验回执才可修正。 */ }
   }
   return threatBlocked('修正须匹配本轮同案校验回执及允许字段。请停止提交，按事件编号说明当前进度。')
@@ -959,8 +972,8 @@ export function apply(ctx, _config, dependencies = {}) {
         const shown = textOf(receipt?.message)
         if (shown.startsWith('本次威胁研判\n\n')) return yield* say(shown)
         const first = calls.filter(event => canonicalName(event.data.name) === THREAT_SUBMIT).length === 1
-        if (state.mode !== 'full' || !first || (state.repairCall !== lastSubmit.data.callId
-          && !submitInputRejected(receipt))) {
+        if (state.mode !== 'full' || (state.repairCall !== lastSubmit.data.callId
+          && !(first && submitInputRejected(receipt)))) {
           return yield* say(state.stopReason ?? `事件 ${state.incidentId} 未取得可交付的研判回执。请按事件编号核对 SOC 记录。`)
         }
       } else if (state.mode !== 'full') {
@@ -1035,14 +1048,27 @@ export function apply(ctx, _config, dependencies = {}) {
           // 由原守卫处理无法解码的参数。
         }
       }
-      const refusal = threatSubmissionBlock(exec, canonicalName, turn)
-      if (refusal) {
-        if (single) state.stopReason = `事件 ${state.incidentId} 已在 SOC 认领。${refusal.error.message}`
-        return refusal
-      }
-      if (outcome.kind === 'result_v2') {
-        outcome = { ...outcome }
-        const { suggestions } = outcome
+      if (outcome?.kind === 'result_v2') {
+        outcome = { ...outcome, decision: isRecord(outcome.decision) ? { ...outcome.decision } : outcome.decision }
+        const { decision, suggestions } = outcome
+        const { actions, facts, path } = decision ?? {}
+        if (Array.isArray(facts) && facts.length <= 16 && facts.every(fact => isRecord(fact)
+          && typeof fact.ref === 'string' && /^R\d{3}$/u.test(fact.ref) && typeof fact.text === 'string')
+          && new Set(facts.map(fact => fact.ref)).size === facts.length) {
+          const pathRefs = new Set(Array.isArray(path) ? path.flatMap(item => Array.isArray(item?.refs) ? item.refs : []) : [])
+          const supporting = facts.filter(fact => pathRefs.has(fact.ref))
+          if (pathRefs.size <= 8 && facts.length + pathRefs.size - supporting.length > 8) {
+            const remaining = new Set(facts.filter(fact => !pathRefs.has(fact.ref)).slice(0, 8 - pathRefs.size))
+            decision.facts = facts.filter(fact => pathRefs.has(fact.ref) || remaining.has(fact))
+          }
+        }
+        if (Array.isArray(actions) && actions.length > 2 && actions.length <= 8 && actions.every(action => isRecord(action)
+          && typeof action.action === 'string' && typeof action.reason === 'string'
+          && typeof action.target_ref === 'string' && /^T\d{3}$/u.test(action.target_ref)
+          && ['P1', 'P2', 'P3'].includes(action.priority))) {
+          decision.actions = actions.toSorted((a, b) => a.priority.localeCompare(b.priority)).slice(0, 2)
+        }
+        if (['可疑', '误报'].includes(decision?.verdict)) delete decision.secondary
         if (Array.isArray(outcome.claims) && isDeepStrictEqual(outcome.claims, outcome.decision?.claims)) {
           delete outcome.claims
         }
@@ -1051,12 +1077,20 @@ export function apply(ctx, _config, dependencies = {}) {
         }
         exec.arguments = { ...args, outcome }
       }
+      const refusal = threatSubmissionBlock(exec, canonicalName, turn)
+      if (refusal) {
+        if (single) state.stopReason ??= `事件 ${state.incidentId} 已在 SOC 认领。${refusal.error.message}`
+        return refusal
+      }
       if (!direct) authorizedScheduledSubmissions.set(exec, turn.user.data.id)
       const reply = await next()
       if (single) state.stopReason = threatToolFailure(reply, '提交研判', `请按事件编号 ${state.incidentId} 核对 SOC 记录。`)
       const value = toolPayload(reply)
-      if (single && value?.ok === true && value.result?.status === 'validation_failed'
-        && value.result.prepare_run_id === state.runId && typeof value.result.repair_field === 'string') state.repairCall = exec.callId
+      if (single && value?.ok === true && value.result?.status === 'validation_failed' && value.result.prepare_run_id === state.runId) {
+        if (typeof value.result.repair_field === 'string') state.repairCall = exec.callId
+        const cause = typeof value.result.error === 'string' ? `原因：${value.result.error}。` : ''
+        state.stopReason = `事件 ${state.incidentId} 已在 SOC 认领，结论未通过业务校验，未发起结果回写。${cause}原取证保留。`
+      }
       const message = reply?.error?.message
       const prefix = '组合输入无效：'
       // 平台在创建执行记录前完成输入校验，只保留字段路径。
@@ -1067,9 +1101,14 @@ export function apply(ctx, _config, dependencies = {}) {
           const match = /^(\/[\w-]+(?:\/[\w-]+)*)(?: must have required property '([\w-]+)'|(?=[: ]))/u.exec(entry)
           return match ? [match[2] ? `${match[1]}/${match[2]}` : match[1]] : []
         })
-        const fields = [...new Set(paths)]
+        const branch = exec.arguments.outcome.kind
+        const relevant = branch === 'result_v2' ? paths.filter(path => /^\/outcome\/(?:decision|suggestions)(?:\/|$)/u.test(path))
+          : branch === 'repair_v2' ? paths.filter(path => /^\/outcome\/(?:failed_run_id|patch)(?:\/|$)/u.test(path)) : []
+        const fields = [...new Set(relevant.length ? relevant : paths)]
         const detail = fields.length ? `（${fields.join('、')}）` : ''
-        return threatBlocked(`提交参数校验未通过${detail}，尚未启动提交编排。首次失败时沿用本案取证回执和已有结论，按工具 Schema 纠正一次。再次失败时停止提交并报告当前进度。`, THREAT_SUBMIT_INPUT_INVALID)
+        const explanation = `提交参数校验未通过${detail}，尚未启动提交编排。首次失败时沿用本案取证回执和已有结论，按工具 Schema 纠正一次。再次失败时停止提交并报告当前进度。`
+        if (single) state.stopReason = `事件 ${state.incidentId} 已在 SOC 认领。${explanation}`
+        return threatBlocked(explanation, THREAT_SUBMIT_INPUT_INVALID)
       }
       return reply
     }
