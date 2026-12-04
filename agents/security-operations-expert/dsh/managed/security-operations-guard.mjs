@@ -476,6 +476,7 @@ function hasQueuedHuman(agent) {
 const ORDERED_THREAT_REQUEST = '按待研判队列顺序办理一件威胁事件'
 const THREAT_SUBMIT = 'mcp__threat-compositions__submit_threat_judgement'
 const THREAT_PREPARE = 'mcp__threat-compositions__prepare_threat_evidence'
+const THREAT_ARTIFACT = 'mcp__threat-compositions__get_composition_artifact'
 const THREAT_OUTCOME_FORMAT = 'THREAT_OUTCOME_FORMAT'
 const THREAT_SUBMIT_INPUT_INVALID = 'THREAT_SUBMIT_INPUT_INVALID'
 const authorizedScheduledSubmissions = new WeakMap()
@@ -994,7 +995,9 @@ export function apply(ctx, _config, dependencies = {}) {
       if (state?.allowed === 'skill' && state.mode === 'full' && !reply?.isError && !state.unrestrict) {
         const submit = actualName(THREAT_SUBMIT)
         if (submit) {
-          try { state.unrestrict = exec.agent.ctx?.tools?.restrict({ allow: [submit] }) }
+          const artifact = actualName(THREAT_ARTIFACT)
+          // 原生报告交付沿用提交调用的工具准入集合，正文读取仍由交付守卫核验。
+          try { state.unrestrict = exec.agent.ctx?.tools?.restrict({ allow: artifact ? [submit, artifact] : [submit] }) }
           catch (error) { ctx.logger?.warn?.(`unable to restrict threat model tools: ${error.message}`) }
         }
       }

@@ -13,7 +13,7 @@ function activeRequest(request, time) {
 test('同一待办入口直接调用真实工具，未获授权或空队列时直接结束', async () => {
   const prompt = '按待研判队列顺序办理一件威胁事件'
   const prepare = 'mcp__threat-compositions__prepare_threat_evidence'
-  const hooks = new Map(), executors = []
+  const hooks = new Map(), executors = [], guards = []
   const signal = new AbortController().signal
   const agent = activeRequest(prompt)
   agent.session.id = 'ordered-test'
@@ -24,7 +24,7 @@ test('同一待办入口直接调用真实工具，未获授权或空队列时�
   const restrictions = []
   agent.ctx = { tools: { restrict(filter) { restrictions.push(filter); return () => restrictions.pop() } } }
   let admitted = false
-  apply({ tools: { guard() {}, get() {} }, mcpSessionManager: { resolveTool: (source, name) => `mcp__${source}__${name}` }, on(name, hook) {
+  apply({ tools: { guard(fn) { guards.push(fn) }, get() {} }, mcpSessionManager: { resolveTool: (source, name) => `mcp__${source}__${name}` }, on(name, hook) {
     if (name === 'tools/execute') executors.push(hook)
     else hooks.set(name, hook)
   }, get: name => name === 'businessRuntime' ? { authorizeCurrentRequest: async () =>
@@ -58,6 +58,7 @@ test('同一待办入口直接调用真实工具，未获授权或空队列时�
 
   const incident_id = 'INC-20261203-000091'
   const submit = 'mcp__threat-compositions__submit_threat_judgement'
+  const artifact = 'mcp__threat-compositions__get_composition_artifact'
   events.push({ type: 'turn/start', seq: 7, data: { turn: 4 } }, { ...events[1], seq: 8,
     data: { ...events[1].data, id: 'specified', content: [{ type: 'text', text: `请研判以下威胁事件：${incident_id}` }] } })
   request.tools = [{ name: prepare }, { name: submit }]
@@ -89,13 +90,14 @@ test('同一待办入口直接调用真实工具，未获授权或空队列时�
   assert.equal(skill.name, 'skill')
   await executors.reduceRight((next, hook) => () => hook({ name: 'skill', arguments: { name: 'threat-analysis' }, agent, signal }, next),
     () => ({ isError: false }))()
-  assert.deepEqual(restrictions, [{ allow: [submit] }])
+  assert.deepEqual(restrictions, [{ allow: [submit, artifact] }])
   events.push({ type: 'tool/call', seq: 11, data: { name: skill.name, callId: skill.id } },
     { type: 'tool/result', seq: 12, data: { message: { toolCallId: skill.id, isError: false } } })
   let modelCalls = 0
   const invoke = hooks.get('llm/stream')(Object.freeze({ ...request }), async function* () { modelCalls++ })
   for await (const _chunk of invoke) assert.fail('预期由原生模型接续')
   assert.equal(modelCalls, 1)
+  assert.ok(guards.some(guard => guard({ name: artifact, agent }) === '本轮只允许调用待研判流程的当前环节'))
   hooks.get('session/event')(agent.session, { type: 'turn/end' })
   assert.deepEqual(restrictions, [])
 })
