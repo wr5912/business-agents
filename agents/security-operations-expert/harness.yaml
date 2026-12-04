@@ -30,10 +30,10 @@ capabilities:
     - policy.batch-changes
     - emergency.raw-actions
     - emergency.query-by-request-id
+    - knowledge.search
   unavailable_in_current_contract:
     - inspection.task-create
     - soc.investigate
-    - knowledge.search
     - policy.decide
 loadable_assets:
   workspace: dsh/workspace

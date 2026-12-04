@@ -85,9 +85,15 @@ t('lib/client.js 是 __ModuleLoader__ 闭包且注入语音入口和设置页', 
     assert.ok(src.includes(s), `client bundle missing ${s}`)
   }
 })
+t('摘要播报图标及微软许可随本地 client bundle 分发', () => {
+  const bundle = read('lib/client.js')
+  assert.ok(bundle.includes('M12.0611 2.26066'), 'client bundle 缺少 Fluent Read Aloud 20 Regular 的 SVG 路径')
+  assert.ok(bundle.includes('Copyright (c) 2020 Microsoft Corporation'))
+  assert.ok(read('LICENSE').includes('Copyright (c) 2020 Microsoft Corporation'))
+})
 t('build 产物与源码时间戳对齐（lib 不早于 src）', () => {
   // 修正空断言：真实比较 lib mtime ≥ 最新 src mtime（重建保证）。
-  const srcFiles = ['src/index.ts', 'src/client.tsx', 'src/asr.ts', 'src/asr-host.ts', 'src/asr-remote.ts', 'src/tts-queue.ts', 'src/tts-remote.ts', 'src/service-check.ts', 'src/segmenter.ts', 'src/aec.ts', 'src/resample.ts']
+  const srcFiles = ['src/index.ts', 'src/client.tsx', 'src/speech-control.tsx', 'src/asr.ts', 'src/asr-host.ts', 'src/asr-remote.ts', 'src/tts-queue.ts', 'src/tts-remote.ts', 'src/service-check.ts', 'src/segmenter.ts', 'src/aec.ts', 'src/resample.ts']
   const newestSrc = Math.max(...srcFiles.map((s) => (existsSync(join(root, s)) ? statSync(join(root, s)).mtimeMs : 0)))
   for (const f of ['lib/index.js', 'lib/client.js']) {
     assert.ok(readFileSync(join(root, f)).length > 10_000, `${f} 疑似未构建`)

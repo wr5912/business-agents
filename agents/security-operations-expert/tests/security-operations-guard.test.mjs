@@ -327,6 +327,7 @@ test('inspection preview cannot create a schedule, and recovery candidates canno
   assert.equal(guard.decide({ agent: preview, name: 'schedule_list', arguments: {} }), undefined)
   const recovery = activeRequest('查询当前已有访问异常的业务连接，列出源目、协议、目的端口和异常依据，让我选要恢复的一条，先不要修改。')
   assert.match(guard.decide({ agent: recovery, name: 'mcp__policy-response__get_admin_dispatch_task' }), /异常连接/)
+  assert.match(guard.decide({ agent: recovery, name: 'preview_single_acl_change' }), /异常连接/)
   assert.match(guard.decide({ agent: recovery, name: 'mcp__troubleshooting-compositions__diagnose_business_access' }), /异常连接/)
   assert.equal(guard.decide({ agent: recovery, name: 'mcp__soc-readonly__get_graph_path_query' }), undefined)
 })

@@ -9,7 +9,7 @@
  * 字幕预览 -> 定稿进草稿 + 自动提交；按住 Ctrl 强制立即发送。
  */
 import * as React from 'react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createAsrEngine, type AsrEngine, type AsrState, type EchoRefSource } from './asr.ts'
 import { NlmsAec, estimateBulkDelay } from './aec.ts'
 import { resampleLinear } from './resample.ts'
@@ -18,6 +18,9 @@ import { t, type TKey } from './strings.ts'
 import { DEFAULT_SEND_COMMANDS, matchesSendCommand } from './send-command.ts'
 import { SherpaKwsEngine } from './kws/sherpa-kws-engine.ts'
 import { splitWakeWords } from './wakeword.ts'
+import { TalkButton, type TalkMicControls, type TalkStatusView } from './talk-button.tsx'
+import type { TalkBinding } from './talk-reply.ts'
+import { AutoSummaryIcon, ReplySpeechIcon, SpeechControl } from './speech-control.tsx'
 
 /**
  * 打断根治阶段二：isSpeech 连续 true 计数（模块级；全局单活架构下 createVoiceBus
@@ -32,6 +35,8 @@ let interruptFirstAt = 0
 let isSpeechFalseRun = 0
 /** 403 重入冷却时刻（对抗审查 I3：无退避会与对端互踢振荡，打爆 /toggle）。 */
 let lastReenterAt = 0
+const AUTO_SUMMARY_TOGGLE_ERROR = '自动播报摘要切换失败，请检查插件服务后重试。'
+const REPLY_SPEECH_ERROR = '朗读这条回复失败：'
 /** 打断灵敏度三档 → isSpeech 连续确认帧数（墙钟节拍 100ms/拍 + 上行往返 → 确认阶段约 0.3/0.2/0.1s；语义对齐旧能量持续时长档位）。 */
 const INT_CONFIRM_FRAMES: Record<0 | 1 | 2, number> = { 0: 3, 1: 2, 2: 1 }
 import { VoiceServiceSettingsPage } from './service-settings.tsx'
@@ -91,6 +96,7 @@ interface VoiceUiState {
   manualReadMessageId: string | null
   /** 当前页面展示的会话，供审批提示在未开麦克风时播放。 */
   visibleSessionId: string | null
+  talkStatus?: TalkStatusView & { sessionId: string }
 }
 
 /**
@@ -204,6 +210,9 @@ interface VoiceBus {
   setBackchannelHold(untilMs: number): void
   /** 清播放队列 + 停当前句（本地 skip，打断第一层）。 */
   skipAudio(): void
+  setTalkSession(sessionId: string | null): void
+  markTalkMessage(messageId: string): void
+  talkBinding(sessionId: string): TalkBinding | undefined
   /** P3-2：回声消除源（参考窗口 + NLMS），供 ASR 引擎注入。 */
   echoForAsr(): EchoRefSource
   /** 原生 AEC 生效时旁路自研 NLMS（原生 AEC3 已消净，自研 delay=0 错位反而制造尖峰）。 */
@@ -757,6 +766,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     notice: null,
   }
   const summaryReceivedAt = new Map<string, number>()
+  let talkSessionId: string | null = null
+  const talkMessages = new Set<string>()
   const minimumEpoch = new Map<string, number>()
   const listeners = new Set<(b: { active: string | null; ui: VoiceUiState }) => void>()
   const audioListeners = new Set<(frame: TtsChunkFrame) => void>()
@@ -987,6 +998,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
 
   const handleVoiceEvent = (frame: VoiceEvent): void => {
     if (frame.type === 'speech-summary') {
+      if (frame.sessionId === talkSessionId || talkMessages.has(frame.sourceMessageId)) return
       if (frame.targetTabId !== TAB_ID || (frame.sessionId !== activeSessionId && frame.sessionId !== ui.readSessionId)) return
       ui.playingCaption = frame.text
       ui.ttsNotice = null
@@ -1268,6 +1280,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
   const lastFinalSeq = new Map<string, number>()
   const frameBuffers = new Map<string, { sentenceId: number; epoch?: number; chunks: Uint8Array[]; bytes: number; count: number; pcm: boolean }>()
   audioListeners.add((frame) => {
+    const manual = ui.manualReadSessionId === frame.sessionId && ui.manualReadMessageId === frame.sourceMessageId
+    if (!manual && (frame.sessionId === talkSessionId || (frame.sourceMessageId && talkMessages.has(frame.sourceMessageId)))) return
     if (frame.targetTabId !== TAB_ID || (frame.sessionId !== activeSessionId && frame.sessionId !== ui.readSessionId && frame.sessionId !== ui.visibleSessionId && frame.sessionId !== ui.manualReadSessionId)) return
     if (frame.epoch !== undefined) {
       const minimum = minimumEpoch.get(frame.sessionId) ?? -1
@@ -1385,10 +1399,11 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
         if (!res.ok) throw new Error(`HTTP ${res.status}`)
         const data = await res.json() as { sessionId?: string | null; tabId?: string | null }
         ui.readSessionId = data.tabId === TAB_ID ? data.sessionId ?? null : null
+        if (ui.error === AUTO_SUMMARY_TOGGLE_ERROR) ui.error = null
         notify()
         return ui.readSessionId === sessionId
       } catch (error) {
-        ui.error = '自动播报切换失败，请检查插件服务后重试。'
+        ui.error = AUTO_SUMMARY_TOGGLE_ERROR
         debugLog('read-toggle-error', { detail: String(error) })
         notify()
         return false
@@ -1404,9 +1419,13 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
           const data = await res.json().catch(() => ({})) as { error?: string }
           throw new Error(data.error ?? `HTTP ${res.status}`)
         }
+        if (ui.error?.startsWith(REPLY_SPEECH_ERROR)) {
+          ui.error = null
+          notify()
+        }
         return true
       } catch (error) {
-        ui.error = `朗读这条回复失败：${error instanceof Error ? error.message : '请检查语音服务'}`
+        ui.error = `${REPLY_SPEECH_ERROR}${error instanceof Error ? error.message : '请检查语音服务'}`
         notify()
         return false
       }
@@ -1508,6 +1527,21 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     unduckAudio() {
       engine.unduck()
     },
+    setTalkSession(sessionId) {
+      talkSessionId = sessionId
+      if (sessionId) doSkipAudio(sessionId)
+    },
+    markTalkMessage(messageId) {
+      if (talkMessages.size >= 128) {
+        const oldest = talkMessages.values().next().value
+        if (oldest !== undefined) talkMessages.delete(oldest)
+      }
+      talkMessages.add(messageId)
+    },
+    talkBinding(sessionId) {
+      const binding = ctx?.sessions?.binding?.(sessionId)
+      if (binding?.eventSource && typeof binding.session?.beginSubmission === 'function') return binding
+    },
     cancelTurn(sessionId) {
       try {
         // 打断第二层：取消当前回合（官方 session.cancel 无参；Host 保留队列中的新消息）。
@@ -1606,6 +1640,12 @@ export function MicButton({
   useInput,
   inputActions,
 }: MicProps): React.ReactElement {
+  const talkMic = useRef<symbol | null>(null)
+  const presentTalkStatus = useCallback((status: TalkStatusView | null) => {
+    if (!sessionId) return
+    if (status) bus.setUi({ talkStatus: { ...status, sessionId } })
+    else if (bus.ui.talkStatus?.sessionId === sessionId) bus.setUi({ talkStatus: undefined })
+  }, [bus, sessionId])
   // local: 'off' | 'pending' | 'on'（bus.active === sessionId 时有效）
   const [local, setLocal] = useState<'off' | 'pending' | 'on'>('off')
   const localRef = useRef<'off' | 'pending' | 'on'>('off')
@@ -1744,11 +1784,11 @@ export function MicButton({
   }
 
   const startWakeStandby = async (knownConfig?: VoiceBootConfig): Promise<void> => {
-    if (wakeRef.current || wakeStartingRef.current || !mountedRef.current || document.hidden || localRef.current !== 'off') return
+    if (talkMic.current || wakeRef.current || wakeStartingRef.current || !mountedRef.current || document.hidden || localRef.current !== 'off') return
     const cfg = knownConfig ?? await fetchConfig()
     const wakeWords = splitWakeWords(cfg.wakeWord)
     if (!cfg.alwaysListen || !wakeWords.length || cfg.mode !== 'toggle') return
-    if (wakeRef.current || wakeStartingRef.current || !mountedRef.current || document.hidden || localRef.current !== 'off') return
+    if (talkMic.current || wakeRef.current || wakeStartingRef.current || !mountedRef.current || document.hidden || localRef.current !== 'off') return
     const epoch = ++wakeEpochRef.current
     wakeStartingRef.current = true
     bus.setUi({ wakeStatus: 'loading', error: null })
@@ -1963,7 +2003,7 @@ export function MicButton({
 
   const enterMode = async (microphone?: MediaStream | null): Promise<void> => {
     const sid = sidRef.current
-    if (!sid || localRef.current !== 'off') {
+    if (!sid || talkMic.current || localRef.current !== 'off') {
       microphone?.getTracks().forEach((track) => track.stop())
       return
     }
@@ -2829,9 +2869,11 @@ export function MicButton({
     engineRef.current?.endHeld(true)
   }
 
-  return (
+  const renderMic = (talk?: TalkMicControls): React.ReactElement => (
     <button
+      type="button"
       onClick={(e: React.MouseEvent) => {
+        if (talk) { talk.toggle(); return }
         // toggle 模式长按打断松手后，抑制合成的 click（防误触发 tap-to-exit）。
         if (Date.now() < suppressClickUntilRef.current) return
         if (holdMode) {
@@ -2842,24 +2884,24 @@ export function MicButton({
         }
         toggle()
       }}
-      onPointerDown={onPointerDown}
-      onPointerMove={onPointerMove}
-      onPointerUp={onPointerUp}
-      onPointerCancel={onPointerCancel}
+      onPointerDown={talk ? undefined : onPointerDown}
+      onPointerMove={talk ? undefined : onPointerMove}
+      onPointerUp={talk ? undefined : onPointerUp}
+      onPointerCancel={talk ? undefined : onPointerCancel}
       onContextMenu={(e) => e.preventDefault()} // 防长按/右键弹出「复制」菜单
       ref={btnRef}
       data-dshvm="mic"
       data-dshvm-wake={wakeStandby ? 'on' : wakeLoading ? 'loading' : 'off'}
       data-dshvm-draft={liveDraft.trim() ? 'text' : 'empty'}
-      aria-label={on ? t('ariaActive') : wakeStandby ? '常开唤醒待机中，点击直接语音输入' : t('ariaEnter')}
+      aria-label={talk?.label ?? (on ? t('ariaActive') : wakeStandby ? '常开唤醒待机中，点击直接语音输入' : t('ariaEnter'))}
       aria-description={wakeStandby ? '说出已配置的任一唤醒词，或点击直接语音输入' : label}
-      aria-pressed={on}
+      aria-pressed={talk?.active ?? on}
       title={
-        on
+        talk?.label ?? (on
           ? holdMode
             ? t('titleHold')
             : t('titleToggle')
-          : wakeStandby ? '常开唤醒待机中；点击直接语音输入' : wakeLoading ? '正在启动常开唤醒' : t('titleEnter')
+          : wakeStandby ? '常开唤醒待机中；点击直接语音输入' : wakeLoading ? '正在启动常开唤醒' : t('titleEnter'))
       }
       style={{
         border: holding
@@ -2868,7 +2910,7 @@ export function MicButton({
             ? holdMode
               ? '1px solid rgba(88, 166, 255, 0.45)'
               : '1px solid rgba(63, 185, 80, 0.45)'
-            : wakeStandby
+            : wakeStandby || talk?.active
               ? '1px solid rgba(63, 185, 80, 0.7)'
               : wakeLoading
                 ? '1px solid rgba(88, 166, 255, 0.45)'
@@ -2879,7 +2921,7 @@ export function MicButton({
             ? holdMode
               ? 'rgba(88, 166, 255, 0.16)'
               : 'rgba(63, 185, 80, 0.16)'
-            : wakeStandby
+            : wakeStandby || talk?.active
               ? 'rgba(63, 185, 80, 0.16)'
               : local === 'pending' || wakeLoading
               ? 'rgba(88, 166, 255, 0.14)'
@@ -2889,11 +2931,11 @@ export function MicButton({
         height: 36,
         padding: 0,
         borderRadius: 999,
-        display: !on && local !== 'pending' && liveDraft.trim() ? 'none' : 'flex',
+        display: !on && !talk?.active && local !== 'pending' && liveDraft.trim() ? 'none' : 'flex',
         alignItems: 'center',
         justifyContent: 'center',
         flex: 'none',
-        color: holding ? 'var(--dsw-alias-state-error-primary)' : on || wakeStandby ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-primary)',
+        color: holding ? 'var(--dsw-alias-state-error-primary)' : on || wakeStandby || talk?.active ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-primary)',
         // 批 H 任务 3：toggle 模式「语音中」绿字加深（#3fb950 → #2ea043）+ fontWeight:600 双保险，
         // 浅色主题下与浅绿底 (rgba 63,185,80,.16) 对比度 ≥ 4.5:1（WCAG AA 文本级）。
         fontWeight: on && !holdMode ? 600 : undefined,
@@ -2914,6 +2956,32 @@ export function MicButton({
       </svg>
     </button>
   )
+
+  if (!sessionId) return renderMic()
+  return (
+    <TalkButton
+      key={sessionId}
+      binding={() => bus.talkBinding(sessionId)}
+      disabled={local !== 'off' || wakeStandby || wakeLoading || holdMode}
+      markSpoken={id => bus.markTalkMessage(id)}
+      renderMic={renderMic}
+      presentStatus={presentTalkStatus}
+      acquire={() => {
+        if (localRef.current !== 'off' || talkMic.current) return undefined
+        const owner = Symbol()
+        talkMic.current = owner
+        stopWakeStandby()
+        bus.setTalkSession(sessionId)
+        return () => {
+          if (talkMic.current !== owner) return
+          talkMic.current = null
+          bus.setTalkSession(null)
+          if (!mountedRef.current) return
+          void startWakeStandby()
+        }
+      }}
+    />
+  )
 }
 
 /** 输入框上方的常驻状态条（仅模式激活时显示）。 */
@@ -2921,33 +2989,30 @@ interface StatusBarProps extends VoiceSlotActions {
   sessionId?: string
 }
 
-/** 会话顶部的后续回复自动播报开关；与麦克风状态独立。 */
+const AUTO_SUMMARY_LABEL = '自动播报摘要'
+const AUTO_SUMMARY_DESCRIPTION = '开启后，自动播报本会话后续回复的摘要。'
+
+/** 会话顶部的摘要播报开关与麦克风状态独立。 */
 export function SpeakerButton({ bus, sessionId }: StatusBarProps): React.ReactElement {
-  const [snapshot, setSnapshot] = useState(() => ({ active: bus.activeSessionId, ui: bus.ui }))
-  useEffect(() => bus.subscribe(setSnapshot), [bus])
+  const [readSessionId, setReadSessionId] = useState(() => bus.ui.readSessionId)
+  useEffect(() => bus.subscribe(({ ui }) => setReadSessionId(ui.readSessionId)), [bus])
   if (!sessionId) return <></>
-  const enabled = snapshot.ui.readSessionId === sessionId
+  const enabled = readSessionId === sessionId
   return (
-    <button type="button" data-dshvm="speaker" aria-label={enabled ? '关闭后续回复自动播报' : '开启后续回复自动播报'}
-      aria-pressed={enabled} title={enabled ? '后续回复将自动播报' : '自动播报已关闭；仍可逐条朗读'}
-      onClick={() => { bus.warmAudio(); void bus.setRead(sessionId, !enabled) }}
-      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 32, height: 32,
-        border: 0, borderRadius: 999, cursor: 'pointer', color: enabled ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-primary)',
-        background: enabled ? 'color-mix(in srgb, currentColor 8%, transparent)' : 'transparent' }}>
-      <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        <path d="M11.5 5.5 7 9H4.5a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1H7l4.5 3.5v-13Z" />
-        {enabled
-          ? <><path d="M15.5 9a4.5 4.5 0 0 1 0 6" /><path d="M18 6.5a8 8 0 0 1 0 11" /></>
-          : <><path d="m16.5 9.5 5 5" /><path d="m21.5 9.5-5 5" /></>}
-      </svg>
-    </button>
+    <SpeechControl key={sessionId} label={AUTO_SUMMARY_LABEL} description={AUTO_SUMMARY_DESCRIPTION}
+      checked={enabled} active={enabled}
+      onAction={() => {
+        bus.warmAudio()
+        return bus.setRead(sessionId, !enabled)
+      }}>
+      <AutoSummaryIcon />
+    </SpeechControl>
   )
 }
 
 /** 每条已完成回复的单次朗读按钮，放在复制按钮旁边。 */
 export function ReplySpeakerButton({ bus, sessionId, messageId }: StatusBarProps & { messageId?: string }): React.ReactElement {
   const [reading, setReading] = useState(() => ({ sessionId: bus.ui.manualReadSessionId, messageId: bus.ui.manualReadMessageId }))
-  const [pending, setPending] = useState(false)
   useEffect(() => bus.subscribe(({ ui }) => {
     setReading((prev) => prev.sessionId === ui.manualReadSessionId && prev.messageId === ui.manualReadMessageId
       ? prev : { sessionId: ui.manualReadSessionId, messageId: ui.manualReadMessageId })
@@ -2955,23 +3020,14 @@ export function ReplySpeakerButton({ bus, sessionId, messageId }: StatusBarProps
   if (!sessionId || !messageId) return <></>
   const active = reading.sessionId === sessionId && reading.messageId === messageId
   return (
-    <button type="button" data-dshvm="reply-speaker" data-dshvm-message-id={messageId}
-      aria-label={active ? '停止朗读这条回复' : '朗读这条回复'} aria-pressed={active}
-      title={active ? '停止朗读这条回复' : '朗读这条回复'} disabled={pending}
-      onClick={() => {
+    <SpeechControl key={messageId} label={active ? '停止朗读这条回复' : '朗读这条回复的全文'}
+      messageId={messageId} active={active}
+      onAction={() => {
         bus.warmAudio()
-        setPending(true)
-        void bus.readOnce(sessionId, messageId, !active).finally(() => setPending(false))
-      }}
-      style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', width: 28, height: 28,
-        padding: 0, border: 0, borderRadius: 6, background: 'transparent', cursor: 'pointer',
-        color: active ? 'var(--dsw-alias-brand-primary)' : 'var(--dsw-alias-label-secondary)' }}>
-      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        {active
-          ? <rect x="7" y="7" width="10" height="10" rx="1.5" />
-          : <><path d="M11.5 5.5 7 9H4.5a1 1 0 0 0-1 1v4a1 1 0 0 0 1 1H7l4.5 3.5v-13Z" /><path d="M15.5 9a4.5 4.5 0 0 1 0 6" /><path d="M18 6.5a8 8 0 0 1 0 11" /></>}
-      </svg>
-    </button>
+        return bus.readOnce(sessionId, messageId, !active)
+      }}>
+      <ReplySpeechIcon active={active} />
+    </SpeechControl>
   )
 }
 
@@ -2999,6 +3055,8 @@ export function ApprovalWatcher({ bus, sessionId, useSessionStatus }: StatusBarP
 
 export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactElement {
   const [b, setB] = useState(() => ({ active: bus.activeSessionId, ui: bus.ui }))
+  const talk = b.ui.talkStatus?.sessionId === sessionId ? b.ui.talkStatus : undefined
+  const isActive = talk?.active ?? b.active === sessionId
   // P1-UX 状态条计时器：会话活跃期间按秒递增；会话切走 / 卸载时清零
   const [elapsedSec, setElapsedSec] = useState(0)
 
@@ -3007,19 +3065,18 @@ export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactE
   }, [bus])
 
   useEffect(() => {
-    if (b.active !== sessionId) {
+    if (!isActive) {
       setElapsedSec(0)
       return
     }
     const id = setInterval(() => setElapsedSec((s) => s + 1), 1000)
     return () => clearInterval(id)
-  }, [b.active, sessionId])
+  }, [isActive, sessionId])
 
-  const isActive = b.active === sessionId
-  if (!isActive) {
+  if (!isActive && !talk) {
     if (sessionId !== b.ui.visibleSessionId || (b.ui.readSessionId !== sessionId && !b.ui.error && !b.ui.ttsNotice && !b.ui.playing && b.ui.wakeStatus === 'off')) return <></>
     return <div role="status" aria-live="polite" style={{ boxSizing: 'border-box', width: '100%', maxWidth: 'var(--dsh-composer-card-max-width)', marginInline: 'auto', padding: '6px 10px', fontSize: 12, color: b.ui.error ? 'var(--dsw-alias-state-error-primary)' : 'var(--dsw-alias-label-secondary)' }}>
-      {b.ui.error ?? b.ui.ttsNotice ?? (b.ui.playing ? '正在播报…' : b.ui.wakeStatus === 'loading' ? '正在加载本地唤醒模型…' : b.ui.wakeStatus === 'on' ? `常开唤醒中 · 说「${splitWakeWords(b.ui.wakeWord).join('」或「')}」开始；点击麦克风可直接输入` : '后续回复自动播报已开启')}
+      {b.ui.error ?? b.ui.ttsNotice ?? (b.ui.playing ? '正在播报…' : b.ui.wakeStatus === 'loading' ? '正在加载本地唤醒模型…' : b.ui.wakeStatus === 'on' ? `常开唤醒中 · 说「${splitWakeWords(b.ui.wakeWord).join('」或「')}」开始；点击麦克风可直接输入` : '自动播报摘要已开启')}
     </div>
   }
 
@@ -3042,14 +3099,14 @@ export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactE
                   ? t('barHold')
                   : t('barListening')
 
-  const bars = Array.from({ length: WAVE_BARS }, (_, i) => b.ui.levels[i] ?? 0)
+  const bars = Array.from({ length: WAVE_BARS }, (_, i) => (talk ? 0 : b.ui.levels[i] ?? 0))
   // P0-UX 双条 SVG 波形：第二组柱形表示 AI 朗读端电平
-  const botBars = Array.from({ length: WAVE_BARS }, (_, i) => b.ui.botLevels[i] ?? 0)
+  const botBars = talk ? [] : Array.from({ length: WAVE_BARS }, (_, i) => b.ui.botLevels[i] ?? 0)
 
   // P1-5 延迟埋点链展示（开发模式）：各相邻阶段耗时 + 说完→首音合计。
   const telParts: string[] = []
   const fmt = (ms: number): string => (ms >= 1000 ? `${(ms / 1000).toFixed(2)}s` : `${Math.round(ms)}ms`)
-  const tel = b.ui.telemetry
+  const tel = talk ? null : b.ui.telemetry
   if (tel) {
     for (let i = 1; i < TELEMETRY_VIEW.length; i++) {
       const cur = tel[TELEMETRY_VIEW[i].stage]
@@ -3062,20 +3119,22 @@ export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactE
     if (begin !== undefined && end !== undefined) telParts.push(`${t('telTotal')} ${fmt(end - begin)}`)
   }
   // 打断确认耗时（打断后独立展示；埋点链已被打断清空，此处单列）。
-  if (b.ui.interruptConfirmMs !== undefined) {
+  if (!talk && b.ui.interruptConfirmMs !== undefined) {
     telParts.push(`${t('interruptConfirm')} ${fmt(b.ui.interruptConfirmMs)}`)
   }
   // 回声诊断（开发模式标定数据）：bulk delay / 回声地板 RMS / 当前残差 RMS。
   // 仅 telemetry 开启时显示——默认关，避免把 AEC 标定数据暴露给普通用户。
-  if (telemetryEnabled && b.ui.echoLevels) {
+  if (!talk && telemetryEnabled && b.ui.echoLevels) {
     const el = b.ui.echoLevels
     telParts.push(
       `AEC delay=${Math.round(b.ui.echoDelayMs ?? 0)}ms floor=${el.floorRms.toFixed(4)} resid=${el.residualRms.toFixed(4)}`,
     )
   }
 
+  const actionStyle = { border: 'none', background: 'transparent', color: '#8b949e', cursor: 'pointer', fontSize: 12, flexShrink: 0 }
   return (
     <div
+      data-dshvm={talk ? 'talk-status' : undefined}
       style={{
         display: 'flex',
         flexDirection: 'column',
@@ -3133,8 +3192,8 @@ export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactE
             />
           ))}
         </span>
-        <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexGrow: 1 }}>
-          {b.ui.error
+        <span role={talk ? talk.error ? 'alert' : 'status' : undefined} style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flexGrow: 1 }}>
+          {talk ? <>{talk.text}{talk.transcript && <span data-dshvm="talk-transcript"> · {talk.transcript}</span>}</> : b.ui.error
             ? b.ui.error
             : b.ui.notice
               ? b.ui.notice
@@ -3154,7 +3213,7 @@ export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactE
                       ? b.ui.ttsNotice
                       : stateText}
         </span>
-        {b.ui.isSpeech === true && (
+        {!talk && b.ui.isSpeech === true && (
           <span
             title={t('vadDetected')}
             style={{
@@ -3189,7 +3248,7 @@ export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactE
             {String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:{String(elapsedSec % 60).padStart(2, '0')}
           </span>
         )}
-        {b.ui.aecOff === true && (
+        {!talk && b.ui.aecOff === true && (
           <span
             title={b.ui.bargeInDetectFallback ? t('bargeInDetectFallback') : t('aecOffHint')}
             style={{
@@ -3206,19 +3265,8 @@ export function VoiceStatusBar({ bus, sessionId }: StatusBarProps): React.ReactE
             {b.ui.bargeInDetectFallback ? t('bargeInDetectFallback') : t('aecOff')}
           </span>
         )}
-        <button
-          onClick={() => {
-            void bus.exit(sessionId!)
-          }}
-          style={{
-            border: 'none',
-            background: 'transparent',
-            color: '#8b949e',
-            cursor: 'pointer',
-            fontSize: 12,
-            flexShrink: 0,
-          }}
-        >
+        {talk?.interrupt && <button type="button" onClick={talk.interrupt} style={actionStyle}>打断</button>}
+        <button type="button" onClick={talk ? talk.exit : () => { void bus.exit(sessionId!) }} style={actionStyle}>
           {t('exit')}
         </button>
       </div>

@@ -35,6 +35,7 @@
     "lib/msedge-tts.cjs",
     "lib/tts-vits-worker.cjs",
     "lib/client.js",
+    "lib/talk-sdk.mjs",
     "assets/kws",
     "lib/sense-worker.mjs",
     "cordis.patch.yml",
@@ -129,27 +130,29 @@
   },
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.4",
-    "react": "^18.2.0",
     "@deepseek-ai/dsh-typert-protocol": "^0.1.7-rc.2 || ^0.2.2-rc.2",
-    "@deepseek-ai/schemastery": "^3.18.4"
+    "@deepseek-ai/schemastery": "^3.18.4",
+    "react": "^18.2.0"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "~4.0.4",
+    "@deepseek-ai/dsh-api-gateway": "0.1.7-rc.2",
+    "@deepseek-ai/dsh-api-remotes": "0.1.7-rc.2",
     "@deepseek-ai/dsh-host-webserver": "0.1.7-rc.2",
     "@deepseek-ai/dsh-llm": "0.1.7-rc.2",
+    "@deepseek-ai/dsh-session": "0.1.7-rc.2",
     "@deepseek-ai/dsh-settings": "0.1.7-rc.2",
+    "@deepseek-ai/dsh-typert-generator": "0.1.7-rc.2",
+    "@deepseek-ai/dsh-typert-protocol": "0.1.7-rc.2",
+    "@deepseek-ai/dsh-typert-registry": "0.1.7-rc.2",
+    "@talk-sdk/web": "file:vendor/talk-sdk-web-0.1.1.tgz",
     "@types/node": "^22.0.0",
     "@types/react": "^19.0.0",
     "@types/ws": "^8.18.0",
     "esbuild": "^0.25.0",
+    "livekit-client": "2.22.3",
     "playwright-core": "^1.62.1",
-    "typescript": "^5.9.2",
-    "@deepseek-ai/dsh-typert-generator": "0.1.7-rc.2",
-    "@deepseek-ai/dsh-typert-registry": "0.1.7-rc.2",
-    "@deepseek-ai/dsh-api-gateway": "0.1.7-rc.2",
-    "@deepseek-ai/dsh-api-remotes": "0.1.7-rc.2",
-    "@deepseek-ai/dsh-session": "0.1.7-rc.2",
-    "@deepseek-ai/dsh-typert-protocol": "0.1.7-rc.2"
+    "typescript": "^5.9.2"
   },
   "keywords": [
     "dsh",

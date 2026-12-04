@@ -1,6 +1,6 @@
 ---
 name: host-policy
-description: 对 SOC 来源为 XX3AG 的资产，使用详情中的 sourceSoftwareId 办理主机外设控制与网络控制策略变更，使用对应 POST /ai/sendHmPolicy 的工具。
+description: 仅办理目标主机自身的外设或网络策略变更，且须由 SOC 核实该主机的来源为 XX3AG。不用于解析访问规则两端的主机名。
 ---
 
 # 主机策略变更

@@ -14,7 +14,7 @@ DSH Web 语音交互插件，npm 包名为 `@aisoc/dsh-voice-hub`。支持语音
 | --- | --- |
 | 语音转文字 | 默认点击麦克风后直接录入，无需说唤醒词；实时识别文字同步显示在输入框，停顿后用定稿替换，可编辑。流式服务失败时改用批量转写。 |
 | 语音确认发送 | 已有草稿时，单独说“发送”“确认发送”或“确认”可提交；启用唤醒词后也无需为发送命令重说唤醒词。发送触发词可在“语音设置”中配置多个，完整短句匹配才触发；留空可关闭语音发送。手动发送始终可用。 |
-| 文字转语音 | 顶部喇叭开启后，每次主模型调用正常完成且含正文时生成一条口语摘要，默认约 30 字，包括工具调用前的正文；每条已完成的助手回复下方还有喇叭，点击朗读该条一次，再点停止。两者与麦克风开关独立。按句合成，可打断。 |
+| 文字转语音 | 会话顶部的 A 加两道声波图标开启后，本会话后续每次正常完成且含正文的主模型调用生成一条口语摘要，默认约 30 字，包括工具调用前的正文。每条已完成的助手回复下方的喇叭朗读该条完整正文，朗读时变为停止图标。两者与麦克风开关独立。按句合成，可打断。 |
 | 语音对话 | 麦克风开启后可连续说话、听回复、插话打断；模型回答仍由 DSH 已配置的对话模型生成。 |
 | 常开唤醒 | 默认关闭。在“语音设置”中填写最多 10 个中文唤醒词并开启“常开唤醒”后，聊天页可见时在浏览器本地待机；说中任一唤醒词才启动 ASR。点击麦克风始终可直接录入。切走标签页或关闭页面即停止待机。 |
 | 待处理事项语音提示 | DSH 出现工具审批、用户问题或计划审阅时，用同一 TTS 服务播报提示；不代替界面上的人工操作。 |
@@ -61,7 +61,9 @@ dsh plugin --profile web add "$PWD" --ignore-scripts
 | 发送触发词 | 最多 10 个、每个最多 32 字，用 `；` 或 `;` 分隔；留空则只手动发送 | 发送；确认发送；确认 |
 | 待处理事项语音提示 | 开关 | 开启 |
 
-插件直接使用四个配置的完整接口地址，不追加固定路径；取消地址中的 `{generationId}` 由插件自动替换为当前合成任务编号，无需手动填写编号。接口路径可以不同，但流式 ASR 消息、批量转写请求与响应、TTS 音频格式仍需与插件兼容。当前适配的合成接口没有音色、语速参数，因此设置页不展示这两项。当前 DSH Web 中，自动播报喇叭位于会话顶部“更多操作”左侧，单次朗读喇叭位于每条助手回复的操作区；麦克风位于输入框发送键旁，空草稿时占据操作位，输入文字后显示 DSH 的发送箭头。设置页只显示开关和文字状态；保存常开唤醒后，聊天框麦克风在本地待机时变为绿色声波图标。顶部喇叭只控制后续回复自动播报，与审批提示开关独立。
+插件直接使用四个配置的完整接口地址，不追加固定路径；取消地址中的 `{generationId}` 由插件自动替换为当前合成任务编号，无需手动填写编号。接口路径可以不同，但流式 ASR 消息、批量转写请求与响应、TTS 音频格式仍需与插件兼容。当前适配的合成接口没有音色、语速参数，因此设置页不展示这两项。麦克风位于输入框发送键旁，空草稿时占据操作位，输入文字后显示 DSH 的发送箭头。设置页只显示开关和文字状态；保存常开唤醒后，聊天框麦克风在本地待机时变为绿色声波图标。
+
+“自动播报摘要”位于会话顶部“更多操作”左侧，开启时显示圆形轮廓，与审批提示开关独立。“朗读这条回复的全文”位于已完成回复的操作区。两个入口都使用随插件打包的内联 SVG，悬停或键盘聚焦时显示提示，按 Esc 关闭提示。
 
 摘要通过独立辅助模型调用生成，不带主 Session 或工具，不进入原生会话历史。`speech-summary` 事件携带来源消息、回合、步骤、目标标签页和生成耗时；该文字原样送入 TTS。`voiceMode.follow` 与 `session.follow` 共用 `/api/remote.mux` WebSocket，下行音频和状态也使用这一连接，不再提供 `/voice-mode/stream` SSE。上行识别和配置接口保持 HTTP/WebSocket 各自用途。
 
@@ -77,24 +79,37 @@ dsh plugin --profile web add "$PWD" --ignore-scripts
 
 字数是模型目标，不强行截断句子。每条摘要增加一次模型调用的费用和等待时间；真实模型的语义保真、字数偏差与播报延迟需要单独评估。
 
+## 与态势共用实时语音
+
+在 Web 实例的 `voice-mode` 配置中填写 `talkTokenUrl`，或为宿主进程设置 `DSH_TALK_TOKEN_URL`。填写态势实际使用的 `/talk-sdk/token` 完整地址后，点击输入区原有的麦克风即可开启实时对话。在 DSH 0.2.2-rc.2 的会话接口上，定稿进入当前会话，回答通过 Talk SDK 0.1.1 流式播出。按住说话模式、常开唤醒和通过快捷键开启的语音输入继续使用原有链路，朗读开关和单次朗读入口仍可独立使用。
+
+定稿、播报状态和打断绑定当前房间内经过 LiveKit 认证的唯一语音代理。DSH 仅接纳该代理发来的语音定稿，并把回答和打断发回该代理。
+
+默认对应态势 VA-03 的语音打断、45 秒空闲超时、服务默认音色和语速。目标预览使用不同音色或语速时，配置 `talkVoiceId`、`talkSpeed` 和 `talkIdleTimeoutMs`。令牌返回相对信令地址时，DSH 将它解析到令牌上游。浏览器走独立反代时，可设置 `talkSignalUrl` 为浏览器可达的 WebSocket 地址。内网证书加入 DSH 宿主的可信证书链，例如设置 `NODE_EXTRA_CA_CERTS`。浏览器也需要信任信令入口的证书，并能连通 LiveKit 的媒体入口。
+
+在同一浏览器环境分别打开两个系统，使用相同的 500 字符以上中英文混合录音，以及包含标点、数字和特殊符号的相同播报原文。保存最终识别文本、语音服务的播报完成事件及实际远端音轨，比较听写内容、读法、起播、是否读全和打断行为。
+
 ## 验证
 
 摘要功能的受控实例验证使用 `test/runtime-summary-probe.ts` 和 `test/runtime-summary-browser.ts`，不需要真实模型凭据。前者仅装载到隔离 DSH 实例，提供确定性模型、可延迟或失败的辅助调用以及 PCM 测试音调；后者检查实际设置页、共用连接、音频解码、取消和历史冷加载。先按本仓库 `runtime/adapters/dsh-container/prepare-verification-home.mjs` 初始化一次性 HOME，以锁定标准镜像装载当前 `lib/` 与 `assets/` 只读卷，再在该实例的 Web profile 中插入探针，并将主模型设置为 `voice-probe/main`。探针模块的 DSH 依赖须解析到同一 Runtime 安装，插件的其余运行依赖由锁文件恢复。
 
-测试配置使用 `ttsEngine: remote`、`asrEngine: remote`、`ttsStreamUrl: http://127.0.0.1:3386/voice-probe/tts`、`ttsCancelUrl: http://127.0.0.1:3386/voice-probe/cancel/{generationId}`，并关闭 `session-title-llm`。编译产物放到仓库外的临时目录，避免进入 Candidate 摘要；浏览器产物所在目录需能解析当前 `playwright-core` 依赖。
+测试配置使用 `ttsEngine: remote`、`asrEngine: remote`，并关闭 `session-title-llm`。合成和取消地址使用隔离实例 Web 启动日志中的基础地址，分别追加 `/voice-probe/tts` 和 `/voice-probe/cancel/{generationId}`。编译产物放到仓库外的临时目录，避免进入 Candidate 摘要；浏览器产物所在目录需能解析当前 `playwright-core` 依赖。
 
 ```bash
-node node_modules/esbuild/bin/esbuild test/runtime-summary-probe.ts --bundle --platform=node --format=esm --packages=external --outfile=/tmp/voice-summary-runtime/probe/probe.mjs
-node node_modules/esbuild/bin/esbuild test/runtime-summary-browser.ts --bundle --platform=node --format=esm --packages=external --outfile=/tmp/voice-summary-runtime/browser.mjs
-node /tmp/voice-summary-runtime/browser.mjs voice-summary-exp016 http://127.0.0.1:3386 /tmp/voice-summary-runtime/evidence/live live
+node_modules/.bin/esbuild test/runtime-summary-probe.ts --bundle --platform=node --format=esm --packages=external --outfile=/tmp/voice-summary-runtime/probe/probe.mjs
+node_modules/.bin/esbuild test/runtime-summary-browser.ts --bundle --platform=node --format=esm --packages=external --outfile=/tmp/voice-summary-runtime/browser.mjs
+voice_probe_base=http://127.0.0.1:3386/assistant
+# 在全新隔离实例验证图标、提示、离线显示和两种播报
+node /tmp/voice-summary-runtime/browser.mjs voice-summary-exp016 "$voice_probe_base" /tmp/voice-summary-runtime/evidence/controls controls
+node /tmp/voice-summary-runtime/browser.mjs voice-summary-exp016 "$voice_probe_base" /tmp/voice-summary-runtime/evidence/live live
 # 重启隔离实例后检查历史，不回放摘要
-node /tmp/voice-summary-runtime/browser.mjs voice-summary-exp016 http://127.0.0.1:3386 /tmp/voice-summary-runtime/evidence/cold cold
+node /tmp/voice-summary-runtime/browser.mjs voice-summary-exp016 "$voice_probe_base" /tmp/voice-summary-runtime/evidence/cold cold
 # 移除 voice-mode profile 条目并重启后检查无插件；恢复条目并重启后检查实际卸载
-node /tmp/voice-summary-runtime/browser.mjs voice-summary-exp016 http://127.0.0.1:3386 /tmp/voice-summary-runtime/evidence/absent absent
-node /tmp/voice-summary-runtime/browser.mjs voice-summary-exp016 http://127.0.0.1:3386 /tmp/voice-summary-runtime/evidence/unload unload
+node /tmp/voice-summary-runtime/browser.mjs voice-summary-exp016 "$voice_probe_base" /tmp/voice-summary-runtime/evidence/absent absent
+node /tmp/voice-summary-runtime/browser.mjs voice-summary-exp016 "$voice_probe_base" /tmp/voice-summary-runtime/evidence/unload unload
 ```
 
-四种模式按注释切换实例状态后分别运行；`unload` 在该隔离实例中直接处置 Cordis 插件，验证卸载清理而非插件管理页操作。复现所用镜像、参数、只读挂载和 profile 补丁保存在对应 Run 的 `evidence/runtime.json` 与 `evidence/installed.patch.yml`。探针只返回固定摘要和音调，不能验证真实模型语义、约 30 字目标的达成率或真实语音听感。下方 `verify:product` 使用浮动的 `@next`，不作为本次锁定 Runtime 的摘要验证依据。
+按注释切换实例状态后分别运行；`unload` 在该隔离实例中直接处置 Cordis 插件，验证卸载清理而非插件管理页操作。复现所用镜像、参数、只读挂载和 profile 补丁保存在对应 Run 的 `evidence/runtime.json` 与 `evidence/installed.patch.yml`。探针只返回固定摘要和音调，不能验证真实模型语义、约 30 字目标的达成率或真实语音听感。下方 `verify:product` 使用浮动的 `@next`，不作为本次锁定 Runtime 的摘要验证依据。
 
 `test/reasoning-wire-probe.mjs` 接受锁定镜像内 pi-ai `dist/api/openai-completions.js` 路径和 DSH `packages/llm/llm-deepseek/lib` 路径，截获真实 SDK 与官方 DeepSeek 适配器的请求，检查各协议关闭思考及主调用默认值，全程不访问模型网络。
 

@@ -423,6 +423,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       'window.dsh={version:1,emit:emit,submit:emit,requestResource:requestResource,setDraft:function(value){if(!settled){draft=safe(value);publishDraft()}},resize:reportSize,get ready(){return ready&&!settled&&!sending},get theme(){return theme},get layout(){return layout},onTheme:null};',
       'window.addEventListener("message",function(event){',
       'if(event.source!==parent)return;var data=event.data;',
+      'if(data&&data.__dshFaultPreviewClosed===1){var trigger=document.querySelector("[data-report-preview]");if(trigger)trigger.focus({preventScroll:true});return}',
       'if(data&&data.__dshUiResourceReply===1){var pending=resourcePending.get(data.id);if(pending){clearTimeout(pending.timer);resourcePending.delete(data.id);data.ok?pending.resolve():pending.reject(new Error(data.message||"文件操作失败"))}return}',
       'if(!data||data.__dshUiHost!==1||data.v!==1)return;',
       'if(data.theme)applyTheme(data.theme);if(data.layout)applyLayout(data.layout);',
@@ -866,6 +867,10 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       '.dsh-ui-html-hint{font-size:12px;color:var(--dsw-alias-brand-primary)}',
       '.dsh-ui-html-frame{position:relative;overflow:hidden;border-radius:6px;background:var(--dsw-alias-bg-base);min-height:0}',
       '.dsh-ui-html-iframe{width:100%;height:100%;border:0;display:block;background:transparent}',
+      '.dsh-fault-report-preview{box-sizing:border-box;position:fixed;inset:0;width:100%;height:100%;',
+      'max-width:none;max-height:none;margin:0;padding:0;overflow:hidden;border:0;',
+      'background:var(--dsw-alias-bg-base,#fff)}',
+      '.dsh-fault-report-preview>iframe{display:block;width:100%;height:100%;border:0}',
       '.dsh-ui-html-fallback,.dsh-ui-html-error,.dsh-ui-html-note{font-size:12px;white-space:pre-wrap;',
       'color:var(--dsw-alias-label-secondary);border:1px dashed var(--dsw-alias-border-l2);border-radius:6px;padding:8px}',
       '.dsh-ui-html-error{color:var(--dsw-alias-state-error-primary);border-style:solid}',
@@ -931,6 +936,172 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       if (await digest(file.data) !== resource.sha256) throw Error('报告文件SHA-256不一致，已停止交付。')
       signal?.throwIfAborted()
       return file.data
+    }
+
+    const faultReportLayout = '<meta name="fault-report-layout" content="2026-12-01">'
+
+    function downloadResource(document, bytes, filename) {
+      const url = URL.createObjectURL(new Blob([bytes], { type: 'text/html; charset=utf-8' }))
+      const link = document.createElement('a')
+      link.href = url
+      link.download = filename
+      link.hidden = true
+      document.body.appendChild(link)
+      link.click()
+      link.remove()
+      setTimeout(() => URL.revokeObjectURL(url), 60000)
+    }
+
+    // Apply the host preview and print controls to verified report bytes.
+    const faultReportActionScript = `(() => {
+  const toolbar = document.querySelector(".report-preview-bar .toolbar-inner")
+  const tools = toolbar.querySelector(".report-tools")
+  const title = document.createElement("h2")
+  const root = document.documentElement
+  const print = tools.querySelector("[data-report-print]")
+  const printView = root.dataset.dshFileAction === "print"
+  title.textContent = printView ? "打印预览" : "报告预览"
+  toolbar.prepend(title)
+  if (printView) {
+    if (document.querySelector(".raw-evidence")) {
+      const label = document.createElement("label")
+      const checkbox = document.createElement("input")
+      checkbox.type = "checkbox"
+      label.className = "fault-print-option"
+      label.append(checkbox, "含原始证据")
+      tools.prepend(label)
+      checkbox.addEventListener("change", () => root.toggleAttribute("data-print-raw", checkbox.checked))
+    }
+    return
+  }
+  const close = toolbar.querySelector("[data-preview-back]")
+  close.textContent = "关闭预览"
+  close.className = "report-action"
+  tools.append(close)
+  const send = action => parent.postMessage({ __dshFaultPreview: 1, action }, "*")
+  print.addEventListener("click", event => {
+    event.stopImmediatePropagation()
+    send("print")
+  }, true)
+  document.addEventListener("keydown", event => {
+    if (event.key === "Escape") send("back")
+  })
+  const status = document.createElement("p")
+  status.setAttribute("role", "status")
+  status.className = "fault-preview-status"
+  status.hidden = true
+  toolbar.parentElement.append(status)
+  addEventListener("message", event => {
+    if (event.source !== parent || event.data?.__dshFaultPreviewStatus !== 1) return
+    status.textContent = event.data.message
+    status.hidden = !status.textContent
+  })
+})()`
+    const faultReportActionHash = 'sha256-rGGc6urM7wdWIse0dtx1UhWvYATxlqBAsTs3V7Xo0+0='
+
+    const faultReportActionStyles = [
+      '.report-preview-bar .toolbar-inner{min-height:0;padding:8px 11px;flex-wrap:wrap;gap:6px 9px}',
+      '.report-preview-bar h2{margin:0;font-size:14px}',
+      '.report-preview-bar .report-tools{flex-wrap:wrap;gap:5px}',
+      '.report-preview-bar .report-tools button{min-height:36px;padding:4px 10px;border:1px solid var(--line);',
+      'border-radius:6px;background:var(--paper);color:var(--ink);font-size:12px;font-weight:500;white-space:nowrap}',
+      '.report-preview-bar .report-tools button:hover{background:var(--page)}',
+      '.fault-print-option{display:flex;align-items:center;gap:5px;padding:0 6px;font-size:12px;cursor:pointer}',
+      '.fault-preview-status{margin:0;padding:4px 11px;color:var(--fault);font-size:12px}',
+      'html[data-dsh-file-action="print"]:not([data-print-raw]) .raw-evidence{display:none}',
+      '@media screen{html[data-dsh-file-action="preview"] .report-preview-bar .toolbar-inner{max-width:none}',
+      'html[data-dsh-file-action="preview"] .report-document{width:100%;margin:0;border:0;border-radius:0;box-shadow:none}}',
+    ].join('')
+
+    function faultReportDocument(html, action) {
+      if (!html.includes(faultReportLayout) || !html.includes('data-fault-view="report"')) {
+        throw Error('当前报告与排故结果的预览版本不一致。')
+      }
+      const scriptPolicy = /(<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src )/u
+      if (!scriptPolicy.test(html)) throw Error('当前报告缺少预览所需的安全策略。')
+      return html.replace(/<html\b/i, `<html data-dsh-file-action="${action}"`)
+        .replace(scriptPolicy, `$1'${faultReportActionHash}' `)
+        .replace('</head>', `<style>${faultReportActionStyles}</style></head>`)
+        .replace('</body>', `<script>${faultReportActionScript}<\/script></body>`)
+    }
+
+    function openReportPrintTab() {
+      const tab = window.open('', '_blank')
+      if (!tab) throw Error('打印预览被浏览器阻止，请允许此页面打开窗口。')
+      tab.opener = null
+      tab.document.title = '全量打印预览'
+      tab.document.body.textContent = '正在核对报告文件…'
+      return tab
+    }
+
+    function showReportPrintTab(tab, bytes, fault) {
+      const document = tab.document
+      const preview = document.createElement('iframe')
+      preview.setAttribute('sandbox', 'allow-scripts allow-modals')
+      preview.title = '全量打印预览'
+      preview.style.cssText = 'display:block;border:0;width:100%;height:100vh'
+      const html = new TextDecoder().decode(bytes)
+      preview.srcdoc = fault ? faultReportDocument(html, 'print') : buildDocument(
+        html.replace(/<html\b/i, '<html data-dsh-file-action="print"'),
+        "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'",
+      )
+      document.body.style.margin = '0'
+      document.body.replaceChildren(preview)
+    }
+
+    function showFaultReportPreview(anchor, bytes, filename, onClose) {
+      const document = anchor.ownerDocument
+      const dialog = document.createElement('dialog')
+      dialog.className = 'dsh-fault-report-preview'
+      dialog.setAttribute('aria-label', '报告预览')
+      const preview = document.createElement('iframe')
+      preview.setAttribute('sandbox', 'allow-scripts allow-modals')
+      preview.referrerPolicy = 'no-referrer'
+      preview.title = '故障排查报告'
+      preview.srcdoc = faultReportDocument(new TextDecoder().decode(bytes), 'preview')
+
+      const host = document.defaultView
+      const onMessage = event => {
+        if (!dialog.open || event.source !== preview.contentWindow || event.data?.__dshFaultPreview !== 1) return
+        if (event.data.action === 'back') dialog.close()
+        if (event.data.action === 'download') downloadResource(document, bytes, filename)
+        if (event.data.action === 'print') {
+          let tab
+          let message = ''
+          try {
+            tab = openReportPrintTab()
+            showReportPrintTab(tab, bytes, true)
+          } catch (error) {
+            tab?.close()
+            message = error.message || '无法打开打印预览。'
+          }
+          preview.contentWindow.postMessage({ __dshFaultPreviewStatus: 1, message }, '*')
+        }
+      }
+      const detach = () => {
+        host.removeEventListener('message', onMessage)
+        dialog.remove()
+        onClose()
+      }
+      const closed = () => {
+        detach()
+        anchor.contentWindow?.postMessage({ __dshFaultPreviewClosed: 1 }, '*')
+      }
+      dialog.addEventListener('close', closed, { once: true })
+      dialog.append(preview)
+      anchor.after(dialog)
+      try {
+        dialog.showModal()
+        host.addEventListener('message', onMessage)
+      } catch (error) {
+        detach()
+        throw error
+      }
+      return () => {
+        dialog.removeEventListener('close', closed)
+        dialog.close()
+        detach()
+      }
     }
 
     /** Required Client services: shared rendering and native file resources. */
@@ -1061,6 +1232,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       const [error, setError] = React.useState(null)
       const [bridgeClosed, setBridgeClosed] = React.useState(false)
       const frameRef = React.useRef(null)
+      const closeFaultPreview = React.useRef(null)
       const recoveredFrame = React.useRef(false)
       // React 状态更新前也必须拒绝同一 iframe 的重复投递。
       const deliveryRef = React.useRef(false)
@@ -1086,14 +1258,18 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
       const html = typeof meta?.html === 'string' ? meta.html : ''
       const embedded = embeddedPresentation(html)
       const business = embedded ? businessKind(meta) : ''
+      const faultPreview = business === 'fault' && html.includes(faultReportLayout)
       const flowWithChat = business === 'asset' || readonly && (business === 'inspection' || business === 'fault')
       const { maxHeight, layout } = useFrameLayout(frameRef, embedded, frameVersion)
       const csp =
         typeof bridge?.info?.csp === 'string'
           ? bridge.info.csp
           : "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'"
-      const doc = React.useMemo(() => buildDocument(html, csp, business), [html, csp, business])
+      const doc = React.useMemo(() => buildDocument(html, csp, faultPreview ? '' : business), [html, csp, business, faultPreview])
       const frameHeight = flowWithChat ? `${height}px` : embedded ? `${Math.min(height, maxHeight)}px` : expanded ? `min(78vh, ${MAX_HEIGHT}px)` : `${height}px`
+
+      React.useEffect(() => () => closeFaultPreview.current?.(),
+        [cardUiId, props.resourceSessionId, meta?.resources?.report?.sha256, frameVersion])
 
       const pushTheme = React.useCallback(() => {
         const frame = frameRef.current
@@ -1180,29 +1356,23 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
           resourceBusy = true
           let popup
           try {
-            if (data.action === 'print') {
-              popup = window.open('', '_blank')
-              if (!popup) throw Error('打印预览被浏览器阻止，请允许此页面打开窗口。')
-              popup.opener = null; popup.document.title = '全量打印预览'; popup.document.body.textContent = '正在核对报告文件…'
-            }
+            const openFaultPreview = data.action === 'preview' && faultPreview && data.key === 'report'
+            if (data.action === 'print') popup = openReportPrintTab()
             const resource = meta.resources[data.key]
             const bytes = await readVerifiedResource(props.readResource, props.resourceSessionId, resource, controller.signal)
             if (disposed) { popup?.close(); return }
-            if (data.action === 'preview') {
+            if (openFaultPreview) {
+              closeFaultPreview.current?.()
+              closeFaultPreview.current = showFaultReportPreview(frame, bytes, resource.filename, () => {
+                closeFaultPreview.current = null
+              })
+            } else if (data.action === 'preview') {
               if (typeof props.openFile !== 'function') throw Error('当前无法打开原生文件预览。')
               props.openFile(resource.file_path)
             } else if (data.action === 'download') {
-              const url = URL.createObjectURL(new Blob([bytes], { type: 'text/html; charset=utf-8' }))
-              const link = document.createElement('a'); link.href = url; link.download = resource.filename; link.hidden = true
-              document.body.appendChild(link); link.click(); link.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000)
+              downloadResource(document, bytes, resource.filename)
             } else {
-              popup.document.body.replaceChildren(); popup.document.body.style.margin = '0'
-              const preview = popup.document.createElement('iframe')
-              preview.setAttribute('sandbox', 'allow-scripts allow-modals'); preview.title = '全量打印预览'
-              preview.style.cssText = 'display:block;border:0;width:100%;height:100vh'
-              const printable = new TextDecoder().decode(bytes).replace(/<html\b/i, '<html data-dsh-file-action="print"')
-              preview.srcdoc = buildDocument(printable, "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; connect-src 'none'; frame-src 'none'; base-uri 'none'; form-action 'none'")
-              popup.document.body.appendChild(preview)
+              showReportPrintTab(popup, bytes, faultPreview && data.key === 'report')
             }
             reply(true)
           } catch (error) { popup?.close(); reply(false, error.message || '文件操作失败。') }
@@ -1242,7 +1412,7 @@ var key=node.textContent.trim();if(Object.hasOwn(labels,key))node.textContent=la
         }
         window.addEventListener('message', onMessage)
         return () => { disposed = true; controller.abort(); window.removeEventListener('message', onMessage) }
-      }, [pushTheme, sendToHost, live, submitted, bridge, sending, props.resourceSessionId, props.readResource, props.openFile, meta?.resources, frameVersion, flowWithChat])
+      }, [pushTheme, sendToHost, live, submitted, bridge, sending, props.resourceSessionId, props.readResource, props.openFile, meta?.resources, frameVersion, flowWithChat, faultPreview])
 
       const status = readonly ? 'static' : live ? 'running' : 'settled'
       const summary = readonly ? t('row.static') : live ? t('row.running') : submitted !== null ? t('row.submitted') : t('row.settled')

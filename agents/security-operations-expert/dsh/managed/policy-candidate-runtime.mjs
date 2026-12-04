@@ -1,4 +1,6 @@
 import { isIPv4 } from 'node:net'
+import { addressFields, isSingleIpPair, policyAddresses } from './policy-addresses.mjs'
+import { candidateTool } from './policy-dispatch-turn.mjs'
 
 export const name = 'policy-candidate-runtime'
 export const inject = ['tools', 'mcpSessionManager']
@@ -17,9 +19,12 @@ const MAX_DETAILS = 80
 const DETAIL_CONCURRENCY = 4
 const protocolPattern = '^[A-Za-z0-9][A-Za-z0-9-]{0,31}$'
 const ipv4 = { type: 'string' }
-// DSH 原生工具使用 JSON Schema 子集，格式和范围由 execute 再校验。
-const parameters = { type: 'object', additionalProperties: false, required: ['srcIp', 'dstIp'], properties: {
-  srcIp: { ...ipv4, description: '源端单个 IPv4。' }, dstIp: { ...ipv4, description: '目的端单个 IPv4。' },
+const legacyAddresses = ['srcIp', 'dstIp']
+// DSH 原生工具使用 JSON Schema 子集；一对地址字段的互斥、非空及地址格式由执行入口校验。
+const parameters = { type: 'object', additionalProperties: false, properties: {
+  ...addressFields,
+  srcIp: { ...ipv4, description: '旧形态兼容：须与 dstIp 配对，且不传地址数组。' },
+  dstIp: { ...ipv4, description: '旧形态兼容：须与 srcIp 配对，且不传地址数组。' },
   protocol: { type: 'string', description: '已知的协议名，未知时省略。' },
   port: { type: 'integer', description: '已知的目的端口（1–65535），未知时省略。' },
 } }
@@ -49,13 +54,15 @@ const text = item => typeof item?.text === 'string' && item.text.length > 0
 const isIp = value => typeof value === 'string' && isIPv4(value)
 const fault = code => Object.assign(new Error(code), { code })
 
-function validate(input) {
-  if (!object(input) || Object.keys(input).some(key => !Object.hasOwn(parameters.properties, key))
-    || !isIp(input.srcIp) || !isIp(input.dstIp)) throw new Error('需要一对合法的源、目的 IPv4；不接受其他查询参数。')
-  const { srcIp, dstIp, protocol, port } = input
+export function policyCandidateInput(input) {
+  if (!object(input) || Object.keys(input).some(key => !Object.hasOwn(parameters.properties, key))) {
+    throw new Error('只接受已声明的流量地址、协议和目的端口。')
+  }
+  const addresses = policyAddresses(input, legacyAddresses)
+  const { protocol, port } = input
   if (protocol !== undefined && (typeof protocol !== 'string' || !new RegExp(protocolPattern, 'u').test(protocol))) throw new Error('协议名格式无效。')
   if (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535)) throw new Error('目的端口必须是 1 到 65535 的整数。')
-  return { srcIp, dstIp, ...(protocol === undefined ? {} : { protocol }), ...(port === undefined ? {} : { port }) }
+  return { ...addresses, ...(protocol === undefined ? {} : { protocol }), ...(port === undefined ? {} : { port }) }
 }
 
 // 一次工具调用固定各组的真实 V2 目录和目标摘要；不读取连接地址或凭据。
@@ -210,9 +217,28 @@ async function checkAsset(read, asset, device) {
   } catch (error) { return { assetId: asset, reason: error.code, unverified: true } }
 }
 
+// 给单条预览复用同一身份与在线校验，不在显式选设备的路径另做寻路。
+export async function verifyPolicyFirewall(manager, deviceId, exec) {
+  if (!deviceKey(deviceId)) return false
+  const read = readThrough(manager, exec)
+  const catalog = await lookupCatalog(read)
+  exec.signal.throwIfAborted()
+  if (catalog.status !== 'read') return false
+  for (const [asset, mapped] of catalog.devices) {
+    if (mapped !== deviceId) continue
+    const detail = await checkAsset(read, asset, mapped)
+    exec.signal.throwIfAborted()
+    return detail.candidate
+  }
+  return false
+}
+
 async function candidateSearch(manager, input, exec) {
   const read = readThrough(manager, exec), details = new Map()
-  const path = await lookupPath(read, input)
+  const { sourceAddresses, destinationAddresses, ...service } = input
+  const path = isSingleIpPair(input)
+    ? await lookupPath(read, { srcIp: sourceAddresses[0], dstIp: destinationAddresses[0], ...service })
+    : { ids: [], status: 'not_queried', reason: 'address_range_outside_single_ip_contract' }
   exec.signal.throwIfAborted()
   const catalog = await lookupCatalog(read)
   exec.signal.throwIfAborted()
@@ -258,11 +284,11 @@ async function candidateSearch(manager, input, exec) {
 
 export function apply(ctx) {
   ctx.tools.register({
-    name: 'discover_policy_firewalls',
-    description: '只读推荐或列出执行防火墙。每项候选均已核实 SOC 防火墙类型、在线状态、ACL/ADD 能力和真实 deviceId；兜底须人工选定。不预览、不建单、不执行。',
+    name: candidateTool,
+    description: '未指定执行防火墙时，按已解析的流量地址只读查候选。两端各为一个单 IPv4 才查路径；含网段或多个地址时只列在线 ACL 新增设备。目录候选须人工选定。不预览、不建单、不执行。',
     parameters, output, timeoutMs: 120_000, isConcurrencySafe: () => true,
     execute(args, exec) {
-      const input = validate(args)
+      const input = policyCandidateInput(args)
       if (!exec?.agent?.session?.id || !exec.callId || !exec.signal) throw new Error('缺少原生工具调用身份。')
       return candidateSearch(ctx.mcpSessionManager, input, exec)
     },

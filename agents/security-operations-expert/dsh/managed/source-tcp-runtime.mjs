@@ -1,5 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isIPv4 } from 'node:net'
+import { setTimeout as delay } from 'node:timers/promises'
+import { stripVTControlCharacters } from 'node:util'
+import { displayBusinessTime } from './business-html.mjs'
 import { selectTroubleshootingRun } from './security-report-source.mjs'
 
 export const name = 'source-tcp-runtime'
@@ -29,8 +32,12 @@ export function context(events, names, sessionId) {
   const candidatesCall = calls.filter(c => c.name === names.candidates && json(c.arguments)?.actionKey === actionKey).at(-1)
   const candidates = resultOf(results.get(candidatesCall?.callId))?.data
   const input = text(user?.data)
-  const comparisonIp = /^(?:请\s*)?按(?:刚才的?|原)(?:排故)?连接从\s*([\d.]+)\s*做旁路\s*TCP\s*探测[。！!\s]*$/iu.exec(input.trim())?.[1]
-  const faultFollowup = !!comparisonIp || /^(?:请\s*)?(?:按|沿用)(?:刚才的?|上一轮的?|原)(?:排故)?连接(?:做|进行|执行)?源端\s*TCP\s*探测[。！!\s]*$/iu.test(input.trim())
+  const request = input.trim()
+  const queryOnly = !!previous && /^(?:请|帮我)?\s*(?:查询|查一下|查看|核对)(?:刚才的?|原|上次的?)(?:旁路|源端)?(?:TCP\s*)?探测(?:结果|状态|进度)[。！？!\s]*$/iu.test(request)
+  const comparisonIp = /^(?:请\s*)?按(?:刚才的?|原)(?:排故)?连接从\s*([\d.]+)\s*做旁路\s*TCP\s*探测[。！!\s]*$/iu.exec(request)?.[1]
+    ?? /^(?:请|帮我)?\s*从\s*((?:\d{1,3}\.){3}\d{1,3})\s*(?:再)?(?:复测|测一下|探测)(?:刚才的?|原来的?|这条|原)(?:排故)?连接[。！!\s]*$/u.exec(request)?.[1]
+  const faultFollowup = !!comparisonIp || /^(?:请\s*)?(?:按|沿用)(?:刚才的?|上一轮的?|原)(?:排故)?连接(?:做|进行|执行)?源端\s*TCP\s*探测[。！!\s]*$/iu.test(request)
+    || /^(?:请|帮我)?\s*从原客户端(?:再)?(?:复测|测一下|探测)(?:(?:刚才的?|原|这条)连接)?[。！!\s]*$/u.test(request)
   let originalPair
   let primary
   if (faultFollowup && names.diagnose && sessionId) {
@@ -60,8 +67,8 @@ export function context(events, names, sessionId) {
   const pairs = [...input.matchAll(/(?<![\d.])(\d{1,3}(?:\.\d{1,3}){3})\s*[:：]\s*(\d{1,5})(?!\d)/g)]
     .map(m => ({ targetIp: m[1], port: Number(m[2]) })).filter(p => isIPv4(p.targetIp) && portValid(p.port))
   const followup = !!previous && (/探|测/.test(input) || /^\s*\d[\d.:：\s,，、]+$/.test(input)) && !/不[再要]?探|不要|取消|仅|只问|为什么|为何|查询|记录|结果|预览|能否|可以吗|吗[？?]?$/.test(input)
-  const active = faultFollowup || current.length > 0 || /源端\s*TCP|diagnose-source-tcp/i.test(input) || followup || (!!candidatesCall && pairs.length > 0 && /^\s*\d[\d.:：\s,，、]+$/.test(input))
-  return { user, turn, calls, results, current, previous, candidatesCall, candidates, input, pairs, followup, active, faultFollowup, originalPair, comparisonIp, primary }
+  const active = queryOnly || faultFollowup || current.length > 0 || /源端\s*TCP|diagnose-source-tcp/i.test(input) || followup || (!!candidatesCall && pairs.length > 0 && /^\s*\d[\d.:：\s,，、]+$/.test(input))
+  return { user, turn, calls, results, current, previous, candidatesCall, candidates, input, pairs, followup, active, queryOnly, faultFollowup, originalPair, comparisonIp, primary }
 }
 
 export function requestBody(body, state) {
@@ -82,11 +89,63 @@ export function receipt(call, result) {
   if (!body || !data || data.actionKey !== actionKey || data.requestId !== body.requestId) return undefined
   const output = json(data.resultJson)
   // 只解析设备实际输出行，不能在 rendered_command 或命令回显中寻找证据。
-  const transcript = output?.transcript?.replaceAll('\\r', '\r').replaceAll('\\n', '\n') ?? ''
-  const observations = transcript.split(/\r?\n/).filter(line => line.startsWith('SOC_TCP_RESULT '))
+  const transcript = typeof output?.transcript === 'string'
+    ? stripVTControlCharacters(output.transcript.replaceAll('\\r', '\r').replaceAll('\\n', '\n')) : ''
+  const observations = transcript.split(/\r?\n/).map(line => line.replace(/^\r+/u, ''))
+    .filter(line => line.startsWith('SOC_TCP_RESULT '))
     .map(line => json(line.slice('SOC_TCP_RESULT '.length)))
     .filter(p => data.finished === true && !!data.executionId && p?.scope === 'SOURCE_TO_TARGET' && p.status === 'EXECUTED' && same(p, body.params))
   return { body, data, output, observation: observations.at(-1) }
+}
+
+export async function observeOriginalTcp(params, verification, user, invoke, signal) {
+  const verified = verification?.source
+  if (verified?.ip !== params.sourceIp || verified.status !== 'AUTHORIZATION_REQUIRED'
+    || verified.provider !== 'SOC' || verified.action !== actionKey) return
+  const unavailable = reason => ({ check: 'endpoint-provider', tool: 'endpoint-observation', observation: { reason } })
+  const dataOf = value => value?.data ?? value?.result?.data ?? value?.result ?? value
+  const candidates = dataOf(await invoke('get_resp_actions_target_candidates', { actionKey }))
+  if (!Array.isArray(candidates)) return unavailable('SOC 未返回可核对的原客户端探测候选。')
+  const matches = candidates.filter(d => d.mode === 'device' && d.ip === params.sourceIp && typeof d.value === 'string' && d.value.trim())
+  if (matches.length !== 1) return unavailable(matches.length ? '原客户端对应多个 SOC 探测候选。' : 'SOC 当前探测候选中缺少原客户端。')
+  const body = requestBody({ actionKey, params, target: { mode: 'device', value: matches[0].value } },
+    { user, candidates: matches, originalPair: params, pairs: [] })
+  const call = { arguments: JSON.stringify({ body }) }
+  const started = Date.now()
+  let probe
+  try {
+    probe = receipt(call, { data: dataOf(await invoke('execute_resp_agent_actions', { body })) })
+  } catch (error) {
+    signal?.throwIfAborted()
+    if (!/超时|timeout|timed out/iu.test(error?.message ?? '')) throw error
+  }
+  // 有界查询原请求；延迟或缺终态时不重新下发。
+  for (let i = 0; i < 5 && !probe?.data.finished; i += 1) {
+    if (i) await delay(1_500 * i, undefined, { signal })
+    const readBack = receipt(call, { data: dataOf(await invoke('get_resp_agent_actions_executions', { requestId: body.requestId })) })
+    if (!readBack) break
+    probe = readBack
+  }
+  const observed = probe?.observation
+  const outcome = { OPEN: 'connected', CONNECTION_REFUSED: 'refused', TIMEOUT: 'timeout', NO_ROUTE: 'no-route' }[observed?.reason]
+  const at = typeof observed?.observedAt === 'string' ? Date.parse(observed.observedAt) : NaN
+  if (!outcome || !(at >= started - 3_000 && at <= Date.now() + 3_000))
+    return unavailable(probe?.data.finished === true ? 'SOC 原客户端执行结束，未取得可核对的本次 TCP 结果。'
+      : 'SOC 原客户端探测未返回终态，沿用原请求查询。')
+  return { check: 'source-access', tool: 'endpoint-observation', observation: {
+    device_ip: params.sourceIp, target_ip: params.targetIp, target_port: params.port, protocol: 'tcp',
+    outcome, provider: 'SOC 源端 TCP 探测', observed_at: observed.observedAt, receipt_id: body.requestId,
+    started_at: new Date(Math.min(started, at)).toISOString(), execution_id: probe.data.executionId,
+    ...(portValid(observed.sourcePort) && { source_port: observed.sourcePort }),
+  } }
+}
+
+function executionReceipt(call, state, queryName) {
+  const requestId = bodyOf(call).requestId
+  const query = state.calls.findLast(item => item.name === queryName && item.seq > call.seq
+    && json(item.arguments)?.requestId === requestId)
+  const readBack = receipt(call, resultOf(state.results.get(query?.callId)))
+  return readBack?.data.finished ? readBack : receipt(call, resultOf(state.results.get(call.callId))) ?? readBack
 }
 
 export function render(receipts, candidates = []) {
@@ -98,7 +157,7 @@ export function render(receipts, candidates = []) {
     const device = candidates.find(d => d.value === r.body.target.value && d.ip === p.sourceIp)
     const rows = [ ['探测结果', valid ? labels[o.reason] : '未完成有效探测，目的端口状态未知'],
       ['源设备', device?.label?.split(' · ')[0] ?? r.body.target.value], ['源 IP', p.sourceIp], ['目的 IP', p.targetIp], ['目的 TCP 端口', p.port] ]
-    if (valid && o.observedAt) rows.push(['探测时间', o.observedAt])
+    if (valid && o.observedAt) rows.push(['探测时间', displayBusinessTime(o.observedAt)])
     const error = r.output?.error
     if (!valid && typeof error === 'string' && error) rows.push(['失败原因', error])
     const sessionError = sessionFailure(r)
@@ -120,12 +179,12 @@ export function render(receipts, candidates = []) {
 export function comparisonSummary(primary, comparison) {
   if (!comparison) return '指定旁路终端未取得有效 TCP 实测。'
   if (comparison.reason !== 'OPEN') return '本次取得指定旁路终端的独立 TCP 结果。'
-  if (!primary) return '旁路 TCP 建连成功，原客户端报障尚未复现。'
+  if (!primary) return '旁路 TCP 建连成功，原客户端尚无直接建连结果。'
   const status = primary.reason === 'OPEN' ? '原客户端此前也已建连成功'
     : ['CONNECTION_REFUSED', 'TIMEOUT', 'NO_ROUTE', 'CONNECT_FAILED'].includes(primary.reason)
       ? '原客户端此前实测建连失败' : '原客户端此前未取得可确认的建连结果'
   const time = typeof primary.observedAt === 'string' && Number.isFinite(Date.parse(primary.observedAt))
-    ? `（${new Date(primary.observedAt).toISOString()}）` : ''
+    ? `（${displayBusinessTime(primary.observedAt)}）` : ''
   return `旁路 TCP 建连成功。${status}${time}。对照结果适用于各自观察时点，核对同期访问条件后再定位影响范围。`
 }
 
@@ -157,6 +216,18 @@ export function apply(ctx) {
     if (!state.active || !names.execute && !state.faultFollowup) return next()
     const available = name => !!name && options.tools?.some(t => t.name === name)
     return (async function* () {
+      if (state.queryOnly) {
+        const call = state.previous, requestId = bodyOf(call).requestId
+        const probe = executionReceipt(call, state, names.query)
+        if (probe?.data.finished) {
+          yield* blocksStream([textBlock(render([probe], Array.isArray(state.candidates) ? state.candidates : []))]); return
+        }
+        const queried = state.calls.some(item => item.turn === state.turn && item.name === names.query && json(item.arguments)?.requestId === requestId)
+        if (!queried && available(names.query)) {
+          yield* blocksStream([callBlock(names.query, { requestId })]); return
+        }
+        yield* blocksStream([textBlock('原探测尚未取得可确认的终态，本轮未重复派发。')]); return
+      }
       if (state.faultFollowup && !state.current.length) {
         if (!state.originalPair) {
           yield* blocksStream([textBlock('缺少可核对的原排故连接，本次未执行探测。')]); return
@@ -180,14 +251,16 @@ export function apply(ctx) {
       }
       if (state.faultFollowup) {
         const call = state.current[0], requestId = bodyOf(call).requestId
-        const query = state.calls.findLast(item => item.turn === state.turn && item.name === names.query && json(item.arguments)?.requestId === requestId)
+        const queries = state.calls.filter(item => item.turn === state.turn && item.name === names.query && json(item.arguments)?.requestId === requestId)
+        const query = queries.at(-1)
         const probe = receipt(call, resultOf(state.results.get(query?.callId))) || receipt(call, resultOf(state.results.get(call.callId)))
         if (probe?.data.finished) {
           const verdict = state.comparisonIp ? comparisonSummary(state.primary, probe.observation) + '\n\n'
             : probe.observation?.reason === 'OPEN' ? '本次未复现 TCP 建连失败。\n\n' : ''
           yield* blocksStream([textBlock(verdict + render([probe], Array.isArray(state.candidates) ? state.candidates : []))]); return
         }
-        if (!query && available(names.query)) {
+        if (available(names.query) && queries.length < 5 && (!query || probe?.data.finished === false)) {
+          if (query) await delay(1_500 * queries.length, undefined, { signal: options.signal })
           yield* blocksStream([callBlock(names.query, { requestId })]); return
         }
         yield* blocksStream([textBlock('原探测未返回可确认的终态，沿用原请求查询。')]); return
@@ -213,7 +286,7 @@ export function apply(ctx) {
           } catch (error) { yield* blocksStream([textBlock(error.message)]); return }
         }
       }
-      const receipts = state.current.map(call => receipt(call, resultOf(state.results.get(call.callId)))).filter(Boolean)
+      const receipts = state.current.map(call => executionReceipt(call, state, names.query)).filter(Boolean)
       if (receipts.some(sessionFailure)) {
         yield* blocksStream([textBlock(render(receipts, Array.isArray(state.candidates) ? state.candidates : []))]); return
       }

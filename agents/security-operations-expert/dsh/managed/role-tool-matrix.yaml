@@ -145,6 +145,8 @@ runtime_capabilities:
     - skill
     - read_attachment_table
     - asset_onboarding
+    - preview_single_acl_change
+    - confirm_single_acl_dispatch
     - inspect_device_status
     - resolve_secops_asset_targets
     - export_security_report

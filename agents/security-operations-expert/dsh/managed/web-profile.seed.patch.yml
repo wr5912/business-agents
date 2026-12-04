@@ -134,6 +134,23 @@
           - get_composition_run
           - get_composition_artifact
           - get_composition_details
+      - id: knowledgebase
+        serverName: knowledgebase
+        description: 按当前业务授权发现、检索和回读知识资料
+        enabled: true
+        # 托管与平台导出按组 ID 替换地址；独立配置使用目标环境实际分组入口。
+        url: https://platform.invalid/hep/mcp/groups/knowledgebase/v2
+        headers: []
+        tools:
+          mode: selected
+          names:
+          - list_knowledge_bases
+          - search_knowledge
+          - read_document
+          - list_documents
+          - wiki_search
+          - wiki_read_page
+          - wiki_index
       groups: []
       # 纳管底层来源仅供高层入口核对。
       sharedToken: ''

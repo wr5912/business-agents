@@ -10,7 +10,7 @@ assert.ok(start > 0 && end > start)
 const callback = source.slice(start, end)
 const { code } = await transform(`
 export function harness() {
- const TAB_ID='tab', activeSessionId='s'
+ const TAB_ID='tab', activeSessionId='s', talkSessionId=null, talkMessages=new Set()
  const ui={readSessionId:null,visibleSessionId:null,manualReadSessionId:'other'}
  const minimumEpoch=new Map(), rejectSeqUpTo=new Map(), lastFinalSeq=new Map(), frameBuffers=new Map()
  let backchannelHoldUntil=0, manualAudioSeen=false, manualPlaybackEnded=false, accept

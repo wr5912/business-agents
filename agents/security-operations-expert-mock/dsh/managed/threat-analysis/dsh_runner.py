@@ -604,7 +604,7 @@ def analyze(incident_id, output_root, config, run_id=None):
             signal.alarm(previous_timer)
 
 
-def pending(output_root, config, page_size=100):
+def pending(output_root, config, page_size=5):
     output = Path(output_root) / 'automation'
     gateway = build_gateway(config, output / 'mcp-raw')
     client = SocJudgementClient(gateway, output)

@@ -328,6 +328,11 @@ export const VoiceSettingsSchema: z<VoiceSettingsValue> = createVoiceSettingsSch
 export interface Config {
   /** 总开关；关闭时拒绝进入语音模式（toggle 返回 403）。 */
   enabled: boolean
+  talkTokenUrl: string
+  talkSignalUrl: string
+  talkVoiceId: string
+  talkSpeed: number
+  talkIdleTimeoutMs: number
   /** 模型缓存目录。 */
   cacheDir: string
   /** 模型上游 host；huggingface.co / hf-mirror.com 均可达（§4 已验证）。 */
@@ -392,6 +397,11 @@ export interface Config {
 
 export const Config: z<Config> = z.object({
   enabled: z.boolean().default(true),
+  talkTokenUrl: z.string().default(''),
+  talkSignalUrl: z.string().default(''),
+  talkVoiceId: z.string().default(''),
+  talkSpeed: z.number().min(0.5).max(2).default(1),
+  talkIdleTimeoutMs: z.number().min(1000).default(45000),
   cacheDir: z.string().default(defaultModelCacheDir()),
   modelHost: z.string().default('https://huggingface.co'),
   ttsEngine: z.union([z.const('edge'), z.const('vits'), z.const('kokoro'), z.const('remote')]).default('remote'),
@@ -804,6 +814,67 @@ export function apply(ctx: Context, config: Config): void {
 
   // --- HTTP 面 ---
   const base = BASE_PATH
+  const talkTokenUrl = config.talkTokenUrl || process.env.DSH_TALK_TOKEN_URL
+  const talkEnabled = config.enabled && !!talkTokenUrl
+  const talkOptions = {
+    idleTimeoutMs: config.talkIdleTimeoutMs,
+    voiceId: config.talkVoiceId || undefined,
+    speed: config.talkSpeed === 1 ? undefined : config.talkSpeed,
+  }
+
+  if (talkEnabled) {
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'exact', path: `${base}/talk/sdk.mjs`,
+      handler: (req, res: ServerResponse) => {
+        if (denyNonLoopback(req, res)) return
+        try {
+          const sdk = readFileSync(new URL('./talk-sdk.mjs', import.meta.url))
+          res.writeHead(200, { 'content-type': 'application/javascript; charset=utf-8', 'cache-control': 'private, no-cache' })
+          res.end(sdk)
+        } catch {
+          respondJson(res, 503, { error: '实时语音组件不可用' })
+        }
+      },
+    }))
+    ctx.effect(() => ctx.webServer.register({
+      kind: 'exact', path: `${base}/talk/token`,
+      handler: async (req, res: ServerResponse) => {
+        if (denyNonLoopback(req, res) || denyCrossOrigin(req, res)) return
+        if (req.method !== 'POST') { respondJson(res, 405, { error: '仅支持 POST 请求' }); return }
+        if (!limiter.hit(`talk-token:${req.socket.remoteAddress}`, 20, 60000)) {
+          respondJson(res, 429, { error: '语音连接请求过多' })
+          return
+        }
+        req.resume()
+        res.setHeader('cache-control', 'no-store')
+        try {
+          const tokenUrl = new URL(talkTokenUrl)
+          if (!['https:', 'http:'].includes(tokenUrl.protocol)) throw new Error('invalid token URL')
+          const upstream = await fetch(tokenUrl, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ ...talkOptions, brain: 'external', interruption: 'voice' }),
+            redirect: 'error',
+            signal: AbortSignal.timeout(8000),
+          })
+          if (!upstream.ok) {
+            respondJson(res, upstream.status === 429 ? 429 : 502, { error: '实时语音令牌服务不可用' })
+            return
+          }
+          const { url, token, room, identity } = await upstream.json()
+          if (![url, token, room, identity].every(value => typeof value === 'string' && value)) throw new Error('invalid token response')
+          const signal = new URL(config.talkSignalUrl || url, tokenUrl)
+          if (signal.protocol === 'https:') signal.protocol = 'wss:'
+          if (signal.protocol === 'http:') signal.protocol = 'ws:'
+          if (!['wss:', 'ws:'].includes(signal.protocol)) throw new Error('invalid signal URL')
+          respondJson(res, 200, { url: signal.href, token, room, identity })
+        } catch (error) {
+          console.warn('[dsh-voice-hub] Talk SDK token request failed:', error instanceof Error ? error.message : String(error))
+          respondJson(res, 502, { error: '无法连接实时语音服务' })
+        }
+      },
+    }))
+  }
 
   ctx.effect(() => ctx.webServer.register({
     kind: 'exact', path: `${base}/summary-models`,
@@ -863,6 +934,8 @@ export function apply(ctx: Context, config: Config): void {
         if (denyNonLoopback(req, res)) return
         respondJson(res, 200, {
             basePath: base,
+            talkEnabled,
+            talkOptions: talkEnabled ? talkOptions : undefined,
             rate: currentRate(),
             voice: currentVoice(),
             senseVoice: vset.senseVoice,

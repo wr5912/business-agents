@@ -13,10 +13,11 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   const patch = yaml.load(readFileSync(new URL('../dsh/managed/security-operations-expert.patch.yml', import.meta.url), 'utf8'), { schema })
   const definitions = new Map(), conditions = new Map(), adapters = new Map()
   const ctx = { tools: { register(tool, options) { definitions.set(tool.name, tool); conditions.set(tool.name, options?.when) }, guard() {} },
-    llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) }, on() {} }
-  for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs']) {
+    sessionProjections: { register: () => ({ stateOf: () => null }) },
+    llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) }, on() {}, effect() {}, provide() {} }
+  for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs', 'policy-preview-runtime.mjs']) {
     const plugin = await import(`../dsh/managed/${path}`)
-    plugin.apply(ctx)
+    await plugin.apply(ctx)
   }
   const delegates = patch.flatMap(item => item.insert ?? [])
     .filter(item => item.name === '@deepseek-ai/dsh-tool-subagent' && item.disabled !== true).map(item => item.config.toolName)

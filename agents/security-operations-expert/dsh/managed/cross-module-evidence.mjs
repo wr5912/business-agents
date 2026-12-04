@@ -43,7 +43,7 @@ function ipIdentity(ip) {
   return new URL(`http://[${address}]`).hostname.slice(1, -1) + (scope < 0 ? '' : ip.slice(scope))
 }
 
-function requestedIps(request) {
+export function requestedIps(request) {
   const ipv6 = [...request.matchAll(/(?:(?:[\da-f]{1,4}:)+|::)[\da-f.:]*(?:%[a-z0-9_.-]+)?/giu)]
     .map(match => ({ index: match.index, ip: match[0].replace(/\.$/u, '') })).filter(({ ip }) => isIP(ip) === 6)
   const withoutV6 = ipv6.reduceRight((text, { index, ip }) => text.slice(0, index) + ' ' + text.slice(index + ip.length), request)

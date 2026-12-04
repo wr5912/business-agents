@@ -16,6 +16,7 @@ import { inventoryTargetForTurn, markNamedAccessSubmitted, namedAccessEndpoints,
   targetBindingProblem, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 import { selectTroubleshootingRun } from './security-report-source.mjs'
 import { blocksStream } from './source-tcp-runtime.mjs'
+import { previewTool, confirmTool } from './policy-dispatch-turn.mjs'
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager', 'llm']
@@ -23,6 +24,22 @@ export const standaloneProjection = 'native-v1'
 
 const CROSS_MODULE_EVIDENCE = 'read_cross_module_evidence'
 const inspectionReadInstruction = read => `请使用巡检分组的 ${read.tool} 读取原运行，参数 ${JSON.stringify(read.arguments)}。`
+// 只禁止原始策略动作；同组的 GET dry-run、原任务回读及应急不属于这条限制。
+// 同时识别组工具原名、旧组成员别名及原来源直连名，由真实注册目录解析实际名称。
+const POLICY_COMPOSITION = 'mcp__policy-response-acceptance__policy_change'
+const RAW_POLICY_MCP_TOOLS = Object.entries({
+  'ai-soc-ingest': [
+    'preview_admin_dispatch_task', 'create_admin_dispatch_task', 'precheck_admin_dispatch_task',
+    'submit_admin_dispatch_task', 'execute_admin_dispatch_task', 'rollback_admin_dispatch_task',
+  ],
+  'ai-soc-framework': ['approve_workflow_task'],
+}).flatMap(([source, operations]) => operations.flatMap(operation => [
+  `mcp__policy-response__${operation}`,
+  `mcp__policy-response__${source}__${operation}`,
+  `mcp__policy-response__mcp__${source}__${operation}`,
+  `mcp__${source}__${operation}`,
+]))
+
 export const TOOL_ROUTES = Object.freeze({
   workspace: Object.freeze([
     'read',
@@ -35,14 +52,10 @@ export const TOOL_ROUTES = Object.freeze({
   attachment: Object.freeze(['read_attachment_table']),
   policyResponse: Object.freeze([
     'discover_policy_firewalls',
-    'mcp__policy-response-acceptance__policy_change',
+    previewTool,
+    confirmTool,
+    POLICY_COMPOSITION,
     'mcp__policy-response-acceptance__emergency_action',
-    'mcp__policy-response__preview_admin_dispatch_task',
-    'mcp__policy-response__create_admin_dispatch_task',
-    'mcp__policy-response__precheck_admin_dispatch_task',
-    'mcp__policy-response__submit_admin_dispatch_task',
-    'mcp__policy-response__execute_admin_dispatch_task',
-    'mcp__policy-response__rollback_admin_dispatch_task',
     'mcp__policy-response__execute_resp_agent_actions',
     'mcp__policy-response__search_graph_assets',
     'mcp__policy-response__get_graph_resolve_ip_host',
@@ -157,6 +170,7 @@ export const TOOL_ROUTES = Object.freeze({
     'create_correlate_incident_judgement_fail',
   ].map(operation => `mcp__${source}__${operation}`))),
   denied: Object.freeze([
+    ...RAW_POLICY_MCP_TOOLS,
     'mcp__troubleshooting__list_troubleshooting_playbooks',
     'mcp__troubleshooting__start_diagnosis',
     'mcp__troubleshooting__get_diagnosis_result',
@@ -619,6 +633,8 @@ export function createSecurityOperationsGuard(options = {}) {
   const registeredMcp = options.registeredMcp ?? (() => false)
   const writableWorkspace = canWriteWorkspace(environment)
   const discoveryAdmission = options.discoveryAdmission ?? (() => false)
+  const denyManagedPolicyWrite = options.denyManagedPolicyWrite ?? (() => false)
+  const mode = environment.DSH_HARNESS_MODE === 'authoring' ? 'authoring' : 'verification'
   const responseInputs = new WeakMap()
   const beginTurn = () => {}
 
@@ -654,7 +670,7 @@ export function createSecurityOperationsGuard(options = {}) {
       && /^(?:report|chat|details)(?:\.(?:html|json))?$/iu.test(exec.arguments?.artifactId ?? '')) {
       return '完整报告请用 export_security_report 交付同一 Run。核对具体事实时按真实节点分页读取明细'
     }
-    if (/^mcp__policy-response(?:-acceptance)?__|^mcp__troubleshooting-compositions__diagnose_/u.test(tool)) {
+    if (tool === previewTool || tool === confirmTool || /^mcp__policy-response(?:-acceptance)?__|^mcp__troubleshooting-compositions__diagnose_/u.test(tool)) {
       if (asksForRecoveryCandidates(userText(activeUserTurn(agent)?.user))) {
         return '恢复候选需要同一异常连接的真实现状与时间证据。当前轮仅允许只读核对连接事实'
       }
@@ -690,8 +706,13 @@ export function createSecurityOperationsGuard(options = {}) {
       if (depth > 0) return '角色子 Agent 不得加载额外 Skill 扩大能力'
       return undefined
     }
+    if (tool === POLICY_COMPOSITION || /^mcp__.+__policy_change$/u.test(tool)) {
+      if (depth !== 0) return '策略变更由主 Agent 调用'
+      if (denyManagedPolicyWrite(exec)) return '此单条 ACL 须经本地草案确认，不允许直接调用组合、换入口或重放旧指纹。'
+    }
     if (POLICY_RESPONSE_TOOLS.has(tool)) {
       if (depth !== 0) return '策略、应急与目标查询由主 Agent 调用'
+      if (tool === confirmTool && exec.parent) return '仅允许主会话直接调用单条 ACL 确认'
       return undefined
     }
     if (DELEGATE_TOOLS.has(tool)) {
@@ -846,6 +867,10 @@ export function apply(ctx, _config, dependencies = {}) {
     registeredMcp: (exec, expected) => (!expected || actualName(expected) === exec.name)
       && Boolean(ctx.tools.get(exec.name, exec.agent)),
     discoveryAdmission: exec => ctx.get?.('assetDiscoveryAdmission')?.allows(exec) === true,
+    denyManagedPolicyWrite: exec => {
+      const admission = ctx.get?.('policyDispatchAdmission')
+      return admission ? admission.denies(exec) : exec.arguments?.stop === 'apply' && isRecord(exec.arguments.changes)
+    },
     trustedRuntime: (exec, domain) => {
     const tool = ctx.tools.get(exec.name, exec.agent)
     return tool?.[Symbol.for(`security-operations.${domain}.runtime`)] === true

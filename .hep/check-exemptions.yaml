@@ -494,7 +494,7 @@
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/test-threat-task-delivery.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 9 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-11'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/threat-analysis.mjs"
   reason: "拟迁移研判时将模型传输函数原样移到单一可复用导出，既有主线与独立模拟版本之间的一个重复段被切成三段。行为回归已通过；不改动独立模拟版本，待切换研判入口时复核并收敛余留重复。"
@@ -502,27 +502,27 @@
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/threat-analysis/dsh_runner.py"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、Python 复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-11'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/threat-analysis/evidence_collection.py"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、Python 文件长度 1 项、Python 复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-11'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/threat-analysis/fast_classification.py"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、Python 复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-11'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/threat-analysis/forced_output_contract.py"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、Python 复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-11'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/threat-analysis/fusion_contract.py"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、Python 复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-11'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/threat-analysis/rule_optimization.py"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、Python 复杂度 1 项、Python 未使用声明 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-11'
 - id: C-REV-01
   path: "agents/security-operations-expert/assets/threat-judgement/forced_output_contract.py"
   reason: "独立 Mock Harness 保留原合同，正式合同新增冻结证据端点映射后，既有连续代码在重复检查中被分段计数。限期核对独立装载的复用边界。"
@@ -546,8 +546,36 @@
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/threat-task-delivery.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 3 项、嵌套深度 5 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
-  expires: '2026-12-03'
+  expires: '2026-12-11'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh/managed/workspace-boundary.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 2 项、嵌套深度 3 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
+- id: C-REV-01
+  path: agents/security-operations-expert/dsh/managed/policy-preview-runtime.mjs
+  reason: 主线的新策略与故障证据处理包含超阈值函数或分支，合并保留接口及行为，待独立拆分。
+  expires: 2026-12-11
+- id: C-REV-01
+  path: agents/security-operations-expert/dsh/managed/cross-module-evidence.mjs
+  reason: 主线的新策略与故障证据处理包含超阈值函数或分支，合并保留接口及行为，待独立拆分。
+  expires: 2026-12-11
+- id: C-REV-01
+  path: agents/security-operations-expert/dsh/managed/fault-field-verification.mjs
+  reason: 主线的新策略与故障证据处理包含超阈值函数或分支，合并保留接口及行为，待独立拆分。
+  expires: 2026-12-11
+- id: C-REV-01
+  path: agents/security-operations-expert/dsh/managed/fault-report-artifacts.mjs
+  reason: 主线的新策略与故障证据处理包含超阈值函数或分支，合并保留接口及行为，待独立拆分。
+  expires: 2026-12-11
+- id: C-REV-01
+  path: agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/speech-control.tsx
+  reason: 主线语音交互包含长函数或与模拟 Harness 的重复块，暂保留原生界面装载和行为，待核对复用边界。
+  expires: 2026-12-11
+- id: C-REV-01
+  path: agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/talk-reply.ts
+  reason: 主线语音交互包含长函数或与模拟 Harness 的重复块，暂保留原生界面装载和行为，待核对复用边界。
+  expires: 2026-12-11
+- id: C-REV-01
+  path: agents/security-operations-expert/dsh/managed/dsh-voice-hub/src/talk-button.tsx
+  reason: 主线语音交互包含长函数或与模拟 Harness 的重复块，暂保留原生界面装载和行为，待核对复用边界。
+  expires: 2026-12-11

@@ -7,16 +7,20 @@ async function client(relative) {
   const slots = [], definitions = []
   let plugin
   const noop = () => () => {}
+  const React = { createElement: (type, props, ...children) => ({ type, props, children }),
+    useMemo: run => run(), useRef: current => ({ current }), useEffect: noop, useState: initial => [initial, noop] }
   const window = { addEventListener: noop, removeEventListener: noop,
-    __ModuleLoader__: { load(definition) { plugin = definition.factory(() => ({ createElement: noop })) } } }
+    __ModuleLoader__: { load(definition) { plugin = definition.factory(() => React) } } }
   vm.runInNewContext(await readFile(new URL('../dsh/managed/' + relative, import.meta.url), 'utf8'), {
     window, document: { addEventListener: noop, removeEventListener: noop }, Map, Set, WeakSet,
   }, { filename: relative })
-  plugin.apply({ effect: callback => callback(), locale: { register: noop },
+  plugin.apply({ effect: callback => callback(), locale: { register: noop }, inject: noop,
     slots: { inject: (_name, callback) => callback(), register: (options, component) => { slots.push({ options, component }); return noop() } },
     get: () => ({ events: { register: definition => { definitions.push(definition); return noop() } } }),
   })
-  return { select: slots.find(slot => slot.options.name === 'conversation.chat.turnTail').options.select, definition: definitions[0] }
+  const definition = definitions[0]
+  const cards = slots.find(slot => slot.options.name === 'conversation.chat.turnTail' && slot.options.id !== 'security-threat-report-download')
+  return { select: cards.options.select, definition, slots }
 }
 
 const meta = kind => ({ schema_version: 'security-report/v1', kind, session_id: 'session-fixture',
@@ -66,4 +70,25 @@ for (const path of ['dsh-ui-html/lib/client.js', 'security-report-download/clien
   const inspection = replay('inspection')
   assert.equal(inspection.selected, null, '巡检继续保留原来的消息序号条件')
   assert.equal(inspection.select(inspection.owner(75)).length, 1)
+})
+
+test('新旧内联故障报告都只在面板中显示入口，资源不匹配时保留独立入口', async () => {
+  const { slots } = await client('security-report-download/client.js')
+  const tool = slots.find(slot => slot.options.name === 'tool.call.toolview').component
+  const receipt = meta('fault')
+  const resource = { session_id: receipt.session_id, file_path: receipt.file_path, sha256: receipt.sha256, bytes: receipt.bytes }
+  const render = (html, report = resource, presentation = receipt.presentation) => tool({
+    toolName: 'export_security_report', phase: 'result', callId: 'report',
+    block: { kind: 'tool-result', name: 'export_security_report', callId: 'report', isError: false,
+      meta: { ...receipt, html, presentation, resources: { report } } },
+    t: key => key, inConversationBody: true, sessionId: receipt.session_id,
+    useSession: select => select({ sessionId: receipt.session_id, removed: false }),
+  })
+  const old = '<main data-fault-report-actions="embedded-v1">旧版</main>'
+  const current = '<meta name="fault-report-layout" content="2026-12-01"><main>新版</main>'
+  assert.equal(render(old), null)
+  assert.equal(render(current), null)
+  assert.equal(render(current, { ...resource, bytes: 1 }).props['data-security-report'], 'fault')
+  assert.equal(render('<main>无预览入口</main>').props['data-security-report'], 'fault')
+  assert.equal(render(current, resource, { ...receipt.presentation, run_id: 'other-run' }).props['data-security-report'], 'fault')
 })
