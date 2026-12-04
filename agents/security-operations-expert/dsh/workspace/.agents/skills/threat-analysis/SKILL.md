@@ -24,8 +24,8 @@ description: "用于 SOC 威胁研判咨询、事件候选查询、单件或批�
 ## 发现候选并发起研判
 
 1. **确定事件。** 用户明确要求研判且已给出有效的 `INC-YYYYMMDD-NNNNNN` 时，原样使用，不先查候选。未给事件 ID 时，按用户提供的条件查候选，展示事件身份、时间、筛选或排序依据及实际分页范围；未指定时间，不自行补设。已明确要求研判且只有一个可核实的匹配事件时，直接继续。
-2. **按用户选择取证。** “刚才第一个”或“前三个”只对应已展示的同一批合格候选及其顺序。查不到、查询失败、结果缺页或数量不足时分别说明。去重后按选择顺序逐案调用 `prepare_threat_evidence({incident_id})`，每批最多 10 件。不同请求不合并。只读、仅预览或已取消的请求不认领。收到「按待研判队列顺序办理一件威胁事件」时，沿只读候选当前页顺序办理。只有回执明确为认领冲突 409 且允许跳过，才尝试当前页下一件。认领成功即停止选案。固定实现或合同校验在启动前拒绝时，停止该事件本轮操作，按事件 ID 说明取证未启动。
-3. **按取证回执研判。** `status=full` 时，按本 Skill 的「五源研判输入与输出」使用当前会话模型和该次返回的 `evidence` 形成结构化基础结果。证据只来自本次冻结快照。若基础结果置信度严格低于 `low_confidence_threshold`，再按规范评估最多两条自然语言规则优化建议。名单快判 `status=fast` 直接使用冻结名单结论，跳过模型研判和规则建议。`status=failure` 表示已认领但证据不足。`rejected` 或 `unknown` 停在认领或取证回执，按下文回查条件处理。
+2. **按用户选择取证。** “刚才第一个”或“前三个”只对应已展示的同一批合格候选及其顺序。查不到、查询失败、结果缺页或数量不足时分别说明。去重后按选择顺序逐案调用 `prepare_threat_evidence({incident_id})`，每批最多 10 件。不同请求不合并。只读、仅预览或已取消的请求不认领。收到「按待研判队列顺序办理一件威胁事件」时，直接调用 `prepare_threat_evidence({next_pending:true})`。编排按 SOC 当前页顺序认领一件，收到明确的业务认领冲突 409 后才换下一件。固定实现或合同校验在启动前拒绝时，说明取证未启动并结束本轮。
+3. **按取证回执研判。** `status=full` 时，按本 Skill 的「五源研判输入与输出」使用当前会话模型和该次返回的 `evidence` 形成结构化基础结果。证据只来自本次冻结快照。若基础结果置信度严格低于 `low_confidence_threshold`，再按规范评估最多两条自然语言规则优化建议。名单快判 `status=fast` 直接使用冻结名单结论，跳过模型研判和规则建议。`status=failure` 表示已认领但证据不足。`empty`、`select_failed`、`rejected` 或 `unknown` 按同案回执交付当前状态，必要时按事件编号核对 SOC。
 4. **用同一会话提交。** 使用原取证 `run_id` 调用 `submit_threat_judgement`，把 `outcome` 作为 JSON 对象传入。五源结果的 `outcome` 为 `{kind:"result_v2", decision, suggestions?}`。编排从原取证读取证据指纹、事件身份和引用原值，生成报告并回写 SOC。名单快判提交 `{kind:"fast"}`。已认领但无法完成时，提交 `{kind:"failure", reason:"EvidenceUnavailable"}`，或按实际原因用 `ModelUnavailable`、`NoValidJudgement`。规则建议只归档到原研判。
 
    `outcome` 和其中的 `decision` 都用原生对象，不给对象套引号。`claims` 只填在 `decision.claims`。可选字段没有值时省略，不传 `null`。只有回执明确说提交编排尚未启动且允许纠正时，才用同一取证 `run_id` 和已有结论按提示纠正参数并再提交一次。
@@ -106,4 +106,4 @@ confidence_score 表示当前 verdict 的可信程度，不是恶意概率。综
 
 仅在五源基础结果的置信度低于取证回执阈值后考虑。先找导致低置信度的已观察事实或原规则与实际行为之间的具体差异，再给出条件性优化方向、影响范围和可核对的证据。缺少充分依据时可省略建议。候选最多两条。
 
-`outcome.suggestions` 为 `{items}`，编排填入事件身份。每项只有 `rule_level`、`suggestion`、`impact_scope`、`evidence_refs`。层级为“检测规则”或“关联规则”。`suggestion` 写具体方向，`impact_scope` 写影响范围，`evidence_refs` 使用同次快照中实际存在的非空业务值的绝对 JSON Pointer，例如 `/five_source/enriched_context/edr_detail/entities/0`。可以省略 `outcome.suggestions`。若提交空 `items`，须附 `no_suggestion_reason` 对象，`kind` 为 `data_insufficient`、`no_rule_issue` 或 `no_safe_adjustment`，`detail` 填写具体中文原因。建议只用于报告及原研判记录。
+`outcome.suggestions` 为 `{items}`，编排填入事件身份。每项只有 `rule_level`、`suggestion`、`impact_scope`、`evidence_refs`。层级为“检测规则”或“关联规则”。`suggestion` 写具体方向，`impact_scope` 写影响范围，`evidence_refs` 使用本案 `evidence_references` 给出的非空业务证据编号。可以省略 `outcome.suggestions`。若提交空 `items`，须附 `no_suggestion_reason` 对象，`kind` 为 `data_insufficient`、`no_rule_issue` 或 `no_safe_adjustment`，`detail` 填写具体中文原因。建议只用于报告及原研判记录。

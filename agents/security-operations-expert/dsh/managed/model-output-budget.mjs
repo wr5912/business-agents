@@ -64,10 +64,23 @@ export function apply(ctx) {
     let context = { module: null, operation: null, context_window: null }
     try { context = position(current.agent.session.snapshotEvents()) } catch { /* Observation is optional. */ }
     return (async function* () {
-      const started = Date.now()
+      const started = performance.now()
       let usage = null, finish_reason = 'consumer-closed'
+      let first_delta_ms = null, text_bytes = 0, reasoning_bytes = 0
+      const delta_counts = { reasoning: 0, text: 0, tool_call: 0 }
       try {
         for await (const chunk of next()) {
+          if (chunk.type === 'text-delta' || chunk.type === 'reasoning-delta' || chunk.type === 'tool-call-delta') {
+            first_delta_ms ??= Math.round(performance.now() - started)
+            if (chunk.type === 'tool-call-delta') delta_counts.tool_call++
+            else if (chunk.type === 'text-delta') {
+              delta_counts.text++
+              text_bytes += Buffer.byteLength(chunk.text ?? '')
+            } else {
+              delta_counts.reasoning++
+              reasoning_bytes += Buffer.byteLength(chunk.text ?? '')
+            }
+          }
           if (chunk.type === 'usage') usage = Object.fromEntries(Object.entries(chunk.usage ?? {})
             .filter(([key, value]) => ['inputTokens', 'outputTokens', 'totalTokens', 'cacheReadTokens', 'cacheWriteTokens', 'reasoningTokens'].includes(key) && Number.isFinite(value)))
           if (chunk.type === 'finish') finish_reason = chunk.reason.kind
@@ -82,7 +95,8 @@ export function apply(ctx) {
             turn: current.turn, step: current.step, module: context.module, operation: context.operation,
             provider: request.provider ?? null, model: request.model ?? null,
             requested_max_tokens: request.maxTokens ?? null, context_window: context.context_window,
-            usage, finish_reason, duration_ms: Date.now() - started }))
+            usage, finish_reason, first_delta_ms, delta_counts, text_bytes, reasoning_bytes,
+            duration_ms: Math.round(performance.now() - started) }))
         } catch { /* Diagnostic delivery cannot interrupt the business stream. */ }
       }
     })()

@@ -17,7 +17,8 @@
       用户不知道对象时先查询候选，承接本会话已经查明的设备和证据，不重复要求用户提供内部 ID。
       仅预览不保存；仅草稿不提交。多条策略由组合按原接口 changes 合同批量处理，不创建本地任务或控制台账。
       外部写入结果未知时，有真实查询能力才按原任务 ID 或 requestId 核对；主机服务只有两个POST时保留未知，不编造查询或重放。
-      威胁研判使用 threat-analysis Skill。手工研判直接走当前已发现的 threat-compositions 工具，不委派、不调用底层写接口。回执不明时按 Skill 只读核对，以事件 ID 向用户说明状态。
+      用户要求周期研判未处理威胁事件时，直接使用 DSH 原生 schedule_create，选择当前会话 this_session，执行正文填写“按待研判队列顺序办理一件威胁事件”。用原生任务回执确认安排。
+      单次威胁研判使用 threat-analysis Skill 和当前已发现的 threat-compositions 工具，不委派、不调用底层写接口。回执不明时按 Skill 只读核对，以事件 ID 向用户说明状态。
       故障排查先加载fault-analysis Skill；普通单资产事实仍走授权SOC只读查询。
       完整访问异常、设备不在线分别优先走实际目录中的troubleshooting-compositions只读原生编排
       diagnose_business_access、diagnose_device_offline；仅主Agent可创建这两种只读组合Run。

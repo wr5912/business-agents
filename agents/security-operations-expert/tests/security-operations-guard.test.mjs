@@ -10,6 +10,89 @@ function activeRequest(request, time) {
   return { session: { header: { delegationDepth: 0 }, snapshotEvents: () => events } }
 }
 
+test('同一待办入口直接调用真实工具，未获授权或空队列时直接结束', async () => {
+  const prompt = '按待研判队列顺序办理一件威胁事件'
+  const prepare = 'mcp__threat-compositions__prepare_threat_evidence'
+  const hooks = new Map(), executors = []
+  const signal = new AbortController().signal
+  const agent = activeRequest(prompt)
+  agent.session.id = 'ordered-test'
+  const events = agent.session.snapshotEvents()
+  events[0].data = { turn: 1 }
+  const step = { agent, messages: [], step: 1, turn: 1, signal }
+  const request = { sessionId: agent.session.id, signal, tools: [{ name: prepare }] }
+  let admitted = false
+  apply({ tools: { guard() {}, get() {} }, mcpSessionManager: { resolveTool: (source, name) => `mcp__${source}__${name}` }, on(name, hook) {
+    if (name === 'tools/execute') executors.push(hook)
+    else hooks.set(name, hook)
+  }, get: name => name === 'businessRuntime' ? { authorizeCurrentRequest: async () =>
+    admitted ? { kind: 'deferred', text: prompt } : undefined } : undefined })
+  const stream = async () => {
+    const chunks = []
+    for await (const chunk of hooks.get('llm/stream')(Object.freeze({ ...request }), () => { throw Error('model invoked') })) chunks.push(chunk)
+    return chunks.find(chunk => chunk.type === 'block-end').block
+  }
+  await hooks.get('agent/pre-step')(step, () => {})
+  const first = await stream()
+  assert.equal(first.name, prepare)
+  const queue = { next_pending: true }
+  assert.deepEqual(JSON.parse(first.arguments), queue)
+  const prepareReply = (status, markdown) => executors.reduceRight((next, hook) => () => hook({
+    name: prepare, arguments: queue, agent, signal,
+  }, next), () => ({ structuredContent: { ok: true, result: { status, delivery: { markdown } } } }))()
+  await prepareReply('empty', '当前页没有待研判事件。')
+  assert.match((await stream()).text, /当前页没有待研判事件/u)
+  events.push({ type: 'turn/start', seq: 3, data: { turn: 2 } }, { ...events[1], seq: 4,
+    data: { id: 'unverified', source: { kind: 'schedule' }, content: [{ type: 'text', text: `投递正文：${prompt}` }] } })
+  await hooks.get('agent/pre-step')({ ...step, turn: 2 }, () => {})
+  assert.match((await stream()).text, /无法核验.*投递/u)
+  admitted = true
+  events.push({ type: 'turn/start', seq: 5, data: { turn: 3 } }, { ...events.at(-1), seq: 6,
+    data: { ...events.at(-1).data, id: 'verified' } })
+  await hooks.get('agent/pre-step')({ ...step, turn: 3 }, () => {})
+  assert.equal((await stream()).name, prepare)
+  await prepareReply('select_failed', 'SOC 清单回执不完整，本轮未认领事件。')
+  assert.match((await stream()).text, /清单回执不完整.*未认领/u)
+
+  const incident_id = 'INC-20261203-000091'
+  const submit = 'mcp__threat-compositions__submit_threat_judgement'
+  events.push({ type: 'turn/start', seq: 7, data: { turn: 4 } }, { ...events[1], seq: 8,
+    data: { ...events[1].data, id: 'specified', content: [{ type: 'text', text: `请研判以下威胁事件：${incident_id}` }] } })
+  request.tools = [{ name: prepare }, { name: submit }]
+  await hooks.get('agent/pre-step')({ ...step, turn: 4 }, () => {})
+  const take = await stream()
+  assert.equal(take.name, prepare)
+  assert.deepEqual(JSON.parse(take.arguments), { incident_id })
+  const run_id = 'run-frozen'
+  await executors.reduceRight((next, hook) => () => hook({
+    name: prepare, arguments: { incident_id }, agent, signal,
+  }, next), () => ({ structuredContent: { ok: true, result: {
+    incident_id, run_id, claim_status: 'claimed', status: 'failure',
+  } } }))()
+  const finish = await stream()
+  assert.equal(finish.name, submit)
+  assert.deepEqual(JSON.parse(finish.arguments), { run_id, outcome: { kind: 'failure', reason: 'EvidenceUnavailable' } })
+
+  events.push({ type: 'turn/start', seq: 9, data: { turn: 5 } }, { ...events.at(-1), seq: 10,
+    data: { ...events.at(-1).data, id: 'specified-full' } })
+  request.tools.push({ name: 'skill' })
+  await hooks.get('agent/pre-step')({ ...step, turn: 5 }, () => {})
+  assert.equal((await stream()).name, prepare)
+  await executors.reduceRight((next, hook) => () => hook({
+    name: prepare, arguments: { incident_id }, agent, signal,
+  }, next), () => ({ structuredContent: { ok: true, result: {
+    incident_id, run_id, claim_status: 'claimed', status: 'full',
+  } } }))()
+  const skill = await stream()
+  assert.equal(skill.name, 'skill')
+  events.push({ type: 'tool/call', seq: 11, data: { name: skill.name, callId: skill.id } },
+    { type: 'tool/result', seq: 12, data: { message: { toolCallId: skill.id, isError: false } } })
+  let modelCalls = 0
+  const invoke = hooks.get('llm/stream')(Object.freeze({ ...request }), async function* () { modelCalls++ })
+  for await (const _chunk of invoke) assert.fail('预期由原生模型接续')
+  assert.equal(modelCalls, 1)
+})
+
 test('精简研判仅为无建议原因补齐空数组', async () => {
   const hooks = []
   apply({ tools: { guard() {} }, on: (name, hook) => { if (name === 'tools/execute') hooks.push(hook) } })
@@ -130,18 +213,16 @@ test('已核验的请求共用待办选案、同案提交与停止规则', async
   }
   assert.equal((await invoke(rejected, prepare, { incident_id: first })).isError, true)
   const list = { body: { code: 200, data: { rows: [first, second].map(incidentId => ({ incidentId, judgeStatus: 'NEW' })) } } }
-  const listArgs = { judgeStatus: 'NONE' }
+  const listArgs = { judgeStatus: 'NONE', pageNum: 1, pageSize: 10 }
   const readonly = makeAgent('user', '待研判威胁事件有哪些')
   assert.deepEqual(JSON.parse((await invoke(readonly, pending, listArgs, list)).content[0].text), list)
   assert.equal(admissions, 1)
   for (const agent of [authorized, makeAgent('user')]) {
-    assert.deepEqual(JSON.parse((await invoke(agent, pending, listArgs, list)).content[0].text), list)
     assert.equal((await invoke(agent, prepare, { incident_id: second })).isError, true)
-    await invoke(agent, prepare, { incident_id: first }, { ok: true, result: { incident_id: first,
-      status: 'rejected', claim_status: 'rejected', error_code: 409, skip_pending_candidate: true } })
     const run_id = 'run-frozen'
-    await invoke(agent, prepare, { incident_id: second }, { ok: true, result: { incident_id: second,
+    await invoke(agent, prepare, { next_pending: true }, { ok: true, result: { incident_id: second,
       status: 'full', claim_status: 'claimed', run_id } })
+    assert.equal((await invoke(agent, prepare, { next_pending: true })).isError, true)
     const args = { run_id, outcome: { kind: 'result_v2' } }
     const result = { ok: true, result: { status: 'unknown' } }
     assert.deepEqual((await invoke(agent, submit, args, result)).structuredContent, result)

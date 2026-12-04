@@ -17,11 +17,15 @@ async function fixture() {
 
 test('budget record preserves streamed chunks and reports the resolved request budget without content',async()=>{
   const f=await fixture()
-  const chunks=[{type:'text-delta',index:0,text:'private-answer'},{type:'usage',usage:{inputTokens:100,outputTokens:20,reasoningTokens:5}},{type:'finish',reason:{kind:'stop'}}]
+  const chunks=[{type:'reasoning-delta',index:0,text:'私密'},{type:'text-delta',index:1,text:'private-answer'},
+    {type:'tool-call-delta',index:2,argumentsDelta:'private-args'},
+    {type:'usage',usage:{inputTokens:100,outputTokens:20,reasoningTokens:5}},{type:'finish',reason:{kind:'stop'}}]
   const seen=[];for await(const x of f.hooks.get('llm/stream')(f.options,async function*(){yield*chunks}))seen.push(x)
   assert.deepEqual(seen,chunks)
   assert.equal(f.logs.length,1)
-  assert.deepEqual({...f.logs[0],duration_ms:0},{schema:'model-output-budget/v1',session_id:'session-budget',turn:3,step:7,module:'asset-onboarding',operation:'preview',provider:'local',model:'Qwen3.8-27B',requested_max_tokens:32768,context_window:262144,usage:{inputTokens:100,outputTokens:20,reasoningTokens:5},finish_reason:'stop',duration_ms:0})
+  const { first_delta_ms, duration_ms, ...record } = f.logs[0]
+  assert.ok(Number.isFinite(first_delta_ms) && first_delta_ms >= 0 && first_delta_ms <= duration_ms)
+  assert.deepEqual(record,{schema:'model-output-budget/v1',session_id:'session-budget',turn:3,step:7,module:'asset-onboarding',operation:'preview',provider:'local',model:'Qwen3.8-27B',requested_max_tokens:32768,context_window:262144,usage:{inputTokens:100,outputTokens:20,reasoningTokens:5},finish_reason:'stop',delta_counts:{reasoning:1,text:1,tool_call:1},text_bytes:14,reasoning_bytes:6})
   assert.doesNotMatch(JSON.stringify(f.logs),/private|messages|arguments|apiKey/)
 })
 
