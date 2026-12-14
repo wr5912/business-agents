@@ -27,9 +27,9 @@
 
 业务环境变量随 Harness 声明。公开参数的名称、默认值和填写说明在 v1 位于 `dsh/workspace/deployment.env.example`，在 v2 位于资产根的 `deployment.env.example`。凭据只在 `harness.yaml` 的 `credential_environment_keys` 中声明名称。新增、删除公开参数无需改平台变量清单。平台通过数据仓 `config/deployment.yaml` 的 `runtimeEnvironment` 覆盖，独立包通过 `config/deployment.env` 覆盖；显式空值保留。修改声明后重载平台实例，独立包重新导出；现场配置修改后执行 `./dsh-dev up --replace`。这些变更均复用标准 Runtime 镜像。
 
-独立检出后运行 `git config --local core.hooksPath .hep/hooks` 启用提交检查。改动业务资产时，hook 校验暂存内容中的装载合同。检查入口同时核对暂存的 hook 路径。可通过 `.hep/hooks/hep-check --version` 查询当前检查器版本。
+在业务仓运行 `./.hep/hooks/hep-check` 检查本仓规则，使用 `--version` 查询检查器版本。独立检出后运行 `git config --local core.hooksPath .hep/hooks` 启用提交检查。改动业务资产时，hook 校验暂存内容中的装载合同。检查入口同时核对暂存的 hook 路径。
 
-工作区同步会准备版本包。独立检出可将发布的 `hep-check` 离线包安装在 `${XDG_DATA_HOME:-$HOME/.local/share}/hep-check/current`，也可通过 `HEP_CHECK_HOME` 指定解包目录。缺少版本包时，提交仍会执行业务仓本地检查，并只列明当前阶段需要由工作区或 CI 补验的规则。
+五仓工作区使用当前程序仓的检查器。独立检出的完整检查使用 `hep-check` 1.0.5 或更新版本，安装在 `${XDG_DATA_HOME:-$HOME/.local/share}/hep-check/current`，或通过 `HEP_CHECK_HOME` 指定解包目录。缺少适用版本时，Git hook 执行业务仓本地检查并列明待补验的规则。
 
 业务插件使用 DSH `0.3.0-rc.1`。业务构建、资产检查与测试统一使用 Node.js `^24.22.3 || >=26.13.1`、Python 3.10+。所有命令通过 `tools/hep-env.sh` 生效 `HEP_NODE`、`HEP_PYTHON`、`HEP_PNPM` 及对应 `HARNESS_*` 变量；直接执行命令时使用 `tools/with-env.sh <命令> ...`，不要依赖当前 Shell 的裸解释器。运行 `tools/with-env.sh python3 tools/check_agents.py` 检查资产结构，`tools/with-env.sh python3 -m pytest -q tools` 测试检查工具，`tools/with-env.sh pnpm install --frozen-lockfile && tools/with-env.sh pnpm build && tools/with-env.sh pnpm test` 构建并测试业务插件。位于五仓工作区时，环境入口自动使用程序仓的统一环境。
 

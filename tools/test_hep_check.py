@@ -56,3 +56,24 @@ def test_standalone_commit_and_staged_hook_paths(tmp_path):
     assert outcome.returncode != 0
     assert "C-CON-05 .hep/hooks/example" in outcome.stderr
     assert "未执行" not in outcome.stderr
+
+    git("reset", "--", str(bad))
+    installed = tmp_path / "checker"
+    (installed / "bin").mkdir(parents=True)
+    launcher = installed / "bin/hep-check"
+    launcher.write_text('#!/bin/sh\nprintf "%s\\n" "$@"\n')
+    launcher.chmod(0o755)
+    metadata = installed / "release.json"
+    command = [str(repo / ".hep/hooks/hep-check"), "--id", "C-SSOT-06"]
+
+    def manual(version):
+        metadata.write_text('{"kind":"hep-check","schemaVersion":1,"version":"' + version + '"}\n')
+        return subprocess.run(command, cwd=repo, env={**env, "HEP_CHECK_HOME": str(installed)},
+                              text=True, capture_output=True)
+
+    stale = manual("1.0.4")
+    assert stale.returncode != 0
+    assert "1.0.5" in stale.stderr
+    current = manual("1.0.5")
+    assert current.returncode == 0
+    assert current.stdout.splitlines() == ["--root", str(repo), "--id", "C-SSOT-06"]
