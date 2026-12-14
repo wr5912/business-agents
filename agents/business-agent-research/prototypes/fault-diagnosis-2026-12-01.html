@@ -1,0 +1,2145 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>业务排故 · 对话结果卡</title>
+<style>
+:root {
+  color-scheme: light;
+  --page: #f1f2ec;
+  --paper: #fff;
+  --ink: #1b2724;
+  --muted: #56645c;
+  --line: #dfe6dc;
+  --forest: #164b3d;
+  --mint: #daf0e2;
+  --fault: #a82e27;
+  --fault-tint: #fff1ed;
+  --map: #142c29;
+  --map-text: #f0f8f1;
+  --map-muted: #a6c2b6;
+  --map-green: #88d9af;
+  --map-red: #ffa797;
+  --sans: "Noto Sans CJK SC", "Source Han Sans SC", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --mono: "IBM Plex Mono", "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+}
+* { box-sizing: border-box; }
+body { margin: 0; color: var(--ink); background: var(--page); font: 15px/1.65 var(--sans); }
+button, a { -webkit-tap-highlight-color: transparent; }
+button { font: inherit; }
+button:focus-visible, a:focus-visible { outline: 3px solid #287c65; outline-offset: 4px; }
+.ident, .endpoint { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.toolbar { background: #fafbf6; border-bottom: 1px solid #dae1d6; }
+.toolbar-inner {
+  min-height: 61px; max-width: 1100px; margin: auto; padding: 0 25px;
+  display: flex; align-items: center; justify-content: space-between; gap: 16px;
+}
+.app-name { display: flex; align-items: center; gap: 11px; font-size: 15px; font-weight: 700; }
+.logo, .assistant-icon {
+  position: relative; display: grid; place-items: center; flex: none;
+  width: 32px; height: 32px; border-radius: 8px; background: var(--forest); color: #a2e6bf;
+}
+.logo::before, .assistant-icon::before {
+  content: ""; width: 13px; height: 16px; background: currentColor;
+  clip-path: polygon(50% 0, 100% 17%, 100% 61%, 82% 84%, 50% 100%, 18% 84%, 0 61%, 0 17%, 50% 0, 50% 15%, 14% 27%, 14% 58%, 29% 75%, 50% 86%, 71% 75%, 86% 58%, 86% 27%, 50% 15%);
+}
+.preview-label { color: var(--muted); font-size: 12px; }
+.conversation { width: min(100% - 48px, 1050px); margin: 0 auto; padding: 24px 0 34px; }
+.user-turn { display: flex; justify-content: flex-end; align-items: end; gap: 10px; margin-bottom: 18px; }
+.user-turn p {
+  margin: 0; padding: 12px 17px; background: #dfebe1; border: 1px solid #d5e5d9;
+  border-radius: 15px 15px 4px 15px; font-weight: 500; overflow-wrap: anywhere;
+}
+.user-icon {
+  display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 50%;
+  background: #e1e5dc; color: #4c5d51; font-size: 12px; font-weight: 700;
+}
+.assistant-name { display: flex; align-items: center; gap: 9px; margin: 0 0 9px; font-size: 13px; font-weight: 700; }
+.assistant-icon { width: 24px; height: 24px; border-radius: 6px; }
+.assistant-icon::before { scale: .74; }
+.result-card {
+  border: 1px solid #dce4d8; background: var(--paper); border-radius: 17px;
+  padding: 24px 27px 19px; box-shadow: 0 12px 36px #263c2410, 0 2px 6px #263c2409;
+}
+.headline { border-left: 4px solid #ce5142; padding-left: 16px; margin-bottom: 20px; }
+.verdict {
+  display: inline-flex; align-items: center; gap: 6px; padding: 3px 8px; border-radius: 5px;
+  font-size: 12px; font-weight: 700; color: var(--fault); background: var(--fault-tint); line-height: 1.5;
+}
+.verdict::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #c94235; }
+h1 { margin: 5px 0 3px; font-size: clamp(25px, 3.3vw, 35px); line-height: 1.35; font-weight: 800; letter-spacing: -.04em; text-wrap: balance; }
+h1 .ident { letter-spacing: -.075em; }
+.summary { margin: 0; color: var(--muted); font-size: 13px; }
+.summary .endpoint { font-size: .98em; white-space: nowrap; }
+.graph {
+  padding: 16px 20px 16px; overflow: hidden; border-radius: 12px; color: var(--map-text);
+  background:
+    radial-gradient(circle at 68% 50%, #4d352e44, transparent 33%),
+    radial-gradient(#b6e3cf2a .8px, transparent .8px) 0 0/16px 16px,
+    linear-gradient(112deg, #17332e 0%, var(--map) 62%, #122724 100%);
+  border: 1px solid #29463d;
+}
+.graph h2, .records h2 { margin: 0; font-size: 15px; font-weight: 750; letter-spacing: .035em; }
+.graph-title {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px; padding-bottom: 10px;
+  border-bottom: 1px solid #bddcc326;
+}
+.graph-title p { color: #c4d8cf; margin: 0; font-size: 12px; }
+.map {
+  display: grid; grid-template-columns: minmax(120px, 1.15fr) minmax(50px, .83fr) minmax(115px, 1fr)
+    minmax(50px, .83fr) minmax(125px, 1.16fr) minmax(50px, .83fr) minmax(120px, 1.15fr);
+  align-items: start; padding-top: 14px; text-align: center;
+}
+.device {
+  background: transparent; color: var(--map-text); display: flex; flex-direction: column; align-items: center;
+  gap: 0; min-width: 0; min-height: 112px; text-align: center; padding: 4px 1px 0; border: 0; border-radius: 8px;
+}
+button.device { cursor: pointer; }
+button.device:hover .device-icon { background: #3a6355; translate: 0 -2px; }
+.graph button:focus-visible { outline-color: #9ae9bc; }
+.device-icon {
+  position: relative; display: grid; place-items: center; width: 53px; height: 50px;
+  border: 1px solid #7fb79c75; border-radius: 13px; margin-bottom: 6px;
+  color: #bceacc; background: #284f42; box-shadow: 0 1px 13px #0a1e187a;
+  transition: translate .17s ease, background .17s ease;
+}
+.device strong { font-size: 14px; line-height: 1.5; }
+.device .endpoint { color: #b6cdbf; font-size: 11.5px; white-space: nowrap; }
+.device.root .device-icon {
+  background: #643a32; color: #ffbcaf; border-color: #f28976;
+  outline: 4px solid #f27d681e; box-shadow: 0 0 20px #f27c6b25;
+}
+.device.root:hover .device-icon { background: #81493d; }
+.device.root .endpoint { color: var(--map-red); font-weight: 700; }
+.device.target { color: #c7d8cf; }
+.device.target .device-icon { border-color: #a4c1b34a; background: #2c413c; color: #a4c1b3; }
+.glyph { position: relative; display: block; width: 24px; height: 24px; }
+.glyph.screen::before, .glyph.screen::after, .glyph.switch::before, .glyph.switch::after,
+.glyph.wall::before, .glyph.wall::after, .glyph.server::before, .glyph.server::after { content: ""; position: absolute; }
+.glyph.screen::before { width: 21px; height: 14px; top: 1px; left: 1px; border: 2px solid; border-radius: 3px; }
+.glyph.screen::after { width: 13px; height: 2px; bottom: 2px; left: 5px; background: currentColor; border-radius: 2px; }
+.glyph.switch::before { inset: 5px 0; border: 2px solid; border-radius: 3px; }
+.glyph.switch::after { width: 3px; height: 3px; left: 6px; top: 10px; background: currentColor; box-shadow: 5px 0, 10px 0; border-radius: 1px; }
+.glyph.wall::before { inset: 3px 0; border: 1.7px solid; border-radius: 2px; }
+.glyph.wall::after { inset: 4px 1px; opacity: .95; background: linear-gradient(currentColor,currentColor) 0 5px/100% 1.5px no-repeat,
+  linear-gradient(currentColor,currentColor) 0 11px/100% 1.5px no-repeat, linear-gradient(currentColor,currentColor) 7px 0/1.5px 6px no-repeat,
+  linear-gradient(currentColor,currentColor) 14px 5px/1.5px 7px no-repeat, linear-gradient(currentColor,currentColor) 7px 11px/1.5px 6px no-repeat; }
+.glyph.server::before { inset: 2px 1px; border: 2px solid; border-radius: 3px; background: linear-gradient(currentColor,currentColor) center/100% 1.5px no-repeat; }
+.glyph.server::after { width: 3px; height: 3px; top: 6px; left: 6px; border-radius: 50%; background: currentColor; box-shadow: 0 8px; }
+
+.wire {
+  --wire-end: -30%;
+  position: relative; align-self: start; min-height: 57px; display: grid; align-content: start;
+  justify-items: center; padding: 1px 0 0; color: var(--map-green); background: none; border: none;
+}
+button.wire { cursor: pointer; border-radius: 6px; }
+button.wire:hover .wire-label { color: white; background: #356c54; }
+.wire::before {
+  position: absolute; content: ""; left: -40%; right: var(--wire-end); top: 29px;
+  border-top: 2px solid; color: inherit;
+}
+.wire::after {
+  position: absolute; content: ""; width: 7px; height: 7px; color: inherit;
+  border-right: 2px solid; border-top: 2px solid; transform: rotate(45deg);
+  right: calc(var(--wire-end) + 1px); top: 26px;
+}
+.wire-label { position: relative; z-index: 1; border-radius: 4px; padding: 1px 6px; background: #1f4336; font-size: 11px; white-space: nowrap; }
+.wire.pending { color: #9bb4a7; }
+.wire.pending::before { border-top-style: dashed; }
+.wire.pending::after { opacity: .72; }
+.wire.pending .wire-label { background: #2a3e37; }
+.device { position: relative; z-index: 2; }
+.records { margin-top: 16px; }
+.records h2 { font-size: 16px; padding-bottom: 6px; }
+.records ol { list-style: none; margin: 0; padding: 0; }
+.step {
+  display: grid; grid-template-columns: 26px minmax(0, 1fr) auto; align-items: center;
+  gap: 10px; padding: 9px 4px; border-top: 1px solid #e6ece3; min-height: 44px;
+}
+.step-index {
+  display: grid; place-items: center; align-self: start; width: 23px; height: 23px; margin-top: 1px;
+  border-radius: 50%; color: #426250; background: #e9f0e8; font: 700 12px var(--mono);
+}
+.step p { margin: 0; font-size: 13px; overflow-wrap: anywhere; }
+.step p strong { font-size: 13.5px; font-weight: 750; padding-right: 4px; }
+.evidence-link {
+  border: 1px solid #dce7de; border-radius: 5px; color: var(--forest); background: #f8fbf8;
+  font-size: 12px; font-weight: 650; white-space: nowrap; padding: 3px 8px;
+  cursor: pointer; transition: background .16s ease, border-color .16s ease;
+}
+.evidence-link:hover { background: var(--mint); border-color: #86b49a; }
+.evidence-link .ident { margin-left: 2px; }
+.step.finding {
+  margin: 2px -6px 2px; padding: 10px;
+  border: 1px solid #f0d5cf; border-radius: 7px; background: #fff7f4;
+}
+.step.finding .step-index { color: var(--fault); background: #f7e0d9; }
+.step.finding p strong { color: var(--fault); }
+.step.finding .evidence-link { color: #8c352c; background: #fff; border-color: #ebcdc5; }
+.step.finding .evidence-link:hover { background: #ffe5db; border-color: #d98f82; }
+.step.recommendation { border-top: 0; }
+
+.evidence-panel {
+  grid-column: 2 / -1; min-width: 0; padding: 13px 15px; border: 1px solid var(--line);
+  border-radius: 7px; background: #fcfdf9; color: var(--ink);
+}
+.evidence-token { color: var(--forest); font-size: 12px; font-weight: 750; padding: 3px 8px; background: var(--mint); border-radius: 5px; }
+.evidence-panel[data-tone="fault"] .evidence-token { color: var(--fault); background: var(--fault-tint); }
+.evidence-panel h3 { margin: 6px 0 0; font-size: 17px; line-height: 1.4; }
+.evidence-panel .evidence-note { color: var(--muted); margin: 5px 0 12px; }
+.evidence-panel h4 { font-size: 13px; margin: 12px 0 6px; }
+.evidence-link[aria-expanded="true"] { background: var(--mint); border-color: #86b49a; }
+.step.finding .evidence-link[aria-expanded="true"] { background: #ffe5db; border-color: #d98f82; }
+.detail-fields { margin: 0; border-top: 1px solid var(--line); }
+.detail-fields > div {
+  padding: 10px 1px; border-bottom: 1px solid var(--line); display: grid; grid-template-columns: 98px 1fr; gap: 10px;
+}
+.detail-fields dt { color: var(--muted); font-size: 12.5px; }
+.detail-fields dd { margin: 0; font-size: 13px; font-weight: 650; overflow-wrap: anywhere; }
+.log {
+  margin: 0; padding: 15px; border-radius: 8px; background: #1b302a; color: #d7eadd;
+  font: 12.5px/1.75 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere;
+}
+@media (max-width: 840px) {
+  .result-card { padding: 21px 18px 16px; }
+  .graph { padding-inline: 15px; }
+  .map { grid-template-columns: minmax(90px, 1.1fr) minmax(30px, .6fr) minmax(90px, 1fr)
+    minmax(30px, .6fr) minmax(94px, 1.15fr) minmax(30px, .6fr) minmax(99px, 1.15fr); }
+  .wire { --wire-end: -38%; }
+  .wire::before { left: -38%; }
+  .device .endpoint { font-size: 11px; }
+}
+@media (max-width: 620px) {
+  .toolbar-inner { min-height: 53px; padding-inline: 15px; }
+  .conversation { width: calc(100% - 24px); padding-top: 16px; }
+  .user-turn p { padding: 9px 11px; font-size: 13px; }
+  .result-card { padding: 17px 13px 12px; border-radius: 13px; }
+  .headline { padding-left: 10px; margin-bottom: 14px; }
+  h1 { font-size: 23px; }
+  .summary { font-size: 11.5px; }
+  .graph { padding: 12px 13px 13px; }
+  .graph-title p { font-size: 11px; }
+  .map { grid-template-columns: 1fr; justify-items: stretch; padding: 11px 0 0 4px; text-align: left; }
+  .device { display: grid; justify-items: start; grid-template-columns: 43px 1fr; grid-template-rows: auto auto;
+    align-content: center; gap: 0 9px; min-height: 42px; padding: 0; text-align: left; }
+  .device-icon { grid-row: span 2; width: 38px; height: 36px; margin: 0; border-radius: 8px; }
+  .device-icon .glyph { scale: .78; }
+  .device strong { align-self: end; font-size: 13px; }
+  .device .endpoint { align-self: start; }
+  .wire { justify-items: start; align-items: center; padding: 2px 0 2px 46px; min-height: 27px; }
+  .wire-label { padding: 1px 5px; }
+  .wire::before { left: 18px; right: auto; top: -5px; bottom: -5px; border-top: 0; border-left: 2px solid; }
+  .wire.pending::before { border-left-style: dashed; }
+  .wire::after { right: auto; left: 15px; top: auto; bottom: 2px; width: 6px; height: 6px; transform: rotate(135deg); }
+  .step { gap: 6px; grid-template-columns: 22px minmax(0, 1fr) auto; padding-inline: 0; }
+  .step-index { width: 20px; height: 20px; font-size: 11px; }
+  .step p, .step p strong { font-size: 12.5px; }
+  .step.finding { margin-inline: -4px; padding: 8px 4px; }
+  .evidence-link { font-size: 11px; padding: 3px 5px; }
+  .evidence-panel { grid-column: 1 / -1; padding: 10px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}
+
+.report-entry { display: flex; margin-top: 11px; }
+.report-action {
+  display: inline-flex; align-items: center; padding: 5px 12px; border: 1px solid #dce7de; border-radius: 6px;
+  color: var(--forest); background: #f8fbf8; text-decoration: none; font-size: 13px; font-weight: 650;
+  white-space: nowrap; cursor: pointer;
+}
+.report-action:hover { background: var(--mint); border-color: #86b49a; }
+.report-action.primary { color: #fff; background: var(--forest); border-color: var(--forest); }
+.report-action.primary:hover { background: #23624e; }
+.report-preview-bar { position: sticky; top: 0; z-index: 5; }
+.report-preview-bar .toolbar-inner { max-width: 960px; }
+.report-back { color: var(--forest); font-size: 13px; font-weight: 650; text-underline-offset: 3px; }
+.report-tools { display: flex; gap: 8px; align-items: center; }
+.report-document {
+  width: min(100% - 48px, 910px); margin: 22px auto 32px; padding: 25px 30px 27px;
+  background: var(--paper); border: 1px solid var(--line); border-radius: 14px;
+  box-shadow: 0 10px 35px #263c2410;
+}
+.report-document h1 { margin: 0 0 3px; text-wrap: unset; }
+.report-caption { margin: 0; color: var(--muted); font-size: 12px; }
+.report-document-header { padding-bottom: 14px; border-bottom: 1px solid var(--line); }
+.report-section { margin-top: 18px; }
+.report-section > h2 { margin: 0 0 5px; font-size: 16px; }
+.report-section > p { margin: 0; overflow-wrap: anywhere; }
+.report-cause { padding: 10px 12px; border-left: 3px solid #ce5142; background: var(--fault-tint); }
+.report-cause p { color: var(--fault); font-weight: 700; }
+.report-graph .map { grid-template-columns: repeat(3, minmax(94px, 1fr) minmax(26px, .65fr)) minmax(94px, 1fr); }
+.report-graph .graph-title p { display: none; }
+.report-evidence { padding-left: 23px; margin: 8px 0 0; }
+.report-evidence li + li { margin-top: 11px; }
+.report-evidence .step-summary { margin: 0 0 6px; overflow-wrap: anywhere; }
+.report-evidence .step-summary strong { font-weight: 750; }
+.report-evidence .evidence-note { font-size: 13px; }
+.report-evidence .detail-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 16px; }
+.report-evidence .detail-fields > div { grid-template-columns: 72px minmax(0, 1fr); padding-block: 7px; }
+.report-document .report-recommendation { padding-top: 12px; border-top: 1px solid var(--line); }
+@media (max-width: 620px) {
+  .report-document { width: calc(100% - 24px); margin-top: 12px; padding: 16px 13px; }
+  .report-graph .map, .report-evidence .detail-fields { grid-template-columns: 1fr; }
+  .report-evidence { padding-left: 18px; }
+  .report-evidence .detail-fields > div { gap: 5px; grid-template-columns: 66px minmax(0, 1fr); }
+}
+@page { size: A4; margin: 13mm 15mm; }
+@media print {
+  body { background: white; }
+  .report-preview-bar { display: none; }
+  .report-document { width: 100%; margin: 0; padding: 0; border: 0; border-radius: 0; box-shadow: none; font-size: 10pt; }
+  .report-document h1 { font-size: 22pt; }
+  .report-document-header { padding-bottom: 8px; }
+  .report-section { margin-top: 9px; }
+  .report-section > h2 { break-after: avoid; }
+  .report-cause, .report-graph, .report-evidence > li { break-inside: avoid; }
+  .report-graph, .report-cause, .evidence-token, .report-evidence .log { print-color-adjust: exact; }
+  .report-cause { padding-block: 7px; }
+  .report-graph { padding-block: 9px; }
+  .report-graph .device { min-height: 78px; }
+  .report-evidence .evidence-panel { padding: 7px 10px; }
+  .report-evidence .evidence-note { font-size: 9pt; margin-bottom: 5px; }
+  .report-evidence .detail-fields > div { padding-block: 3px; }
+  .report-evidence .detail-fields dt, .report-evidence .detail-fields dd { font-size: 9pt; }
+  .report-evidence .evidence-panel h3 { font-size: 12pt; }
+  .report-evidence .evidence-panel h4 { margin: 6px 0 3px; }
+  .report-evidence .log { padding: 6px 9px; font-size: 9pt; line-height: 1.35; }
+}
+
+:root { --map-yellow: #f4cf76; --map-offline: #bcc3c7; }
+.device.conflict, .device.conflict .endpoint { color: var(--map-yellow); }
+.device.conflict .device-icon { color: var(--map-yellow); background: #5a4828; border-color: #ceaa57; }
+button.device.conflict:hover .device-icon { background: #6b572d; }
+.graph .device.conflict[aria-expanded="true"] .device-icon { outline-color: var(--map-yellow); }
+.wire.conflict { color: var(--map-yellow); }
+.wire.conflict::before, .wire.offline::before { border-top-style: dashed; }
+.wire.conflict .wire-label { background: #523f20; }
+button.wire.conflict:hover .wire-label { background: #6b572d; }
+.device.offline, .device.offline .endpoint, .wire.offline { color: var(--map-offline); }
+.device.offline .device-icon { color: var(--map-offline); background: #344143; border-color: #748085; }
+button.device.offline:hover .device-icon { background: #415052; }
+.graph .device.offline[aria-expanded="true"] .device-icon { outline-color: var(--map-offline); }
+.wire.offline .wire-label, button.wire.offline:hover .wire-label { background: #344143; }
+.step { --row-inset: 4px; --evidence-width: 74px; grid-template-columns: 26px minmax(0, 1fr) var(--evidence-width); padding-inline: var(--row-inset); }
+.step.finding { padding-inline: calc(var(--row-inset) + 5px); }
+.evidence-link { inline-size: 100%; min-height: 28px; padding-inline: 0; text-align: center; }
+.step.caution .evidence-link { color: #765218; border-color: #e7d2a7; background: #fff9ed; }
+.step.caution .evidence-link:hover, .step.caution .evidence-link[aria-expanded="true"] { background: #ffedcc; border-color: #b98e4a; }
+
+.graph-jump { color: #afebc8; text-decoration: underline; text-underline-offset: 3px; }
+.graph [aria-expanded="true"] .device-icon { outline: 2px solid #a2e6bf; outline-offset: 2px; }
+.graph .device.root[aria-expanded="true"] .device-icon { outline-color: #ffa797; }
+.graph .device.root .device-icon::after {
+  position: absolute; right: -6px; top: -6px; width: 15px; height: 15px; border-radius: 50%;
+  content: "×"; background: #943a30; color: #fff; border: 1px solid #ffa797;
+  font: 700 13px/13px var(--sans); text-align: center;
+}
+.wire[aria-expanded="true"] .wire-label { outline: 1px solid currentColor; }
+.wire.fault { color: var(--map-red); }
+.wire.fault::before { border-top-style: dashed; }
+.wire.fault .wire-label { background: #633a32; }
+.wire.fault:hover .wire-label { background: #81493d; }
+.wire-cross {
+  position: absolute; left: 50%; top: 30px; z-index: 1; transform: translate(-50%, -50%);
+  display: grid; place-items: center; width: 15px; height: 15px; border: 1px solid currentColor;
+  border-radius: 50%; background: #502e27; font: 700 13px/1 var(--sans);
+}
+.map[data-nodes="2"] { grid-template-columns: 1fr 1fr 1fr; }
+.evidence-panel { scroll-margin-top: 18px; }
+.overview[data-state="segment"] .headline, .overview[data-state="conflict"] .headline { border-color: #a4782e; }
+.overview[data-state="not-reproduced"] .headline { border-color: #3d8662; }
+.step.caution { border-color: #ead9b6; background: #fffaf0; }
+.report-meta { display: flex; flex-wrap: wrap; gap: 4px 19px; margin: 8px 0 0; font-size: 12px; }
+.report-meta div { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.report-meta dt { color: var(--muted); }
+.report-meta dd { margin: 0; font-variant-numeric: tabular-nums; }
+.report-document[data-state="segment"] .report-cause, .report-document[data-state="conflict"] .report-cause {
+  background: #fff7e9; border-color: #a4782e;
+}
+.report-document[data-state="segment"] .report-cause p, .report-document[data-state="conflict"] .report-cause p { color: #765218; }
+.report-document[data-state="not-reproduced"] .report-cause { background: #eef7ef; border-color: #3d8662; }
+.report-document[data-state="not-reproduced"] .report-cause p { color: var(--forest); }
+@media (max-width: 620px) {
+  .headline h1 { text-wrap: pretty; }
+  .wire.fault::before, .wire.conflict::before, .wire.offline::before { border-left-style: dashed; }
+  .step { --row-inset: 0px; --evidence-width: 62px; grid-template-columns: 22px minmax(0, 1fr) var(--evidence-width); }
+  .step.finding { padding-inline: 3px; }
+  .wire-cross { left: 19px; top: 50%; }
+  .map[data-nodes="2"] { grid-template-columns: 1fr; }
+}
+.step .evidence-link { align-self: start; }
+.advice-title { font-weight: 750; }
+.advice-list, .records .advice-list { list-style: decimal; padding-left: 21px; margin: 0; }
+.advice-list > li + li { margin-top: 5px; }
+.evidence-header { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-items: start; gap: 8px; }
+.evidence-panel .evidence-header h3 { margin: 0; font-size: 16px; line-height: 1.55; overflow-wrap: anywhere; }
+.evidence-panel .evidence-token { align-self: start; white-space: nowrap; line-height: 1.55; }
+.evidence-panel .evidence-note {
+  margin: 6px 0 9px; padding: 5px 8px; border-left: 2px solid #83ae9d;
+  border-radius: 0 4px 4px 0; background: #eef5f1; color: #374e45; line-height: 1.55;
+}
+.evidence-group { border-top: 1px solid var(--line); padding-top: 7px; margin-top: 9px; }
+.evidence-panel .evidence-group h4 { margin: 0 0 2px; font-size: 13px; font-weight: 750; }
+.evidence-panel .detail-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 15px; border-top: 0; }
+.evidence-panel .detail-fields > div { grid-template-columns: 74px minmax(0, 1fr); gap: 8px; padding-block: 4px; }
+.evidence-panel .detail-fields dd { font-variant-numeric: tabular-nums; }
+.evidence-panel .evidence-support { margin-top: 5px; color: var(--forest); }
+.evidence-panel .evidence-support strong { padding-right: 4px; }
+.evidence-table { width: 100%; border-collapse: collapse; margin-top: 5px; text-align: left; font-size: 12px; }
+.evidence-table th, .evidence-table td { padding: 3px 5px; border-bottom: 1px solid var(--line); }
+.evidence-table th { color: var(--muted); background: #eff4ee; }
+.raw-evidence { margin: 7px 0 0; }
+.raw-label { margin: 0 0 3px; font-size: 11px; line-height: 1.5; font-weight: 650; color: var(--muted); }
+.evidence-panel .raw-evidence .log {
+  margin: 0; padding: 9px 11px; min-width: 0; border: 1px solid #29443b; border-radius: 6px;
+  color: #e5f0ea; background: #142723; font: 12px/1.6 var(--mono);
+  white-space: pre-wrap; overflow-wrap: anywhere;
+}
+.headline-word { white-space: nowrap; }
+.json-key { color: #a9e2e7; }
+.json-string { color: #cae79f; }
+.json-number { color: #ffd38d; }
+.json-literal { color: #edbaf2; }
+@media (max-width: 620px) {
+  .evidence-panel .evidence-header h3 { font-size: 14px; }
+  .evidence-panel .detail-fields, .report-evidence .evidence-panel .detail-fields { grid-template-columns: minmax(0, 1fr); }
+  .evidence-panel .detail-fields > div { grid-template-columns: 68px minmax(0, 1fr); gap: 6px; }
+  .evidence-panel .raw-evidence .log { padding: 8px; font-size: 11px; }
+}
+@media print {
+  .report-evidence > li { break-inside: auto; }
+  .report-evidence .evidence-panel { padding: 7px 9px; }
+  .evidence-group, .raw-evidence { break-inside: avoid; }
+  .evidence-header, .evidence-note, .evidence-group h4, .step-summary { break-after: avoid; }
+  .raw-evidence, .raw-label, .json-key, .json-string, .json-number, .json-literal { print-color-adjust: exact; }
+  .evidence-panel .raw-evidence .log {
+    padding: 6px 8px; border-color: #d9e3dd; background: #f2f6f3;
+    color: #203a30; font-size: 8.5pt; line-height: 1.4; print-color-adjust: exact;
+  }
+  .json-key { color: #155660; }
+  .json-string { color: #366422; }
+  .json-number { color: #7a460e; }
+  .json-literal { color: #733e78; }
+  .advice-list > li { break-inside: avoid; }
+}
+:root {
+  --type-page: clamp(1.5rem, 2.8vw, 2rem);
+  --type-section: 1rem;
+  --type-detail: .9375rem;
+  --type-body: .875rem;
+  --type-small: .75rem;
+  --type-data: .75rem;
+  --leading-title: 1.32;
+  --leading-section: 1.42;
+  --leading-body: 1.6;
+  --leading-small: 1.5;
+  --leading-data: 1.55;
+  --space-1: .25rem;
+  --space-2: .5rem;
+  --space-3: .75rem;
+  --space-4: 1rem;
+  --space-5: 1.5rem;
+  --space-6: 2rem;
+  --dialogue-inset: var(--space-5);
+  --report-inset: var(--space-6);
+}
+body, .report-document {
+  font: var(--type-body)/var(--leading-body) var(--sans);
+}
+h1, .report-document h1 {
+  font-size: var(--type-page);
+  line-height: var(--leading-title);
+  font-weight: 800;
+  letter-spacing: -.025em;
+  margin: var(--space-1) 0;
+}
+.report-document h1 { margin-block-start: 0; }
+.app-name, .assistant-name, .device strong {
+  font-size: var(--type-body);
+  line-height: var(--leading-section);
+  font-weight: 700;
+}
+.graph h2, .records h2, .report-section > h2 {
+  font-size: var(--type-section);
+  line-height: var(--leading-section);
+  font-weight: 750;
+  letter-spacing: 0;
+}
+.preview-label, .user-icon, .verdict, .summary, .graph-title p, .device .endpoint, .wire-label,
+.evidence-panel .evidence-token, .evidence-panel .detail-fields dt, .raw-label,
+.report-caption, .report-meta, .evidence-link, .report-action, .report-back {
+  font-size: var(--type-small);
+  line-height: var(--leading-small);
+}
+.summary .endpoint { font-size: inherit; }
+.scope-pair { white-space: nowrap; }
+.user-turn p, .records .step p, .records .step p strong, .report-section > p,
+.evidence-panel .evidence-note, .evidence-panel .evidence-support, .advice-list,
+.evidence-panel .detail-fields dd {
+  font-size: var(--type-body);
+}
+.evidence-panel .evidence-note, .evidence-panel .evidence-support,
+.evidence-panel .detail-fields dd, .advice-list {
+  line-height: var(--leading-body);
+}
+.evidence-panel .evidence-header h3 {
+  font-size: var(--type-detail);
+  line-height: var(--leading-section);
+  font-weight: 750;
+}
+.evidence-panel .evidence-group h4 {
+  font-size: var(--type-body);
+  line-height: var(--leading-section);
+  font-weight: 750;
+}
+.evidence-panel .raw-evidence .log {
+  font-size: var(--type-data);
+  line-height: var(--leading-data);
+}
+
+.toolbar-inner { gap: var(--space-4); padding-inline: var(--space-5); }
+.app-name, .assistant-name { gap: var(--space-2); }
+.conversation { padding-block: var(--space-5) var(--space-6); }
+.user-turn { gap: var(--space-2); margin-block-end: var(--space-4); }
+.user-turn p { padding: var(--space-3) var(--space-4); }
+.assistant-name { margin-block-end: var(--space-2); }
+.result-card { padding: var(--dialogue-inset); }
+.headline { padding-inline-start: var(--space-3); margin-block-end: var(--space-4); }
+.verdict { gap: var(--space-1); padding: 2px var(--space-2); }
+.graph { padding: var(--space-4); }
+.graph-title { gap: var(--space-2); padding-block-end: var(--space-2); }
+.map { padding-block-start: var(--space-3); }
+.device-icon { margin-block-end: var(--space-1); }
+.records { margin-block-start: var(--space-4); }
+.records h2 { padding-block-end: var(--space-2); }
+.step {
+  --control-height: 1.75rem;
+  --text-line: 1.375rem;
+  --index-size: 1.375rem;
+  align-items: start;
+  gap: var(--space-2);
+  padding-block: var(--space-2);
+}
+.step.finding { padding-block: var(--space-2); }
+.records .step > p {
+  align-self: baseline;
+  margin: 0;
+  padding-block-start: calc((var(--control-height) - var(--text-line)) / 2);
+  line-height: var(--text-line);
+}
+.step-index {
+  display: block;
+  align-self: baseline;
+  width: var(--index-size);
+  height: var(--index-size);
+  margin-block-start: 0;
+  font: 700 var(--type-small)/var(--index-size) var(--sans);
+  text-align: center;
+}
+.evidence-link { min-height: var(--control-height); padding-block: var(--space-1); }
+.evidence-panel { padding: var(--space-3); }
+.evidence-header { align-items: baseline; gap: var(--space-2); }
+.evidence-panel .evidence-token { align-self: baseline; padding: 2px var(--space-2); }
+.evidence-panel .evidence-note { margin: var(--space-2) 0 0; padding: var(--space-1) var(--space-2); }
+.evidence-group { margin-block-start: var(--space-3); padding-block-start: var(--space-2); }
+.evidence-panel .evidence-group h4 { margin: 0 0 var(--space-1); }
+.evidence-panel .detail-fields, .report-evidence .evidence-panel .detail-fields { column-gap: var(--space-4); }
+.evidence-panel .detail-fields > div, .report-evidence .evidence-panel .detail-fields > div {
+  gap: var(--space-2);
+  padding-block: var(--space-1);
+  align-items: baseline;
+}
+.evidence-panel .evidence-support, .evidence-table, .raw-evidence { margin-block-start: var(--space-2); }
+.evidence-table th, .evidence-table td { padding: var(--space-1) var(--space-2); }
+.raw-label { margin: 0 0 var(--space-1); }
+.evidence-panel .raw-evidence .log { padding: var(--space-2) var(--space-3); }
+.advice-list, .records .advice-list { padding-inline-start: var(--space-5); }
+.advice-list > li + li { margin-block-start: var(--space-1); }
+.report-entry { justify-content: flex-end; margin-block-start: var(--space-4); }
+.report-action { padding: var(--space-1) var(--space-3); }
+.report-tools { gap: var(--space-2); }
+.report-document { margin-block: var(--space-5) var(--space-6); padding: var(--report-inset); }
+.report-document-header { padding-block-end: var(--space-4); }
+.report-section { margin-block-start: var(--space-5); }
+.report-section > h2 { margin: 0 0 var(--space-2); }
+.report-cause { padding: var(--space-3) var(--space-4); }
+.report-meta { gap: var(--space-1) var(--space-4); margin: var(--space-2) 0 0; }
+.report-meta div { gap: var(--space-1) var(--space-2); }
+.report-evidence { margin: 0; padding-inline-start: var(--space-5); }
+.report-evidence > li + li { margin-block-start: var(--space-4); }
+.report-evidence .step-summary { margin: 0 0 var(--space-2); }
+.report-document .report-recommendation { padding-block-start: var(--space-4); }
+
+@media (max-width: 840px) {
+  :root { --dialogue-inset: var(--space-4); --report-inset: var(--space-5); }
+}
+@media (max-width: 620px) {
+  :root { --type-page: 1.375rem; --report-inset: var(--space-4); }
+  .toolbar-inner { padding-inline: var(--space-3); }
+  .conversation { padding-block-start: var(--space-4); }
+  .user-turn p, .graph, .evidence-panel { padding: var(--space-3); }
+  .step { --index-size: 1.25rem; gap: var(--space-1); }
+  .device-icon { margin-block-end: 0; }
+  .report-document { margin-block-start: var(--space-3); }
+  .report-section { margin-block-start: var(--space-4); }
+  .report-evidence { padding-inline-start: var(--space-4); }
+  .report-cause { padding: var(--space-2) var(--space-3); }
+  .evidence-table th, .evidence-table td { padding-inline: var(--space-1); }
+  .evidence-panel .raw-evidence .log { padding: var(--space-2); }
+}
+@media print {
+  :root {
+    --type-page: 21pt;
+    --type-section: 12pt;
+    --type-detail: 11pt;
+    --type-body: 10pt;
+    --type-small: 9pt;
+    --type-data: 8.5pt;
+    --leading-body: 1.5;
+    --leading-data: 1.45;
+  }
+  .report-document { margin: 0; padding: 0; }
+  .report-document-header { padding-block-end: var(--space-2); }
+  .report-section { margin-block-start: var(--space-3); }
+  .report-cause, .report-graph, .report-evidence .evidence-panel { padding: var(--space-2) var(--space-3); }
+  .evidence-group { margin-block-start: var(--space-2); padding-block-start: var(--space-1); }
+}
+.chapter-title {
+  margin: 0;
+  font-size: var(--type-section);
+  line-height: var(--leading-section);
+  font-weight: 750;
+}
+.overview-heading {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-2);
+  margin-block-end: var(--space-3);
+}
+.overview-heading .chapter-title { white-space: nowrap; }
+.overview-heading .report-entry { flex: none; margin: 0; }
+.finding-title {
+  margin: var(--space-1) 0;
+  font-size: var(--type-page);
+  line-height: var(--leading-title);
+  font-weight: 800;
+  letter-spacing: -.025em;
+  text-wrap: balance;
+}
+.graph .graph-heading {
+  margin: 0;
+  font-size: var(--type-detail);
+  line-height: var(--leading-section);
+  font-weight: 750;
+}
+.advice-section {
+  margin-block-start: var(--space-4);
+  padding-block-start: var(--space-3);
+  border-top: 1px solid var(--line);
+}
+.advice-heading { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-2); }
+.advice-heading .advice-toggle {
+  inline-size: 74px; min-height: 28px; margin-inline-end: var(--space-1);
+}
+.advice-section .advice-panel { margin-block-start: var(--space-2); }
+.report-overview-facts {
+  margin: 0;
+  --overview-conclusion: var(--fault);
+}
+.report-document[data-state="segment"] .report-overview-facts,
+.report-document[data-state="conflict"] .report-overview-facts { --overview-conclusion: #765218; }
+.report-document[data-state="not-reproduced"] .report-overview-facts { --overview-conclusion: var(--forest); }
+.report-overview-facts > div {
+  display: grid;
+  grid-template-columns: 7em minmax(0, 1fr);
+  align-items: baseline;
+  padding: var(--space-2) var(--space-3);
+  column-gap: var(--space-2);
+}
+.report-overview-facts > div:not(.report-cause) {
+  padding-inline-start: calc(var(--space-3) + 3px);
+  border-bottom: 1px solid var(--line);
+}
+.report-overview-facts dt { font-weight: 750; }
+.report-overview-facts dd { margin: 0; overflow-wrap: anywhere; }
+.report-overview-facts .report-cause { color: var(--overview-conclusion); }
+.report-finding { font-weight: 750; }
+.report-access .endpoint { font-size: var(--type-small); }
+.report-overview .report-graph { margin-block-start: var(--space-3); }
+.evidence-header { grid-template-columns: max-content minmax(0, 1fr) max-content; }
+.step-scope {
+  color: var(--ink);
+  font-size: var(--type-small);
+  font-weight: 750;
+  line-height: var(--leading-small);
+  text-align: end;
+}
+.step-check-name, .step-result { white-space: nowrap; }
+.step-result { color: var(--muted); }
+.step-result[data-tone="positive"] { color: #1f684b; }
+.step-result[data-tone="fault"] { color: var(--fault); }
+.step-result[data-tone="conflict"] { color: #785217; }
+.device .device-status { color: var(--map-green); }
+.device.root .device-status { color: var(--map-red); }
+.device.conflict .device-status { color: var(--map-yellow); }
+.device.target .device-status, .device.offline .device-status { color: var(--map-offline); }
+.step-limits {
+  margin-block-start: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+  border-left: 2px solid #a8b2ac;
+  background: #f1f4f2;
+}
+.evidence-panel .step-limits h4 {
+  margin: 0 0 var(--space-1);
+  color: var(--muted);
+  font-size: var(--type-body);
+  line-height: var(--leading-section);
+}
+.step-limits dl { margin: 0; }
+.step-limits dl > div {
+  display: grid;
+  grid-template-columns: 5em minmax(0, 1fr);
+  gap: var(--space-2);
+}
+.step-limits dl > div + div { margin-block-start: var(--space-1); }
+.step-limits dt { color: var(--muted); font-weight: 650; }
+.step-limits dd { margin: 0; overflow-wrap: anywhere; }
+.report-evidence .evidence-panel { scroll-margin-top: 4.5rem; }
+@media (max-width: 620px) {
+  .finding-title { text-wrap: pretty; }
+  .step-scope { max-inline-size: 8em; }
+  .device .device-status { grid-column: 2; }
+  .report-overview-facts > div { grid-template-columns: 6em minmax(0, 1fr); }
+  .report-access-row dd { grid-column: 1 / -1; margin-block-start: var(--space-1); }
+  .report-access-row .scope-pair { display: block; }
+  .advice-heading .advice-toggle { inline-size: 62px; margin-inline-end: 0; }
+}
+@media (max-width: 360px) {
+  .overview-heading .report-action { padding-inline: var(--space-2); }
+}
+@media print {
+  .report-overview-facts { break-inside: avoid; }
+  .step-scope, .step-limits h4 { break-after: avoid; }
+  .step-limits { break-inside: avoid; }
+}
+</style>
+</head>
+<body>
+<header class="toolbar">
+  <div class="toolbar-inner">
+    <div class="app-name"><span class="logo" aria-hidden="true"></span>业务排故</div>
+    <span class="preview-label">原型示例 · 演示数据</span>
+  </div>
+</header>
+<main class="conversation" aria-label="业务排故对话">
+  <div class="user-turn" aria-label="用户提问">
+    <p></p>
+    <div class="user-icon" aria-hidden="true">我</div>
+  </div>
+  <div class="assistant-name"><span class="assistant-icon" aria-hidden="true"></span>安全运营专家</div>
+  <article class="result-card" aria-labelledby="finding-title">
+    <section class="overview" aria-labelledby="overview-title">
+      <div class="overview-heading">
+        <h2 id="overview-title" class="chapter-title">1. 排查概况</h2>
+        <div class="report-entry">
+          <a class="report-action" href="?view=report">预览报告</a>
+        </div>
+      </div>
+      <header class="headline">
+        <h3 id="finding-title" class="finding-title"></h3>
+        <p class="summary"></p>
+      </header>
+    </section>
+    <section class="records" aria-labelledby="records-title">
+      <h2 id="records-title" class="chapter-title">2. 排查记录</h2>
+      <ol></ol>
+    </section>
+  </article>
+</main>
+
+<template id="report-template">
+  <main class="report-document" aria-labelledby="report-title">
+    <header class="report-document-header">
+      <h1 id="report-title">故障排查报告</h1>
+      <p class="report-caption">原型示例 · 演示数据</p>
+      <dl class="report-meta"></dl>
+    </header>
+    <section class="report-section report-overview" aria-labelledby="report-overview-title">
+      <h2 id="report-overview-title" class="chapter-title">1. 排查概况</h2>
+      <dl class="report-overview-facts">
+        <div class="report-cause">
+          <dt class="report-status"></dt>
+          <dd class="report-finding"></dd>
+        </div>
+        <div>
+          <dt>故障现象</dt>
+          <dd class="report-symptom"></dd>
+        </div>
+        <div class="report-access-row">
+          <dt>访问对象</dt>
+          <dd class="report-access"></dd>
+        </div>
+      </dl>
+    </section>
+    <section class="report-section report-records" aria-labelledby="report-records-title">
+      <h2 id="report-records-title" class="chapter-title">2. 排查记录</h2>
+      <ol class="report-evidence"></ol>
+    </section>
+    <section class="report-section report-recommendation" aria-labelledby="report-advice-title">
+      <h2 id="report-advice-title" class="chapter-title">3. 处置建议</h2>
+      <p class="report-repair"></p>
+    </section>
+  </main>
+</template>
+
+<template id="report-toolbar-template">
+  <header class="toolbar report-preview-bar">
+    <div class="toolbar-inner">
+      <a class="report-back" href="?">返回排故结果</a>
+      <div class="report-tools">
+        <a class="report-action primary" download>下载</a>
+        <button class="report-action" type="button">打印</button>
+      </div>
+    </div>
+  </header>
+</template>
+
+<script id="prototype-cases" type="application/json">
+{
+  "confirmed": {
+    "question": "订单查询不通了，业务终端（192.0.2.24）访问时报错，怎么回事？",
+    "scope": "业务终端 192.0.2.24 → 订单查询服务 198.51.100.18:443",
+    "symptom": "用户报障，订单查询打不开。",
+    "reported": "2026-12-01 14:31:42",
+    "id": "confirmed",
+    "status": "根因已确认",
+    "title": "订单查询访问被防火墙规则 R-318 拒绝",
+    "chatTitle": "防火墙规则 R-318 拒绝了本次访问",
+    "observed": "2026-12-01 14:32:08 至 14:32:11",
+    "map": [
+      {
+        "name": "业务终端",
+        "glyph": "screen",
+        "ip": "192.0.2.24",
+        "evidence": "reproduce",
+        "state": "",
+        "caption": ""
+      },
+      {
+        "label": "请求已到达",
+        "state": "clear",
+        "evidence": "switch"
+      },
+      {
+        "name": "接入交换机 A",
+        "glyph": "switch",
+        "ip": "",
+        "evidence": "switch",
+        "state": "",
+        "caption": ""
+      },
+      {
+        "label": "请求已到达",
+        "state": "clear",
+        "evidence": "firewall"
+      },
+      {
+        "name": "防火墙 A",
+        "glyph": "wall",
+        "ip": "",
+        "evidence": "rule",
+        "state": "root",
+        "caption": "R-318 拒绝"
+      },
+      {
+        "label": "本次请求未经过",
+        "state": "pending",
+        "evidence": ""
+      },
+      {
+        "name": "订单查询服务",
+        "glyph": "server",
+        "ip": "198.51.100.18:443",
+        "evidence": "",
+        "state": "target",
+        "caption": ""
+      }
+    ],
+    "steps": [
+      {
+        "key": "reproduce",
+        "ref": "",
+        "text": "从业务终端 192.0.2.24 访问订单查询，连接失败。",
+        "title": "终端收到连接拒绝",
+        "finding": false,
+        "reason": "从报障终端重新访问订单查询，确认失败发生在哪一步。",
+        "groups": [
+          {
+            "title": "问题回放",
+            "fields": [
+              [
+                "来源",
+                "业务终端 192.0.2.24 · 连接记录与抓包"
+              ],
+              [
+                "观测时间",
+                "2026-12-01 14:32:08 至 14:32:11"
+              ],
+              [
+                "连接",
+                "192.0.2.24:51234 → 198.51.100.18:443/TCP"
+              ],
+              [
+                "发起序号",
+                "284611200"
+              ],
+              [
+                "结果",
+                "TCP 连接被拒绝"
+              ]
+            ],
+            "raw": "14:32:08.120  send SYN  192.0.2.24:51234 → 198.51.100.18:443\n14:32:08.412  recv RST,ACK  198.51.100.18:443 → 192.0.2.24:51234  ack=284611201\n14:32:11.000  order-query: connection refused",
+            "support": "终端发出连接请求后收到拒绝，失败发生在建立连接时。",
+            "syntax": "text",
+            "table": null
+          }
+        ],
+        "checks": [
+          "源端设备"
+        ],
+        "checkResult": {
+          "text": "请求已发出",
+          "tone": "positive"
+        },
+        "limits": []
+      },
+      {
+        "key": "switch",
+        "ref": "1",
+        "text": "本次连接请求已到达接入交换机 A。",
+        "title": "接入端口收到连接请求",
+        "finding": false,
+        "reason": "终端连接被拒绝，先查这次请求是否到达接入交换机。",
+        "groups": [
+          {
+            "title": "流量",
+            "fields": [
+              [
+                "来源",
+                "接入交换机 A · GE1/0/12 入方向抓包"
+              ],
+              [
+                "观测时间",
+                "2026-12-01 14:32:08"
+              ],
+              [
+                "连接",
+                "192.0.2.24:51234 → 198.51.100.18:443/TCP"
+              ],
+              [
+                "发起序号",
+                "284611200"
+              ],
+              [
+                "结果",
+                "收到终端发出的连接请求"
+              ]
+            ],
+            "raw": "14:32:08.123  GE1/0/12 ingress  SYN 192.0.2.24:51234 → 198.51.100.18:443  seq=284611200",
+            "support": "同一源端口和发起序号表明，这次请求已到达接入交换机 A。",
+            "syntax": "text",
+            "table": null
+          }
+        ],
+        "checks": [
+          "链路"
+        ],
+        "checkResult": {
+          "text": "请求已到达",
+          "tone": "positive"
+        },
+        "limits": []
+      },
+      {
+        "key": "firewall",
+        "ref": "2",
+        "text": "同一次连接请求已到达防火墙 A 的内网接口。",
+        "title": "防火墙内网接口收到同一次请求",
+        "finding": false,
+        "reason": "接入交换机收到了请求，继续核对防火墙入口是否见到同一条连接。",
+        "groups": [
+          {
+            "title": "流量",
+            "fields": [
+              [
+                "来源",
+                "防火墙 A · lan0 入方向抓包"
+              ],
+              [
+                "观测时间",
+                "2026-12-01 14:32:08"
+              ],
+              [
+                "连接",
+                "192.0.2.24:51234 → 198.51.100.18:443/TCP"
+              ],
+              [
+                "防火墙会话",
+                "FW-70421"
+              ],
+              [
+                "结果",
+                "入口收到请求"
+              ]
+            ],
+            "raw": "14:32:08.130  lan0 ingress  SYN 192.0.2.24:51234 → 198.51.100.18:443  seq=284611200  session=FW-70421",
+            "support": "防火墙的内网入口收到了同一条连接，并记录为会话 FW-70421。",
+            "syntax": "text",
+            "table": null
+          }
+        ],
+        "checks": [
+          "链路"
+        ],
+        "checkResult": {
+          "text": "请求已到达",
+          "tone": "positive"
+        },
+        "limits": []
+      },
+      {
+        "key": "rule",
+        "ref": "3",
+        "text": "防火墙日志确认，规则 R-318 拒绝了 192.0.2.24 访问订单查询服务 198.51.100.18:443。",
+        "title": "R-318 拒绝了本次连接",
+        "finding": true,
+        "reason": "防火墙入口已确认收到这次请求，接着核对同一会话的策略日志和回包。",
+        "groups": [
+          {
+            "title": "日志",
+            "fields": [
+              [
+                "来源",
+                "防火墙 A · 策略日志"
+              ],
+              [
+                "发生时间",
+                "2026-12-01 14:32:08"
+              ],
+              [
+                "会话号",
+                "FW-70421"
+              ],
+              [
+                "命中规则",
+                "R-318"
+              ],
+              [
+                "执行动作",
+                "拒绝"
+              ]
+            ],
+            "raw": "{\"observedAt\":\"2026-12-01T14:32:08.132\",\"device\":\"防火墙 A\",\"sessionId\":\"FW-70421\",\"rule\":\"R-318\",\"action\":\"REJECT\"}",
+            "support": "策略日志和入口记录共用会话号 FW-70421，确认拒绝的是这次访问。",
+            "syntax": "json",
+            "table": null
+          },
+          {
+            "title": "流量",
+            "fields": [
+              [
+                "来源",
+                "防火墙 A · lan0 回包抓包"
+              ],
+              [
+                "观测时间",
+                "2026-12-01 14:32:08"
+              ],
+              [
+                "访问方向",
+                "防火墙内网口 → 业务终端 192.0.2.24"
+              ],
+              [
+                "结果",
+                "返回拒绝响应"
+              ]
+            ],
+            "raw": "14:32:08.133  lan0 egress  RST,ACK  198.51.100.18:443 → 192.0.2.24:51234  ack=284611201",
+            "support": "防火墙返回的拒绝响应与终端抓包吻合。",
+            "syntax": "text",
+            "table": null
+          }
+        ],
+        "checks": [
+          "策略"
+        ],
+        "checkResult": {
+          "text": "R-318 拒绝",
+          "tone": "fault"
+        },
+        "limits": [
+          [
+            "目的端设备",
+            "这次访问在防火墙被拒绝，目标设备状态尚未核实。"
+          ],
+          [
+            "目标服务",
+            "请求未到达订单查询服务，服务是否可用仍待验证。"
+          ]
+        ]
+      }
+    ],
+    "advice": [
+      "请防火墙维护人员核实这笔订单查询访问是否应放行。",
+      "如果业务确需放行，按变更流程核对并调整 R-318 的匹配范围。",
+      "处置完成后，从报障终端实际打开订单查询，确认页面能返回结果。"
+    ]
+  },
+  "segment": {
+    "question": "订单查询不通了，业务终端（192.0.2.24）访问时报错，怎么回事？",
+    "scope": "业务终端 192.0.2.24 → 订单查询服务 198.51.100.18:443",
+    "symptom": "用户报障，订单查询打不开。",
+    "reported": "2026-12-01 14:31:42",
+    "id": "segment",
+    "status": "故障段已定位",
+    "title": "请求从交换机发出，未到达防火墙",
+    "chatTitle": "交换机到防火墙之间受阻，原因待查",
+    "observed": "2026-12-01 14:36:00 至 14:36:22",
+    "map": [
+      {
+        "name": "业务终端",
+        "glyph": "screen",
+        "ip": "192.0.2.24",
+        "evidence": "reproduce",
+        "state": "",
+        "caption": ""
+      },
+      {
+        "label": "请求已到达",
+        "state": "clear",
+        "evidence": "switch"
+      },
+      {
+        "name": "接入交换机 A",
+        "glyph": "switch",
+        "ip": "",
+        "evidence": "switch",
+        "state": "",
+        "caption": ""
+      },
+      {
+        "label": "请求未到达",
+        "state": "fault",
+        "evidence": "segment"
+      },
+      {
+        "name": "防火墙 A",
+        "glyph": "wall",
+        "ip": "",
+        "evidence": "segment",
+        "state": "target",
+        "caption": "设备状态待核实"
+      },
+      {
+        "label": "后续待核实",
+        "state": "pending",
+        "evidence": ""
+      },
+      {
+        "name": "订单查询服务",
+        "glyph": "server",
+        "ip": "198.51.100.18:443",
+        "evidence": "target",
+        "state": "",
+        "caption": ""
+      }
+    ],
+    "steps": [
+      {
+        "key": "reproduce",
+        "ref": "",
+        "text": "从业务终端 192.0.2.24 连续访问订单查询三次，均超时。",
+        "title": "终端三次等待响应超时",
+        "finding": false,
+        "reason": "从报障终端连续发起三次访问，确认超时能否复现。",
+        "groups": [
+          {
+            "title": "探测记录",
+            "fields": [
+              [
+                "来源",
+                "业务终端 192.0.2.24 · 连接测试"
+              ],
+              [
+                "观测时间",
+                "2026-12-01 14:36:00 至 14:36:19"
+              ],
+              [
+                "结果",
+                "三次超时"
+              ]
+            ],
+            "raw": "source=192.0.2.24  target=198.51.100.18:443/TCP\n14:36:05 port=51241 timeout\n14:36:12 port=51242 timeout\n14:36:19 port=51243 timeout",
+            "support": "三次连接都超时，问题可以在本次排查中复现。",
+            "syntax": "text",
+            "table": {
+              "headers": [
+                "观测时间",
+                "源端口",
+                "结果"
+              ],
+              "rows": [
+                [
+                  "2026-12-01 14:36:05",
+                  "51241",
+                  "超时"
+                ],
+                [
+                  "2026-12-01 14:36:12",
+                  "51242",
+                  "超时"
+                ],
+                [
+                  "2026-12-01 14:36:19",
+                  "51243",
+                  "超时"
+                ]
+              ]
+            }
+          }
+        ],
+        "checks": [
+          "源端设备"
+        ],
+        "checkResult": {
+          "text": "请求已发出",
+          "tone": "positive"
+        },
+        "limits": []
+      },
+      {
+        "key": "switch",
+        "ref": "1",
+        "text": "三次请求都到达接入交换机 A，并从直连防火墙的上联口发出。",
+        "title": "交换机上联口发出了三次请求",
+        "finding": false,
+        "reason": "三次访问都超时，因此核对交换机的接入口和上联口。",
+        "groups": [
+          {
+            "title": "流量",
+            "fields": [
+              [
+                "来源",
+                "接入交换机 A · 接入口及 GE1/0/48 上联口抓包"
+              ],
+              [
+                "观测时间",
+                "2026-12-01 14:36:00 至 14:36:19"
+              ],
+              [
+                "结果",
+                "三次请求均从上联口发出"
+              ]
+            ],
+            "raw": "peer=防火墙A/lan0  link=direct\nterminal_ingress ports=51241,51242,51243\nGE1/0/48 egress ports=51241,51242,51243",
+            "support": "三次请求都从接入交换机 A 的 GE1/0/48 上联口发出。",
+            "syntax": "text",
+            "table": null
+          }
+        ],
+        "checks": [
+          "链路"
+        ],
+        "checkResult": {
+          "text": "请求已到达",
+          "tone": "positive"
+        },
+        "limits": []
+      },
+      {
+        "key": "segment",
+        "ref": "2",
+        "text": "防火墙的直连接口未收到这三次请求。问题已缩小到两台设备之间，具体原因待查。",
+        "title": "交换机与防火墙之间未观测到请求通过",
+        "finding": true,
+        "reason": "交换机上联口看到请求发出，继续查防火墙直连入口，并核对同一时段的端口告警。",
+        "groups": [
+          {
+            "title": "流量",
+            "fields": [
+              [
+                "来源",
+                "交换机 A GE1/0/48 与防火墙 A lan0 · 双端同步抓包"
+              ],
+              [
+                "观测时间",
+                "2026-12-01 14:36:00 至 14:36:19"
+              ],
+              [
+                "结果",
+                "发送端记录到三次请求，接收端无匹配"
+              ]
+            ],
+            "raw": "expected_peer=接入交换机A/GE1/0/48\nlan0 ingress matching_src_ports=51241,51242,51243 received=0\ncapture_drops=0",
+            "support": "防火墙入口抓包有效，三次请求在该接口都没有匹配。问题范围缩小到交换机与防火墙的直连段。",
+            "syntax": "text",
+            "table": null
+          },
+          {
+            "title": "告警",
+            "fields": [
+              [
+                "来源",
+                "SOC 查询 · 交换机 A 端口监控"
+              ],
+              [
+                "告警时间",
+                "2026-12-01 14:36:12"
+              ],
+              [
+                "设备与接口",
+                "接入交换机 A · GE1/0/48"
+              ],
+              [
+                "级别",
+                "警告"
+              ],
+              [
+                "告警内容",
+                "端口收到的错误帧计数增加"
+              ]
+            ],
+            "raw": "{\"raisedAt\":\"2026-12-01T14:36:12\",\"device\":\"接入交换机 A\",\"interface\":\"GE1/0/48\",\"severity\":\"warning\",\"event\":\"CRC_ERRORS_INCREASED\"}",
+            "support": "告警落在本次排查时段，支持优先检查上联口。直连段的具体故障仍待确认。",
+            "syntax": "json",
+            "table": null
+          }
+        ],
+        "checks": [
+          "链路"
+        ],
+        "checkResult": {
+          "text": "请求未到达",
+          "tone": "fault"
+        },
+        "limits": [
+          [
+            "策略",
+            "请求没有到达防火墙的直连接口，未核实命中的策略。"
+          ]
+        ]
+      },
+      {
+        "key": "target",
+        "ref": "3",
+        "text": "从 172.16.138.228 探测服务所在地址，收到响应。服务是否可用待核实。",
+        "title": "从当前节点可达服务所在地址",
+        "finding": false,
+        "reason": "SOC 查询成功，所查范围内没有目标设备状态记录。为确认设备是否有响应，从 172.16.138.228 发起 ICMP 辅助探测。",
+        "groups": [
+          {
+            "title": "设备状态 · SOC 记录",
+            "fields": [
+              [
+                "来源",
+                "SOC 设备状态查询"
+              ],
+              [
+                "查询时间",
+                "2026-12-01 14:36:20"
+              ],
+              [
+                "查询范围",
+                "2026-12-01 14:36:00 至 14:36:19"
+              ],
+              [
+                "设备地址",
+                "198.51.100.18"
+              ],
+              [
+                "结果",
+                "查询成功，所查范围内无匹配记录"
+              ]
+            ],
+            "raw": "{\"status\":\"OK\",\"deviceIp\":\"198.51.100.18\",\"range\":{\"from\":\"2026-12-01T14:36:00\",\"to\":\"2026-12-01T14:36:19\"},\"records\":[]}",
+            "support": "",
+            "syntax": "json",
+            "table": null
+          },
+          {
+            "title": "探测记录 · ICMP",
+            "fields": [
+              [
+                "探测发起点",
+                "172.16.138.228"
+              ],
+              [
+                "目标地址",
+                "198.51.100.18"
+              ],
+              [
+                "观测时间",
+                "2026-12-01 14:36:22"
+              ],
+              [
+                "结果",
+                "收到响应"
+              ]
+            ],
+            "raw": "{\"observedAt\":\"2026-12-01T14:36:22\",\"observer\":\"172.16.138.228\",\"target\":\"198.51.100.18\",\"protocol\":\"ICMP\",\"result\":\"reply\"}",
+            "support": "从 172.16.138.228 可达 198.51.100.18。",
+            "syntax": "json",
+            "table": null
+          }
+        ],
+        "checks": [
+          "目的端设备"
+        ],
+        "checkResult": {
+          "text": "旁路有响应",
+          "tone": "positive"
+        },
+        "limits": [
+          [
+            "目标服务",
+            "从当前节点只核实了地址有响应，订单查询是否可用仍待验证。"
+          ]
+        ]
+      }
+    ],
+    "advice": [
+      "请网络维护人员核对交换机 A 的 GE1/0/48 和防火墙 A 的 lan0，检查端口状态、错误计数和接线。",
+      "如果查到线缆、光模块或端口配置异常，按现场流程处理对应问题。",
+      "处置完成后，从报障终端打开订单查询，确认页面能返回查询结果。"
+    ]
+  },
+  "conflict": {
+    "question": "订单查询不通了，业务终端（192.0.2.24）访问时报错，怎么回事？",
+    "scope": "业务终端 192.0.2.24 → 订单查询服务 198.51.100.18:443",
+    "symptom": "用户报障，订单查询打不开。",
+    "reported": "2026-12-01 14:31:42",
+    "id": "conflict",
+    "status": "证据有冲突",
+    "title": "请求已到达交换机，后续哪里受阻还没确认",
+    "chatTitle": "请求已到达交换机，受阻位置待核实",
+    "observed": "2026-12-01 14:39:05 至 14:39:14",
+    "map": [
+      {
+        "name": "业务终端",
+        "glyph": "screen",
+        "ip": "192.0.2.24",
+        "evidence": "reproduce",
+        "state": "",
+        "caption": ""
+      },
+      {
+        "label": "请求已到达",
+        "state": "clear",
+        "evidence": "switch"
+      },
+      {
+        "name": "接入交换机 A",
+        "glyph": "switch",
+        "ip": "",
+        "evidence": "switch",
+        "state": "",
+        "caption": ""
+      },
+      {
+        "label": "证据冲突",
+        "state": "conflict",
+        "evidence": "logs"
+      },
+      {
+        "name": "防火墙 A",
+        "glyph": "wall",
+        "ip": "",
+        "evidence": "logs",
+        "state": "conflict",
+        "caption": ""
+      },
+      {
+        "label": "后续待核实",
+        "state": "pending",
+        "evidence": ""
+      },
+      {
+        "name": "订单查询服务",
+        "glyph": "server",
+        "ip": "198.51.100.18:443",
+        "evidence": "",
+        "state": "target",
+        "caption": ""
+      }
+    ],
+    "steps": [
+      {
+        "key": "reproduce",
+        "ref": "",
+        "text": "从业务终端 192.0.2.24 访问订单查询，连接超时。",
+        "title": "终端没有等到服务响应",
+        "finding": false,
+        "reason": "从报障终端重现访问失败，记录这次超时的连接信息。",
+        "groups": [
+          {
+            "title": "探测记录",
+            "fields": [
+              [
+                "来源",
+                "业务终端 192.0.2.24 · 连接测试"
+              ],
+              [
+                "观测时间",
+                "2026-12-01 14:39:05 至 14:39:14"
+              ],
+              [
+                "结果",
+                "TCP 连接超时"
+              ]
+            ],
+            "raw": "14:39:05 send SYN 192.0.2.24:51258 → 198.51.100.18:443\n14:39:14 result=timeout",
+            "support": "终端发起了连接，等待响应超时。",
+            "syntax": "text",
+            "table": null
+          }
+        ],
+        "checks": [
+          "源端设备"
+        ],
+        "checkResult": {
+          "text": "请求已发出",
+          "tone": "positive"
+        },
+        "limits": []
+      },
+      {
+        "key": "switch",
+        "ref": "1",
+        "text": "这次连接请求已到达接入交换机 A。",
+        "title": "交换机接入口收到了请求",
+        "finding": false,
+        "reason": "终端连接超时，查找这次请求最后出现的位置。",
+        "groups": [
+          {
+            "title": "流量",
+            "fields": [
+              [
+                "来源",
+                "接入交换机 A · GE1/0/12 入方向抓包"
+              ],
+              [
+                "观测时间",
+                "2026-12-01 14:39:05"
+              ],
+              [
+                "结果",
+                "收到终端发出的连接请求"
+              ]
+            ],
+            "raw": "14:39:05 GE1/0/12 ingress SYN 192.0.2.24:51258 → 198.51.100.18:443",
+            "support": "交换机接入口记录到了这次连接请求。",
+            "syntax": "text",
+            "table": null
+          }
+        ],
+        "checks": [
+          "链路"
+        ],
+        "checkResult": {
+          "text": "请求已到达",
+          "tone": "positive"
+        },
+        "limits": []
+      },
+      {
+        "key": "logs",
+        "ref": "2",
+        "text": "SOC 记录为放行，防火墙日志里也有 R-318 的拒绝记录。两条记录都缺少源端口和会话号，暂时对不上这次连接。",
+        "title": "放行与拒绝记录尚未匹配本次连接",
+        "finding": true,
+        "reason": "交换机已收到请求，继续核对同一时间段的流量和防火墙日志。两份记录的动作不同，需要进一步匹配到本次连接。",
+        "groups": [
+          {
+            "title": "流量",
+            "fields": [
+              [
+                "来源",
+                "SOC 流量摘要"
+              ],
+              [
+                "观测时间",
+                "2026-12-01 14:39:07"
+              ],
+              [
+                "访问方向",
+                "192.0.2.24 → 198.51.100.18:443"
+              ],
+              [
+                "执行动作",
+                "放行"
+              ]
+            ],
+            "raw": "14:39:07 SOC flow src=192.0.2.24 dst=198.51.100.18:443 action=ALLOW",
+            "support": "记录的源、目的地址和目标端口相符，源端口和会话号缺失。",
+            "syntax": "text",
+            "table": null
+          },
+          {
+            "title": "日志",
+            "fields": [
+              [
+                "来源",
+                "防火墙 A · 策略日志"
+              ],
+              [
+                "发生时间",
+                "2026-12-01 14:39:09"
+              ],
+              [
+                "命中规则",
+                "R-318"
+              ],
+              [
+                "执行动作",
+                "拒绝"
+              ]
+            ],
+            "raw": "14:39:09 firewall src=192.0.2.24 dst=198.51.100.18:443 rule=R-318 action=REJECT",
+            "support": "这条拒绝记录还无法对应终端的这次连接。",
+            "syntax": "text",
+            "table": null
+          }
+        ],
+        "checks": [
+          "策略"
+        ],
+        "checkResult": {
+          "text": "证据冲突",
+          "tone": "conflict"
+        },
+        "limits": [
+          [
+            "目的端设备",
+            "请求只确认到达了交换机，目标设备状态尚未核实。"
+          ],
+          [
+            "目标服务",
+            "终端等待连接超时，此次未取得订单查询结果。"
+          ]
+        ]
+      }
+    ],
+    "advice": [
+      "请防火墙维护人员提取该时段含源端口和会话号的完整日志。",
+      "用终端源端口 51258 对照会话记录，确认这次超时最多查到哪一段。",
+      "查实受阻位置后，安排对应的设备或策略维护人员处置。"
+    ]
+  },
+  "not-reproduced": {
+    "question": "订单查询不通了，业务终端（192.0.2.24）访问时报错，怎么回事？",
+    "scope": "业务终端 192.0.2.24 → 订单查询服务 198.51.100.18:443",
+    "symptom": "用户报障，订单查询打不开。",
+    "reported": "2026-12-01 14:31:42",
+    "id": "not-reproduced",
+    "status": "本次未复现",
+    "title": "业务终端这次查询成功",
+    "chatTitle": "复验完成，故障未复现",
+    "observed": "2026-12-01 14:42:03 至 14:42:05",
+    "map": [
+      {
+        "name": "业务终端",
+        "glyph": "screen",
+        "ip": "192.0.2.24",
+        "evidence": "reproduce",
+        "state": "",
+        "caption": ""
+      },
+      {
+        "label": "本次查询成功",
+        "state": "clear",
+        "evidence": "query"
+      },
+      {
+        "name": "订单查询服务",
+        "glyph": "server",
+        "ip": "198.51.100.18:443",
+        "evidence": "query",
+        "state": "",
+        "caption": ""
+      }
+    ],
+    "steps": [
+      {
+        "key": "reproduce",
+        "ref": "",
+        "text": "从报障终端 192.0.2.24 使用报障账号重新打开订单查询页面。",
+        "title": "从报障终端访问同一个业务入口",
+        "finding": false,
+        "reason": "从报障终端使用同一业务入口，核对故障是否还能复现。",
+        "groups": [
+          {
+            "title": "探测记录",
+            "fields": [
+              [
+                "来源",
+                "业务终端 192.0.2.24 · 浏览器请求记录"
+              ],
+              [
+                "观测时间",
+                "2026-12-01 14:42:03"
+              ],
+              [
+                "结果",
+                "页面请求成功"
+              ]
+            ],
+            "raw": "14:42:03 browser request target=198.51.100.18:443 path=/orders result=200 cache=miss",
+            "support": "本次页面请求返回成功，接着验证查询本身。",
+            "syntax": "text",
+            "table": null
+          }
+        ],
+        "checks": [
+          "源端设备"
+        ],
+        "checkResult": {
+          "text": "请求已发出",
+          "tone": "positive"
+        },
+        "limits": []
+      },
+      {
+        "key": "query",
+        "ref": "1",
+        "text": "提交本次查询后，页面返回了订单结果。此前的故障在本次排查中没有复现。",
+        "title": "订单查询返回业务结果",
+        "finding": false,
+        "reason": "页面已经打开，继续提交一次真实查询，检查能否拿到订单结果。",
+        "groups": [
+          {
+            "title": "日志",
+            "fields": [
+              [
+                "来源",
+                "业务终端浏览器记录与订单服务请求日志"
+              ],
+              [
+                "观测时间",
+                "2026-12-01 14:42:05"
+              ],
+              [
+                "本次请求",
+                "ORD-921"
+              ],
+              [
+                "结果",
+                "页面显示本次查询结果"
+              ]
+            ],
+            "raw": "14:42:05 browser request=ORD-921 path=/orders/search status=200 cache=miss rendered_rows=1\n14:42:05 order-service request=ORD-921 outcome=success rows=1",
+            "support": "浏览器和服务日志的请求号 ORD-921 一致，页面显示了本次查询结果。",
+            "syntax": "text",
+            "table": null
+          }
+        ],
+        "checks": [
+          "目标服务"
+        ],
+        "checkResult": {
+          "text": "业务正常",
+          "tone": "positive"
+        },
+        "limits": [
+          [
+            "目的端设备",
+            "业务地址返回了查询结果，设备管理状态未单独核实。"
+          ],
+          [
+            "链路",
+            "本次业务访问成功，沿途各段未单独核实。"
+          ],
+          [
+            "策略",
+            "本次访问成功，命中的具体规则未核实。"
+          ]
+        ]
+      }
+    ],
+    "advice": [
+      "保留本次访问成功的记录，作为后续排查的对照。",
+      "如果再次出现故障，请记录报错时间和页面提示，供维护人员核对同一次连接与业务日志。"
+    ]
+  }
+}
+</script>
+<script>
+const examples = JSON.parse(document.getElementById('prototype-cases').textContent);
+const query = new URLSearchParams(location.search);
+const example = Object.hasOwn(examples, query.get('case')) ? examples[query.get('case')] : examples.confirmed;
+const checkLabels = {
+  '源端设备': '源端请求核查',
+  '目的端设备': '目的地址探测',
+  '目标服务': '业务响应验证',
+  '链路': '链路核查',
+  '策略': '策略核查',
+};
+
+function element(tag, className, text) {
+  const el = document.createElement(tag);
+  if (className) el.className = className;
+  if (text) el.textContent = text;
+  return el;
+}
+
+function caseLink(preview) {
+  const params = new URLSearchParams();
+  if (example.id !== 'confirmed') params.set('case', example.id);
+  if (preview) params.set('view', 'report');
+  return '?' + params;
+}
+
+function evidenceLabel(step) {
+  return step.ref ? '证据 [' + step.ref + ']' : '问题回放';
+}
+
+const stepsByKey = new Map(example.steps.map(step => [step.key, step]));
+const deviceStates = { positive: '', fault: 'root', conflict: 'conflict', neutral: 'target' };
+const wireStates = { positive: 'clear', fault: 'fault', conflict: 'conflict', neutral: 'pending' };
+
+function renderGraph(interactive) {
+  const graph = element('section', 'graph' + (interactive ? '' : ' report-section report-graph'));
+  graph.setAttribute('aria-labelledby', 'graph-title');
+  const heading = element('div','graph-title');
+  const title = element('h3', 'graph-heading', '故障位置');
+  title.id = 'graph-title';
+  if (example.id === 'not-reproduced') title.textContent = '本次访问';
+  const tip = element('p', '', '点击节点或链路查看依据');
+  tip.id = 'graph-tip';
+  heading.append(title);
+  if (interactive) heading.append(tip);
+
+  const path = element('div', 'map');
+  path.dataset.nodes = example.map.filter(item=>item.name).length;
+  for (const [index, item] of example.map.entries()) {
+    const clickable = interactive && item.evidence;
+    const part = element(clickable ? 'button' : 'div');
+    const independentStatus = item.state === 'target' || item.state === 'offline';
+    const result = independentStatus ? null : stepsByKey.get(item.evidence)?.checkResult;
+    const label = result?.text || item.label;
+    const state = result ? (item.name ? deviceStates : wireStates)[result.tone] :
+      (item.state || (item.name ? 'target' : 'pending'));
+    let status = '';
+    if (item.name) {
+      part.className = state ? 'device ' + state : 'device';
+      const icon = element('span', 'device-icon');
+      icon.setAttribute('aria-hidden','true');
+      icon.append(element('span', 'glyph ' + item.glyph));
+      part.append(icon, element('strong','',item.name));
+      if (item.ip) part.append(element('span','endpoint', item.ip));
+      const caption = state === 'offline' ? '离线' :
+        (result && (item.ip || item.caption || state === 'conflict') ? result.text : item.caption);
+      if (caption) part.append(element('span','endpoint device-status',caption));
+      status = caption || result?.text;
+    } else {
+      part.className = state === 'clear' ? 'wire' : 'wire ' + state;
+      part.append(element('span','wire-label',(state === 'clear' ? '✓ ' : '') + label));
+      if (state === 'fault') {
+        const cross = element('span', 'wire-cross', '×');
+        cross.setAttribute('aria-hidden', 'true');
+        part.append(cross);
+      }
+      status = label;
+    }
+    if (clickable) {
+      part.type = 'button';
+      part.dataset.evidence = item.evidence;
+      const location = item.name || example.map[index-1].name + '到' + example.map[index+1].name;
+      part.setAttribute('aria-label', location + '，' + (status ? status + '，' : '') + '查看依据');
+    }
+    path.append(part);
+  }
+  graph.append(heading, path);
+  return graph;
+}
+
+function renderJson(raw, pre) {
+  try {
+    JSON.parse(raw);
+  } catch {
+    pre.textContent = raw;
+    return;
+  }
+
+  const tokens = raw.match(/"(?:\\.|[^"\\])*"|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?|true|false|null|[{}\[\],:]/gs);
+  let depth = 0;
+  const newline = () => pre.append('\n' + '  '.repeat(depth));
+  for (const [index, token] of tokens.entries()) {
+    const before = tokens[index-1];
+    const after = tokens[index+1];
+    if (token === '{' || token === '[') {
+      depth++;
+      pre.append(token);
+      if (after !== '}' && after !== ']') newline();
+    } else if (token === '}' || token === ']') {
+      depth--;
+      if (before !== '{' && before !== '[') newline();
+      pre.append(token);
+    } else if (token === ',') {
+      pre.append(token);
+      newline();
+    } else if (token === ':') {
+      pre.append(': ');
+    } else {
+      const kind = token.startsWith('"') ? (after === ':' ? 'key' : 'string')
+        : /^(?:true|false|null)$/.test(token) ? 'literal' : 'number';
+      pre.append(element('span','json-'+kind,token));
+    }
+  }
+}
+
+function renderRaw(group) {
+  const frame = element('figure','raw-evidence');
+  const caption = element('figcaption','raw-label','原始证据');
+  const pre = element('pre','log');
+  if (group.syntax === 'json') renderJson(group.raw, pre);
+  else pre.textContent = group.raw;
+  frame.append(caption, pre);
+  return frame;
+}
+
+function renderEvidenceTable(data, title) {
+  const table = element('table','evidence-table');
+  table.setAttribute('aria-label',title);
+  const heading = table.createTHead().insertRow();
+  for (const name of data.headers) {
+    const column = element('th','',name);
+    column.scope = 'col';
+    heading.append(column);
+  }
+  const body = table.createTBody();
+  for (const values of data.rows) {
+    const row = body.insertRow();
+    for (const value of values) row.insertCell().textContent = value;
+  }
+  return table;
+}
+
+function renderEvidence(step, interactive) {
+  const panel = element('div','evidence-panel');
+  panel.id = 'evidence-' + step.key;
+  panel.setAttribute('role','region');
+  panel.dataset.tone = step.finding && example.id === 'confirmed' ? 'fault' : 'normal';
+  panel.hidden = interactive;
+
+  const header = element('div','evidence-header');
+  const title = element('h3','evidence-title',step.title);
+  title.id = panel.id + '-title';
+  panel.setAttribute('aria-labelledby', title.id);
+  const scope = element('span','step-scope');
+  const name = element('span','step-check-name',step.checks.map(check => checkLabels[check]).join('、'));
+  const result = element('span','step-result','（' + step.checkResult.text + '）');
+  result.dataset.tone = step.checkResult.tone;
+  scope.append(name, element('wbr'), result);
+  header.append(element('span','evidence-token',evidenceLabel(step)), title, scope);
+  panel.append(header, element('p','evidence-note',step.reason));
+
+  for (const group of step.groups) {
+    const section = element('section','evidence-group');
+    section.append(element('h4','',group.title));
+    const fields = element('dl','detail-fields');
+    for (const [name, value] of group.fields) {
+      const row = document.createElement('div');
+      row.append(element('dt','',name), element('dd','',value));
+      fields.append(row);
+    }
+    if (fields.childElementCount) section.append(fields);
+    if (group.table) section.append(renderEvidenceTable(group.table,group.title));
+    if (group.support) {
+      const summary = element('p','evidence-support');
+      summary.append(element('strong','','支持结论'), ' ' + group.support);
+      section.append(summary);
+    }
+    if (group.raw) section.append(renderRaw(group));
+    panel.append(section);
+  }
+  if (step.limits.length) {
+    const limits = element('div','step-limits');
+    limits.append(element('h4','','尚未核实'));
+    const list = element('dl');
+    for (const [label, reason] of step.limits) {
+      const item = element('div');
+      item.append(element('dt','',label), element('dd','',reason));
+      list.append(item);
+    }
+    limits.append(list);
+    panel.append(limits);
+  }
+  return panel;
+}
+
+function renderAdviceList() {
+  const list = element('ol','advice-list');
+  for (const task of example.advice) list.append(element('li','',task));
+  return list;
+}
+
+function renderAdvice() {
+  const section = element('section','advice-section');
+  section.setAttribute('aria-labelledby','advice-title');
+  const heading = element('div','advice-heading');
+  const name = element('h2','chapter-title','3. 处置建议');
+  name.id = 'advice-title';
+  const button = element('button','evidence-link advice-toggle','展开');
+  button.type = 'button';
+  button.setAttribute('aria-controls','advice-panel');
+  button.setAttribute('aria-expanded','false');
+  button.setAttribute('aria-label','展开处置建议');
+  const panel = element('div','evidence-panel advice-panel');
+  panel.id = 'advice-panel';
+  panel.hidden = true;
+  panel.setAttribute('role','region');
+  panel.setAttribute('aria-labelledby',name.id);
+  panel.append(renderAdviceList());
+  button.addEventListener('click', () => {
+    panel.hidden = !panel.hidden;
+    button.textContent = panel.hidden ? '展开' : '收起';
+    button.setAttribute('aria-label',button.textContent + '处置建议');
+    button.setAttribute('aria-expanded',String(!panel.hidden));
+  });
+  heading.append(name, button);
+  section.append(heading, panel);
+  return section;
+}
+
+function renderStepNumber(number) {
+  const index = element('span', 'step-index', String(number));
+  index.setAttribute('aria-hidden', 'true');
+  return index;
+}
+
+function attachEvidence() {
+  const tip = document.getElementById('graph-tip');
+  const triggers = Array.from(document.querySelectorAll('[data-evidence]'));
+  for (const step of example.steps) {
+    const controls = triggers.filter(trigger=>trigger.dataset.evidence===step.key);
+    const panel = document.getElementById('evidence-'+step.key);
+    for (const control of controls) {
+      control.setAttribute('aria-controls',panel.id);
+      control.setAttribute('aria-expanded','false');
+      control.addEventListener('click', () => {
+        panel.hidden = !panel.hidden;
+        for (const peer of controls) peer.setAttribute('aria-expanded', String(!panel.hidden));
+        if (panel.hidden && tip.firstElementChild?.dataset.panel === panel.id) {
+          tip.textContent = '点击节点或链路查看依据';
+        }
+        if (!panel.hidden && control.closest('.graph')) {
+          const jump = element('a','graph-jump','已展开' + evidenceLabel(step));
+          jump.href = '#' + panel.id;
+          jump.dataset.panel = panel.id;
+          jump.addEventListener('click', event => {
+            event.preventDefault();
+            panel.tabIndex = -1;
+            panel.focus({preventScroll:true});
+            panel.scrollIntoView({block:'start'});
+          });
+          tip.replaceChildren(jump);
+        }
+      });
+    }
+  }
+}
+
+function appendHighlightedParts(container, text, pattern, style) {
+  for (const [index, part] of text.split(pattern).entries()) {
+    if (index % 2 === 1) container.append(element('span', style, part));
+    else container.append(part);
+  }
+}
+
+function renderAccessScope(container) {
+  for (const [index, text] of example.scope.split(' → ').entries()) {
+    const pair = element('span', 'scope-pair');
+    if (index > 0) pair.append('→ ');
+    appendHighlightedParts(pair, text, /(\d+(?:\.\d+){3}(?::\d+)?)/, 'endpoint');
+    if (index > 0) container.append(' ');
+    container.append(pair);
+  }
+}
+
+function renderChat() {
+  document.querySelector('.user-turn p').textContent = example.question;
+  const overview = document.querySelector('.overview');
+  overview.dataset.state = example.id;
+  const headline = overview.querySelector('.headline');
+  appendHighlightedParts(headline.querySelector('#finding-title'), example.chatTitle || example.title,
+    /(防火墙规则|未到达防火墙|受阻还没确认|接入交换机|防火墙|交换机|R-318|订单查询|受阻位置|防火墙之间|原因待查|故障未复现|受阻|超时)/, 'headline-word');
+  renderAccessScope(headline.querySelector('.summary'));
+  overview.append(renderGraph(true));
+  const list = document.querySelector('.records ol');
+  for (const [index, step] of example.steps.entries()) {
+    const tone = example.id === 'conflict' ? ' caution' : ' finding';
+    const row = element('li', 'step' + (step.finding ? tone : ''));
+    const ref = element('button','evidence-link',evidenceLabel(step));
+    ref.type = 'button';
+    ref.dataset.evidence = step.key;
+    row.append(renderStepNumber(index+1), element('p','',step.text), ref, renderEvidence(step,true));
+    list.append(row);
+  }
+  document.querySelector('.records').after(renderAdvice());
+  document.querySelector('.report-entry a').href = caseLink(true);
+  attachEvidence();
+}
+
+function makeReport() {
+  const report = document.getElementById('report-template').content.firstElementChild.cloneNode(true);
+  report.dataset.state = example.id;
+  report.querySelector('.report-symptom').textContent = example.symptom;
+  const metadata = report.querySelector('.report-meta');
+  for (const [label,value] of [['报障时间',example.reported], ['排查时间',example.observed]]) {
+    const item = document.createElement('div');
+    item.append(element('dt','',label), element('dd','',value));
+    metadata.append(item);
+  }
+  report.querySelector('.report-status').textContent = example.status;
+  report.querySelector('.report-finding').textContent = example.title;
+  renderAccessScope(report.querySelector('.report-access'));
+  report.querySelector('.report-overview').append(renderGraph(false));
+
+  const list = report.querySelector('.report-evidence');
+  for (const step of example.steps) {
+    const row = element('li');
+    row.append(element('p','step-summary',step.text), renderEvidence(step,false));
+    list.append(row);
+  }
+  report.querySelector('.report-repair').replaceWith(renderAdviceList());
+  return report;
+}
+
+function downloadUrl(report) {
+  const html = document.implementation.createHTMLDocument('故障排查报告 · ' + example.title);
+  html.documentElement.lang = 'zh-CN';
+  const charset = element('meta');
+  charset.setAttribute('charset','utf-8');
+  html.head.prepend(charset);
+  html.head.append(document.querySelector('meta[name="viewport"]').cloneNode(true), document.querySelector('style').cloneNode(true));
+  html.body.append(report.cloneNode(true));
+  return URL.createObjectURL(new Blob(['<!doctype html>\n',html.documentElement.outerHTML],{type:'text/html;charset=utf-8'}));
+}
+
+if (query.get('view') === 'report') {
+  const report = makeReport();
+  const toolbar = document.getElementById('report-toolbar-template').content.firstElementChild.cloneNode(true);
+  toolbar.querySelector('.report-back').href = caseLink(false);
+  const download = toolbar.querySelector('[download]');
+  download.href = downloadUrl(report);
+  download.download = '故障排查报告-' + (example.id === 'confirmed' ? 'R-318' : example.status) + '.html';
+  toolbar.querySelector('button').addEventListener('click', () => window.print());
+  document.title = '故障排查报告 · ' + example.status;
+  document.body.replaceChildren(toolbar,report);
+} else {
+  document.title = '业务排故 · ' + example.status;
+  renderChat();
+}
+</script>
+</body>
+</html>

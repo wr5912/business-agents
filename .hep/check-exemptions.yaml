@@ -1,3 +1,8 @@
+- id: C-DATA-01
+  path: agents/business-agent-research/dsh/managed/dsh-voice-hub/vendor/talk-sdk-web-0.1.1.tgz
+  reason: 语音插件离线安装直接读取此锁定依赖。已核对包锁完整性，并确认与安全运营智能体已跟踪的 Git 对象相同。期限内复核制品存储能否保持离线安装。
+  expires: '2026-12-28'
+
 - id: C-SSOT-06
   path: agents/security-operations-expert/dsh/managed/dsh-ui-html/lib/client.js
   reason: 业务 Harness 按 Profile 直接装载的固定第三方 DSH 客户端，本仓无生成源码。保留主线对报告与资产预览的修复，期限内按来源记录复查。
