@@ -23,7 +23,7 @@ export HARNESS_PROGRAM_ROOT HARNESS_ASSET_ROOT HARNESS_MANAGER_DSH_HOME
 hep_env_program=${HARNESS_PROGRAM_ROOT:-}
 if [[ -z "$hep_env_program" ]]; then
   hep_env_workspace="$(CDPATH= cd -- "$hep_env_root/../.." && pwd -P)"
-  if [[ -f "$hep_env_workspace/.hep-lab/sources.json" ]]; then
+  if [[ -x "$hep_env_workspace/tools/hep-lab" && -f "$hep_env_workspace/.hep/sources.json" ]]; then
     hep_env_program="$hep_env_workspace/harness-engineering-platform"
   fi
 fi
