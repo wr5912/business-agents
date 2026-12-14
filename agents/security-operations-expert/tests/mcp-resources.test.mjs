@@ -15,7 +15,7 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   const ctx = { tools: { register(tool, options) { definitions.set(tool.name, tool); conditions.set(tool.name, options?.when) }, guard() {} },
     sessionProjections: { register: () => ({ stateOf: () => null }) },
     llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) }, on() {}, effect() {}, provide() {} }
-  for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs', 'policy-preview-runtime.mjs']) {
+  for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs', 'policy-preview-runtime.mjs', 'incident-response-runtime.mjs']) {
     const plugin = await import(`../dsh/managed/${path}`)
     await plugin.apply(ctx)
   }
@@ -24,7 +24,8 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   assert.deepEqual(delegates, ['delegate_fault_analysis', 'delegate_response_planning'])
   assert.deepEqual(matrix.parent_direct_tools.delegates, delegates)
   assert.deepEqual(matrix.roles['threat-analysis'].tools, [])
-  const expectedTools = new Set([...matrix.parent_direct_tools.workspace, ...delegates, ...definitions.keys()])
+  // 固定间隔入口由平台依本 Harness 的声明注册，与本地插件一起走角色限制。
+  const expectedTools = new Set([...matrix.parent_direct_tools.workspace, ...delegates, ...definitions.keys(), 'schedule_create_interval'])
   assert.deepEqual(new Set(matrix.runtime_capabilities.local_tools), expectedTools)
   assert.equal(definitions.has('analyze_threat_incident'), false)
   assert.equal(definitions.has('analyze_pending_threat_incidents'), false)
@@ -58,20 +59,26 @@ test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', 
   assert.equal(threat.enabled, true)
   assert.equal(threat.serverName, 'threat-compositions')
   assert.deepEqual(threat.tools, { mode: 'selected', names: [
-    'get_correlate_incident', 'prepare_threat_evidence', 'submit_threat_judgement', 'get_threat_judgement_report', 'get_composition_run', 'get_composition_artifact', 'get_composition_details',
+    'get_correlate_incident', 'get_correlate_incident_judgements', 'prepare_threat_evidence', 'submit_threat_judgement', 'get_threat_judgement_report', 'get_composition_run', 'get_composition_artifact', 'get_composition_details',
   ] })
   assert.equal(server('threat-schedule'), undefined)
   const matrix = load(readFileSync(new URL('../dsh/managed/role-tool-matrix.yaml', import.meta.url), 'utf8'))
+  const readonlyResource = matrix.parent_direct_tools['threat-readonly-resources']['threat-compositions']
+  assert.equal(readonlyResource, 'get_correlate_incident_judgements')
   assert.deepEqual(matrix.parent_direct_tools.mcp['threat-compositions'],
-    threat.tools.names.map(name => `mcp__threat-compositions__${name}`))
+    threat.tools.names.filter(name => name !== readonlyResource).map(name => `mcp__threat-compositions__${name}`))
   assert.deepEqual(matrix.parent_direct_tools.mcp['threat-compositions'], TOOL_ROUTES.threatAnalysis)
   assert.ok(TOOL_ROUTES.deniedThreatWrites.every(name => matrix.denied_mcp_tools.includes(name)))
-  assert.deepEqual(matrix.parent_direct_tools['threat-readonly-resources'], {
-    'threat-compositions': 'get_correlate_incident_judgements',
-  })
   assert.ok(!TOOL_ROUTES.policyResponse.includes('mcp__policy-response__get_correlate_incident'))
   const skill = readFileSync(new URL('../dsh/workspace/.agents/skills/threat-analysis/SKILL.md', import.meta.url), 'utf8')
-  assert.match(skill, /\| 查询威胁事件或待研判候选 \| `threat-compositions`[^\n]+`get_correlate_incident`[^\n]+`judgeStatus: "NONE"`/u)
+  assert.match(skill, /统一使用 `threat-compositions` 分组/u)
+  const rows = skill.split('\n').filter(line => line.startsWith('|'))
+  assert.ok(rows.some(row => row.includes('`get_correlate_incident`') && row.includes('`judgeStatus: "NONE"`')))
+  assert.ok(rows.some(row => row.includes('`get_correlate_incident_judgements`') && row.includes('`incidentId`')))
+  const reference = readFileSync(new URL('../dsh/workspace/.agents/skills/threat-analysis/references/tool-contract.md', import.meta.url), 'utf8')
+  assert.match(skill, /\]\(references\/tool-contract\.md#提交研判\)/u)
+  assert.match(reference, /^## 提交研判$/mu)
+  assert.doesNotMatch(`${skill}\n${reference}`, /list_mcp_resource_templates|read_mcp_resource/u)
   const patch = load(readFileSync(new URL('../dsh/managed/security-operations-expert.patch.yml', import.meta.url), 'utf8'),
     { schema: DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: value => value })) })
   const plugins = patch.flatMap(item => item.insert ?? [])

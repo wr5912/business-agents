@@ -15,7 +15,8 @@ const require = runtimeRequire()
 const { Context } = require('@deepseek-ai/cordis')
 const { SystemPrompt } = require('@deepseek-ai/dsh-system-prompt')
 const { ToolRuntime } = require('@deepseek-ai/dsh-tools')
-const { apply: applyNative } = require('@deepseek-ai/dsh-tool-executor-native')
+const { ToolStep } = require('@deepseek-ai/dsh-tools/pipeline')
+const { apply: applyNative } = require('@deepseek-ai/dsh-tool-registry-native')
 const { createMcpToolDefinition } = require('@deepseek-ai/dsh-mcp-client')
 const { createScope } = require('@deepseek-ai/dsh-scope')
 const html = '<!doctype html>\r\n<html><body>固定无害报告 · 中文 &amp; 台账</body></html>\r\n'
@@ -142,9 +143,9 @@ async function fixture(t, kind = 'inspection', options = {}) {
           return { isError: false, structuredContent: value, content: [{ type: 'text', text: JSON.stringify(value) }] }
         }
       nativeReads.set(raw, read)
-      inner.tools.register(createMcpToolDefinition(inner, { name: name(raw), rawName: raw, inputSchema: { type: 'object' },
+      if (options.admitted !== false) inner.tools.register(createMcpToolDefinition(inner, { name: name(raw), rawName: raw, inputSchema: { type: 'object' },
         call: options.nativeGroup ? async (args, exec) => { if (exec.parent) throw new Error('fetch failed: broken session HTTP proxy'); return JSON.parse(JSON.stringify(await read(args, exec))) } : read,
-      }), { when: () => options.admitted !== false })
+      }))
     }
   } })
   const scope = createScope(ctx, agent)
@@ -163,14 +164,9 @@ async function fixture(t, kind = 'inspection', options = {}) {
     },
     async execute(args = { kind, run_id: runId }, tool = 'export_security_report', callId = 'export-call') {
       const signal = controller.signal
-      const toolSet = await ctx.tools.resolve({ agent, signal, modelSelection: { provider: 'offline-fixture', model: 'fixture' } })
-      try {
-        return await ctx.tools.execute({ agent, signal, toolSet,
-          calls: [{ id: callId, name: tool, arguments: JSON.stringify(args) }] })
-      } finally {
-        toolSet.dispose()
-        assert.equal(toolSet.view(agent).size, 0)
-      }
+      const toolStep = ToolStep.capture(ctx.tools, agent)
+      return ctx.tools.execute({ agent, signal, toolStep,
+        calls: [{ id: callId, name: tool, arguments: JSON.stringify(args) }] })
     },
   }
 }
@@ -763,8 +759,8 @@ test('故障报告沿受信原生组服务读取，避免嵌套会话HTTP代理�
     assert.equal(call.version, 2)
     assert.equal(call.args.run_id, runId)
     assert.equal(call.meta['io.deepseek.dsh/mcp-group-target'].digest, 'd'.repeat(64))
-    assert.equal(call.execution.parent, f.roots[0].token)
-    assert.equal(call.execution.toolSet, f.roots[0].toolSet)
+    assert.equal(call.execution.parent.token, f.roots[0].token)
+    assert.equal(call.execution.toolStep, f.roots[0].toolStep)
   }
   assert.equal(f.nested.length, 2)
 })
@@ -830,9 +826,9 @@ for (const kind of ['inspection', 'fault']) test(`${kind} 历史原报告通过�
   assert.deepEqual(f.readCalls.map(call => call.raw), ['get_composition_run', 'get_composition_artifact'])
   assert.equal(f.nested.length, 2)
   for (const execution of f.nested) {
-    assert.equal(execution.parent, f.roots[0].token)
+    assert.equal(execution.parent.token, f.roots[0].token)
     assert.equal(execution.rootCallId, f.roots[0].rootCallId)
-    assert.equal(execution.toolSet, f.roots[0].toolSet)
+    assert.equal(execution.toolStep, f.roots[0].toolStep)
     assert.equal(execution.agent, f.agent)
   }
   assert.deepEqual((batch.additionalContexts ?? []).map(context => context.id),

@@ -31,7 +31,7 @@
 
 工作区同步会准备版本包。独立检出可将发布的 `hep-check` 离线包安装在 `${XDG_DATA_HOME:-$HOME/.local/share}/hep-check/current`，也可通过 `HEP_CHECK_HOME` 指定解包目录。缺少版本包时，提交仍会执行业务仓本地检查，并只列明当前阶段需要由工作区或 CI 补验的规则。
 
-业务构建、资产检查与测试统一使用 Node.js 24.9+、Python 3.10+。所有命令通过 `tools/hep-env.sh` 生效 `HEP_NODE`、`HEP_PYTHON`、`HEP_PNPM` 及对应 `HARNESS_*` 变量；直接执行命令时使用 `tools/with-env.sh <命令> ...`，不要依赖当前 Shell 的裸解释器。运行 `tools/with-env.sh python3 tools/check_agents.py` 检查资产结构，`tools/with-env.sh python3 -m pytest -q tools` 测试检查工具，`tools/with-env.sh pnpm install --frozen-lockfile && tools/with-env.sh pnpm build && tools/with-env.sh pnpm test` 构建并测试业务插件。位于五仓工作区时，环境入口自动使用程序仓的统一环境。
+业务插件使用 DSH `0.3.0-rc.1`。业务构建、资产检查与测试统一使用 Node.js `^24.22.3 || >=26.13.1`、Python 3.10+。所有命令通过 `tools/hep-env.sh` 生效 `HEP_NODE`、`HEP_PYTHON`、`HEP_PNPM` 及对应 `HARNESS_*` 变量；直接执行命令时使用 `tools/with-env.sh <命令> ...`，不要依赖当前 Shell 的裸解释器。运行 `tools/with-env.sh python3 tools/check_agents.py` 检查资产结构，`tools/with-env.sh python3 -m pytest -q tools` 测试检查工具，`tools/with-env.sh pnpm install --frozen-lockfile && tools/with-env.sh pnpm build && tools/with-env.sh pnpm test` 构建并测试业务插件。位于五仓工作区时，环境入口自动使用程序仓的统一环境。
 
 资产检查在本仓直接读取 [资产合同](contract/CHANGELOG.md)。独立检出使用 Python 3.10+，从已有的离线 wheel 目录安装检查依赖，再执行 `python3 tools/check_agents.py`。
 

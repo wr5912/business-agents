@@ -5,6 +5,7 @@ active_agent_ids:
   - ai-proposal-document-generator
   - asset-discovery-assistant
   - autonomous-training-researcher
+  - business-agent-research
   - daily-inspection-assistant
   - inspection-delivery-demo
   - multi-step-research-analyst

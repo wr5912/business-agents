@@ -84,9 +84,10 @@ HEP_DSH=$(hep_env_absolute "${HEP_DSH:-}")
 HARNESS_DSH_ENTRY=$(hep_env_absolute "${HEP_DSH:-${HARNESS_DSH_ENTRY:-}}")
 
 HEP_NODE="$HEP_NODE" HEP_PYTHON="$HEP_PYTHON" "$HEP_NODE" -e '
-const [major, minor] = process.versions.node.split(".").map(Number)
-if (major < 24 || (major === 24 && minor < 9)) {
-  console.error(`Node.js 版本过低：${process.versions.node}；需要 24.9+`)
+const [major, minor, patch] = process.versions.node.split(".").map(Number)
+if (!(major === 24 && (minor > 22 || minor === 22 && patch >= 3) ||
+      major === 26 && (minor > 13 || minor === 13 && patch >= 1) || major > 26)) {
+  console.error(`Node.js 版本不兼容：${process.versions.node}；需要 ^24.22.3 或 >=26.13.1`)
   process.exit(2)
 }
 ' || return 2

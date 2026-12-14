@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 
 export const previewTool = 'preview_single_acl_change'
 export const confirmTool = 'confirm_single_acl_dispatch'
@@ -58,14 +59,53 @@ function pairedPreview(turn, event) {
   return parse(message.content[0].text)
 }
 
+function observePreviewCall(turn, observed, argsText) {
+  // 同参请求仍由预览工具去重。只保留已配对的回执，不沿用之前的展示或确认调用。
+  const args = parse(argsText)
+  const saved = turn.receipt
+  const receipt = args && saved && isDeepStrictEqual(args, parse(saved.arguments)) ? saved : null
+  return { ...turn, managed: true, previewCall: { ...observed, arguments: argsText }, receipt, declaration: null, confirmCall: null }
+}
+
+function observePreviewResult(state, turn, event) {
+  const value = pairedPreview(turn, event)
+  const identity = previewIdentity(value)
+  if (!identity) return state
+  const fingerprint = value.result.dispatchPreviewFingerprint
+  const fingerprints = dispatchFingerprint.test(fingerprint ?? '')
+    ? [...state.fingerprints.filter(item => item !== fingerprint).slice(-63), fingerprint] : state.fingerprints
+  const { callId, arguments: args } = turn.previewCall
+  return { ...state, fingerprints, turn: { ...turn, receipt: { seq: event.seq, callId, identity, arguments: args } } }
+}
+
+function observeAssistantMessage(state, turn, event) {
+  const managed = turn.managed || event.data.message?.content?.some(block => block.type === 'tool-call'
+    && (block.name === previewTool || block.name === candidateTool && !turn.user?.saveDraft)) === true
+  const shown = managed && turn.receipt ? declaration(event) : null
+  if (managed === turn.managed && shown === turn.declaration) return state
+  return { ...state, turn: { ...turn, managed, declaration: shown } }
+}
+
+function observeToolCall(state, turn, event) {
+  const { seq, data } = event
+  if (data.name === candidateTool || isFirewallChoice(event)) {
+    return { ...state, turn: { ...turn, selectionSeq: seq, receipt: null, declaration: null, confirmCall: null,
+      managed: turn.managed || data.name === candidateTool && !turn.user?.saveDraft } }
+  }
+  const observed = { seq, step: data.step, callId: data.callId }
+  if (data.name === previewTool) return { ...state, turn: observePreviewCall(turn, observed, data.arguments) }
+  if (data.name === confirmTool) return { ...state, turn: { ...turn, confirmCall: observed } }
+  return state
+}
+
 export function policyDispatchTurn(z) {
   const call = z.object({ seq: z.number(), step: z.number(), callId: z.string() })
   return {
-    key: 'security-operations.single-acl-dispatch', stateVersion: 2,
+    key: 'security-operations.single-acl-dispatch', stateVersion: 3,
     stateSchema: z.object({ lastSteer: z.number(), fingerprints: z.array(z.string()), turn: z.object({
       seq: z.number(), number: z.number(), user: z.object({ seq: z.number(), id: z.string(), readOnly: z.boolean(), saveDraft: z.boolean() }).nullable(),
-      managed: z.boolean(), selectionSeq: z.number(), previewCall: call.nullable(),
-      receipt: z.object({ seq: z.number(), callId: z.string(), identity: z.string() }).nullable(),
+      managed: z.boolean(), selectionSeq: z.number(), previewCall: call.extend({ arguments: z.string() }).nullable(),
+      receipt: z.object({ seq: z.number(), callId: z.string(), identity: z.string(), arguments: z.string() }).nullable(),
       declaration: call.extend({ digest: z.string() }).nullable(), confirmCall: call.nullable(),
     }).nullable() }),
     init: () => ({ lastSteer: -1, fingerprints: [], turn: null }),
@@ -81,32 +121,9 @@ export function policyDispatchTurn(z) {
         return { ...state, turn: { ...turn, user: userState(data, seq), declaration: null, confirmCall: null } }
       }
       if (data?.turn !== turn.number) return state
-      if (type === 'assistant/message') {
-        const managed = turn.managed || data.message?.content?.some(block => block.type === 'tool-call'
-          && (block.name === previewTool || block.name === candidateTool && !turn.user?.saveDraft)) === true
-        const shown = managed && turn.receipt ? declaration(event) : null
-        if (managed !== turn.managed || shown !== turn.declaration) return { ...state, turn: { ...turn, managed, declaration: shown } }
-      }
-      if (type === 'tool/call' && (data.name === candidateTool || isFirewallChoice(event))) {
-        return { ...state, turn: { ...turn, selectionSeq: seq, declaration: null, confirmCall: null,
-          managed: turn.managed || data.name === candidateTool && !turn.user?.saveDraft } }
-      }
-      if (type === 'tool/call' && [previewTool, confirmTool].includes(data.name)) {
-        const observed = { seq, step: data.step, callId: data.callId }
-        return { ...state, turn: data.name === previewTool
-          ? { ...turn, managed: true, previewCall: observed, receipt: null, declaration: null, confirmCall: null }
-          : { ...turn, confirmCall: observed } }
-      }
-      if (type === 'tool/result') {
-        const value = pairedPreview(turn, event)
-        const identity = previewIdentity(value)
-        if (identity) {
-          const fingerprint = value.result.dispatchPreviewFingerprint
-          const fingerprints = dispatchFingerprint.test(fingerprint ?? '')
-            ? [...state.fingerprints.filter(item => item !== fingerprint).slice(-63), fingerprint] : state.fingerprints
-          return { ...state, fingerprints, turn: { ...turn, receipt: { seq, callId: turn.previewCall.callId, identity } } }
-        }
-      }
+      if (type === 'assistant/message') return observeAssistantMessage(state, turn, event)
+      if (type === 'tool/call') return observeToolCall(state, turn, event)
+      if (type === 'tool/result') return observePreviewResult(state, turn, event)
       return state
     },
   }

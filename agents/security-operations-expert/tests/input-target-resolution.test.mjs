@@ -318,25 +318,29 @@ test('only the current read-only SOC layer resource can resolve an inspection re
 })
 
 test('uses a natively admitted read-only definition when the first step has no V2 catalog target', async () => {
+  let userId = 'unadmitted-device'
   const agent = { session: { id: 'native-step', snapshotEvents: () => [{
-    type: 'user/message', data: { id: 'named-device', source: { kind: 'user' },
+    type: 'user/message', data: { id: userId, source: { kind: 'user' },
       content: [{ type: 'text', text: '收银终端纳管了吗' }] },
   }] } }
   const mcpName = 'mcp__soc-readonly__list_soc_asset'
-  const admitted = { name: 'first-step-tool-set' }
   const definition = { parameters: { properties: { hostname: {}, pageNum: {}, pageSize: {} } } }
+  const toolStep = { declares: tool => tool === definition }
   let resolver
   const ctx = {
     get: () => ({ resolveTool: (group, raw) => group === 'soc-readonly' && raw === 'list_soc_asset' ? mcpName : undefined }),
     tools: {
       register: definition => { resolver = definition },
-      get: (name, _, toolSet) => name === mcpName && toolSet === admitted ? definition : undefined,
+      get: (name, scope) => name === mcpName && scope === agent ? definition : undefined,
     },
   }
   const result = asset(44, '收银终端', '192.0.2.44')
   const calls = []
   resolution.registerInputTargetResolution(ctx, (name, args) => { calls.push([name, args]); return { value: issue([result]) } })
-  assert.equal((await resolver.execute({ device: '收银终端' }, { agent, callId: 'native', toolSet: admitted })).targets.device.state, 'confirmed')
+  assert.equal((await resolver.execute({ device: '收银终端' }, { agent, callId: 'not-admitted', toolStep: { declares: () => false } })).targets.device.state, 'unavailable')
+  assert.equal(calls.length, 0)
+  userId = 'admitted-device'
+  assert.equal((await resolver.execute({ device: '收银终端' }, { agent, callId: 'native', toolStep })).targets.device.state, 'confirmed')
   assert.equal(calls.length, 1)
 })
 

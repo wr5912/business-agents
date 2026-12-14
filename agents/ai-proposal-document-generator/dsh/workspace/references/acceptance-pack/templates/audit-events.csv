@@ -1,2 +1,0 @@
-event_id,timestamp,actor,project_id,action,input_version,model_version,prompt_version,knowledge_version,rule_version,result,trace_ref
-EVT-001,2026-11-13T10:00:00+08:00,acceptance-user,DEMO-001,生成章节,baseline-1,model-demo-1,prompt-demo-1,kb-demo-1,rules-demo-1,成功,trace/001

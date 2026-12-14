@@ -128,6 +128,7 @@
           mode: selected
           names:
           - get_correlate_incident
+          - get_correlate_incident_judgements
           - prepare_threat_evidence
           - submit_threat_judgement
           - get_threat_judgement_report

@@ -24,6 +24,7 @@ window.__ModuleLoader__.load({
         previewFailed: '原生文件预览暂不可用。', downloadFailed: '浏览器下载未能发起，请重试。',
         inspect: '查看调用记录', bytes: '{count} 字节',
         fullReport: '完整报告', previewReport: '预览报告', downloadReport: '下载报告',
+        threatReportAddress: '报告下载地址', threatDownloadOriginal: '下载原报告',
         fileDetails: '文件详情', fileName: '文件名', fileSize: '文件大小',
         threatDownload: '下载 HTML 报告 · {incident}', threatDownloading: '正在下载报告…',
         threatUnavailable: '报告不可用或当前无权读取。', threatRetry: '报告未能下载，请重试。',
@@ -42,6 +43,7 @@ window.__ModuleLoader__.load({
         previewFailed: 'The native file preview is unavailable.', downloadFailed: 'The browser download could not start. Please retry.',
         inspect: 'Inspect call', bytes: '{count} bytes',
         fullReport: 'Complete report', previewReport: 'Preview report', downloadReport: 'Download report',
+        threatReportAddress: 'Report download address', threatDownloadOriginal: 'Download original report',
         fileDetails: 'File details', fileName: 'Filename', fileSize: 'File size',
         threatDownload: 'Download HTML report · {incident}', threatDownloading: 'Downloading report…',
         threatUnavailable: 'The report is unavailable or access was denied.', threatRetry: 'Could not download the report. Try again.',
@@ -510,11 +512,15 @@ window.__ModuleLoader__.load({
             select: owner => owner.turn.data.get('deliverables')?.presented?.some(file => file.threatReport) ? true : null,
           }, ({ turn, sessionId, t }) => {
             const files = turn.data.get('deliverables').presented.filter(file => file.threatReport);
-            return h('div', null, files.map(file => h('a', {
-              key: `${file.seq}:${file.index}`,
-              href: `${SESSION_REPORT_ROUTE}?${new URLSearchParams({ sessionId, seq: file.seq, index: file.index })}`,
-              download: file.threatReport.name,
-            }, `${t('downloadReport')} · ${file.threatReport.name}`)));
+            return h('div', null, files.map(file => {
+              const href = `${SESSION_REPORT_ROUTE}?${new URLSearchParams({ sessionId, seq: file.seq, index: file.index })}`;
+              const filename = file.threatReport.name;
+              return h('div', { key: `${file.seq}:${file.index}`, style: { marginBlock: 8 } },
+                h('div', null, h('strong', null, t('threatReportAddress')), ' · ', filename),
+                h('div', { style: { overflowWrap: 'anywhere', marginBlock: 4 } }, new URL(href, document.baseURI).href),
+                h('a', { href, download: filename, style: { ...buttonStyle, display: 'inline-block' },
+                  'aria-label': `${t('threatDownloadOriginal')} · ${filename}` }, t('threatDownloadOriginal')));
+            }));
           });
           const events = ctx.get?.('uiConversation')?.events;
           const dispose = ctx.slots.register({ name: 'conversation.chat.turnTail', id: cardsKey, order: 105, priority: 105, locale: NS,

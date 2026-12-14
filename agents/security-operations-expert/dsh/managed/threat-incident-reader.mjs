@@ -42,18 +42,25 @@ export async function createIncidentResourceReader(options) {
     const target = listed?._meta?.[GROUP_TARGET_META_KEY]
     if (target?.version !== 2 || !/^[a-f0-9]{64}$/.test(target.digest ?? '')) throw new Error('threat_connection_conflict')
     const prefix = `mcp-group:/${match[1]}/ai-soc-correlate/t/`
-    const matches = (listed.resourceTemplates ?? []).filter(item =>
-      item?.name === 'get_correlate_incident_by_incident_id' && typeof item.uriTemplate === 'string'
-      && item.uriTemplate.startsWith(prefix) && /^[-_A-Za-z0-9]+\{\?incidentId\}$/.test(item.uriTemplate.slice(prefix.length)))
-    if (matches.length !== 1) throw new Error('incident resource unavailable')
-    const template = new UriTemplate(matches[0].uriTemplate)
+    const requiredTemplate = name => {
+      const matches = (listed.resourceTemplates ?? []).filter(item =>
+        item?.name === name && typeof item.uriTemplate === 'string'
+        && item.uriTemplate.startsWith(prefix) && /^[-_A-Za-z0-9]+\{\?incidentId\}$/.test(item.uriTemplate.slice(prefix.length)))
+      if (matches.length !== 1) throw new Error('incident resource unavailable')
+      return new UriTemplate(matches[0].uriTemplate)
+    }
+    const template = requiredTemplate('get_correlate_incident_by_incident_id')
+    const read = async (selected, incidentId) => {
+      const uri = selected.expand({ incidentId })
+      const _meta = { [GROUP_TARGET_META_KEY]: { digest: target.digest } }
+      return resourcePayload(await client.readResource({ uri, _meta }, { signal: requestSignal(), timeout }))
+    }
     return {
       targetDigest: target.digest,
-      async read(incidentId) {
-        const uri = template.expand({ incidentId })
-        const _meta = { [GROUP_TARGET_META_KEY]: { digest: target.digest } }
-        return resourcePayload(await client.readResource({ uri, _meta }, { signal: requestSignal(), timeout }))
-      },
+      read: incidentId => read(template, incidentId),
+      ...(options.includeJudgements ? {
+        readJudgements: incidentId => read(requiredTemplate('get_correlate_incident_judgements'), incidentId),
+      } : {}),
       close: () => { lifetime.abort(); return client.close() },
     }
   } catch (error) {

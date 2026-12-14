@@ -6,7 +6,8 @@ import test from 'node:test'
 import {Context} from '@deepseek-ai/cordis'
 import {SystemPrompt} from '@deepseek-ai/dsh-system-prompt'
 import {ToolRuntime} from '@deepseek-ai/dsh-tools'
-import {apply as applyNative} from '@deepseek-ai/dsh-tool-executor-native'
+import {ToolStep} from '@deepseek-ai/dsh-tools/pipeline'
+import {apply as applyNative} from '@deepseek-ai/dsh-tool-registry-native'
 import {createScope} from '@deepseek-ai/dsh-scope'
 import {createMcpToolDefinition} from '@deepseek-ai/dsh-mcp-client'
 import {isolateAssetState} from './asset-test-state.mjs'
@@ -150,13 +151,10 @@ async function fixture(t, {denied = false, showError = false, withoutUi = false,
     },
     async execute(args = {action: 'preview', source: {kind: 'discovery', evidence_id: evidence},
       assets: [{ip: '192.0.2.1', hostname: '真实字段', findingId}]}, id = 'asset-native-preview', tool = 'asset_onboarding') {
-    const toolSet = await ctx.tools.resolve({agent, signal: controller.signal,
-      modelSelection: {provider: 'offline', model: 'fixture'}})
-    try {
-      return await ctx.tools.execute({agent, signal: controller.signal, toolSet, calls: [{
-        id, name: tool, arguments: JSON.stringify(args),
-      }]})
-    } finally {toolSet.dispose()}
+    const toolStep = ToolStep.capture(ctx.tools, agent)
+    return ctx.tools.execute({agent, signal: controller.signal, toolStep, calls: [{
+      id, name: tool, arguments: JSON.stringify(args),
+    }]})
   }}
 }
 
@@ -535,9 +533,9 @@ test('asset preview renders its fixed template through the real SDK 2.2 nested p
   assert.equal(f.definition.output.presentationMeta({}, {kind: 'status', local_entry_loaded: true}), null)
   const visible = JSON.parse(f.definition.output.render({}, result.value)[0].text)
   assert.equal(visible.presentation.native_card, true); assert.equal(visible.presentation.html, undefined)
-  assert.equal(f.nested[0].parent, f.roots[0].token)
+  assert.equal(f.nested[0].parent.token, f.roots[0].token)
   assert.equal(f.nested[0].rootCallId, f.roots[0].rootCallId)
-  assert.equal(f.nested[0].toolSet, f.roots[0].toolSet)
+  assert.equal(f.nested[0].toolStep, f.roots[0].toolStep)
   assert.equal(f.nested[0].agent, f.roots[0].agent)
   assert.equal(f.nested[0].signal.aborted, false)
   assert.deepEqual(batch.additionalContexts.map(context => context.id), ['asset-ui-context'])

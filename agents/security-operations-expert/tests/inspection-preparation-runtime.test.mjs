@@ -8,8 +8,9 @@ import { createSecurityOperationsGuard } from '../dsh/managed/security-operation
 const require = runtimeRequire()
 const { Context } = require('@deepseek-ai/cordis')
 const { SystemPrompt } = require('@deepseek-ai/dsh-system-prompt')
-const { ToolRuntime } = require('@deepseek-ai/dsh-tools')
-const { apply: applyNative } = require('@deepseek-ai/dsh-tool-executor-native')
+const { ToolRuntime, projectToolSchema } = require('@deepseek-ai/dsh-tools')
+const { ToolStep } = require('@deepseek-ai/dsh-tools/pipeline')
+const { apply: applyNative } = require('@deepseek-ai/dsh-tool-registry-native')
 const { createScope } = require('@deepseek-ai/dsh-scope')
 const marker = Symbol.for('security-operations.inspection.runtime')
 const tools = ['inspection_routine', 'inspection_deep', 'inspection_reachability', 'get_composition_run']
@@ -72,13 +73,11 @@ async function fixture(t, { nativeGroup = false, foreignOwner = false, unavailab
   }
   async function execute(agent, raw, id, args = {}) {
     const signal = new AbortController().signal
-    const toolSet = await ctx.tools.resolve({ agent, signal, modelSelection: { provider: 'controlled', model: 'fixture' } })
-    try {
-      const batch = await ctx.tools.execute({ agent, signal, toolSet, calls: [{ id, name: toolName(raw), arguments: JSON.stringify(args) }] })
-      return batch.results[0].result
-    } finally { toolSet.dispose() }
+    const toolStep = ToolStep.capture(ctx.tools, agent)
+    const batch = await ctx.tools.execute({ agent, signal, toolStep, calls: [{ id, name: toolName(raw), arguments: JSON.stringify(args) }] })
+    return batch.results[0].result
   }
-  async function program(agent, modelTools = ctx.tools.schemas(agent)) {
+  async function program(agent, modelTools = ctx.tools.getAll(agent).map(tool => projectToolSchema(tool, false))) {
     const signal = new AbortController().signal
     const message = agent.session.snapshotEvents().at(-1).data
     await ctx.waterfall('agent/pre-step', { agent, step: 1, signal }, async () => ({ kind: 'enter', messages: [message] }))

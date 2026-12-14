@@ -44,7 +44,8 @@ test('原生主角色隐藏原始策略；已冻结的旧工具目录也不能�
   const { Context } = require('@deepseek-ai/cordis')
   const { SystemPrompt } = require('@deepseek-ai/dsh-system-prompt')
   const { ToolRuntime } = require('@deepseek-ai/dsh-tools')
-  const { apply: applyNative } = require('@deepseek-ai/dsh-tool-executor-native')
+  const { ToolStep } = require('@deepseek-ai/dsh-tools/pipeline')
+  const { apply: applyNative } = require('@deepseek-ai/dsh-tool-registry-native')
   const { createScope } = require('@deepseek-ai/dsh-scope')
   const ctx = new Context(), calls = []
   const aliases = new Map([
@@ -72,18 +73,17 @@ test('原生主角色隐藏原始策略；已冻结的旧工具目录也不能�
   t.after(async () => { await ctx.fiber.dispose() })
   const signal = new AbortController().signal
   await ctx.serial('agent/created', { agent })
-  const oldSet = await ctx.tools.resolve({ agent, signal, modelSelection: { provider: 'fixture', model: 'fixture' } })
-  t.after(() => oldSet.dispose())
-  for (const name of inherited) assert.ok(oldSet.view(agent).has(name), name)
+  const oldStep = ToolStep.capture(ctx.tools, agent)
+  for (const name of inherited) assert.ok(oldStep.declarations.some(tool => tool.name === name), name)
   await ctx.waterfall('agent/pre-step', { agent, step: 1, messages: [] }, async () => ({ kind: 'enter', messages: [] }))
   for (const name of aliases.values()) {
     assert.equal(ctx.tools.get(name, agent), undefined, '主会话应隐藏原始操作')
     assert.ok(ctx.tools.get(name, other), '主会话限制不全局影响另一角色')
   }
-  const call = async (name, caller, toolSet) => (await ctx.tools.execute({ agent: caller, signal, toolSet,
+  const call = async (name, caller, toolStep) => (await ctx.tools.execute({ agent: caller, signal, toolStep,
     calls: [{ id: `fixture-${name}`, name, arguments: '{}' }],
   })).results[0].result
-  for (const name of aliases.values()) assert.match((await call(name, agent, oldSet)).error.message, /永久禁用/u)
+  for (const name of aliases.values()) assert.match((await call(name, agent, oldStep)).error.message, /永久禁用/u)
   assert.deepEqual(calls, [], '即使旧工具目录可解析，Guard 也须发生在执行器派发前')
   assert.equal((await call(policyReadNames[4], agent)).isError, false, '原任务仍能读取')
   assert.deepEqual(calls, [policyReadNames[4]])

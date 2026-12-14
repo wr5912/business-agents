@@ -930,11 +930,15 @@ export function apply(ctx) {
         clearDelivery(session.id); });
     ctx.on('agent/disposed', ({ agent }) => clearDelivery(agent.id));
     let pipeline;
+    const findTool = (name, scope, toolStep) => {
+        const tool = ctx.tools.get(name, scope);
+        return tool && (!toolStep || toolStep.declares(tool)) ? tool : undefined;
+    };
     const readTool = async (name, args, callId, exec, reader, relayContexts = true) => {
         if (!pipeline) {
             try {
                 const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline');
-                pipeline = new ToolExecutionPipeline(ctx);
+                pipeline = new ToolExecutionPipeline(ctx, { get: findTool });
             }
             catch (cause) {
                 throw new Error('业务工具读取不可用：当前 DSH Runtime 无法加载原生 ToolExecutionPipeline；请检查标准 Runtime 版本和依赖', { cause });
@@ -945,13 +949,13 @@ export function apply(ctx) {
         let selected = pipeline;
         if (reader) {
             const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline');
-            selected = new ToolExecutionPipeline(ctx, { get(requested, scope, toolSet) {
-                    const admitted = ctx.tools.executable(requested, scope, toolSet);
+            selected = new ToolExecutionPipeline(ctx, { get(requested, scope, toolStep) {
+                    const admitted = findTool(requested, scope, toolStep);
                     return requested === name && admitted === reader.visible ? reader.definition : undefined;
                 } });
         }
         const prepared = await selected.prepare({ name, arguments: args, callId,
-            rootCallId: exec.rootCallId, parent: exec.token, agent: exec.agent, toolSet: exec.toolSet, signal: exec.signal });
+            rootCallId: exec.rootCallId, parent: { token: exec.token, host: exec.host }, agent: exec.agent, toolStep: exec.toolStep, signal: exec.signal });
         const outcome = prepared.kind === 'dispatch' ? await selected.dispatch(prepared.exec) : prepared;
         const result = await selected.complete(prepared.exec, outcome);
         if (relayContexts)

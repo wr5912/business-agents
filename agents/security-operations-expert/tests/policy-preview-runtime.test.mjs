@@ -26,7 +26,9 @@ const list = { type: 'array', minItems: 1, items: scalar('string') }
 const legacyFields = { sourceIp: scalar('string'), destinationIp: scalar('string') }
 const arrayFields = { sourceAddresses: list, destinationAddresses: list }
 const object = (required, properties) => ({ type: 'object', additionalProperties: false, required, properties })
-const legacyAclSchema = object([...required, ...Object.keys(legacyFields)], { ...common, ...legacyFields })
+const { ruleName: _ruleName, ...legacyCommon } = common
+const legacyAclSchema = object([...required, ...Object.keys(legacyFields)], { ...legacyCommon, ...legacyFields,
+  direction: { type: 'string', enum: ['inbound', 'outbound'] } })
 const acl = { ...object(required, { ...common, ...arrayFields, ...legacyFields }), oneOf: [arrayFields, legacyFields]
   .map(fields => object(Object.keys(fields), { ...common, ...fields })) }
 const completeChange = { type: 'object', additionalProperties: false, required: ['deviceId', 'configKind', 'operation', 'payload'],
@@ -62,6 +64,12 @@ const ready = (args, risky = false) => ({ ok: true, result: { run_id: previewRun
 } })
 const applied = { ok: true, result: { stop: 'apply', stage: 'observed', taskId } }
 const request = { stop: 'preview', changes: input }
+const resolveIssue = (overrides = {}) => ({ schemaVersion: 1, deviceId: selected, configKind: 'ACL', operation: 'ADD',
+  policyConfigKey: 'fixture-profile', itemIndex: 0, inputPath: ['changes', 'direction'], kind: 'required', field: 'direction', ...overrides })
+const resolveFailure = (input, parameterIssue) => ({ ok: false, error: { code: 'workflow_failed', message: '合成参数校验失败' }, result: {
+  run_id: previewRun, composition_id: 'policy-change', status: 'failed', input,
+  nodes: { 'root/resolve': { status: 'failed', parameterIssue } },
+} })
 const batchChanges = [{ deviceId: selected, configKind: 'ACL', operation: 'ADD', payload: {} }]
 const legacyAcl = { ...input, direction: 'inbound', positionMode: 'FIRST' }
 const legacyFingerprint = `acl:${'a'.repeat(64)}`
@@ -99,6 +107,8 @@ const callComposition = args => ({ tool: original, args })
 const visibleText = event => event.data.message.content.filter(block => block.type === 'text').map(block => block.text).join('')
 const outputText = event => event.data.message.content[0].text
 const outputValue = event => JSON.parse(outputText(event))
+// 原生执行把抛出的 Error 渲染为带 Error: 前缀的失败文本。
+const errorValue = event => JSON.parse(outputText(event).replace(/^Error: /u, ''))
 const answer = (id, selected, extra = {}) => ({ answers: [{ id, selected, ...extra }] })
 const positive = question => answer(question.id, [question.options[0].label])
 
@@ -106,6 +116,7 @@ const positive = question => answer(question.id, [question.options[0].label])
 // 不加载真实 DSH 主页、模型凭据或 SOC，不调用发布/联调实例。
 test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
   const { Context } = await load('cordis')
+  const { mountAgentLoopTestDependencies, mountAgentLoopTestHarness } = await load('dsh-agent-loop-testkit')
   const llm = await load('dsh-llm')
   const { createMcpToolDefinition } = await load('dsh-mcp-client')
   const { createScope } = await load('dsh-scope')
@@ -158,15 +169,12 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
     return new Response(frames.map(frame => `data: ${JSON.stringify(frame)}\n\n`).join('') + 'data: [DONE]\n\n',
       { headers: { 'content-type': 'text/event-stream' } })
   }
-  await ctx.plugin(llm.default)
-  for (const name of ['dsh-session', 'dsh-session-projection', 'dsh-system-prompt', 'dsh-tools', 'dsh-agent', 'dsh-user-questions']) {
-    await ctx.plugin((await load(name)).default)
-  }
+  await mountAgentLoopTestDependencies(ctx)
+  await ctx.plugin((await load('dsh-user-questions')).default)
   await ctx.plugin(await load('dsh-tool-ask-user'))
-  await ctx.plugin(await load('dsh-tool-executor-native'))
   await ctx.plugin(await load('dsh-llm-pi-ai'), { providers: { [provider]: { api: 'openai-completions',
     apiKeyEnv: env, baseURL, models: [{ id: model, contextWindow: 16384, maxTokens: 1024 }] } } })
-  await ctx.plugin((await load('dsh-agent-loop')).default)
+  await mountAgentLoopTestHarness(ctx)
   const unrelated = createScope(ctx, {})
   t.after(() => unrelated.dispose())
   unrelated.ctx.on('user-questions/request', (_request, next) => {
@@ -191,6 +199,10 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
             assert.ok(run.options.compatibility, '受管请求不得直接打到合成组合')
             assert.equal(exec.callId, exec.rootCallId)
             assert.equal(run.calls.get(exec.callId)?.tool, original)
+            if (run.options.directReply) {
+              const value = run.options.directReply(args)
+              return { isError: value.ok === false, content: text(value), structuredContent: value }
+            }
             const result = args.stop === 'preview' ? { stop: args.stop, stage: 'preview', proceed: false }
               : { stop: args.stop, stage: args.stop === 'draft' ? 'draft' : 'observed', taskId }
             const value = { ok: true, result }
@@ -339,7 +351,7 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
       if (options.malformed) {
         const why = events.findLast(e => e.type === 'turn/end')?.data.reason
         assert.equal(why?.kind, 'error')
-        assert.equal(why.error.code, 'MALFORMED_RESPONSE')
+        assert.equal(why.error.code, 'INVALID_TOOL_ARGUMENTS')
         assert.match(why.error.message, /Tool arguments must be a JSON object/)
         assert.ok(!events.some(e => ['tool/call', 'tool/result'].includes(e.type)))
         assert.deepEqual([run.resolutions, run.reads, run.previews, run.writes], [0, [], [], []])
@@ -357,7 +369,7 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
         assert.equal(result.data.turn, call.data.turn)
         return result
       })
-      assert.deepEqual(run.previews, options.request ? [options.request] : [])
+      assert.deepEqual(run.previews, options.previews ?? (options.request ? [options.request] : []))
       assert.deepEqual(run.writes, options.writes ?? [])
       assert.deepEqual(run.direct, options.compatibility ?? [], '未经允许的根调用不能到达 MCP 源头')
       if (options.reads !== undefined) assert.equal(run.reads.filter(read => read.tool === preview.previewTool).length, options.reads)
@@ -659,6 +671,45 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
     assert.equal(outputValue(old.results(preview.confirmTool)[0]).status, 'not-dispatched')
   })
 
+  await t.test('正文被改写时不弹框；同参重复预览被拒后仍可原样展示原草案并确认一次', async () => {
+    const reordered = Object.fromEntries(Object.entries(input).reverse())
+    const observed = await runCase('recover-draft-presentation', { user: userDispatch, request, reads: 2,
+      steps: [callPreview(), callConfirm(markdown => markdown.replace('443', '8443')),
+        callPreview(reordered), callConfirm(exactDraft), callConfirm(exactDraft)],
+      answers: [(questions, state) => {
+        assert.equal(state.requests.length, 4, '直到原样展示才第一次弹框，等待期间不另起模型请求')
+        assert.deepEqual(state.previews, [request], '重复调用未到达上游')
+        assert.deepEqual([state.writes, state.direct], [[], []], '正选前无写入')
+        assert.equal(questions.length, 1)
+        assert.equal(questions[0].question, '是否下发？')
+        assert.deepEqual(questions[0].options.map(option => option.label), ['执行下发', '取消'])
+        return positive(questions[0])
+      }],
+      writes: [{ ...request, stop: 'apply', dispatchPreviewFingerprint: dispatchFingerprint }],
+    })
+    const [, repeatedPreview] = observed.results(preview.previewTool)
+    assert.equal(repeatedPreview.data.message.isError, true)
+    assert.match(outputText(repeatedPreview), /本轮已有单条 ACL 草案，不重复预览/u)
+    const [edited, confirmed, repeatedConfirm] = observed.results(preview.confirmTool).map(outputValue)
+    assert.equal(edited.status, 'not-dispatched')
+    assert.equal(edited.reason, 'draft-not-shown')
+    assert.match(edited.message, /原样展示同一份草案.*不要重新预览/u)
+    assert.deepEqual(confirmed, applied)
+    assert.match(repeatedConfirm.message, /确认已经办理/u)
+  })
+
+  await t.test('改参预览即使被拒也不沿用旧草案，改回原参数不能恢复', async () => {
+    const observed = await runCase('changed-preview-invalidates-draft', { user: userDispatch, request, reads: 2,
+      steps: [callPreview(), callPreview({ ...input, destinationPort: 8443 }), callPreview(), callConfirm(exactDraft)],
+    })
+    const [, changed, repeated] = observed.results(preview.previewTool)
+    assert.equal(changed.data.message.isError, true)
+    assert.equal(repeated.data.message.isError, true)
+    const [result] = observed.results(preview.confirmTool).map(outputValue)
+    assert.equal(result.status, 'not-dispatched')
+    assert.notEqual(result.reason, 'draft-not-shown')
+  })
+
   function assertGuardDenied(result) {
     assert.equal(result.data.message.isError, true)
     assert.match(outputText(result), /须经本地草案确认/u)
@@ -701,6 +752,173 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
     assert.match(outputText(repeated), /本轮已有单条 ACL 草案，不重复预览/u)
   })
 
+  await t.test('参数校验失败后采纳同轮原生补答，不为相同条件或仅改说明重跑', async () => {
+    const initial = addressInput(), corrected = { ...initial, direction: 'inbound' }
+    const initialRequest = { stop: 'preview', changes: initial }
+    const question = { id: 'acl-direction', question: '请选择规则方向', options: [{ label: '入站' }, { label: '出站' }] }
+    const failure = { ok: false, error: { code: 'workflow_failed', message: '缺少策略参数：direction（changes.direction）' },
+      result: { run_id: previewRun, composition_id: 'policy-change', status: 'failed', input: initialRequest,
+        nodes: { 'root/resolve': { status: 'failed' } } } }
+    const replies = await runCase('retry-missing-direction', { user: userChoose, pathCalls: 1, reads: 0,
+      steps: [callDiscovery(initial), callPreview(initial), callPreview({ ...initial, changeReason: '仅修改说明' }),
+        { tool: askTool, args: { questions: [question] } }, callPreview(corrected)],
+      answers: [questions => answer(questions[0].id, ['入站'])],
+      previews: [initialRequest, { stop: 'preview', changes: corrected }],
+      reply: args => args.changes.direction ? ready(args) : failure,
+    })
+    const [failed, repeated, recovered] = replies.results(preview.previewTool)
+    assert.match(outputText(failed), /缺少策略参数：direction/u)
+    assert.doesNotMatch(outputText(repeated), /已有单条 ACL 草案/u)
+    assert.equal(outputValue(recovered).confirmationAvailable, true)
+    assert.match(outputValue(recovered).draftMarkdown, /方向：入站/u)
+  })
+
+  await t.test('同请求的实时参数反馈保持工具失败，原生补答后才预览；同参不重发', async () => {
+    const initial = { ...addressInput(), positionMode: 'FIRST' }
+    const corrected = { ...initial, positionMode: 'LAST' }
+    const initialRequest = { stop: 'preview', changes: initial }
+    const correctedRequest = { stop: 'preview', changes: corrected }
+    const parameterIssue = resolveIssue({ inputPath: ['changes', 'positionMode'], kind: 'enum', field: 'position_mode',
+      allowedValues: ['LAST', 'BEFORE', 'AFTER'], pattern: '[A-Z]+' })
+    const question = { id: 'fixture-rule-position', question: '是否改为末尾添加？',
+      options: [{ label: '改为末尾添加' }, { label: '取消' }] }
+    const observed = await runCase('structured-correction', { user: userChoose, pathCalls: 1, reads: 0,
+      steps: [callDiscovery(initial), callPreview(initial), callPreview(initial), callConfirm(exactDraft),
+        { tool: askTool, args: { questions: [question] } }, callPreview(corrected)],
+      previews: [initialRequest, correctedRequest],
+      reply(args) {
+        if (args.changes.positionMode === 'LAST') {
+          assert.equal(run.answers, 1, '只有收到业务补答才发出调整后的实际预览')
+          return ready(args)
+        }
+        const failure = resolveFailure(args, { ...parameterIssue, ignored: '不投影任意额外数据' })
+        failure.result.nodes['root/resolve'].other = '不投影整个节点'
+        return failure
+      },
+      answers: [questions => {
+        assert.deepEqual(run.previews, [initialRequest], '补答前只有原失败预览')
+        assert.deepEqual(run.writes, [])
+        return answer(questions[0].id, [question.options[0].label])
+      }],
+    })
+    const [failed, repeated, correctedPreview] = observed.results(preview.previewTool)
+    assert.equal(failed.data.message.isError, true)
+    assert.deepEqual(errorValue(failed), { ok: false, run_id: previewRun,
+      parameterIssue: { ...parameterIssue, allowedValues: ['LAST'] } })
+    assert.equal(repeated.data.message.isError, true)
+    assert.match(outputText(repeated), /没有可用于续办的规则补正/u)
+    assert.equal(outputValue(observed.results(preview.confirmTool)[0]).status, 'not-dispatched')
+    assert.equal(correctedPreview.data.message.isError, false, outputText(correctedPreview))
+    assert.equal(outputValue(correctedPreview).confirmationAvailable, true)
+    assert.deepEqual(outputValue(correctedPreview).previewInput, correctedRequest)
+  })
+
+  await t.test('参数补问取消后不重新预览，也不写入', async () => {
+    const initial = { ...addressInput(), action: 'reject' }
+    const initialRequest = { stop: 'preview', changes: initial }
+    const question = { id: 'fixture-action-correction', question: '是否改用设备支持的规则动作？',
+      options: [{ label: '改为阻断' }, { label: '取消' }] }
+    const observed = await runCase('cancel-parameter-correction', { user: userChoose, pathCalls: 1, reads: 0,
+      steps: [callDiscovery(initial), callPreview(initial), { tool: askTool, args: { questions: [question] } }],
+      previews: [initialRequest], reply: args => resolveFailure(args, resolveIssue({ kind: 'enum', field: 'action',
+        inputPath: ['changes', 'action'], allowedValues: ['deny'] })),
+      answers: [questions => answer(questions[0].id, ['取消'])],
+    })
+    assert.equal(observed.results(preview.previewTool).length, 1)
+    assert.equal(observed.results(preview.confirmTool).length, 0)
+  })
+
+  await t.test('参数反馈沿用实时字段路径、约束与原请求的配置键，不按字段特设', async () => {
+    const keyed = { ...request, changes: { ...input, policyConfigKey: 'fixture-profile' } }
+    for (const [id, request, parameterIssue, expected] of [
+      ['required', keyed, resolveIssue({ allowedValues: ['inbound', 'outbound'] })],
+      ['format', { ...keyed, changes: { ...keyed.changes, ruleName: 'not a fixture name' } }, resolveIssue({
+        inputPath: ['changes', 'ruleName'], kind: 'format', field: 'rule_name', pattern: '^fixture-[a-z]+$',
+      })],
+      ['live-input-enum', keyed, resolveIssue({ allowedValues: ['inbound', 'not-in-live-schema'] }), ['inbound']],
+    ]) {
+      const observed = await runCase(`feedback-${id}`, { args: request.changes, request, reads: 2,
+        oldObject: id === 'live-input-enum', reply: args => resolveFailure(args, parameterIssue) })
+      const [failed] = observed.results(preview.previewTool)
+      assert.equal(failed.data.message.isError, true)
+      assert.deepEqual(errorValue(failed), { ok: false, run_id: previewRun,
+        parameterIssue: { ...parameterIssue, ...(expected && { allowedValues: expected }) } })
+    }
+  })
+
+  await t.test('无效诊断保持原失败；不误认作用域、输入分支和无法表达的约束', async () => {
+    const keyed = { ...request, changes: { ...input, policyConfigKey: 'fixture-profile' } }
+    for (const [id, patch, damage] of [
+      ['request', {}, result => { result.input = { ...keyed, name: '另一请求' } }],
+      ['node', {}, result => { result.nodes['root/resolve'].status = 'running' }],
+      ['run', {}, result => { result.run_id = 'not-a-run-id' }],
+      ['device', { deviceId: alternate }], ['profile', { policyConfigKey: 'another-profile' }],
+      ['config', { configKind: 'ROUTE' }], ['operation', { operation: 'DELETE' }], ['index', { itemIndex: 1 }],
+      ['version', { schemaVersion: 2 }], ['unknown-kind', { kind: 'other' }], ['missing-path', { inputPath: undefined }],
+      ['legacy-path', { inputPath: ['aclAdd', 'direction'] }], ['array-path', { inputPath: ['changes', 0, 'payload', 'direction'] }],
+      ['outer-field', { inputPath: ['changes', 'name'], field: 'name' }], ['identity-field', { inputPath: ['changes', 'policyConfigKey'] }],
+      ['field-not-in-current-schema', { inputPath: ['changes', 'ruleName'], field: 'rule_name' }],
+      ['only-other-address-form', { inputPath: ['changes', 'sourceAddresses'] }],
+      ['unsupported-field', { inputPath: ['changes', 'interface'] }], ['required-present', { inputPath: ['changes', 'action'] }],
+      ['no-enum', { kind: 'enum', inputPath: ['changes', 'action'] }],
+      ['empty-intersection', { kind: 'enum', inputPath: ['changes', 'action'], allowedValues: ['audit', false] }],
+      ['contradictory-enum', { kind: 'enum', inputPath: ['changes', 'action'], allowedValues: ['permit', 'deny'] }],
+      ['bad-enum', { allowedValues: ['inbound', { text: '非标量' }] }], ['bad-format', { pattern: '[' }],
+    ]) {
+      const failure = resolveFailure(keyed, resolveIssue(patch))
+      damage?.(failure.result)
+      const observed = await runCase(`reject-feedback-${id}`, { request: keyed, args: keyed.changes, reads: 2,
+        oldObject: id === 'field-not-in-current-schema', reply: () => failure })
+      const [failed] = observed.results(preview.previewTool)
+      assert.equal(failed.data.message.isError, true, id)
+      assert.equal(outputText(failed), `Error: ${JSON.stringify(failure)}`, id)
+    }
+  })
+
+  await t.test('末尾预检受阻后改首位；补核同一设备后可用相同参数预览', async () => {
+    const last = { ...addressInput(), positionMode: 'LAST' }, first = { ...last, positionMode: 'FIRST' }
+    const options = { previews: [last, first].map(changes => ({ stop: 'preview', changes })), reply(args) {
+      const value = ready(args), item = value.result.items[0]
+      if (args.changes.positionMode === 'LAST') {
+        item.status = 'blocked'
+        item.preview.submissionDecision = { status: 'BLOCKED', blocked: true }
+        delete value.result.dispatchPreviewFingerprint
+      }
+      return value
+    } }
+    const replies = await runCase('retry-after-device-evidence', { ...options, pathCalls: 2, reads: 2,
+      turns: [
+        { user: userChoose, steps: [callDiscovery(last), callPreview(last)] },
+        { user: '改成插在首位。', steps: [callPreview(first), callPreview(first), callDiscovery(first), callPreview(first)] },
+      ],
+    })
+    const [blocked, unverified, repeated, recovered] = replies.results(preview.previewTool)
+    assert.equal(outputValue(blocked).result.items[0].status, 'blocked')
+    assert.equal(Object.hasOwn(outputValue(blocked), 'draftMarkdown'), false)
+    assert.match(outputText(unverified), /没有有效候选选择/u)
+    assert.doesNotMatch(outputText(repeated), /已有单条 ACL 草案/u)
+    assert.match(outputValue(recovered).draftMarkdown, /插入位置：1/u)
+
+    const sameTurn = await runCase('retry-after-blocked-preview', { ...options, user: userChoose, pathCalls: 1, reads: 0,
+      steps: [callDiscovery(last), callPreview(last), callPreview(last), callPreview(first)],
+    })
+    const [, unchanged, revised] = sameTurn.results(preview.previewTool)
+    assert.match(outputText(unchanged), /没有可用于续办的规则补正/u)
+    assert.match(outputValue(revised).draftMarkdown, /插入位置：1/u)
+  })
+
+  await t.test('预览回执未知时同轮不重发，修改参数也不产生草案或确认', async () => {
+    const corrected = { ...input, direction: 'inbound' }
+    const replies = await runCase('unknown-preview', { request, reads: 2,
+      steps: [callPreview(), callPreview(corrected), callConfirm(exactDraft)],
+      reply() { throw new Error('合成预览回执丢失') },
+    })
+    const [unknown, repeated] = replies.results(preview.previewTool)
+    assert.match(outputText(unknown), /合成预览回执丢失/u)
+    assert.match(outputText(repeated), /回执未能核实/u)
+    assert.equal(outputValue(replies.results(preview.confirmTool)[0]).status, 'not-dispatched')
+  })
+
   await t.test('独立轮的完整数组、明确只存草稿、旧 aclAdd 与原 taskId 路径仍到达原组合', async () => {
     const batchApply = { stop: 'apply', changes: batchChanges }
     const draft = { ...request, stop: 'draft' }
@@ -717,6 +935,22 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
     assert.deepEqual(results.map(result => result.data.turn), [2, 3, 3, 4, 5])
     assert.ok(results.every(result => result.data.message.isError === false))
     assert.deepEqual(results.map(result => outputValue(result).result.stage), ['observed', 'preview', 'draft', 'observed', 'observed'])
+  })
+
+  await t.test('独立完整数组和旧 aclAdd 直接向模型保留上游完整失败回执', async () => {
+    const batch = { stop: 'preview', changes: [{ ...batchChanges[0], policyConfigKey: 'fixture-profile' }] }
+    const legacy = { stop: 'preview', aclAdd: legacyAcl }
+    const issues = [resolveIssue({ inputPath: ['changes', 0, 'payload', 'direction'] }),
+      resolveIssue({ inputPath: ['aclAdd', 'positionMode'], kind: 'enum', field: 'position_mode', allowedValues: ['LAST'] })]
+    const failures = [batch, legacy].map((args, i) => resolveFailure(args, issues[i]))
+    const observed = await runCase('direct-parameter-feedback', { compatibility: [batch, legacy], reads: 0, pathCalls: 0, turns: [
+      { user: '只预览完整变更数组里的策略。', steps: [callComposition(batch)] },
+      { user: '只按旧入口预览策略。', steps: [callComposition(legacy)] },
+    ], directReply: args => failures[Object.hasOwn(args, 'aclAdd') ? 1 : 0] })
+    const results = observed.results(original)
+    assert.equal(results.length, 2)
+    assert.ok(results.every(result => result.data.message.isError))
+    assert.deepEqual(results.map(errorValue), failures)
   })
 
   await t.test('绑定在问答中变化：即使收到正选也不调用合成写入端', async () => {

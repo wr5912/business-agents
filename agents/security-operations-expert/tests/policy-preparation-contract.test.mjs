@@ -19,11 +19,17 @@ test('策略准备分开流量端点、资产标识和执行设备', () => {
   assert.match(instructions, /明确指定防火墙时只核验指定目标和真实 `deviceId`，不查路径、不自动换设备/)
 })
 
-test('先读参考和实时合同，复用有效合同，保留组合执行时校验', () => {
-  assert.match(skill, /端点解析 → 执行设备选择与状态核对 → 实时字段合同 → 完整参数 → 按适用入口真实预览/)
-  assert.match(skill, /不要把读取参考与依赖该参考的调用放在同一次模型响应中/)
-  assert.match(skill, /有效合同直接复用，不逐条重复读/)
-  assert.match(skill, /组合内部的设备及合同重校验是执行时校验/)
+test('受管单条不读参考，完整 ACL 参数才读；保留组合执行时校验', () => {
+  assert.match(skill, /端点解析 → 执行设备选择与状态核对 → 按入口准备参数并核验实时字段 → 真实预览/)
+  const preparation = skill.match(/### 2\. 一次准备完整参数\n([\s\S]*?)\n### 3\./)?.[1] ?? ''
+  const referenceLinks = [...preparation.matchAll(/^.*\(references\/acl-match\.md\).*$/gm)]
+  assert.equal(referenceLinks.length, 1, '不在受管路径另设参考文件前置')
+  assert.match(referenceLinks[0][0], /只有需要自行构造完整 ACL 参数时，先读/)
+  assert.match(preparation, /`preview_single_acl_change`，不读取 ACL 参考文件，不自行组装底层 `match`/)
+  assert.match(preparation, /参考不可读就说明停点，不反复探路径、不换入口/)
+  assert.match(preparation, /不要把读取参考与依赖该参考的调用放在同一次模型响应中/)
+  assert.match(preparation, /有效合同直接复用，不逐条重复读/)
+  assert.match(preparation, /组合内部的设备及合同重校验是执行时校验/)
   assert.ok(!skill.includes('```json'), '完整示例只在包内参考维护')
 })
 
@@ -73,9 +79,12 @@ test('实际 Schema 同时公布对象与数组时才选业务对象，旧入口
   assert.match(skill, /不能由描述或示例推断对象可用。没有可核实的适用入口就停止/)
   assert.match(skill, /`aclAdd`、`changes`、`taskId` 三者只传一个/)
   assert.match(skill, /缺必填项时停在参数准备，只补问缺项/)
-  assert.match(skill, /已明确的值不受支持、配置不唯一或合同无法核实时，不进入预览，不猜默认、不换设备或入口试错/)
   assert.match(skill, /明确选择 `policyConfigKey` 后才继续，不取首项/)
-  assert.match(skill, /不把明确要求的 `FIRST` 改成 `LAST`/)
+})
+
+test('已有同设备字段限制就等用户决定，否则由原编排核验', () => {
+  assert.match(skill, /同一设备、配置类型、操作和配置键的有效字段合同.*明确不支持用户指定的值时，告知支持的选项，等用户决定；不调用预览试错，不把明确要求的 `FIRST` 改成 `LAST`/)
+  assert.match(skill, /没有这样的现场回执时，直接交原编排核验，不额外查询一遍/)
 })
 
 function checkFullChanges(input) {
@@ -123,9 +132,15 @@ test('U-POL-020 按实际两形态 Schema 验收对象入口，仍要求单次�
   assert.match(entry, /同一个 SOC 原任务对应的服务身份审批通过记录、设备执行结果及该规则回读证据/)
 })
 
-test('失败恢复不旁路、不换设备、不重发相同错误', () => {
+test('规则补正只改已同意字段，缺同设备有效证据时先核验，不旁路或重发', () => {
+  const recovery = skill.match(/## 失败恢复\n([\s\S]*?)\n## /)?.[1] ?? ''
+  assert.match(recovery, /只补正用户明确同意的字段，设备和其余规则条件不变；仍须有与补正后流量条件相符的本轮设备证据/)
+  assert.match(recovery, /没有有效证据时，先按步骤 1 核验同一设备，再调用预览，不先发预览试错/)
+  assert.match(recovery, /核验结果指向其他设备或无法唯一确定原设备时，不自动换设备/)
+  assert.match(recovery, /沿用已核实且仍有效的条件和原请求的只读限制/)
   assert.match(skill, /不得直接调用原始预览、创建、提交或执行接口代替组合/)
-  assert.match(skill, /不能仅去空格、重排 JSON 后再次发送同一错误/)
+  assert.match(recovery, /不能只去空格或重排 JSON/)
+  assert.match(recovery, /缺项、换值或改变业务意图须先取得用户补答/)
   assert.match(skill, /不得换到另一台防火墙试预览/)
   assert.match(skill, /没有环境变化证据不重复提交相同预览/)
   assert.match(skill, /组合已复查则不补查/)
@@ -184,6 +199,13 @@ test('进度在业务查询前，选设备不授权，正文草案在原生确�
   assert.match(skill, /只改变展示，不更改工具参数/)
   assert.match(skill, /不要把主要内容藏在确认框或留到用户回答以后/)
   assert.match(skill, /确认交互收尾只报\*\*办理结果\*\*，不重贴变更内容和影响范围/)
+})
+
+test('进度、失败说明和补问只展示业务含义，技术值留在详情', () => {
+  assert.match(skill, /进度、失败说明、补问及其选项都用中文业务词，不在中文后括注英文枚举，不把接口字段名带进正文/u)
+  assert.match(skill, /字段名、枚举和原始错误保留在工具详情；只有用户明确问接口参数或技术诊断时才展开/u)
+  assert.match(skill, /这台防火墙只支持在末尾添加规则。刚才未生成草案，也没有下发。/u)
+  assert.match(skill, /只列与本次决定有关的选项，不附带解释已经通过校验的动作或其他参数/u)
 })
 
 test('普通变更只有一次下发确认，取消不写入；保留原任务和证据边界', () => {

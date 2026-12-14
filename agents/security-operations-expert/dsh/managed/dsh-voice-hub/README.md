@@ -24,7 +24,7 @@ DSH Web 语音交互插件，npm 包名为 `@aisoc/dsh-voice-hub`。支持语音
 
 ## 安装和配置
 
-要求 Node.js 24.9+、支持 Web Audio 和麦克风权限的浏览器，以及 DSH `0.1.7-rc.2` 或更高版本。开发依赖锁定 DSH `0.1.7-rc.2`，使用 `npm ci --legacy-peer-deps --ignore-scripts` 恢复。常开唤醒会加载随插件提供的浏览器端关键词模型；待机音频只在本机处理，唤醒后才连接 ASR。完整对话需要在 DSH 中配置可用的对话模型凭据。
+要求与本包 `engines` 一致的 Node.js 和 DSH，以及支持 Web Audio 和麦克风权限的浏览器。使用 `npm ci --legacy-peer-deps --ignore-scripts` 恢复锁定依赖。常开唤醒会加载随插件提供的浏览器端关键词模型；待机音频只在本机处理，唤醒后才连接 ASR。完整对话需要在 DSH 中配置可用的对话模型凭据。
 
 插件构建入口为 `npm run build`。`package.json` 的 `hep.build` 登记冻结构建输入和生成文件，构建依赖由 `package-lock.json` 固定。平台的 `release-prepare` 和独立包的 `agent-prepare` 在打包机准备这些文件。安装介质按原路径交付 `lib/`，目标机直接装载。
 
@@ -81,7 +81,7 @@ dsh plugin --profile web add "$PWD" --ignore-scripts
 
 ## 与态势共用实时语音
 
-在 Web 实例的 `voice-mode` 配置中填写 `talkTokenUrl`，或为宿主进程设置 `DSH_TALK_TOKEN_URL`。填写态势实际使用的 `/talk-sdk/token` 完整地址后，点击输入区原有的麦克风即可开启实时对话。在 DSH 0.2.2-rc.2 的会话接口上，定稿进入当前会话，回答通过 Talk SDK 0.1.1 流式播出。按住说话模式、常开唤醒和通过快捷键开启的语音输入继续使用原有链路，朗读开关和单次朗读入口仍可独立使用。
+在 Web 实例的 `voice-mode` 配置中填写 `talkTokenUrl`，或为宿主进程设置 `DSH_TALK_TOKEN_URL`。填写态势实际使用的 `/talk-sdk/token` 完整地址后，点击输入区原有的麦克风即可开启实时对话。定稿通过 DSH 原生会话接口进入当前会话，回答通过 Talk SDK 0.1.1 流式播出。按住说话模式、常开唤醒和通过快捷键开启的语音输入继续使用原有链路，朗读开关和单次朗读入口仍可独立使用。
 
 定稿、播报状态和打断绑定当前房间内经过 LiveKit 认证的唯一语音代理。DSH 仅接纳该代理发来的语音定稿，并把回答和打断发回该代理。
 

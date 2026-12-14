@@ -3482,10 +3482,13 @@ export function apply(ctx: any) {
           const html = renderAssetPreview(value, scanOverviewRows(value))
           if (!pipeline) {
             const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline')
-            pipeline = new ToolExecutionPipeline(ctx)
+            pipeline = new ToolExecutionPipeline(ctx, { get(name: string, scope: any, toolStep: any) {
+              const tool = ctx.tools.get(name, scope)
+              return tool && (!toolStep || toolStep.declares(tool)) ? tool : undefined
+            } })
           }
           const prepared = await pipeline.prepare({ name: 'show_ui', callId: exec.callId, rootCallId: exec.rootCallId,
-            parent: exec.token, arguments: { html, title: '资产纳管' }, agent: exec.agent, toolSet: exec.toolSet, signal: exec.signal })
+            parent: { token: exec.token, host: exec.host }, arguments: { html, title: '资产纳管' }, agent: exec.agent, toolStep: exec.toolStep, signal: exec.signal })
           const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
           const shown = await pipeline.complete(prepared.exec, outcome)
           // 只有明确不支持交互才可降级；权限拒绝、取消、错误或回执错配保持原来的停止边界。

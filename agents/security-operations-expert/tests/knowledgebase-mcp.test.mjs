@@ -54,7 +54,7 @@ test('同一 DSH 会话在工具目录不变时读到新增领域，能回查正
   const native = createRequire(runtimeRequire(client, existsSync(manifest) ? manifest : undefined).resolve(client))
   const [{ Context }, { SystemPrompt }, { ToolRuntime }, { apply: applyNativeExecutor }, { createScope }] = await Promise.all([
     '@deepseek-ai/cordis', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-tools',
-    '@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-scope',
+    '@deepseek-ai/dsh-tool-registry-native', '@deepseek-ai/dsh-scope',
   ].map(name => import(pathToFileURL(native.resolve(name)).href)))
   const ctx = new Context()
   const token = randomBytes(32).toString('hex')
@@ -144,7 +144,7 @@ test('同一 DSH 会话在工具目录不变时读到新增领域，能回查正
   await ctx.serial('agent/created', { agent })
   const publicName = name => `mcp__${groupId}__${name}`
   for (let i = 0; i < 300 && !ctx.tools.get(publicName('wiki_index'), agent); i++) await delay(10)
-  const catalog = () => ctx.tools.schemas(agent).map(tool => tool.name).filter(name => name.startsWith(`mcp__${groupId}__`)).sort()
+  const catalog = () => ctx.tools.getAll(agent).map(tool => tool.name).filter(name => name.startsWith(`mcp__${groupId}__`)).sort()
   const initialCatalog = catalog()
   assert.deepEqual(initialCatalog, names.map(publicName).sort())
   assert.equal(ctx.tools.get(publicName('ask'), agent), undefined)

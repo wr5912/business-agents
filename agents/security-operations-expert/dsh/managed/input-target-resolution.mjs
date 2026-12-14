@@ -501,16 +501,20 @@ function socValue(result) {
   return value?.data ?? value?.result ?? value
 }
 
-async function socBindings(ctx, { agent, signal, toolSet }) {
+async function socBindings(ctx, { agent, signal, toolStep }) {
   const manager = ctx.get('mcpSessionManager')
   const current = manager?.currentGroup?.(GROUP, 2)
+  const findTool = name => {
+    const tool = ctx.tools.get(name, agent)
+    return tool && (!toolStep || toolStep.declares(tool)) ? tool : undefined
+  }
   if (!current?.targetDigest || !manager?.listGroupTools) {
     return Object.fromEntries([LIST, SERVICE_LIST, LAYER_LIST].flatMap(operation => {
       const name = manager?.resolveTool?.(GROUP, operation)
-      const tool = name && ctx.tools.get(name, agent, toolSet)
+      const tool = name && findTool(name)
       if (!tool?.parameters?.properties) return []
       const assertCurrent = () => {
-        if (manager.resolveTool(GROUP, operation) !== name || ctx.tools.get(name, agent, toolSet) !== tool) {
+        if (manager.resolveTool(GROUP, operation) !== name || findTool(name) !== tool) {
           throw Error('当前 SOC 台账工具来源已变化')
         }
       }
@@ -534,7 +538,7 @@ async function socBindings(ctx, { agent, signal, toolSet }) {
     if (tools.length !== 1) return []
     const [tool] = tools
     const name = manager.resolveTool?.(GROUP, operation) ?? `mcp__${GROUP}__${tool.name}`
-    return ctx.tools.get(name, agent, toolSet) ? [[operation, { name, properties: tool.inputSchema?.properties ?? {}, assertCurrent }]] : []
+    return findTool(name) ? [[operation, { name, properties: tool.inputSchema?.properties ?? {}, assertCurrent }]] : []
   }))
 }
 

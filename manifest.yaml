@@ -26,6 +26,10 @@ agents:
   path: agents/autonomous-training-researcher
   status: active
   evaluation_path: agents/autonomous-training-researcher/evaluation.md
+- agent_id: business-agent-research
+  path: agents/business-agent-research
+  status: active
+  evaluation_path: agents/business-agent-research/evaluation.md
 - agent_id: daily-inspection-assistant
   path: agents/daily-inspection-assistant
   status: active

@@ -1,13 +1,13 @@
 import { constants } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
-import { isIP } from 'node:net'
 import { isAbsolute, join, resolve } from 'node:path'
 import { runtimeRequire } from './runtime-require.mjs'
 import { isAuthorizedScheduledThreatSubmission } from './security-operations-guard.mjs'
+import { originalThreatReport, threatDeliveryFields, threatDeliveryHeading, threatVerdicts } from './threat-result-delivery.mjs'
 
 export const name = 'threat-report-download'
-export const inject = ['webServer', 'tools', 'connection']
+export const inject = ['webServer', 'tools']
 export const REPORT_ROUTE = '/api/threat-analysis/reports'
 export const SESSION_REPORT_ROUTE = '/api/threat-analysis/session-report'
 const GROUP = 'threat-compositions'
@@ -27,11 +27,8 @@ const SHA256 = /^[0-9a-f]{64}$/
 const JUDGEMENT = /^(?!\.{1,2}$)[^\s\x00-\x1f\x7f/\\?#%]+$/u
 const LIMIT = 1024 * 1024
 const MIME = 'text/html; charset=utf-8'
-const verdicts = new Set(['真实告警', '误报', '可疑', '疑似', '不确定', '证据不足'])
-const validationLabels = new Map([['passed', '已通过'], ['passed_with_warnings', '已通过，有提示'], ['failed', '未通过，需人工复核'],
-  ['not_applicable_fast_classification', '快速研判不适用']])
+const verdicts = new Set(threatVerdicts)
 const writebackLabels = new Map([['saved', '已确认保存'], ['failed', '保存失败'], ['unknown', '是否保存未知'], ['not_configured', '未配置']])
-const MAX_SUMMARY_BYTES = 24 * 1024
 const digest = bytes => createHash('sha256').update(bytes).digest('hex')
 const record = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const valid = (pattern, value) => typeof value === 'string' && pattern.test(value) && !value.endsWith('\n')
@@ -265,38 +262,13 @@ function archiveStatus(row, descriptor) {
   return '报告状态未知，未提供该附件'
 }
 
-function summaryMarkdown(row, limit) {
-  const text = row.delivery?.markdown
-  // 保留固定流程的中文研判摘要，不传播旧下载入口或原 HTML；超预算时不截取 Markdown 片段。
-  if (typeof text !== 'string' || !text.trim() || !text.isWellFormed() || /<!doctype\s+html\b|<\s*\/?html\b/iu.test(text)) return ''
-  const body = publicText(text.replace(/^\s*\*\*(?:报告下载|运行 ?ID)：\*\*.*$/gmu, '')
-    .replace(/^\s*```soc-threat-report\s*\n[^\n]*\n```\s*$/gmu, '').trim())
-  if (Buffer.byteLength(body, 'utf8') > limit) return '编排摘要超过本轮展示预算，请查看正式报告。'
-  return body
-}
-
-function actionText(value, max) {
-  if (typeof value !== 'string' || !value.trim() || value.length > max || !value.isWellFormed()
-    || /[\u0000-\u001f\u007f]|<\s*\/?html\b|<!doctype\s+html\b/iu.test(value)) return undefined
-  return value.replace(/[&<>`*_[\]\\|]/g, character => `&#${character.charCodeAt(0)};`)
-}
-
-function recommendationMarkdown(summary, qualified) {
-  const recommendations = summary?.recommended_actions
-  if (!qualified || summary?.is_fast !== false || !Array.isArray(recommendations) || !recommendations.length || recommendations.length > 2) return ''
-  const lines = recommendations.flatMap(value => {
-    const action = actionText(value?.action, 800), reason = actionText(value?.reason, 1200)
-    const target = value?.target
-    if (!action || !reason || !record(target)) return []
-    const ip = typeof target.ip === 'string' && isIP(target.ip) ? target.ip : undefined
-    const asset = actionText(target.asset_id, 160), host = actionText(target.host_name, 160)
-    if (!ip && !asset) return []
-    const port = Number.isSafeInteger(target.port) && target.port >= 1 && target.port <= 65535 ? target.port : undefined
-    const priority = ['P1', 'P2', 'P3'].includes(value.priority) ? `（${value.priority}）` : ''
-    const scope = [host && `主机 ${host}`, asset && `资产 ID ${asset}`, ip && `IP ${ip}`, port && `端口 ${port}`].filter(Boolean).join('，')
-    return `- ${action}${priority}。目标：${scope}。依据：${reason}`
-  })
-  return lines.length ? `**同次研判的处置建议（未执行，不构成授权）**\n\n${lines.join('\n')}` : ''
+function compactText(value, max) {
+  if (typeof value !== 'string' || !value.isWellFormed()) return ''
+  const text = publicText(value).replace(/[\p{Cc}\p{Cf}]/gu, ' ').replace(/\s+/gu, ' ').trim()
+  const points = [...text]
+  const short = points.length <= max ? text : `${points.slice(0, max - 1).join('')}…`
+  // Each value is one literal Markdown field, not a link, heading or new field.
+  return short.replace(/[&<>`*_[\]\\|~()]/g, char => `&#${char.charCodeAt(0)};`)
 }
 
 function validationStatus(row, summary) {
@@ -304,12 +276,41 @@ function validationStatus(row, summary) {
   return values.every(value => value === values[0]) ? values[0] : undefined
 }
 
-function businessLabels(row, summary, delivery) {
-  const check = validationLabels.get(validationStatus(row, summary))
-  const writeback = writebackLabels.get(row.delivery?.storage?.summary?.status)
-  return `${check ? `；业务校验：${check}` : qualifies(row) ? '；业务校验状态待核验' : ''}${writeback
-    ? `；${qualifies(row) ? '研判结果回写' : '研判失败状态回写'}：${writeback}`
-    : qualifies(row) && !/摘要存储：|失败状态回写：/u.test(delivery) ? '；研判结果回写待核验' : ''}`
+const fastSources = new Map([['alert_whitelist', '告警白名单'], ['intel_whitelist', '情报白名单'], ['intel_blacklist', '情报黑名单']])
+
+function pageSummary(row, report) {
+  const summary = row.delivery?.summary
+  const matched = summary?.unified_event_id === row.incident_id && summary.run_id === row.run_id ? summary : undefined
+  const completed = qualifies(row)
+  const check = validationStatus(row, matched)
+  const fast = matched?.is_fast === true
+  const trusted = completed && (fast && check === 'not_applicable_fast_classification'
+    || matched?.is_fast === false && ['passed', 'passed_with_warnings'].includes(check))
+  const verdict = trusted && verdicts.has(matched.verdict)
+    ? matched.verdict + (fast ? '（名单快判）' : '')
+    : completed ? check === 'failed' ? '未通过校验，需人工复核' : '尚无可核验的结论'
+      : row.status === 'evidence_failed' ? '取证未完成，未形成结论'
+        : row.status === 'model_failed' ? '未形成可用的研判结论' : rowStatus(row)
+  const storage = row.delivery?.storage?.summary?.status
+  const writeback = writebackLabels.get(storage)
+  const status = storage !== 'saved' && (completed || writeback)
+    ? `；${completed ? '研判结果' : '失败状态'}回写：${writeback ?? '待核验'}` : ''
+  let synopsis = '未提供'
+  if (trusted && fast) {
+    const matches = Array.isArray(matched.matches) ? matched.matches : []
+    const sources = [...new Set(matches.map(match => fastSources.get(match?.source)).filter(Boolean))]
+    synopsis = `按名单规则生成${matches.length ? `，命中 ${matches.length} 条名单记录` : ''}${sources.length ? `（${sources.join('、')}）` : ''}；未进行完整行为研判。`
+  } else if (trusted) synopsis = compactText(matched.reasoning_summary, 240) || '未提供'
+  const confidence = matched?.confidence_score
+  const finding = matched?.secondary_findings
+  const otherFindings = trusted && fast ? '未评估' : !trusted ? '未提供'
+    : finding === null ? '无' : compactText([finding?.type, finding?.description].filter(value => typeof value === 'string').join('：'), 160) || '未提供'
+  return [
+    row.incident_id, verdict + status, synopsis,
+    trusted && fast ? '不适用' : trusted && Number.isFinite(confidence) && confidence >= 0 && confidence <= 1
+      ? String(confidence) : '未提供',
+    otherFindings, report,
+  ].map((value, index) => `**${threatDeliveryFields[index]}：** ${value}`).join('\n\n')
 }
 
 const historyFailure = ({ status, summary } = {}) => {
@@ -383,8 +384,8 @@ export function apply(ctx) {
   const home = process.env.DSH_HOME
   if (!home) throw new Error('MissingReportHome')
   // 仅兼容历史回执里的既有按钮；新报告不会写入此路由的存储，也不生成下载地址。
-  ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: REPORT_ROUTE,
-    handler: createReportHandler(home, request => ctx.connection.requestRejection(request)) }))
+  ctx.effect(() => ctx.webServer.register({ kind: 'prefix', path: REPORT_ROUTE, auth: 'required',
+    handler: createReportHandler(home) }))
   ctx.inject(['businessRuntime', 'sessionQuery', 'attachments'], inner => {
     inner.effect(() => inner.get('businessRuntime').registerSessionApiRoute(SESSION_REPORT_ROUTE,
       createSessionReportHandler(inner.get('sessionQuery'), inner.get('attachments'))))
@@ -394,8 +395,11 @@ export function apply(ctx) {
 
 function registerDelivery(ctx) {
   const resolveTool = raw => ctx.mcpSessionManager.resolveTool?.(GROUP, raw)
-  const admitted = exec => ctx.tools.get(exec.name, exec.agent, exec.toolSet)
-  const actual = (exec, raw) => resolveTool(raw) === exec.name && !!admitted(exec)
+  const findTool = (name, scope, toolStep) => {
+    const tool = ctx.tools.get(name, scope)
+    return tool && (!toolStep || toolStep.declares(tool)) ? tool : undefined
+  }
+  const actual = (exec, raw) => resolveTool(raw) === exec.name && !!findTool(exec.name, exec.agent, exec.toolStep)
   const allowedArtifacts = new Map()
   const pendingFiles = new WeakMap()
   let pipeline
@@ -429,7 +433,7 @@ function registerDelivery(ctx) {
   ctx.tools.guard(exec => {
     if (!actual(exec, ARTIFACT)) return
     const permit = allowedArtifacts.get(exec.callId)
-    if (permit && permit.parent === exec.parent && permit.agent === exec.agent && permit.runId === exec.arguments?.run_id
+    if (permit && permit.parent === exec.parent?.token && permit.agent === exec.agent && permit.runId === exec.arguments?.run_id
       && permit.artifactId === exec.arguments?.artifactId) return
     return '完整研判报告由原生交付自动提取。请按事件和研判记录查看报告。'
   })
@@ -454,14 +458,14 @@ function registerDelivery(ctx) {
       const groupDigest = () => ctx.mcpSessionManager.currentGroup?.(GROUP, 2)?.targetDigest
       const originalDigest = groupDigest()
       const registered = resolveTool(ARTIFACT)
-      const definition = registered && ctx.tools.get(registered, exec.agent, exec.toolSet)
+      const definition = registered && findTool(registered, exec.agent, exec.toolStep)
       const assertCurrent = () => {
         source.assertCurrent()
         if (groupDigest() !== originalDigest || operationOf(exec) !== operation) fail()
       }
       const readReport = async artifactId => {
         assertCurrent()
-        if (!definition || registered !== resolveTool(ARTIFACT) || definition !== ctx.tools.get(registered, exec.agent, exec.toolSet)) fail()
+        if (!definition || registered !== resolveTool(ARTIFACT) || definition !== findTool(registered, exec.agent, exec.toolStep)) fail()
         const callId = `threat-report:${randomUUID()}`
         const args = { run_id: runId, artifactId }
         const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(30_000)])
@@ -469,19 +473,19 @@ function registerDelivery(ctx) {
         try {
           if (!pipeline) {
             const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline')
-            pipeline = new ToolExecutionPipeline(ctx)
+            pipeline = new ToolExecutionPipeline(ctx, { get: findTool })
           }
           const prepared = await pipeline.prepare({ name: registered, arguments: args, callId,
-            agent: exec.agent, toolSet: exec.toolSet, rootCallId: exec.rootCallId, parent: exec.token, signal })
+            agent: exec.agent, toolStep: exec.toolStep, rootCallId: exec.rootCallId, parent: { token: exec.token, host: exec.host }, signal })
           const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
           const response = await pipeline.complete(prepared.exec, outcome)
           assertCurrent()
           signal.throwIfAborted()
-          if (response.isError || registered !== resolveTool(ARTIFACT) || definition !== ctx.tools.get(registered, exec.agent, exec.toolSet)) fail()
+          if (response.isError || registered !== resolveTool(ARTIFACT) || definition !== findTool(registered, exec.agent, exec.toolStep)) fail()
           return unwrap(response.value)
         } finally { allowedArtifacts.delete(callId) }
       }
-      const header = operation === HISTORY ? '历史威胁报告' : '本次威胁研判'
+      const header = operation === HISTORY ? '历史威胁报告' : threatDeliveryHeading
       const show = message => ({ ...decision, content: asText(`${header}
 
 ${message}`) })
@@ -495,25 +499,9 @@ ${message}`) })
       const rows = resultRows(value, operation, exec.arguments, runId)
       const store = ctx.get('attachments')
       const files = [], lines = []
-      let summaryBudget = MAX_SUMMARY_BYTES
       for (const row of rows) {
-        let message = `- ${row.incident_id}：${operation === HISTORY ? '已找到指定历史研判记录' : rowStatus(row)}`
         const judgement = valid(/^[A-Za-z0-9_-]{1,120}$/, row.judgement_id) ? row.judgement_id : undefined
-        if (judgement) message += `；SOC 研判记录编号：${judgement}`
-        const delivery = operation === HISTORY ? '' : summaryMarkdown(row, summaryBudget)
-        summaryBudget = Math.max(0, summaryBudget - Buffer.byteLength(delivery, 'utf8'))
-        const summary = row.delivery?.summary
-        const matched = summary?.unified_event_id === row.incident_id && summary.run_id === row.run_id ? summary : undefined
-        if (operation !== HISTORY) message += businessLabels(row, matched, delivery)
-        if (qualifies(row) && matched && !delivery) {
-          if (verdicts.has(matched.verdict)) message += `；结论：${matched.verdict}`
-          const confidence = matched.confidence_score
-          if (Number.isFinite(confidence) && confidence >= 0 && confidence <= 1) message += `；结论置信度：${confidence}`
-        }
-        const check = validationStatus(row, matched)
-        let recommendations = recommendationMarkdown(matched, qualifies(row) && ['passed', 'passed_with_warnings'].includes(check))
-        if (Buffer.byteLength(recommendations, 'utf8') > summaryBudget) recommendations = '处置建议超过本轮展示预算，请查看正式报告。'
-        summaryBudget = Math.max(0, summaryBudget - Buffer.byteLength(recommendations, 'utf8'))
+        let report = '未交付新报告'
         if (qualifies(row)) {
           let descriptor
           try {
@@ -530,13 +518,14 @@ ${message}`) })
             if (ref.name !== filename || ref.bytes !== descriptor.bytes || ref.attachmentId !== `sha256:${descriptor.sha256}`
               || typeof path !== 'string' || !isAbsolute(path)) fail()
             files.push({ path, threatReport: ref, description: `威胁研判原报告 · ${row.incident_id} · ${descriptor.bytes} 字节` })
-            message += '；原件已核验，见本轮文件卡片'
+            report = originalThreatReport
           } catch {
             assertCurrent()
-            message += `；${archiveStatus(row, descriptor)}`
+            report = archiveStatus(row, descriptor)
           }
-        } else message += '；未交付新报告'
-        lines.push([`${message}。`, delivery, recommendations].filter(Boolean).join('\n\n'))
+        }
+        lines.push(operation === HISTORY ? `- ${row.incident_id}：已找到指定历史研判记录${judgement ? `（${judgement}）` : ''}；${report}。`
+          : pageSummary(row, report))
       }
       assertCurrent()
       if (files.length) pendingFiles.set(exec, { source, files, assertCurrent })

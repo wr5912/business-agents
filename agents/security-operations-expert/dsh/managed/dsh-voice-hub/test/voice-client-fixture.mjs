@@ -52,6 +52,7 @@ export async function mountClient(t, { fetch, artifact } = {}) {
     Fragment: Symbol('Fragment'),
     createElement: (type, props, ...children) => ({ type, props, children }),
     useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
+    useCallback: callback => callback,
     useEffect: effect => effects?.push(effect),
     useRef: current => ({ current }),
   }

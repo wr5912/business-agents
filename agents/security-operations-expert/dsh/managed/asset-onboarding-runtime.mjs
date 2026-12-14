@@ -5353,16 +5353,19 @@ function apply(ctx) {
           const html = renderAssetPreview(value, scanOverviewRows(value));
           if (!pipeline) {
             const { ToolExecutionPipeline } = runtimeRequire()("@deepseek-ai/dsh-tools/pipeline");
-            pipeline = new ToolExecutionPipeline(ctx);
+            pipeline = new ToolExecutionPipeline(ctx, { get(name, scope, toolStep) {
+              const tool = ctx.tools.get(name, scope);
+              return tool && (!toolStep || toolStep.declares(tool)) ? tool : void 0;
+            } });
           }
           const prepared = await pipeline.prepare({
             name: "show_ui",
             callId: exec.callId,
             rootCallId: exec.rootCallId,
-            parent: exec.token,
+            parent: { token: exec.token, host: exec.host },
             arguments: { html, title: "\u8D44\u4EA7\u7EB3\u7BA1" },
             agent: exec.agent,
-            toolSet: exec.toolSet,
+            toolStep: exec.toolStep,
             signal: exec.signal
           });
           const outcome = prepared.kind === "dispatch" ? await pipeline.dispatch(prepared.exec) : prepared;

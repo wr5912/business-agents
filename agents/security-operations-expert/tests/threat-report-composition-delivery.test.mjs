@@ -9,15 +9,17 @@ import { apply, createSessionReportHandler, inject } from '../dsh/managed/threat
 import { apply as applyGuard } from '../dsh/managed/security-operations-guard.mjs'
 
 // 装载与原生工具、会话事件和附件执行使用本地锁定版本。MCP 数据和连接为固定夹具。
-const anchor = process.env.DSH_MCP_CLIENT_ANCHOR ?? join(process.env.DSH_INSTALL_DIR ?? '/opt/dsh/packages/mcp/mcp-client', 'package.json')
+const anchor = process.env.DSH_MCP_CLIENT_ANCHOR ?? import.meta.filename
 const require = createRequire(anchor)
 const { Context } = require('@deepseek-ai/cordis')
 const { SystemPrompt } = require('@deepseek-ai/dsh-system-prompt')
 const { ToolRuntime } = require('@deepseek-ai/dsh-tools')
-const { apply: applyNative } = require('@deepseek-ai/dsh-tool-executor-native')
+const { ToolStep } = require('@deepseek-ai/dsh-tools/pipeline')
+const { apply: applyNative } = require('@deepseek-ai/dsh-tool-registry-native')
 const { createMcpToolDefinition } = require('@deepseek-ai/dsh-mcp-client')
 const { createScope } = require('@deepseek-ai/dsh-scope')
-const { SessionStore } = require('@deepseek-ai/dsh-session')
+const { SessionStore } = require('@deepseek-ai/dsh-session-store')
+const { MemorySessionDataService, createLiveSession } = require('@deepseek-ai/dsh-agent-loop-testkit')
 const { LocalAttachmentStore } = require('@deepseek-ai/dsh-attachment-local')
 
 const group = 'threat-compositions'
@@ -40,10 +42,12 @@ const fixedMarkdown = '### 威胁事件研判摘要\n\n**结论：** 真实告�
 const row = { incident_id: incident, run_id: caseRun, judgement_id: 'judgement-fixed', status: 'completed', claim_status: 'claimed',
   validation: { status: 'passed_with_warnings' },
   delivery: { summary: { unified_event_id: incident, run_id: caseRun, verdict: '真实告警', confidence_score: 0.85,
-    is_fast: false, recommended_actions: [{ action: '核对资产既有记录', reason: '同次研判有资产记录',
+    is_fast: false, reasoning_summary: '固定短摘要。', secondary_findings: { type: '另一项发现', description: '有独立记录' }, recommended_actions: [{ action: '核对资产既有记录', reason: '同次研判有资产记录',
       priority: 'P2', target: { host_name: '固定资产', asset_id: 'asset-fixture', ip: '192.0.2.10', port: 443 } }] },
     storage: { summary: { status: 'unknown' }, report: { status: 'saved' } },
     markdown: `${fixedMarkdown}\n\n**运行 ID：** ${escapedCaseRun}\n\n**报告下载：** [废止的按钮](<https://fixture.invalid/should-not-use>)` }, report: descriptor }
+const expectedFields = ['事件 ID', '研判结论', '推理摘要', '结论置信度', '其他攻击发现', '报告下载地址']
+const fieldsOf = text => [...text.matchAll(/^\*\*(.+?)：\*\*/gmu)].map(match => match[1])
 const analysis = { run_id: platformRun, status: 'completed', complete: true, results: [row] }
 const historical = { run_id: platformRun, incident_id: incident, judgement_id: 'history-record-01', status: 'completed', complete: true,
   summary: { artifact_id: 'report', filename: 'threat-judgement-report.html', content_type: type, bytes: bodyBytes.length, sha256 } }
@@ -69,17 +73,17 @@ async function fixture(t, options = {}) {
     assert.equal(id, group); assert.equal(version, 2)
     return { targetDigest }
   } }
-  const services = await ctx.plugin({ name: 'threat-delivery-fixture-services', apply(inner) {
+  await ctx.plugin(MemorySessionDataService)
+  await ctx.plugin(SessionStore)
+  const services = await ctx.plugin({ name: 'threat-delivery-fixture-services', inject: ['sessions', 'sessionData'], async apply(inner) {
     new SystemPrompt(inner, {})
     new ToolRuntime(inner)
-    new SessionStore(inner)
-    session = inner.sessions.create('current-report-session', { meta: { agentPreset: 'security-operations-expert', delegationDepth: options.depth ?? 0 } })
+    session = await createLiveSession(inner, { id: 'current-report-session', meta: { agentPreset: 'security-operations-expert', delegationDepth: options.depth ?? 0 } })
     new LocalAttachmentStore(inner, { dshHome: home })
     applyNative(inner)
     inner.provide('mcpSessionManager', groupResolver)
     inner.provide('sessionQuery', { readSession() { assert.fail('不读其他会话') } })
     inner.provide('webServer', { register: route => { routes.push(route); return () => {} } })
-    inner.provide('connection', { requestRejection() { return 403 } })
     if (options.admitSchedule) inner.provide('businessRuntime', {
       registerSessionApiRoute() { return () => {} },
       authorizeCurrentRequest(sessionId, message) {
@@ -96,13 +100,15 @@ async function fixture(t, options = {}) {
     } : next())
     const response = (raw, args, exec) => {
       calls.push({ raw, args, exec })
-      if (raw === submit) return options.submission ?? { ...analysis, prepare_run_id: caseRun }
+      if (raw === submit) return typeof options.submission === 'function' ? options.submission(args)
+        : options.submission ?? { ...analysis, prepare_run_id: caseRun }
       if (raw === history) return options.history ?? historical
       if (raw === artifact) {
         if (options.abortArtifact) controller.abort()
         if (options.changeTarget) targetDigest = 'b'.repeat(64)
         if (options.newRequest) publishUser('another-request', 'user')
-        return options.body ?? { filename: args.artifactId === 'report' ? historical.summary.filename : descriptor.filename, contentType: type, body: html }
+        return typeof options.body === 'function' ? options.body(args)
+          : options.body ?? { filename: args.artifactId === 'report' ? historical.summary.filename : descriptor.filename, contentType: type, body: html }
       }
       assert.fail('意外派发只读范围外的工具')
     }
@@ -168,14 +174,12 @@ async function fixture(t, options = {}) {
       session.append('step/start', { turn, step })
       publishUser('fixture-request', extra.source ?? 'user')
     }
-    const toolSet = await ctx.tools.resolve({ agent, signal: scopeSignal, modelSelection: { provider: 'offline', model: 'fixture' } })
-    try {
-      const response = await ctx.tools.execute({ agent, signal: scopeSignal, toolSet,
-        calls: [{ id: callId, name, arguments: JSON.stringify(args) }], ...extra.noSource ? {} : { log: { turn, step } } })
-      const settled = response.results[0]?.result
-      assert.ok(settled, '捕获原生一次工具结果')
-      return settled
-    } finally { toolSet.dispose() }
+    const toolStep = ToolStep.capture(ctx.tools, agent)
+    const response = await ctx.tools.execute({ agent, signal: scopeSignal, toolStep,
+      calls: [{ id: callId, name, arguments: JSON.stringify(args) }], ...extra.noSource ? {} : { log: { turn, step } } })
+    const settled = response.results[0]?.result
+    assert.ok(settled, '捕获原生一次工具结果')
+    return settled
   } }
 }
 
@@ -234,6 +238,59 @@ test('原生交付保留未派发的格式纠正回执', async t => {
   assert.equal(receipt?.message.isError, true)
 })
 
+const completeOutcome = { kind: 'result_v2', decision: {
+  verdict: '误报', primary_result: '反驳', confidence_score: 0.76, summary: '该记录与已登记的日常维护时间相符。',
+} }
+const encodedOutcome = JSON.stringify(completeOutcome)
+
+test('完整研判对象误编码成字符串并多出一个右括号时，仅按原流程提交一次', async t => {
+  const malformed = `${encodedOutcome}} \n`
+  const f = await fixture(t, { submissionGuard: true })
+  const submitted = await f.execute(submit, { run_id: caseRun, outcome: malformed })
+  assert.equal(submitted.isError, false)
+  assert.deepEqual(f.calls[0].args, { run_id: caseRun, outcome: completeOutcome })
+  await assertPresented(f)
+  const call = f.agent.session.snapshotEvents().find(event => event.type === 'tool/call')
+  assert.equal(JSON.parse(call.data.arguments).outcome, malformed, '原始模型调用留档不改写')
+  const duplicate = await f.execute(submit, { run_id: caseRun, outcome: malformed }, { sameTurn: true, callId: 'duplicate' })
+  assert.equal(duplicate.error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  assert.deepEqual(f.calls.map(call => call.raw), [submit, artifact])
+})
+
+test('只纠正外层括号，保留编排校验和未知回执的原有边界', async t => {
+  const rejected = { ...completeOutcome, decision: { ...completeOutcome.decision, confidence_score: 2 } }
+  const invalid = await fixture(t, { submissionGuard: true, mcpError: (raw, args) =>
+    raw === submit && args.outcome.decision.confidence_score === 2 ? '组合输入无效：/outcome/decision/confidence_score must be <= 1' : undefined })
+  const refusal = await invalid.execute(submit, { run_id: caseRun, outcome: `${JSON.stringify(rejected)}}` })
+  assert.equal(refusal.error?.info?.code, 'THREAT_SUBMIT_INPUT_INVALID')
+  assert.deepEqual(invalid.calls[0].args.outcome, rejected)
+  assert.deepEqual(invalid.presented, [])
+
+  const uncertain = await fixture(t, { submissionGuard: true, mcpError: () => '未收到 SOC 回执' })
+  const input = { run_id: caseRun, outcome: `${encodedOutcome}}` }
+  assert.equal((await uncertain.execute(submit, input)).isError, true)
+  assert.equal((await uncertain.execute(submit, input, { sameTurn: true, callId: 'retry' })).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  assert.deepEqual(uncertain.calls.map(call => call.raw), [submit])
+  assert.deepEqual(uncertain.presented, [])
+})
+
+const outcomeWithSuggestions = { ...completeOutcome, suggestions: { items: [{
+  rule_level: '检测规则', suggestion: '区分已登记的日常维护时段', impact_scope: '仅影响已登记资产', evidence_refs: ['R001'],
+}] } }
+const encodedWithSuggestions = JSON.stringify(outcomeWithSuggestions)
+
+test('参数兼容不猜测缺失字段值，也不丢弃其他尾部内容', async t => {
+  for (const outcome of [encodedOutcome.slice(0, -1), encodedWithSuggestions.slice(0, -2),
+    encodedWithSuggestions.slice(0, encodedWithSuggestions.lastIndexOf('R001') + 2),
+    `${encodedOutcome}}}`, `${encodedOutcome}{} `, `${encodedOutcome}其他文本}`, '{"kind":"fast"}}',
+    '{"kind":"result_v2","decision":[]}}', '{"kind":"result_v2","decision":{},"other":{"items":[]}']) {
+    const f = await fixture(t, { submissionGuard: true })
+    const refused = await f.execute(submit, { run_id: caseRun, outcome })
+    assert.equal(refused.error?.info?.code, 'THREAT_OUTCOME_FORMAT')
+    assert.deepEqual(f.calls, [])
+  }
+})
+
 test('编排输入拒绝后沿用原取证纠正一次，回执未知时停在原调用', async t => {
   const input = { run_id: caseRun, outcome: { kind: 'result_v2', decision: {} } }
   const invalid = { ...input, outcome: { kind: 'result_v2', decision: { secondary: null } } }
@@ -286,10 +343,87 @@ test('原生提交从同一次运行交付完整报告', async t => {
   const result = await f.execute(submit, { run_id: caseRun, outcome: { kind: 'fast' } })
   assert.equal(result.isError, false)
   assert.match(result.content[0].text, /原件已核验/)
-  assert.ok(result.content[0].text.includes(fixedMarkdown))
+  const text = result.content[0].text
+  assert.deepEqual(fieldsOf(text), expectedFields)
+  assert.match(text, /研判结论：\*\* 真实告警.*回写：是否保存未知/u)
+  assert.match(text, /推理摘要：\*\* 固定短摘要。/u)
+  assert.match(text, /结论置信度：\*\* 0\.85/u)
+  assert.match(text, /其他攻击发现：\*\* 另一项发现：有独立记录/u)
+  assert.doesNotMatch(text, /研判摘要|废止的按钮|处置建议|固定资产|核对资产既有记录/u)
   assert.doesNotMatch(result.content[0].text, /运行 ID|run\\?-/u)
   assert.deepEqual(f.calls.map(call => call.raw), [submit, artifact])
   await assertPresented(f)
+})
+
+test('双事件逐案提交：首件缺一个外层括号，只各提交一次并交付各自的原报告', async t => {
+  const secondIncident = 'INC-20261130-000002'
+  const secondRun = 'run-0df2a6d3-7f76-4aec-9c41-e8df45c6bb00'
+  const secondSubmit = 'run-30303030-3030-4030-8030-303030303030'
+  const secondHtml = '<!doctype html><html><body>第二件维护记录的固定原件</body></html>'
+  const secondReport = { ...descriptor, id: `report-${secondRun}`, filename: `${secondIncident}-${secondRun}.html`,
+    bytes: Buffer.byteLength(secondHtml), sha256: createHash('sha256').update(secondHtml).digest('hex') }
+  const secondRow = { ...row, incident_id: secondIncident, run_id: secondRun, judgement_id: 'judgement-second', report: secondReport,
+    delivery: { ...row.delivery, summary: { ...row.delivery.summary, unified_event_id: secondIncident, run_id: secondRun } } }
+  const f = await fixture(t, { submissionGuard: true,
+    submission: args => args.run_id === caseRun ? { ...analysis, prepare_run_id: caseRun }
+      : { ...analysis, run_id: secondSubmit, prepare_run_id: secondRun, results: [secondRow] },
+    body: args => args.artifactId === descriptor.id ? { filename: descriptor.filename, contentType: type, body: html }
+      : { filename: secondReport.filename, contentType: type, body: secondHtml },
+  })
+  const malformed = `${encodedWithSuggestions.slice(0, -1)} \n`
+  const first = await f.execute(submit, { run_id: caseRun, outcome: malformed })
+  const second = await f.execute(submit, { run_id: secondRun, outcome: completeOutcome }, { sameTurn: true, callId: 'second' })
+  for (const [result, id] of [[first, incident], [second, secondIncident]]) {
+    assert.equal(result.isError, false)
+    assert.deepEqual(fieldsOf(result.content[0].text), expectedFields)
+    assert.ok(result.content[0].text.includes(`**事件 ID：** ${id}`))
+  }
+  assert.deepEqual(f.calls.map(({ raw, args }) => [raw, args]), [
+    [submit, { run_id: caseRun, outcome: outcomeWithSuggestions }],
+    [artifact, { run_id: platformRun, artifactId: descriptor.id }],
+    [submit, { run_id: secondRun, outcome: completeOutcome }],
+    [artifact, { run_id: secondSubmit, artifactId: secondReport.id }],
+  ])
+  assert.deepEqual(f.presented.map(v => [v.callId, v.files[0].threatReport.name]), [
+    ['tool-fixture-1', submittedFilename], ['second', `${secondIncident}-${secondRow.judgement_id}.html`],
+  ])
+  assert.deepEqual(await readFile(f.presented[0].files[0].path), bodyBytes)
+  assert.deepEqual(await readFile(f.presented[1].files[0].path), Buffer.from(secondHtml))
+  const firstCall = f.agent.session.snapshotEvents().find(event => event.type === 'tool/call')
+  assert.equal(JSON.parse(firstCall.data.arguments).outcome, malformed)
+})
+
+test('同轮不同事件分别保留结果，校验失败不展示草稿且无报告时不发附件', async t => {
+  const other = 'INC-20261130-000002'
+  const otherRun = 'run-0df2a6d3-7f76-4aec-9c41-e8df45c6bb00'
+  const { report: _originalReport, ...withoutReport } = row
+  const uncertain = { ...withoutReport, incident_id: other, run_id: otherRun, validation: { status: 'failed' },
+    delivery: { ...row.delivery, summary: { ...row.delivery.summary, unified_event_id: other, run_id: otherRun } } }
+  const f = await fixture(t, { submission: args => args.run_id === caseRun ? { ...analysis, prepare_run_id: caseRun }
+    : { ...analysis, status: 'partial', prepare_run_id: otherRun, results: [uncertain] } })
+  const first = await f.execute(submit, { run_id: caseRun, outcome: { kind: 'result_v2' } })
+  const second = await f.execute(submit, { run_id: otherRun, outcome: { kind: 'result_v2' } }, { sameTurn: true, callId: 'second' })
+  assert.match(first.content[0].text, new RegExp(incident))
+  const text = second.content[0].text
+  assert.match(text, new RegExp(other))
+  assert.deepEqual(fieldsOf(text), expectedFields)
+  assert.match(text, /未通过校验，需人工复核/u)
+  assert.match(text, /报告下载地址：\*\* .+未提供附件/u)
+  assert.doesNotMatch(text, /真实告警|固定短摘要|0\.85|另一项发现/u)
+  assert.equal(f.presented.length, 1)
+  assert.equal(f.presented[0].callId, 'tool-fixture-1')
+})
+
+test('已评估的零置信度和无其他发现不当作缺项；摘要不输出详细表格', async t => {
+  const bounded = '摘要字'.repeat(120)
+  const complete = { ...row, delivery: { ...row.delivery, summary: { ...row.delivery.summary,
+    confidence_score: 0, secondary_findings: null, reasoning_summary: bounded } } }
+  const f = await fixture(t, { submission: { ...analysis, prepare_run_id: caseRun, results: [complete] } })
+  const { content: [{ text }] } = await f.execute(submit, { run_id: caseRun, outcome: { kind: 'result_v2' } })
+  assert.match(text, /结论置信度：\*\* 0\n/u)
+  assert.match(text, /其他攻击发现：\*\* 无/u)
+  assert.match(text, /推理摘要：\*\* .{239}…\n/u)
+  assert.ok(!text.includes(bounded))
 })
 
 test('研判助手消息屏蔽跨分片的内部运行编号，保留后续工具参数和业务编号', async t => {
@@ -320,10 +454,16 @@ test('研判助手消息屏蔽跨分片的内部运行编号，保留后续工�
 test('定时研判仅从守卫已核验的本轮提交交付原报告', async t => {
   const input = { run_id: caseRun, outcome: { kind: 'fast' } }
   const scheduled = { source: 'schedule' }
-  const f = await fixture(t, { submissionGuard: true, admitSchedule: true })
+  const fast = { ...row, validation: { status: 'not_applicable_fast_classification' },
+    delivery: { ...row.delivery, summary: { ...row.delivery.summary, is_fast: true, matches: [{ source: 'alert_whitelist' }] } } }
+  const f = await fixture(t, { submissionGuard: true, admitSchedule: true,
+    submission: { ...analysis, prepare_run_id: caseRun, results: [fast] } })
   const result = await f.execute(submit, input, scheduled)
   assert.equal(result.isError, false)
   assert.match(result.content[0].text, /原件已核验/u)
+  assert.deepEqual(fieldsOf(result.content[0].text), expectedFields)
+  assert.match(result.content[0].text, /名单快判[\s\S]*告警白名单[\s\S]*未进行完整行为研判/u)
+  assert.match(result.content[0].text, /结论置信度：\*\* 不适用[\s\S]*其他攻击发现：\*\* 未评估/u)
   assert.deepEqual(f.calls.map(call => call.raw), [submit, artifact])
   await assertPresented(f)
 

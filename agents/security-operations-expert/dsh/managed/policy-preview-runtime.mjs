@@ -1,4 +1,5 @@
 import { createRequire } from 'node:module'
+import { existsSync } from 'node:fs'
 import { isDeepStrictEqual } from 'node:util'
 import { runtimeRequire } from './runtime-require.mjs'
 import { addressFields, addressKeys, isSingleIpPair, policyAddresses, previewMatchesAddresses } from './policy-addresses.mjs'
@@ -35,6 +36,7 @@ const parameters = { type: 'object', required, additionalProperties: false, prop
 const object = value => value !== null && typeof value === 'object' && !Array.isArray(value)
 const parse = text => { try { return JSON.parse(text) } catch { return undefined } }
 const validText = value => typeof value === 'string' && value.trim() && !/[\p{Cc}\p{Cf}\p{Cs}\p{Zl}\p{Zp}]/u.test(value)
+const runIdPattern = /^run-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u
 
 function previewInput(args) {
   if (!object(args)) throw new Error('单条 ACL 预览须逐项提供业务字段，不接受 JSON 字符串。')
@@ -154,11 +156,11 @@ async function verifyTarget(manager, changes, addresses, exec, { events, user, p
   throw new Error('该设备未在本轮候选中核实并选定，未预览。')
 }
 
-function supportsRequest(schema, request) {
+function requestShapes(schema, request) {
   const properties = schema?.properties
   const forms = properties?.changes?.oneOf
   if (schema?.type !== 'object' || properties?.stop?.type !== 'string' || !properties.stop.enum?.includes('preview')
-    || !Array.isArray(forms) || forms.length !== 2 || !forms.some(form => form?.type === 'array')) return false
+    || !Array.isArray(forms) || forms.length !== 2 || !forms.some(form => form?.type === 'array')) return
   const acl = forms.find(form => form?.type === 'object')
   const acceptsFields = shape => shape?.type === 'object' && shape.additionalProperties === false
     && object(shape.properties) && Array.isArray(shape.required) && shape.required.every(key => Object.hasOwn(request.changes, key))
@@ -168,9 +170,54 @@ function supportsRequest(schema, request) {
         && (rule.type !== 'array' || (rule.items?.type === 'string' && value.length >= (rule.minItems ?? 1)
           && value.length <= (rule.maxItems ?? Infinity)))
     })
-  const variants = acl?.oneOf
-  return acceptsFields(acl) && (variants === undefined || Array.isArray(variants) && variants.filter(acceptsFields).length === 1)
-    && Object.keys(request).every(key => Object.hasOwn(properties, key))
+  if (!acceptsFields(acl) || !Object.keys(request).every(key => Object.hasOwn(properties, key))) return
+  if (acl.oneOf === undefined) return [acl]
+  const variants = Array.isArray(acl.oneOf) && acl.oneOf.filter(acceptsFields)
+  if (variants?.length === 1) return [acl, variants[0]]
+}
+
+const issueText = (value, max) => typeof value === 'string' && value.length <= max && value.trim() && !/[\p{C}\p{Zl}\p{Zp}]/u.test(value)
+const scalarIssueValue = value => issueText(value, 128) || typeof value === 'boolean' || Number.isFinite(value)
+
+function singleAclParameterIssue(issue, { changes }, shapes, validateValue) {
+  if (!object(issue)) return
+  const { schemaVersion, deviceId, configKind, operation, policyConfigKey, itemIndex, inputPath, kind, field } = issue
+  const scope = { deviceId, configKind, operation, policyConfigKey }
+  if (schemaVersion !== 1 || itemIndex !== 0 || deviceId !== changes.deviceId || configKind !== 'ACL' || operation !== 'ADD'
+    || !issueText(policyConfigKey, 128) || (Object.hasOwn(changes, 'policyConfigKey') && policyConfigKey !== changes.policyConfigKey)
+    || !['required', 'enum', 'format'].includes(kind) || !issueText(field, 128)) return
+  // 省略配置键时，可信的同请求 resolve 给出唯一解析键；省略输入路径则没有可补的业务字段。
+  if (!Array.isArray(inputPath) || inputPath.length !== 2 || inputPath[0] !== 'changes') return
+  const key = inputPath[1]
+  if (typeof key !== 'string' || !Object.hasOwn(aclFields, key) || Object.hasOwn(scope, key)) return
+  const schema = aclFields[key]
+  if (!shapes.every(shape => Object.hasOwn(shape.properties, key) && shape.properties[key]?.type === schema.type)) return
+  const present = Object.hasOwn(changes, key)
+  if (kind === 'required' ? present : !present) return
+
+  let allowedValues, pattern
+  if (Object.hasOwn(issue, 'pattern')) {
+    if (schema.type !== 'string' || !issueText(issue.pattern, 256)) return
+    // 只核对表示是否合法，不在消费端执行设备返回的正则。
+    try { new RegExp(issue.pattern) } catch { return }
+    pattern = issue.pattern
+  }
+  if (Object.hasOwn(issue, 'allowedValues')) {
+    const values = issue.allowedValues
+    if (!Array.isArray(values) || !values.length || values.length > 32 || !Array.from(values).every(scalarIssueValue)
+      || (present && values.includes(changes[key]))) return
+    // 编排已在实时枚举与格式之间取交集；这里只保留两侧公开入口可表达的值，不替用户选择。
+    allowedValues = [...new Set(values)].filter(value => {
+      try {
+        previewInput({ ...changes, [key]: value })
+        return shapes.every(shape => validateValue(shape.properties[key], value).length === 0)
+      } catch { return false }
+    })
+    if (!allowedValues.length) return
+  }
+  if ((kind === 'enum' && !allowedValues) || (kind === 'format' && !pattern)) return
+  return { schemaVersion, ...scope, itemIndex, inputPath: ['changes', key], kind, field,
+    ...(allowedValues && { allowedValues }), ...(pattern && { pattern }) }
 }
 
 function originalReceipt(value) {
@@ -182,7 +229,7 @@ function originalReceipt(value) {
 function dispatchInput(tool, request, receipt) {
   const outcome = receipt.result, properties = tool.parameters?.properties
   const fingerprint = outcome.dispatchPreviewFingerprint
-  if (!/^run-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(outcome.run_id ?? '')
+  if (!runIdPattern.test(outcome.run_id ?? '')
     || !dispatchFingerprint.test(fingerprint ?? '') || !properties?.stop?.enum?.includes('apply')
     || properties.dispatchPreviewFingerprint?.type !== 'string') return
   const input = { ...structuredClone(request), stop: 'apply', dispatchPreviewFingerprint: fingerprint }
@@ -202,16 +249,23 @@ const root = exec => exec.agent?.session?.id && (exec.agent.session.header?.dele
 export async function apply(ctx) {
   const require = runtimeRequire()
   const { ToolExecutionPipeline } = require('@deepseek-ai/dsh-tools/pipeline')
-  const { z } = createRequire(process.env.DSH_MCP_CLIENT_ANCHOR
-    ? require.resolve('@deepseek-ai/dsh-session-projection') : '/opt/dsh/packages/session/session-projection/package.json')('zod')
+  const { validateJsonSchemaValue } = require('@deepseek-ai/dsh-tools')
+  const manifest = '/opt/dsh/packages/session/session-projection/package.json'
+  const { z } = createRequire(!process.env.DSH_MCP_CLIENT_ANCHOR && existsSync(manifest)
+    ? manifest : require.resolve('@deepseek-ai/dsh-session-projection'))('zod')
   const projection = await ctx.sessionProjections.register(policyDispatchTurn(z))
   const manager = ctx.mcpSessionManager
+  const findTool = (name, { agent, toolStep }) => {
+    const tool = ctx.tools.get(name, agent)
+    return tool && (!toolStep || toolStep.declares(tool)) ? tool : undefined
+  }
   const boundPipeline = (target, beforeCall) => {
     const tool = { ...target.tool, execute(args, child) {
       beforeCall(args, child)
       return target.tool.execute(args, child)
     } }
-    return new ToolExecutionPipeline(ctx, { get: name => name === target.name ? tool : undefined })
+    return new ToolExecutionPipeline(ctx, { get: (name, agent, toolStep) =>
+      name === target.name && findTool(name, { agent, toolStep }) === target.tool ? tool : undefined })
   }
   const live = new WeakMap(), pendingQuestions = new Map(), permits = new Map()
   let loaded = true
@@ -228,19 +282,24 @@ export async function apply(ctx) {
   const questioner = () => ctx.get('userQuestions')
   const binding = () => [manager.groupUrl?.(group), manager.currentGroup?.(group, 2)?.targetDigest]
   const currentTarget = (exec, target) => manager.resolveTool(group, operation) === target.name
-    && ctx.tools.executable(target.name, exec.agent, exec.toolSet) === target.tool
+    && findTool(target.name, exec) === target.tool
     && isDeepStrictEqual(binding(), target.binding)
-  const validDraft = (exec, saved) => {
+  const currentDraft = (exec, saved) => {
     const state = read(exec.agent), turn = state.turn
-    return loaded && !exec.signal.aborted && saved.agent === exec.agent
+    if (loaded && !exec.signal.aborted && saved.agent === exec.agent
       && live.get(exec.agent.session) === saved && turn?.seq === saved.turn
       && turn.user?.id === saved.user.id && turn.user.seq === saved.user.seq && !turn.user.readOnly
       && state.lastSteer < saved.user.seq && turn.selectionSeq === saved.selectionSeq
-      && turn.receipt?.callId === saved.previewCallId
-      && turn.receipt.identity === saved.identity && turn.receipt.seq < turn.declaration?.seq
-      && turn.declaration?.callId === exec.callId && turn.declaration.digest === saved.draftDigest
-      && turn.confirmCall?.callId === exec.callId && turn.declaration.step === turn.confirmCall.step
-      && turn.declaration.seq < turn.confirmCall.seq && currentTarget(exec, saved.target)
+      && turn.receipt?.callId === saved.previewCallId && turn.receipt.identity === saved.identity
+      && turn.confirmCall?.callId === exec.callId && turn.receipt.seq < turn.confirmCall.seq
+      && currentTarget(exec, saved.target)) return turn
+  }
+  const shownDraft = (turn, saved) => turn.declaration?.callId === turn.confirmCall.callId
+    && turn.declaration.digest === saved.draftDigest && turn.declaration.step === turn.confirmCall.step
+    && turn.receipt.seq < turn.declaration.seq && turn.declaration.seq < turn.confirmCall.seq
+  const validDraft = (exec, saved) => {
+    const turn = currentDraft(exec, saved)
+    return Boolean(turn && shownDraft(turn, saved))
   }
   ctx.provide('policyDispatchAdmission', {
     // 此处仅为业务 Guard 提供拒绝条件，不替代任何原生允许/拒绝决定。
@@ -251,7 +310,7 @@ export async function apply(ctx) {
         if (exec.parent && exec.rootCallId === turn?.previewCall?.callId && exec.callId === `${exec.rootCallId}:policy-preview`) return false
         return turn?.managed === true || (object(changes) && turn?.user?.saveDraft !== true)
       }
-      if (stop === 'apply' && permits.get(exec.parent)?.accept(exec)) return false
+      if (stop === 'apply' && permits.get(exec.parent?.token)?.accept(exec)) return false
       if (turn?.managed || fingerprints.includes(dispatchPreviewFingerprint)) return true
       if (stop === 'apply') return object(changes) || turn?.user?.readOnly === true
       return stop === 'draft' && (object(changes) || turn?.user?.readOnly === true) && turn?.user?.saveDraft !== true
@@ -265,7 +324,7 @@ export async function apply(ctx) {
     output,
     async execute(args, exec) {
       const { request, addresses } = previewInput(args)
-      const { agent, signal, toolSet } = exec
+      const { agent, signal, toolStep } = exec
       if (!root(exec)) throw new Error('仅业务主会话可以发起单条 ACL 预览。')
       signal.throwIfAborted()
       const turnEvidence = activeTurn(agent)
@@ -277,50 +336,82 @@ export async function apply(ctx) {
           && state.turn.previewCall?.callId === exec.callId && state.turn.selectionSeq === turn.selectionSeq && turn.selectionSeq < turn.previewCall.seq
       }
       if (!selectionCurrent()) throw new Error('本轮流量条件或设备选择已变化，未预览。')
-      if (live.get(agent.session)?.turn === turn.seq) throw new Error('本轮已有单条 ACL 草案，不重复预览。')
+      const { sourceIp, destinationIp, ...rule } = request.changes
+      const changes = { ...rule, ...addresses }
+      const previous = live.get(agent.session)
+      if (previous?.state === 'running') throw new Error('单条 ACL 正在预览，不重复发起。')
+      if (previous?.turn === turn.seq) {
+        if (previous.draftDigest) throw new Error('本轮已有单条 ACL 草案，不重复预览。')
+        if (previous.state !== 'retry') throw new Error('本轮预览回执未能核实或不支持续办，不重复预览。')
+        const newSelection = !previous.sent && turn.selectionSeq > previous.selectionSeq
+        if (changes.deviceId !== previous.changes.deviceId || !newSelection && isDeepStrictEqual(changes, previous.changes)) {
+          throw new Error('本轮没有可用于续办的规则补正或同设备核验，不重复预览。')
+        }
+      }
       const actual = manager.resolveTool(group, operation)
-      const tool = actual && ctx.tools.executable(actual, agent, toolSet)
-      if (!tool || !supportsRequest(tool.parameters, request)) throw new Error('当前策略编排未公布适用的单条 ACL 业务对象合同，未预览。')
+      const tool = actual && findTool(actual, exec)
+      const shapes = tool && requestShapes(tool.parameters, request)
+      if (!shapes) throw new Error('当前策略编排未公布适用的单条 ACL 业务对象合同，未预览。')
       const target = { name: actual, tool, binding: binding() }
-      // 即使预览未就绪或回执未知，本轮也不重发已认领的预览。
-      live.set(agent.session, { turn: turn.seq })
-      const firewall = await verifyTarget(manager, request.changes, addresses, exec, { ...turnEvidence,
-        events: turnEvidence.events.filter(e => e.seq < turn.previewCall.seq) })
-      signal.throwIfAborted()
-      if (!selectionCurrent()) throw new Error('本轮流量条件或设备选择已变化，未预览。')
-      if (!currentTarget(exec, target)) throw new Error('策略编排入口在准备期间已变化，未预览。')
-      const pipeline = boundPipeline(target, (input, child) => {
-        if (!isDeepStrictEqual(input, request) || !selectionCurrent() || !currentTarget(child, target)) throw new Error('策略预览入口或参数已变化，未预览。')
-      })
-      const prepared = await pipeline.prepare({ name: actual, arguments: request, callId: `${exec.callId}:policy-preview`,
-        rootCallId: exec.rootCallId, parent: exec.token, agent, toolSet, signal })
-      const result = await pipeline.complete(prepared.exec, prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared)
-      if (result.isError) throw new Error(result.error.message)
-      const receipt = originalReceipt(result.value)
-      if (!object(receipt) || typeof receipt.ok !== 'boolean') throw new Error('策略预览回执无法核实；不建单或下发。')
-      if (!receipt.ok) return receipt
-      const outcome = receipt.result
-      const item = outcome?.items?.[0]
-      if (outcome?.stop !== 'preview' || outcome.proceed !== false || outcome.task != null || outcome.taskId != null || outcome.taskNo != null
-        || !['preview', 'risk-confirmation-required'].includes(outcome.stage) || !Array.isArray(outcome.items) || outcome.items.length !== 1
-        || !['ready', 'blocked'].includes(item?.status) || item.change?.deviceId !== request.changes.deviceId
-        || item.change?.configKind !== 'ACL' || item.change?.operation !== 'ADD') {
-        throw new Error('收到的不是可核实的同设备 ACL 预览回执；停止后续操作。')
+      const attempt = { turn: turn.seq, selectionSeq: turn.selectionSeq, changes, state: 'running', sent: false }
+      live.set(agent.session, attempt)
+      try {
+        const firewall = await verifyTarget(manager, request.changes, addresses, exec, { ...turnEvidence,
+          events: turnEvidence.events.filter(e => e.seq < turn.previewCall.seq) })
+        signal.throwIfAborted()
+        if (!selectionCurrent()) throw new Error('本轮流量条件或设备选择已变化，未预览。')
+        if (!currentTarget(exec, target)) throw new Error('策略编排入口在准备期间已变化，未预览。')
+        const pipeline = boundPipeline(target, (input, child) => {
+          if (!isDeepStrictEqual(input, request) || !selectionCurrent() || !currentTarget(child, target)) throw new Error('策略预览入口或参数已变化，未预览。')
+          attempt.sent = true
+        })
+        const prepared = await pipeline.prepare({ name: actual, arguments: request, callId: `${exec.callId}:policy-preview`,
+          rootCallId: exec.rootCallId, parent: { token: exec.token, host: exec.host }, agent, toolStep, signal })
+        const result = await pipeline.complete(prepared.exec, prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared)
+        const receipt = result.isError ? parse(result.error.message) : originalReceipt(result.value)
+        const outcome = receipt?.result, resolve = outcome?.nodes?.['root/resolve']
+        // 只识别与原请求对齐的 resolve 终态，不以通用错误码或错误文案判定缺参。
+        if (attempt.sent && receipt?.ok === false && outcome?.composition_id === 'policy-change' && outcome.status === 'failed'
+          && resolve?.status === 'failed' && isDeepStrictEqual(outcome.input, request)) {
+          attempt.state = 'retry'
+          const runId = outcome.run_id
+          if (result.isError && typeof runId === 'string' && runIdPattern.test(runId) && !signal.aborted
+            && selectionCurrent() && currentTarget(exec, target)) {
+            const parameterIssue = singleAclParameterIssue(resolve.parameterIssue, request, shapes, validateJsonSchemaValue)
+            if (parameterIssue) throw new Error(JSON.stringify({ ok: false, run_id: runId, parameterIssue }))
+          }
+        }
+        if (result.isError) throw new Error(result.error.message)
+        if (!object(receipt) || typeof receipt.ok !== 'boolean') throw new Error('策略预览回执无法核实；不建单或下发。')
+        if (!receipt.ok) return receipt
+        const item = outcome?.items?.[0]
+        if (outcome?.stop !== 'preview' || outcome.proceed !== false || outcome.task != null || outcome.taskId != null || outcome.taskNo != null
+          || !['preview', 'risk-confirmation-required'].includes(outcome.stage) || !Array.isArray(outcome.items) || outcome.items.length !== 1
+          || !['ready', 'blocked'].includes(item?.status) || item.change?.deviceId !== request.changes.deviceId
+          || item.change?.configKind !== 'ACL' || item.change?.operation !== 'ADD') {
+          throw new Error('收到的不是可核实的同设备 ACL 预览回执；停止后续操作。')
+        }
+        if (item.status !== 'ready') {
+          const decision = item.preview?.submissionDecision
+          if (decision?.status === 'BLOCKED' && decision.blocked === true) attempt.state = 'retry'
+          return receipt
+        }
+        if (!previewMatchesAddresses(addresses, item.change.payload?.match)) {
+          throw new Error('预览回执的完整地址范围或掩码与本轮请求不一致，未生成可确认草案。')
+        }
+        // 下发只复用本次提交的原生对象，不以组合展开的 requestedChanges 或对话内容重建规则。
+        const risky = outcome.stage === 'risk-confirmation-required'
+        const eligible = !turn.user.readOnly && selectionCurrent() && typeof questioner()?.ask === 'function' && dispatchInput(tool, request, receipt)
+        const markdown = policyDraftMarkdown(request, item, firewall, { risky, confirmable: Boolean(eligible) })
+        const value = { ...receipt, previewInput: request, confirmationAvailable: Boolean(eligible && markdown),
+          ...(markdown ? { draftMarkdown: markdown } : {}) }
+        if (markdown) live.set(agent.session, { agent, turn: turn.seq, user: turn.user, selectionSeq: turn.selectionSeq, previewCallId: exec.callId,
+          identity: previewIdentity(value), draftDigest: draftDigest(markdown), input: eligible || undefined, risky,
+          previewRun: outcome.run_id, target, claimed: false })
+        return value
+      } finally {
+        if (attempt.state === 'running') attempt.state = attempt.sent ? 'stopped' : 'retry'
       }
-      if (item.status !== 'ready') return receipt
-      if (!previewMatchesAddresses(addresses, item.change.payload?.match)) {
-        throw new Error('预览回执的完整地址范围或掩码与本轮请求不一致，未生成可确认草案。')
-      }
-      // 下发只复用本次提交的原生对象，不以组合展开的 requestedChanges 或对话内容重建规则。
-      const risky = outcome.stage === 'risk-confirmation-required'
-      const eligible = !turn.user.readOnly && selectionCurrent() && typeof questioner()?.ask === 'function' && dispatchInput(tool, request, receipt)
-      const markdown = policyDraftMarkdown(request, item, firewall, { risky, confirmable: Boolean(eligible) })
-      const value = { ...receipt, previewInput: request, confirmationAvailable: Boolean(eligible && markdown),
-        ...(markdown ? { draftMarkdown: markdown } : {}) }
-      live.set(agent.session, { agent, turn: turn.seq, user: turn.user, selectionSeq: turn.selectionSeq, previewCallId: exec.callId,
-        identity: previewIdentity(value), draftDigest: markdown && draftDigest(markdown), input: eligible && markdown ? eligible : undefined, risky,
-        previewRun: outcome.run_id, target, claimed: false })
-      return value
     },
   })
 
@@ -331,15 +422,17 @@ export async function apply(ctx) {
     output,
     async execute(args, exec) {
       if (!object(args) || Object.keys(args).length || !root(exec)) throw new Error('单条 ACL 确认只接受主会话调用，不接收参数。')
-      const { agent, toolSet, signal } = exec
+      const { agent, toolStep, signal } = exec
       const saved = live.get(agent.session)
       const stopped = (message, status = 'not-dispatched') => ({ status, message,
         ...(saved?.previewRun ? { previewRunId: saved.previewRun } : {}) })
       if (saved?.claimed && read(agent).turn?.seq === saved.turn) {
         return stopped('本轮草案的确认已经办理，未重新提交。')
       }
-      if (!saved?.input || !validDraft(exec, saved)) {
-        return stopped('没有本轮已原样展示且可确认的单条 ACL 草案，未提交。')
+      const turn = saved?.input && currentDraft(exec, saved)
+      if (!turn) return stopped('本轮没有仍可确认的单条 ACL 草案，未提交。')
+      if (!shownDraft(turn, saved)) {
+        return { ...stopped('草案未按要求展示，确认框未打开。请原样展示同一份草案，再调用确认；不要重新预览。'), reason: 'draft-not-shown' }
       }
       // 在任何等待前原子认领；拒绝、超时、换绑、取消和未知都不恢复这个机会。
       saved.claimed = true
@@ -366,8 +459,8 @@ export async function apply(ctx) {
 
       const callId = `${exec.callId}:policy-apply`, input = saved.input, target = saved.target
       let admitted, sent = false
-      const matches = child => child.name === target.name && child.agent === agent && child.toolSet === toolSet
-        && child.parent === exec.token && child.rootCallId === exec.callId && child.callId === callId
+      const matches = child => child.name === target.name && child.agent === agent && child.toolStep === toolStep
+        && child.parent?.token === exec.token && child.rootCallId === exec.callId && child.callId === callId
         && !child.signal.aborted && isDeepStrictEqual(child.arguments, input) && validDraft(exec, saved)
       const pipeline = boundPipeline(target, (args, child) => {
         if (sent || admitted !== child || !matches(child) || !isDeepStrictEqual(args, input)) {
@@ -382,7 +475,7 @@ export async function apply(ctx) {
       } })
       try {
         const prepared = await pipeline.prepare({ name: target.name, arguments: input, callId,
-          rootCallId: exec.rootCallId, parent: exec.token, agent, toolSet, signal })
+          rootCallId: exec.rootCallId, parent: { token: exec.token, host: exec.host }, agent, toolStep, signal })
         const result = await pipeline.complete(prepared.exec, prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared)
         if (!sent) return stopped('策略下发未通过准入或已取消，未提交。')
         // 原 MCP 适配器会把 isError 回执转成 Error 文本；保留可解析的真实组合信封和 Run，不将其当作成功。
