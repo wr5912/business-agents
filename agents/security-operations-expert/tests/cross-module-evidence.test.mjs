@@ -99,9 +99,10 @@ test('offline follow-up reads the completed run declared status node with its or
       const callbacks = new Map()
       apply({ tools: { guard() {} }, mcpSessionManager: { resolveTool: actual }, on: (event, cb) => callbacks.set(event, cb) })
       const call = { name: actual('troubleshooting-compositions', 'diagnose_device_offline'),
-        agent: f.agent, callId: 'offline-follow-up', arguments: {} }
-      await callbacks.get('tools/execute')(call, () => assert.deepEqual(call.arguments, { asset: { assetId: 11, ip: offline.ip } }))
-      assert.deepEqual(call.arguments, { asset: { assetId: 11, ip: offline.ip } })
+        agent: f.agent, callId: 'offline-follow-up', arguments: { asset: { assetId: 11, ip: offline.ip } } }
+      const outcome = await callbacks.get('tools/execute')(Object.freeze(call), () => ({ isError: false }))
+      assert.equal(outcome.isError, false)
+      assert.deepEqual(outcome.meta.cross_module_evidence, result.candidate)
     }
   }
 })
@@ -189,11 +190,17 @@ test('offline diagnosis uses uniquely verified identity and lets its own composi
   apply({ tools: { guard() {} }, mcpSessionManager: { resolveTool: actual }, on: (name, cb) => callbacks.set(name, cb) })
   const execute = callbacks.get('tools/execute')
   const name = actual('troubleshooting-compositions', 'diagnose_device_offline')
-  const wrong = await execute({ name, agent: f.agent, callId: 'wrong', arguments: { asset: { assetId: 12, ip: '192.0.2.12' } } },
-    () => assert.fail('cannot substitute the inspection object'))
-  assert.equal(wrong.isError, true)
-  const call = { name, agent: f.agent, callId: 'valid', arguments: {} }
-  await execute(call, () => assert.deepEqual(call.arguments, { asset: { assetId: 11, ip: '192.0.2.11' } }))
+  for (const asset of [undefined, { ip: offline.ip }, { assetId: 12, ip: secondOffline.ip }, { assetId: 11, ip: online.ip }]) {
+    const wrong = await execute({ name, agent: f.agent, callId: 'wrong', arguments: { asset } },
+      () => assert.fail('缺项或与巡检记录不一致时不得派发'))
+    assert.equal(wrong.isError, true)
+    assert.match(wrong.error.message, /请显式提交/u)
+  }
+  const args = { asset: { assetId: 11, ip: offline.ip } }
+  const call = Object.freeze({ name, agent: f.agent, callId: 'valid', arguments: args })
+  const result = await execute(call, () => ({ args }))
+  assert.equal(result.args, args)
+  assert.equal(result.meta.cross_module_evidence.asset.assetId, 11)
 })
 
 test('ambiguous, partial, mismatched or foreign inspection details cannot select an offline target', async () => {

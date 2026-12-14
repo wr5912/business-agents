@@ -335,17 +335,12 @@ function batchAdmission(context, readOnly) {
 function scopeMatches(proposed, scope) {
     return isObject(proposed) && Object.keys(proposed).length > 0 && Object.entries(proposed).every(([key, values]) => key === 'assetIds' ? exactMembers(values, scope.assetIds) : key === 'ips' && exactMembers(values, scope.ips));
 }
-function batchCompositionArgs(args, schema, scope) {
+function supportedBatchScope(schema, scope) {
     const properties = schema?.properties?.scope?.properties;
     if (properties?.assetIds?.items?.type !== 'integer' || properties?.ips?.items?.type !== 'string') {
         throw new Error('当前巡检组合不接受本批次资产标识和IP的精确范围');
     }
-    if (args?.scope !== undefined && !scopeMatches(args.scope, scope)) {
-        throw new Error(`巡检范围须与真实纳管批次一致。已核实的范围为 ${JSON.stringify(scope)}`);
-    }
-    if (args.reachability !== undefined)
-        throw new Error('批次巡检使用范围内的适用规则，请单独明确指定连接的核查请求');
-    return { ...args, scope };
+    return scope;
 }
 function previousInspectionStart(events, names, scope) {
     const calls = new Map();
@@ -563,15 +558,17 @@ export function apply(ctx) {
                     if (!batch.absent) {
                         if (batch.route !== raw)
                             throw new Error(batch.route === 'status' ? '本批只要求状态，请按已核实资产标识读取' : `当前批次请求请使用 ${batch.route}`);
-                        args = batchCompositionArgs(args, original.parameters, batch.scope());
-                        execution.arguments = args;
+                        const expected = supportedBatchScope(original.parameters, batch.scope());
+                        if (!scopeMatches(args?.scope, expected) || Object.keys(args.scope).length !== 2) {
+                            throw new Error(`巡检调用须完整呈现已核实的批次资产标识和 IP。范围为 ${JSON.stringify(expected)}`);
+                        }
+                        if (args.reachability !== undefined)
+                            throw new Error('批次巡检使用范围内的适用规则，请单独明确指定连接的核查请求');
                     }
                     else if (context.current.message.source.kind === 'user' && isOrdinaryRoutine(request)) {
-                        if (isObject(args?.scope) && Object.keys(args.scope).some(key => key !== 'all' || args.scope.all !== true)) {
-                            throw new Error('未指定巡检范围，本轮按当前 SOC 可见的已纳管设备执行常规巡检');
+                        if (!isObject(args?.scope) || Object.keys(args.scope).length !== 1 || !Object.hasOwn(args.scope, 'all') || args.scope.all !== true) {
+                            throw new Error('本次常规巡检调用须明确呈现全量范围 scope.all=true');
                         }
-                        args = { ...args, scope: { all: true } };
-                        execution.arguments = args;
                     }
                     let prior = starts.get(agent);
                     if (!prior) {
@@ -615,12 +612,11 @@ export function apply(ctx) {
             const active = activeInspection({ agent });
             const index = active.events.findIndex(event => event.type === 'user/message' && event.data?.id === message.id);
             const cutoff = index < 0 ? active.events.length : index;
-            const scope = batchAssets(batchRecords(active.events, agent.session.id), cutoff, target, agent.session.id);
             const entry = mounted.get(agent)?.get(route);
             if (!entry?.visible?.name)
                 throw new Error('当前实例没有本批设备所需的巡检组合。');
-            const args = batchCompositionArgs({}, entry.visible.parameters, scope);
-            batchReplies.set(agent.id, { signal, name: entry.visible.name, arguments: JSON.stringify(args) });
+            const scope = supportedBatchScope(entry.visible.parameters, batchAssets(batchRecords(active.events, agent.session.id), cutoff, target, agent.session.id));
+            batchReplies.set(agent.id, { signal, name: entry.visible.name, arguments: JSON.stringify({ scope }) });
         }
         catch (error) {
             batchReplies.set(agent.id, { signal, text: error.message });

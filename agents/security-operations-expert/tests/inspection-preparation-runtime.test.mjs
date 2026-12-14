@@ -26,10 +26,15 @@ async function fixture(t, { nativeGroup = false, foreignOwner = false, unavailab
   statusRow = assetId => ({ assetId, ip: `192.0.2.${assetId}`, online: 'online' }) } = {}) {
   const ctx = new Context(), scopes = []
   const calls = []
+  const presented = new Map()
   let groupDigest = 'initial-group'
   const services = await ctx.plugin({ name: 'inspection-native-services', apply(inner) {
     new SystemPrompt(inner, {})
     new ToolRuntime(inner); applyNative(inner)
+    inner.on('tools/pre-execute', (exec, next) => {
+      presented.set(exec.token, structuredClone(exec.arguments))
+      return next()
+    })
     inner.provide('mcpSessionManager', {
       resolveTool: (group, raw) => !nativeGroup && (group === 'inspection-compositions' && tools.includes(raw)
         || group === 'soc-readonly' && statusTools.includes(raw)) ? toolName(raw) : undefined,
@@ -46,6 +51,10 @@ async function fixture(t, { nativeGroup = false, foreignOwner = false, unavailab
       parameters: { type: 'object', ...(supportsBatch && tools.includes(raw) && { properties: { scope: scopeSchema } }) },
       output: { schema: { type: 'object' }, render: (_args, value) => [{ type: 'text', text: JSON.stringify(value) }] },
       execute: (args, exec) => {
+        if (raw === 'inspection_routine' || raw === 'inspection_deep') {
+          assert.deepEqual(args, presented.get(exec.token), '下游范围须与原生预检参数一致')
+          assert.deepEqual(args, exec.arguments, '下游范围须与原生执行上下文一致')
+        }
         calls.push({ raw, args })
         if (raw === 'get_soc_asset_by_asset_id') {
           const text = JSON.stringify({ code: 200, data: statusRow(args.assetId) })
@@ -110,13 +119,14 @@ test('a fresh batch start requires exact readback-confirmed new identities and r
   const f = await fixture(t), session = 'new-only'
   const agent = f.agent(session, 0, '对刚纳管成功的设备做常规巡检', ['确认纳管', ...originalReceipt(session)])
   await f.prepare(agent)
-  for (const scope of [{ all: true }, { assetIds: [21, 22] }, { assetIds: [21], deptIds: [1] }, { ips: ['192.0.2.22'] }]) {
+  for (const scope of [undefined, {}, { all: true }, { assetIds: [21] }, { ips: [first.ip] },
+    { assetIds: [21, 22], ips: [first.ip] }, { assetIds: [21], ips: [first.ip], deptIds: [1] }, { assetIds: [21], ips: [reused.ip] }]) {
     const blocked = await f.execute(agent, 'inspection_routine', 'bad-scope', { scope })
     assert.equal(blocked.isError, true)
     assert.match(blocked.content[0].text, /回执|范围/u)
   }
   assert.equal(f.calls.length, 0)
-  assert.equal((await f.execute(agent, 'inspection_routine', 'valid-scope', { scope: { assetIds: [21] } })).isError, false)
+  assert.equal((await f.execute(agent, 'inspection_routine', 'valid-scope', { scope: { assetIds: [21], ips: [first.ip] } })).isError, false)
   assert.deepEqual(f.calls, [{ raw: 'inspection_routine', args: { scope: { assetIds: [21], ips: ['192.0.2.21'] } } }])
 })
 
@@ -132,7 +142,7 @@ test('a batch cannot be inferred from assistant text, another group or session, 
   ]) {
     const agent = f.agent(session, 0, '巡检刚纳管成功的设备', earlier)
     await f.prepare(agent)
-    assert.equal((await f.execute(agent, 'inspection_routine', 'start', { scope: { assetIds: [21] } })).isError, true, session)
+    assert.equal((await f.execute(agent, 'inspection_routine', 'start', { scope: { assetIds: [21], ips: [first.ip] } })).isError, true, session)
   }
   assert.equal(f.calls.length, 0)
 })
@@ -148,7 +158,7 @@ test('receipt discussion does not authorize a start and a follow-up choice retai
   const agent = f.agent(session, 0, '深度巡检', [...earlier, '先预览对刚纳管成功的设备做巡检，暂不执行'])
   await f.prepare(agent)
   assert.equal((await f.execute(agent, 'inspection_deep', 'unscoped', { scope: { all: true } })).isError, true)
-  assert.equal((await f.execute(agent, 'inspection_deep', 'exact', { scope: { assetIds: [21] } })).isError, false)
+  assert.equal((await f.execute(agent, 'inspection_deep', 'exact', { scope: { assetIds: [21], ips: [first.ip] } })).isError, false)
   const ordinary = f.agent(session, 0, '请对全部已纳管资产做一次常规巡检，新纳管设备也要纳入。', earlier)
   await f.prepare(ordinary)
   assert.equal((await f.execute(ordinary, 'inspection_routine', 'ordinary', { scope: { all: true } })).isError, false)
@@ -159,11 +169,11 @@ test('a batch preview and the quantifier for newly managed devices cannot turn i
   const earlier = ['确认纳管', ...originalReceipt(session)]
   const preview = f.agent(session, 0, '请先预览对这批新纳管成功的所有设备做常规巡检', earlier)
   await f.prepare(preview)
-  assert.equal((await f.execute(preview, 'inspection_routine', 'preview', { scope: { assetIds: [21] } })).isError, true)
+  assert.equal((await f.execute(preview, 'inspection_routine', 'preview', { scope: { assetIds: [21], ips: [first.ip] } })).isError, true)
   assert.equal(f.calls.length, 0)
   const request = f.agent(session, 0, '对这批新纳管成功的所有设备做常规巡检', earlier)
   await f.prepare(request)
-  assert.equal((await f.execute(request, 'inspection_routine', 'new-only', { scope: { assetIds: [21] } })).isError, false)
+  assert.equal((await f.execute(request, 'inspection_routine', 'new-only', { scope: { assetIds: [21], ips: [first.ip] } })).isError, false)
 })
 
 test('a batch selection can resolve ambiguous receipts without restating a previously authorized inspection', async t => {
@@ -174,11 +184,11 @@ test('a batch selection can resolve ambiguous receipts without restating a previ
   const request = '对刚纳管成功的设备做常规巡检'
   const ambiguous = f.agent(session, 0, request, history)
   await f.prepare(ambiguous)
-  assert.equal((await f.execute(ambiguous, 'inspection_routine', 'ambiguous', { scope: { assetIds: [21] } })).isError, true)
+  assert.equal((await f.execute(ambiguous, 'inspection_routine', 'ambiguous', { scope: { assetIds: [21], ips: [first.ip] } })).isError, true)
   for (const form of ['就用批次', '确认使用批次']) {
     const chosen = f.agent(session, 0, `${form} ${digest.slice(0, 12)}`, [...history, request])
     await f.prepare(chosen)
-    assert.equal((await f.execute(chosen, 'inspection_routine', 'chosen', { scope: { assetIds: [21] } })).isError, false)
+    assert.equal((await f.execute(chosen, 'inspection_routine', 'chosen', { scope: { assetIds: [21], ips: [first.ip] } })).isError, false)
   }
 })
 
@@ -188,7 +198,7 @@ test('confirmation following a prior exact batch start only continues the origin
     arguments: JSON.stringify({ scope: { assetIds: [21], ips: ['192.0.2.21'] } }) } }
   const agent = f.agent(session, 0, '确认执行', ['确认纳管', ...originalReceipt(session), '对刚纳管成功的设备做常规巡检', prior])
   await f.prepare(agent)
-  assert.equal((await f.execute(agent, 'inspection_routine', 'duplicate', { scope: { assetIds: [21] } })).isError, true)
+  assert.equal((await f.execute(agent, 'inspection_routine', 'duplicate', { scope: { assetIds: [21], ips: [first.ip] } })).isError, true)
   assert.equal((await f.execute(agent, 'get_composition_run', 'original')).isError, false)
   assert.deepEqual(f.calls.map(call => call.raw), ['get_composition_run'])
 })
@@ -207,7 +217,7 @@ test('batch paraphrases and unresolved asset references cannot use the fleet def
   }
   const fresh = f.agent(session, 0, '对刚刚成功纳管的设备做常规巡检', history)
   await f.prepare(fresh)
-  assert.equal((await f.execute(fresh, 'inspection_routine', 'exact', { scope: { assetIds: [21] } })).isError, false)
+  assert.equal((await f.execute(fresh, 'inspection_routine', 'exact', { scope: { assetIds: [21], ips: [first.ip] } })).isError, false)
   assert.deepEqual(f.calls, [{ raw: 'inspection_routine', args: { scope: { assetIds: [21], ips: [first.ip] } } }])
 })
 
@@ -235,7 +245,7 @@ test('an accepted scoped run survives a host restart and short confirmation does
   const restarted = f.agent(session, 0, '确认执行', history)
   await f.prepare(restarted)
   assert.equal((await f.execute(restarted, 'inspection_routine', 'wide', { scope: { all: true } })).isError, true)
-  assert.equal((await f.execute(restarted, 'inspection_routine', 'repeat', { scope: { assetIds: [21] } })).isError, true)
+  assert.equal((await f.execute(restarted, 'inspection_routine', 'repeat', { scope: { assetIds: [21], ips: [first.ip] } })).isError, true)
   assert.equal((await f.execute(restarted, 'get_composition_run', 'original', { run_id: 'run-original' })).isError, false)
   assert.deepEqual(f.calls, [{ raw: 'get_composition_run', args: { run_id: 'run-original' } }])
 })
@@ -245,7 +255,7 @@ test('an inspection call waits for a pending new user message while same-run rea
   const agent = f.agent(session, 0, '对刚纳管成功的设备做常规巡检', ['确认纳管', ...originalReceipt(session)])
   agent.inbox = { nextStep: [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '取消本次巡检' }] }] }
   await f.prepare(agent)
-  assert.equal((await f.execute(agent, 'inspection_routine', 'stale', { scope: { assetIds: [21] } })).isError, true)
+  assert.equal((await f.execute(agent, 'inspection_routine', 'stale', { scope: { assetIds: [21], ips: [first.ip] } })).isError, true)
   assert.equal((await f.execute(agent, 'get_composition_run', 'allowed-read')).isError, false)
   assert.deepEqual(f.calls.map(call => call.raw), ['get_composition_run'])
 })
@@ -254,7 +264,7 @@ test('cancelling a batch inspection by naming the batch does not launch it', asy
   const f = await fixture(t), session = 'cancel-by-batch'
   const agent = f.agent(session, 0, '取消对刚纳管成功设备的常规巡检。', originalReceipt(session))
   await f.prepare(agent)
-  assert.equal((await f.execute(agent, 'inspection_routine', 'unexpected', { scope: { assetIds: [21] } })).isError, true)
+  assert.equal((await f.execute(agent, 'inspection_routine', 'unexpected', { scope: { assetIds: [21], ips: [first.ip] } })).isError, true)
   assert.equal(f.calls.length, 0)
 })
 
@@ -274,12 +284,13 @@ test('a whole batch requires a complete verified preview and readbacks for all p
   ]) {
     const agent = f.agent(session, 0, '对这批全部设备做常规巡检', [previewUser, ...assetResult(session, 'preview', view), '确认纳管', ...assetResult(session, 'receipt', outcome, { turn: 2 })])
     await f.prepare(agent)
-    assert.equal((await f.execute(agent, 'inspection_routine', name, { scope: { assetIds: [21, 22] } })).isError, true)
+    assert.equal((await f.execute(agent, 'inspection_routine', name, { scope: { assetIds: [21, 22], ips: [first.ip, reused.ip] } })).isError, true)
   }
   const agent = f.agent(session, 0, '对这批全部设备做常规巡检', [previewUser, ...assetResult(session, 'preview', preview), '确认纳管', ...assetResult(session, 'receipt', receipt, { turn: 2 })])
   await f.prepare(agent)
-  assert.equal((await f.execute(agent, 'inspection_routine', 'valid', { scope: { assetIds: [22, 21] } })).isError, false)
-  assert.deepEqual(f.calls, [{ raw: 'inspection_routine', args: { scope: { assetIds: [21, 22], ips: [first.ip, reused.ip] } } }])
+  const args = { scope: { assetIds: [22, 21], ips: [reused.ip, first.ip] } }
+  assert.equal((await f.execute(agent, 'inspection_routine', 'valid', args)).isError, false)
+  assert.deepEqual(f.calls, [{ raw: 'inspection_routine', args }])
 })
 
 test('a fully managed batch with a bound inventory target admits only the original preview digest', async t => {
@@ -294,7 +305,7 @@ test('a fully managed batch with a bound inventory target admits only the origin
     assets, inventory_target_digest, blocked: false, conflicts: [],
     summary: { candidates: 2, pending: 0, already_managed: 2, conflicts: 0, baseline_unknown: 0 },
     skipped: [first, reused].map(({ ip, assetId }) => ({ ip, assetId, lookup_verified: true })) }
-  const args = { scope: { assetIds: [21, 22] } }
+  const args = { scope: { assetIds: [21, 22], ips: [first.ip, reused.ip] } }
   const tampered = f.agent(session, 0, '对这批全部设备做一次常规巡检，只检查该批设备。',
     [previewUser, ...assetResult(session, 'preview', { ...preview, inventory_target_digest: 'c'.repeat(64) })])
   await f.prepare(tampered)
@@ -325,7 +336,7 @@ test('a scoped status request uses only verified asset identities through the ex
   const agent = f.agent(session, 0, '看一下刚纳管成功的设备在线状态', originalReceipt(session))
   await f.prepare(agent)
   assert.equal((await f.execute(agent, 'inspect_device_status', 'all-status')).isError, true)
-  assert.equal((await f.execute(agent, 'inspection_routine', 'wrong-kind', { scope: { assetIds: [21] } })).isError, true)
+  assert.equal((await f.execute(agent, 'inspection_routine', 'wrong-kind', { scope: { assetIds: [21], ips: [first.ip] } })).isError, true)
   assert.equal((await f.execute(agent, 'list_soc_asset', 'all-inventory')).isError, true)
   assert.equal((await f.execute(agent, 'get_soc_asset_by_asset_id', 'outside', { assetId: 22 })).isError, true)
   assert.equal((await f.execute(agent, 'get_soc_asset_by_asset_id', 'inside', { assetId: 21 })).isError, false)
@@ -349,7 +360,7 @@ test('an inspection tool without the required batch scope schema cannot start a 
   const f = await fixture(t, { supportsBatch: false }), session = 'missing-contract'
   const agent = f.agent(session, 0, '对刚纳管成功的设备做深度巡检', originalReceipt(session))
   await f.prepare(agent)
-  assert.equal((await f.execute(agent, 'inspection_deep', 'no-contract', { scope: { assetIds: [21] } })).isError, true)
+  assert.equal((await f.execute(agent, 'inspection_deep', 'no-contract', { scope: { assetIds: [21], ips: [first.ip] } })).isError, true)
   assert.equal(f.calls.length, 0)
 })
 
@@ -458,7 +469,12 @@ test('口语常规巡检落到同一个组合，既有结果、周期和取消�
     const agent = f.agent(request, 0, request)
     await f.prepare(agent)
     assert.equal((await f.execute(agent, 'inspection_deep', 'wrong', { scope: { all: true } })).isError, true)
-    assert.equal((await f.execute(agent, 'inspection_routine', 'right', {})).isError, false)
+    for (const args of [{}, { scope: {} }, { scope: { all: true, assetIds: [21] } }]) {
+      const previousCalls = f.calls.length
+      assert.equal((await f.execute(agent, 'inspection_routine', 'incomplete', args)).isError, true)
+      assert.equal(f.calls.length, previousCalls)
+    }
+    assert.equal((await f.execute(agent, 'inspection_routine', 'right', { scope: { all: true } })).isError, false)
     assert.equal((await f.execute(agent, 'inspection_routine', 'duplicate', { scope: { all: true } })).isError, true)
   }
   for (const request of ['每天早上八点做常规巡检', '常规巡检报告给我看一下', '帮我取消常规巡检', '先别巡检']) {
