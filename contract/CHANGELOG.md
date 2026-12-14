@@ -1,5 +1,20 @@
 # 业务资产合同变更记录
 
+## 2.0.0
+
+[`harness.yaml` v2](asset-contract.v2.schema.json) 的 `schema_version` 为 `'2.0'`。仓库索引、发布清单和变体登记继续使用原有合同。可参照[声明样例](fixtures/harness-native-home.yaml)。
+
+| 目录或文件 | 用途 |
+| --- | --- |
+| `dsh/AGENTS.md`、`dsh/skills/`、`dsh/references/` | 业务实例的 DSH HOME 指令、技能和参考资料 |
+| `dsh/profiles/<web 或 sdk>/package.json` | 原生 Profile，声明并引用同目录的 `harness-bundle` |
+| `dsh/profiles/<web 或 sdk>/cordis.patch.yml` | Profile 设置的初始文件，实例保留后续原生修改 |
+| `dsh/profiles/<web 或 sdk>/harness-bundle/` | Profile Bundle、Preset 和业务插件 |
+| `project/` | 可选的任务文件种子，由 `project_workspace.path` 声明 |
+| `deployment.env.example` | 可公开的部署环境变量模板 |
+
+历史 v1 提交仍以自身的 `dsh/workspace/`、`dsh/presets/` 和 `dsh/managed/` 复现。迁移时将用户级指令和技能移到 DSH HOME，将任务文件移到独立的 `project/`，并按所选 Profile 更新插件引用和制品声明。目标运行器须具备 v2 装载能力。
+
 ## 1.3.0
 
 算力变体在 `agents/<agent-id>/variants/<variant-id>/` 使用独立的原生 Harness。可在资产提交固定后通过 [`variant.json` 样例](fixtures/variant-registration.json) 对照 `#/$defs/variantRegistration` 登记，文件版本为整数 `1`。原有文档合同保持兼容。

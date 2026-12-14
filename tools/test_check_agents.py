@@ -17,6 +17,7 @@ spec.loader.exec_module(checker)
 
 @pytest.mark.parametrize(("file", "definition", "invalid"), [
     ("harness.yaml", "harness", None),
+    ("harness-native-home.yaml", "harness", None),
     ("harness-optional-field.yaml", "harness", None),
     ("harness-asset-build.yaml", "harness", None),
     ("harness-invalid-unknown-field.yaml", "harness", "undeclared_label"),
@@ -46,6 +47,43 @@ def test_asset_validation_error_omits_value():
     with pytest.raises(ValueError, match="manifest.yaml#/agents/0/status") as failure:
         checker.require_asset_contract(manifest, "manifest", "manifest.yaml")
     assert "temporary-value" not in str(failure.value)
+
+
+def test_native_home_rejects_legacy_loadable_paths():
+    fixture = checker.CONTRACT_PATH.parent / "fixtures/harness-native-home.yaml"
+    value = yaml.safe_load(fixture.read_text(encoding="utf-8"))
+    value["loadable_assets"]["workspace"] = "dsh/workspace"
+    with pytest.raises(ValueError, match="workspace"):
+        checker.require_asset_contract(value, "harness", fixture.name)
+
+
+def test_native_home_validates_native_package_layout(tmp_path):
+    fixture = checker.CONTRACT_PATH.parent / "fixtures/harness-native-home.yaml"
+    harness = yaml.safe_load(fixture.read_text(encoding="utf-8"))
+    profile = tmp_path / "dsh/profiles/web"
+    bundle = profile / "harness-bundle"
+    name = "test-harness"
+    files = {
+        tmp_path / "dsh/AGENTS.md": "# Test",
+        profile / "package.json": json.dumps({"dependencies": {name: "link:./harness-bundle"},
+                                              "dsh": {"profile": {"bundles": [name]}}}),
+        profile / "cordis.patch.yml": "[]",
+        bundle / "package.json": json.dumps({"name": name, "dsh": {"bundle": {"patch": "./cordis.patch.yml"}}}),
+        bundle / "cordis.patch.yml": "[]",
+        bundle / "presets" / harness["loadable_assets"]["preset_id"] / "agent.cordis.yml": "[]",
+    }
+    for path, text in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    if guard := harness["loadable_assets"].get("guard"):
+        path = bundle / "plugins" / guard
+        path.parent.mkdir(parents=True)
+        path.touch()
+    (tmp_path / "project").mkdir()
+    checker.validate_native_home(tmp_path, harness)
+    (tmp_path / "dsh/workspace").mkdir()
+    with pytest.raises(ValueError, match="dsh/workspace"):
+        checker.validate_native_home(tmp_path, harness)
 
 
 def test_harness_asset_build_rejects_invalid_digest():

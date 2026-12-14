@@ -16,24 +16,27 @@ VARIANT_ID = re.compile(r"VAR-[A-Za-z0-9][A-Za-z0-9_-]{0,90}")
 
 
 @cache
-def asset_validators():
+def asset_validators(major=1):
     try:
         from jsonschema import Draft202012Validator
         from referencing import Registry, Resource
     except ImportError as exc:
         raise ValueError("缺少业务资产合同检查依赖，请按 tools/requirements-check.txt 准备 Python 环境") from exc
 
-    schema = json.loads(CONTRACT_PATH.read_text(encoding="utf-8"))
+    path = CONTRACT_PATH.with_name(f"asset-contract.v{major}.schema.json")
+    schema = json.loads(path.read_text(encoding="utf-8"))
     Draft202012Validator.check_schema(schema)
     registry = Registry().with_resource(schema["$id"], Resource.from_contents(schema))
     return {
         name: Draft202012Validator({"$ref": f"{schema['$id']}#/$defs/{name}"}, registry=registry)
         for name in ("harness", "manifest", "releaseManifest", "variantRegistration")
+        if name in schema["$defs"]
     }
 
 
 def require_asset_contract(document, name, path):
-    error = next(asset_validators()[name].iter_errors(document), None)
+    native = name == "harness" and isinstance(document, dict) and document.get("schema_version") == "2.0"
+    error = next(asset_validators(2 if native else 1)[name].iter_errors(document), None)
     if error is None:
         return
     pointer = "/".join(str(part).replace("~", "~0").replace("/", "~1") for part in error.absolute_path)
@@ -95,6 +98,44 @@ def harness_files(candidate, excluded=()):
     return walk(candidate)
 
 
+def validate_native_home(candidate, harness):
+    loading = harness["loadable_assets"]
+    home = local_path(candidate, loading["home"])
+    for name in ("workspace", "managed", "presets"):
+        if (home / name).exists() or (home / name).is_symlink():
+            raise ValueError(f"原生 DSH HOME 含旧目录: {home.name}/{name}")
+    profile = home / "profiles" / loading["profile"]
+    bundle = profile / "harness-bundle"
+    files = [home / "AGENTS.md", profile / "package.json", profile / "cordis.patch.yml",
+             bundle / "package.json", bundle / "cordis.patch.yml",
+             bundle / "presets" / loading["preset_id"] / "agent.cordis.yml"]
+    if "guard" in loading:
+        files.append(local_path(bundle / "plugins", loading["guard"]))
+    for path in files:
+        relative = path.relative_to(candidate).as_posix()
+        if not local_path(candidate, relative).is_file():
+            raise ValueError(f"原生 DSH HOME 缺少入口: {relative}")
+    profile_manifest = json.loads((profile / "package.json").read_text(encoding="utf-8"))
+    bundle_manifest = json.loads((bundle / "package.json").read_text(encoding="utf-8"))
+    if not isinstance(profile_manifest, dict) or not isinstance(bundle_manifest, dict):
+        raise ValueError("原生 Profile 和 Bundle 的 package.json 必须是对象")
+    name = bundle_manifest.get("name")
+    dependencies = profile_manifest.get("dependencies", {})
+    profile_dsh = profile_manifest.get("dsh")
+    bundle_dsh = bundle_manifest.get("dsh")
+    profile_config = profile_dsh.get("profile") if isinstance(profile_dsh, dict) else None
+    bundle_config = bundle_dsh.get("bundle") if isinstance(bundle_dsh, dict) else None
+    bundles = profile_config.get("bundles") if isinstance(profile_config, dict) else None
+    if not isinstance(name, str) or not re.fullmatch(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*", name) \
+            or not isinstance(dependencies, dict) or dependencies.get(name) != "link:./harness-bundle" \
+            or not isinstance(bundles, list) or bundles.count(name) != 1:
+        raise ValueError("原生 Profile 必须装载一次本地 harness-bundle")
+    if not isinstance(bundle_config, dict) or bundle_config.get("patch") != "./cordis.patch.yml":
+        raise ValueError("harness-bundle 必须声明 dsh.bundle.patch 为 ./cordis.patch.yml")
+    if "project_workspace" in harness and not local_path(candidate, "project").is_dir():
+        raise ValueError("业务工作目录缺少 project/ 种子")
+
+
 def validate_harness(candidate, aid, status, *, variant=False):
     harness = yaml.safe_load(local_path(candidate, "harness.yaml").read_text(encoding="utf-8"))
     require_asset_contract(harness, "harness", "harness.yaml")
@@ -103,7 +144,14 @@ def validate_harness(candidate, aid, status, *, variant=False):
     asset_status = harness["agent"].get("asset_status")
     if asset_status is not None and asset_status != status:
         raise ValueError("Harness asset_status 必须与 manifest.status 一致")
-    loading = harness["loadable_assets"]
+    if harness["schema_version"] == "2.0":
+        validate_native_home(candidate, harness)
+    else:
+        validate_legacy_home(candidate, harness["loadable_assets"])
+    return sum(1 for _ in harness_files(candidate, ("variant.json",) if variant else ("variants",)))
+
+
+def validate_legacy_home(candidate, loading):
     for key in ("workspace", "preset_root", "managed_root"):
         if not local_path(candidate, loading[key]).is_dir():
             raise ValueError(f"装载目录不存在: {key}")
@@ -117,7 +165,6 @@ def validate_harness(candidate, aid, status, *, variant=False):
         raise ValueError("Guard 入口不存在")
     if not local_path(local_path(candidate, loading["workspace"]), "AGENTS.md").is_file():
         raise ValueError("运行工作区缺少 AGENTS.md")
-    return sum(1 for _ in harness_files(candidate, ("variant.json",) if variant else ("variants",)))
 
 
 def validate_variant(candidate, aid, status):

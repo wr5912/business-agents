@@ -1,0 +1,364 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://schemas.hep-lab.invalid/business/asset-contract/2.0.0/schema.json",
+  "title": "业务智能体原生 DSH HOME 资产合同",
+  "$ref": "#/$defs/harness",
+  "$defs": {
+    "harness": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "agent",
+        "loadable_assets"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": "2.0"
+        },
+        "agent": {
+          "$ref": "#/$defs/agent"
+        },
+        "loadable_assets": {
+          "$ref": "#/$defs/loadableAssets"
+        },
+        "credential_environment_keys": {
+          "type": "array",
+          "uniqueItems": true,
+          "items": {
+            "$ref": "#/$defs/credentialKey"
+          }
+        },
+        "asset_builds": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/managedEntry"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/assetBuildReceipt"
+          }
+        },
+        "capabilities": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "migrated_for_research": {
+              "$ref": "#/$defs/textList"
+            },
+            "unavailable_in_current_contract": {
+              "$ref": "#/$defs/textList"
+            }
+          }
+        },
+        "project_workspace": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "path"
+          ],
+          "properties": {
+            "path": {
+              "const": "project"
+            }
+          }
+        },
+        "model_bindings": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "main"
+          ],
+          "properties": {
+            "main": {
+              "$ref": "#/$defs/selection"
+            },
+            "presets": {
+              "type": "object",
+              "propertyNames": {
+                "$ref": "#/$defs/id"
+              },
+              "additionalProperties": {
+                "$ref": "#/$defs/selection"
+              }
+            }
+          }
+        },
+        "role_instructions": {
+          "type": "object",
+          "propertyNames": {
+            "$ref": "#/$defs/id"
+          },
+          "additionalProperties": {
+            "$ref": "#/$defs/relativePath"
+          }
+        },
+        "security": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "authoring_change_activation": {
+              "$ref": "#/$defs/text"
+            },
+            "user_text_is_authority": {
+              "type": "boolean"
+            },
+            "mcp_startup_failure": {
+              "$ref": "#/$defs/text"
+            },
+            "external_service_enforcement_required": {
+              "type": "boolean"
+            },
+            "model_can_write_managed_plane": {
+              "type": "boolean"
+            }
+          }
+        },
+        "provenance": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "archive_manifest": {
+              "$ref": "#/$defs/text"
+            }
+          }
+        }
+      }
+    },
+    "agent": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "id"
+      ],
+      "properties": {
+        "id": {
+          "$ref": "#/$defs/id"
+        },
+        "name": {
+          "$ref": "#/$defs/text"
+        },
+        "language": {
+          "$ref": "#/$defs/text"
+        },
+        "asset_status": {
+          "$ref": "#/$defs/status"
+        },
+        "runtime_family": {
+          "const": "dsh"
+        },
+        "load_mode": {
+          "const": "container-only"
+        },
+        "notes": {
+          "type": "string"
+        },
+        "retention": {
+          "const": "ephemeral",
+          "description": "临时运行资产的保留类"
+        }
+      }
+    },
+    "id": {
+      "type": "string",
+      "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$(?![\\s\\S])"
+    },
+    "text": {
+      "type": "string",
+      "minLength": 1
+    },
+    "status": {
+      "enum": [
+        "active",
+        "inactive",
+        "archived"
+      ]
+    },
+    "loadableAssets": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "home",
+        "profile",
+        "preset_id"
+      ],
+      "properties": {
+        "home": {
+          "const": "dsh"
+        },
+        "profile": {
+          "enum": [
+            "web",
+            "sdk"
+          ]
+        },
+        "preset_id": {
+          "$ref": "#/$defs/id"
+        },
+        "guard": {
+          "$ref": "#/$defs/relativePath"
+        }
+      }
+    },
+    "relativePath": {
+      "type": "string",
+      "pattern": "^(?![A-Za-z]:)(?!\\.{1,2}(?:/|$))(?!.*?/\\.{1,2}(?:/|$))[^/\\\\\\u0000-\\u001f]+(?:/[^/\\\\\\u0000-\\u001f]+)*$(?![\\s\\S])"
+    },
+    "credentialKey": {
+      "type": "string",
+      "pattern": "^[A-Z][A-Z0-9_]*$(?![\\s\\S])"
+    },
+    "managedEntry": {
+      "$ref": "#/$defs/relativePath",
+      "type": "string",
+      "pattern": "^dsh/profiles/(web|sdk)/harness-bundle/plugins/(?!.*\\.d\\.ts$).+\\.ts$(?![\\s\\S])"
+    },
+    "assetBuildReceipt": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "schema_version",
+        "entry_path",
+        "output_path",
+        "compiler",
+        "dependencies_sha256",
+        "source_files",
+        "source_sha256",
+        "platform_sources",
+        "platform_sources_sha256",
+        "runtime_imports",
+        "build_digest",
+        "esm_sha256"
+      ],
+      "properties": {
+        "schema_version": {
+          "const": 1
+        },
+        "entry_path": {
+          "$ref": "#/$defs/managedEntry"
+        },
+        "output_path": {
+          "$ref": "#/$defs/relativePath",
+          "type": "string",
+          "pattern": "^dsh/profiles/(web|sdk)/harness-bundle/plugins/.+\\.mjs$(?![\\s\\S])"
+        },
+        "compiler": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "typescript",
+            "esbuild",
+            "platform_lock_sha256",
+            "standard_lock_sha256"
+          ],
+          "properties": {
+            "typescript": {
+              "$ref": "#/$defs/text"
+            },
+            "esbuild": {
+              "$ref": "#/$defs/text"
+            },
+            "platform_lock_sha256": {
+              "$ref": "#/$defs/sha256"
+            },
+            "standard_lock_sha256": {
+              "$ref": "#/$defs/sha256"
+            }
+          }
+        },
+        "dependencies_sha256": {
+          "anyOf": [
+            {
+              "type": "null"
+            },
+            {
+              "$ref": "#/$defs/sha256"
+            }
+          ]
+        },
+        "source_files": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/sourceDigest"
+          }
+        },
+        "source_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "platform_sources": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/$defs/sourceDigest"
+          }
+        },
+        "platform_sources_sha256": {
+          "$ref": "#/$defs/sha256"
+        },
+        "source_inputs_version": {
+          "const": 1
+        },
+        "runtime_imports": {
+          "$ref": "#/$defs/textList"
+        },
+        "build_digest": {
+          "$ref": "#/$defs/sha256"
+        },
+        "esm_sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "sha256": {
+      "type": "string",
+      "pattern": "^[a-f0-9]{64}$(?![\\s\\S])"
+    },
+    "sourceDigest": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path",
+        "sha256"
+      ],
+      "properties": {
+        "path": {
+          "$ref": "#/$defs/relativePath"
+        },
+        "sha256": {
+          "$ref": "#/$defs/sha256"
+        }
+      }
+    },
+    "textList": {
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/text"
+      }
+    },
+    "selection": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "provider",
+        "model"
+      ],
+      "properties": {
+        "provider": {
+          "$ref": "#/$defs/providerModel"
+        },
+        "model": {
+          "$ref": "#/$defs/providerModel"
+        },
+        "reasoningEffort": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128
+        }
+      }
+    },
+    "providerModel": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9][A-Za-z0-9._:/+@-]{0,255}$(?![\\s\\S])"
+    }
+  }
+}
