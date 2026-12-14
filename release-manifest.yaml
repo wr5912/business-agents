@@ -2,13 +2,7 @@ schema_version: 1
 kind: BusinessAgentReleaseManifest
 source_contract: business:<agent-id>@<commit>
 active_agent_ids:
-  - ai-proposal-document-generator
-  - asset-discovery-assistant
-  - autonomous-training-researcher
   - business-agent-research
-  - daily-inspection-assistant
-  - inspection-delivery-demo
-  - multi-step-research-analyst
   - security-operations-expert
 include:
   - harness.yaml
