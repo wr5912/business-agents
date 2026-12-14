@@ -233,7 +233,9 @@ export function supportsAccessChecks(html) {
   return !!body && Array.isArray(JSON.parse(body)?.report?.field_checks)
 }
 
-export function mergeAccessChecks(html, chat, runId, fieldChecks, { kind = 'business-access', scope = 'diagnostic', review } = {}) {
+/** @param {{ kind?: string; scope?: string; review?: object }} options */
+export function mergeAccessChecks(html, chat, runId, fieldChecks, options = {}) {
+  const { kind = 'business-access', scope = 'diagnostic', review } = options
   const inject = (original, limit) => {
     const match = original.match(island)
     if (!match) throw new Error('同次排故产物缺少证据入口')

@@ -1198,8 +1198,8 @@ export function apply(ctx) {
                     }
                     binding.assertCurrent();
                     requireDelivery();
-                    if (automatic.view === 'supplement') {
-                        const origin = select();
+                    if (automatic.view === 'supplement' && kind === 'fault') {
+                        const origin = selectTroubleshootingRun(agent.id, events, runId, canonical);
                         const previous = events.find(event => event.type === 'user/message' && event.seq === origin?.request_seq);
                         if (!previous || previous.data.source?.kind !== 'user')
                             throw new Error('原始排故请求不可核实');
