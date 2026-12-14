@@ -29,7 +29,7 @@
 
 在业务仓运行 `./.hep/hooks/hep-check` 检查本仓规则，使用 `--version` 查询检查器版本。独立检出后运行 `git config --local core.hooksPath .hep/hooks` 启用提交检查。改动业务资产时，hook 校验暂存内容中的装载合同。检查入口同时核对暂存的 hook 路径。
 
-五仓工作区使用当前程序仓的检查器。独立检出的完整检查使用 `hep-check` 1.0.5 或更新版本，安装在 `${XDG_DATA_HOME:-$HOME/.local/share}/hep-check/current`，或通过 `HEP_CHECK_HOME` 指定解包目录。缺少适用版本时，Git hook 执行业务仓本地检查并列明待补验的规则。
+五仓工作区使用当前程序仓的检查器。独立检出的完整检查使用 `hep-check` 1.0.5 或更新版本，安装在 `${XDG_DATA_HOME:-$HOME/.hep/state/share}/hep-check/current`，或通过 `HEP_CHECK_HOME` 指定解包目录。缺少适用版本时，Git hook 执行业务仓本地检查并列明待补验的规则。
 
 业务插件使用 DSH `0.3.0-rc.1`。业务构建、资产检查与测试统一使用 Node.js `^24.22.3 || >=26.13.1`、Python 3.10+。所有命令通过 `tools/hep-env.sh` 生效 `HEP_NODE`、`HEP_PYTHON`、`HEP_PNPM` 及对应 `HARNESS_*` 变量；直接执行命令时使用 `tools/with-env.sh <命令> ...`，不要依赖当前 Shell 的裸解释器。运行 `tools/with-env.sh python3 tools/check_agents.py` 检查资产结构，`tools/with-env.sh python3 -m pytest -q tools` 测试检查工具，`tools/with-env.sh pnpm install --frozen-lockfile && tools/with-env.sh pnpm build && tools/with-env.sh pnpm test` 构建并测试业务插件。位于五仓工作区时，环境入口自动使用程序仓的统一环境。
 

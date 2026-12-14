@@ -28,7 +28,7 @@ DSH Web 语音交互插件，npm 包名为 `@aisoc/dsh-voice-hub`。支持语音
 
 插件构建入口为 `npm run build`。`package.json` 的 `hep.build` 登记冻结构建输入和生成文件，构建依赖由 `package-lock.json` 固定。平台的 `release-prepare` 和独立包的 `agent-prepare` 在打包机准备这些文件。安装介质按原路径交付 `lib/`，目标机直接装载。
 
-WASM 和模型数据由数据工作区的 `.local/artifacts/business-assets/` 保存，业务仓的 [SHA256SUMS](assets/kws/SHA256SUMS) 锁定原始字节。在平台工具中运行 `platform/dsh-deploy agent-artifacts --source business:security-operations-expert --mode publish --data-root <数据工作区>`，将已有的完整原始文件发布到制品库。开发工作区可用同一来源执行 `--mode prepare` 恢复原相对路径。托管实例启动和独立打包会从同一制品库补齐缺失文件，五仓全量介质携带安装所需的对象。运行时通过插件原有 HTTP 路由提供文件。
+WASM 和模型数据由数据工作区的 `.hep/state/artifacts/business-assets/` 保存，业务仓的 [SHA256SUMS](assets/kws/SHA256SUMS) 锁定原始字节。在平台工具中运行 `platform/dsh-deploy agent-artifacts --source business:security-operations-expert --mode publish --data-root <数据工作区>`，将已有的完整原始文件发布到制品库。开发工作区可用同一来源执行 `--mode prepare` 恢复原相对路径。托管实例启动和独立打包会从同一制品库补齐缺失文件，五仓全量介质携带安装所需的对象。运行时通过插件原有 HTTP 路由提供文件。
 
 ```bash
 # 在本 Candidate 的 dsh-voice-hub 目录运行

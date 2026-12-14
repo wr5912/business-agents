@@ -53,17 +53,17 @@ hep_env_pick() {
 }
 
 HEP_NODE="$(hep_env_pick "${HEP_NODE:-${HARNESS_NODE:-}}" \
-  "${HARNESS_PROGRAM_ROOT:-}/runtime/node/bin/node" \
-  "$hep_env_root/.local/node/bin/node" \
+  "${HARNESS_PROGRAM_ROOT:-}/.hep/toolchain/installed/node/bin/node" \
+  "$hep_env_root/.hep/state/node/bin/node" \
   "$(command -v node 2>/dev/null || true)")" || {
-  echo "找不到 Node.js。请设置 HEP_NODE，或准备 runtime/node/bin/node。" >&2
+  echo "找不到 Node.js。请设置 HEP_NODE，或准备程序仓 .hep/toolchain/installed/node/bin/node。" >&2
   return 2
 }
 HEP_NODE=$(hep_env_absolute "$HEP_NODE")
 
 HEP_PYTHON="$(hep_env_pick "${HEP_PYTHON:-${HARNESS_PYTHON:-}}" \
   "${HARNESS_PROGRAM_ROOT:-}/runtime/python/bin/python3" \
-  "$hep_env_root/.local/python/bin/python3" \
+  "$hep_env_root/.hep/state/python/bin/python3" \
   "/usr/bin/python3.10" \
   "$(command -v python3 2>/dev/null || true)")" || {
   echo "找不到 Python 3.10+。请设置 HEP_PYTHON，或准备 runtime/python/bin/python3。" >&2

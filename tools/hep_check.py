@@ -64,7 +64,7 @@ def local_hook_token(token):
 def release(root):
     home = Path(os.environ.get("XDG_DATA_HOME") or Path.home() / ".local/share")
     explicit = os.environ.get("HEP_CHECK_HOME")
-    candidates = [Path(explicit)] if explicit else [root / ".local/hep-check/current", home / "hep-check/current"]
+    candidates = [Path(explicit)] if explicit else [root / ".hep/state/hep-check/current", home / "hep-check/current"]
     for path in candidates:
         path = path.expanduser().resolve()
         manifest = path / "release.json"
@@ -102,7 +102,11 @@ def check_assets(root):
             "manifest.yaml", "release-manifest.yaml", "tools/check_agents.py",
     } for path in changed):
         return 0
-    with tempfile.TemporaryDirectory(prefix="hep-business-index-") as snapshot:
+    temporary = root / ".tmp"
+    temporary.mkdir(mode=0o700, exist_ok=True)
+    if temporary.resolve() != temporary or not temporary.is_dir():
+        raise ValueError("业务仓 .tmp 须为实体目录")
+    with tempfile.TemporaryDirectory(prefix="hep-business-index-", dir=temporary) as snapshot:
         git(root, "checkout-index", "--all", "--prefix=" + snapshot + "/")
         return subprocess.call([sys.executable, str(Path(snapshot) / "tools/check_agents.py"), "--root", snapshot])
 
