@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
 import { apply, createSessionReportHandler, inject } from '../dsh/profiles/web/harness-bundle/plugins/threat-report-download.mjs'
+import { registerSpecialists } from '../dsh/profiles/web/harness-bundle/plugins/research-specialists.mjs'
 import { apply as applyGuard } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
 
 // 装载与原生工具、会话事件和附件执行使用本地锁定版本。MCP 数据和连接为固定夹具。
@@ -23,10 +24,12 @@ const { MemorySessionDataService, createLiveSession } = require('@deepseek-ai/ds
 const { LocalAttachmentStore } = require('@deepseek-ai/dsh-attachment-local')
 
 const group = 'threat-compositions'
+const prepare = 'prepare_threat_evidence'
 const history = 'get_threat_judgement_report'
 const submit = 'submit_threat_judgement'
 const artifact = 'get_composition_artifact'
 const rawNames = [submit, history, artifact]
+const reviewTool = 'specialist_threat_analysis'
 // 模型可见名故意不等于约定前缀，只有固定组的 resolver 可以将它和操作绑定。
 const named = raw => `mcp__verified_report_binding__${raw}`
 const platformRun = 'run-3d0d49a6-89ea-4b00-bf9b-40715c4f6236'
@@ -68,7 +71,8 @@ async function fixture(t, options = {}) {
   }, { surfaceOp: 'append' })
   let targetDigest = 'a'.repeat(64)
   const groupResolver = { resolveTool(id, raw) {
-    return id === group && rawNames.includes(raw) && options.missing !== raw ? named(raw) : undefined
+    return id === group && (rawNames.includes(raw) || options.submissionGuard && raw === prepare)
+      && options.missing !== raw ? named(raw) : undefined
   }, currentGroup(id, version) {
     assert.equal(id, group); assert.equal(version, 2)
     return { targetDigest }
@@ -127,6 +131,30 @@ async function fixture(t, options = {}) {
         return options.textOnly === raw ? { content } : { structuredContent: receipt, content }
       },
     }))
+    if (options.submissionGuard) {
+      const preparationRuns = new Map([[incident, caseRun], ...(options.preparationRuns ?? [])])
+      inner.tools.register(createMcpToolDefinition(inner, {
+        name: named(prepare), rawName: prepare, description: '固定取证回执夹具', inputSchema: { type: 'object' },
+        async call({ incident_id }) {
+          assert.ok(preparationRuns.has(incident_id))
+          const receipt = { ok: true, result: { incident_id, run_id: preparationRuns.get(incident_id), status: 'full', claim_status: 'claimed' } }
+          return { structuredContent: receipt, content: [{ type: 'text', text: JSON.stringify(receipt) }] }
+        },
+      }))
+      for (const name of ['skill', 'read']) inner.tools.register({ name, description: '固定技能和合同夹具',
+        parameters: { type: 'object' }, output: { schema: { type: 'object' }, render: () => [{ type: 'text', text: '固定威胁研判合同' }] },
+        execute: () => ({}),
+      })
+      const subagents = {
+        resolveMaxDepth: depth => depth,
+        async startActivation({ agentPreset }) {
+          assert.equal(agentPreset, 'research-threat-analysis')
+          return { childId: 'offline-review', dispose() {}, result: { stopReason: 'completed', output: [{ type: 'text', text: '已核对固定取证' }] } }
+        },
+      }
+      registerSpecialists({ tools: inner.tools, subagents }, presetId => [{ id: 'harness-model-binding',
+        name: 'file:///opt/harness-model-runtime/model-binding-runtime.mjs', config: { presetId, selection: { provider: 'fixture', model: 'offline' } } }])
+    }
     inner.tools.register(createMcpToolDefinition(inner, { name: `mcp__${group}__${submit}`, rawName: submit,
       description: '同名非绑定夹具', inputSchema: { type: 'object' }, async call(args) {
         const result = { ok: true, result: { ...analysis, prepare_run_id: args.run_id } }
@@ -153,7 +181,7 @@ async function fixture(t, options = {}) {
   })
   return { agent, calls, nativeResults, attachments: ctx.get('attachments'), get presented() {
     return session.snapshotEvents().filter(event => event.type === 'deliverables/presented').map(event => event.data)
-  }, home, routes, async stream(chunks, { turn = 1, purpose, userText } = {}) {
+  }, home, routes, async stream(chunks, { turn = 1, purpose, userText, includeTools } = {}) {
     if (userText) {
       session.append('turn/start', { turn })
       publishUser('fixture-chat-request', 'user', userText)
@@ -161,7 +189,8 @@ async function fixture(t, options = {}) {
     const signal = controller.signal
     await ctx.waterfall('agent/pre-step', { agent, turn, step: 2, signal }, async () => ({ kind: 'enter', messages: [] }))
     const streamed = []
-    for await (const chunk of ctx.waterfall('llm/stream', { sessionId: agent.id, purpose, signal }, async function* () {
+    const tools = includeTools ? ToolStep.capture(ctx.tools, agent).declarations : undefined
+    for await (const chunk of ctx.waterfall('llm/stream', { sessionId: agent.id, purpose, signal, tools }, async function* () {
       yield* chunks
     })) streamed.push(chunk)
     return streamed
@@ -180,6 +209,19 @@ async function fixture(t, options = {}) {
     const settled = response.results[0]?.result
     assert.ok(settled, '捕获原生一次工具结果')
     return settled
+  }, async prepareCase(incidentId = incident, sameTurn = false) {
+    const result = await this.execute(prepare, { incident_id: incidentId }, { sameTurn, callId: `prepare-${incidentId}` })
+    assert.equal(result.isError, false)
+    await this.completeReview(!sameTurn)
+  }, async completeReview(includeContract) {
+    for (const expected of includeContract ? ['skill', 'read', reviewTool] : [reviewTool]) {
+      const chunks = await this.stream([], { includeTools: true })
+      const block = chunks.find(chunk => chunk.type === 'block-end')?.block
+      assert.equal(block?.name, expected)
+      const result = await this.execute(expected, JSON.parse(block.arguments), { name: expected, sameTurn: true, callId: block.id })
+      assert.equal(result.isError, false)
+    }
+    assert.deepEqual(await this.stream([], { includeTools: true }), [], '专岗回执后允许模型生成提交内容')
   } }
 }
 
@@ -200,7 +242,7 @@ async function assertPresented(f, filename = submittedFilename, original = bodyB
   assert.ok(result && !result.data.message.isError, '同一会话有真实成功的原生工具结果')
   assertNoHtml(result.data.message)
   assert.doesNotMatch(JSON.stringify(result.data.message.content), /平台运行|run-[0-9a-f-]{36}/iu)
-  assert.equal(events.filter(event => event.type === 'tool/call').length, 1, '内部只读回查不成为模型/会话工具调用')
+  assert.ok(!events.some(event => event.type === 'tool/call' && event.data.name === named(artifact)), '内部只读回查不成为模型/会话工具调用')
 }
 
 const args = { incident_id: incident }
@@ -246,14 +288,17 @@ const encodedOutcome = JSON.stringify(completeOutcome)
 test('完整研判对象误编码成字符串并多出一个右括号时，仅按原流程提交一次', async t => {
   const malformed = `${encodedOutcome}} \n`
   const f = await fixture(t, { submissionGuard: true })
-  const submitted = await f.execute(submit, { run_id: caseRun, outcome: malformed })
+  await f.prepareCase()
+  const submitted = await f.execute(submit, { run_id: caseRun, outcome: malformed }, { sameTurn: true })
   assert.equal(submitted.isError, false)
   assert.deepEqual(f.calls[0].args, { run_id: caseRun, outcome: completeOutcome })
   await assertPresented(f)
-  const call = f.agent.session.snapshotEvents().find(event => event.type === 'tool/call')
+  const calls = f.agent.session.snapshotEvents().filter(event => event.type === 'tool/call')
+  assert.deepEqual(calls.map(event => event.data.name), [named(prepare), 'skill', 'read', reviewTool, named(submit)])
+  const call = calls.at(-1)
   assert.equal(JSON.parse(call.data.arguments).outcome, malformed, '原始模型调用留档不改写')
   const duplicate = await f.execute(submit, { run_id: caseRun, outcome: malformed }, { sameTurn: true, callId: 'duplicate' })
-  assert.equal(duplicate.error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  assert.equal(duplicate.isError, true)
   assert.deepEqual(f.calls.map(call => call.raw), [submit, artifact])
 })
 
@@ -261,15 +306,17 @@ test('只纠正外层括号，保留编排校验和未知回执的原有边界',
   const rejected = { ...completeOutcome, decision: { ...completeOutcome.decision, confidence_score: 2 } }
   const invalid = await fixture(t, { submissionGuard: true, mcpError: (raw, args) =>
     raw === submit && args.outcome.decision.confidence_score === 2 ? '组合输入无效：/outcome/decision/confidence_score must be <= 1' : undefined })
-  const refusal = await invalid.execute(submit, { run_id: caseRun, outcome: `${JSON.stringify(rejected)}}` })
+  await invalid.prepareCase()
+  const refusal = await invalid.execute(submit, { run_id: caseRun, outcome: `${JSON.stringify(rejected)}}` }, { sameTurn: true })
   assert.equal(refusal.error?.info?.code, 'THREAT_SUBMIT_INPUT_INVALID')
   assert.deepEqual(invalid.calls[0].args.outcome, rejected)
   assert.deepEqual(invalid.presented, [])
 
   const uncertain = await fixture(t, { submissionGuard: true, mcpError: () => '未收到 SOC 回执' })
   const input = { run_id: caseRun, outcome: `${encodedOutcome}}` }
-  assert.equal((await uncertain.execute(submit, input)).isError, true)
-  assert.equal((await uncertain.execute(submit, input, { sameTurn: true, callId: 'retry' })).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  await uncertain.prepareCase()
+  assert.equal((await uncertain.execute(submit, input, { sameTurn: true })).isError, true)
+  assert.equal((await uncertain.execute(submit, input, { sameTurn: true, callId: 'retry' })).isError, true)
   assert.deepEqual(uncertain.calls.map(call => call.raw), [submit])
   assert.deepEqual(uncertain.presented, [])
 })
@@ -299,20 +346,23 @@ test('编排输入拒绝后沿用原取证纠正一次，回执未知时停在�
       return '组合输入无效：/outcome/decision/secondary must be object；/outcome/kind must be equal to constant'
     }
   } })
-  const refused = await f.execute(submit, invalid)
+  await f.prepareCase()
+  const refused = await f.execute(submit, invalid, { sameTurn: true })
   assert.equal(refused.isError, true)
   assert.match(refused.content[0].text, /\/outcome\/decision\/secondary.*尚未启动提交编排.*纠正/u)
   assert.doesNotMatch(refused.content[0].text, /\/outcome\/kind/u)
-  const receipt = f.agent.session.snapshotEvents().find(event => event.type === 'tool/result')?.data
+  const receipt = f.agent.session.snapshotEvents().find(event => event.type === 'tool/result' && event.data.message.toolCallId === 'tool-fixture-1')?.data
   assert.equal(receipt?.error?.code, 'THREAT_SUBMIT_INPUT_INVALID')
+  await f.completeReview(false)
   const corrected = await f.execute(submit, input, { sameTurn: true, callId: 'corrected' })
   assert.equal(corrected.isError, false)
-  assert.equal((await f.execute(submit, input, { sameTurn: true, callId: 'duplicate' })).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  assert.equal((await f.execute(submit, input, { sameTurn: true, callId: 'duplicate' })).isError, true)
   assert.deepEqual(f.calls.map(call => call.raw), [submit, submit, artifact])
   assert.equal(f.presented.length, 1)
   const uncertain = await fixture(t, { submissionGuard: true, mcpError: () => '未收到 SOC 回执' })
-  assert.equal((await uncertain.execute(submit, input)).isError, true)
-  assert.equal((await uncertain.execute(submit, input, { sameTurn: true, callId: 'uncertain-retry' })).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
+  await uncertain.prepareCase()
+  assert.equal((await uncertain.execute(submit, input, { sameTurn: true })).isError, true)
+  assert.equal((await uncertain.execute(submit, input, { sameTurn: true, callId: 'uncertain-retry' })).isError, true)
   assert.deepEqual(uncertain.calls.map(call => call.raw), [submit])
 })
 
@@ -321,8 +371,9 @@ test('只给无规则建议原因时，原生管线补齐空数组并保留原�
   const decision = { verdict: '误报', claims: structuredClone(rootClaims) }
   const no_suggestion_reason = { kind: 'no_rule_issue', detail: '本次未发现规则问题。' }
   const f = await fixture(t, { submissionGuard: true })
+  await f.prepareCase()
   const result = await f.execute(submit, { run_id: caseRun,
-    outcome: { kind: 'result_v2', claims: rootClaims, decision, suggestions: { no_suggestion_reason } } })
+    outcome: { kind: 'result_v2', claims: rootClaims, decision, suggestions: { no_suggestion_reason } } }, { sameTurn: true })
   assert.equal(result.isError, false)
   assert.deepEqual(f.calls[0].args, { run_id: caseRun,
     outcome: { kind: 'result_v2', decision, suggestions: { no_suggestion_reason, items: [] } } })
@@ -333,7 +384,8 @@ test('顶层主张与结论不一致时保留输入并交由 Schema 拒绝', asy
     mcpError: () => '组合输入无效：/outcome must NOT have additional properties' })
   const outcome = { kind: 'result_v2', decision: { claims: [] },
     claims: [{ claim: '与原结论不一致', refs: ['R001'], weight: 0.6 }] }
-  const result = await f.execute(submit, { run_id: caseRun, outcome })
+  await f.prepareCase()
+  const result = await f.execute(submit, { run_id: caseRun, outcome }, { sameTurn: true })
   assert.deepEqual(f.calls[0].args.outcome, outcome)
   assert.equal(result.error?.info?.code, 'THREAT_SUBMIT_INPUT_INVALID')
 })
@@ -364,14 +416,16 @@ test('双事件逐案提交：首件缺一个外层括号，只各提交一次�
     bytes: Buffer.byteLength(secondHtml), sha256: createHash('sha256').update(secondHtml).digest('hex') }
   const secondRow = { ...row, incident_id: secondIncident, run_id: secondRun, judgement_id: 'judgement-second', report: secondReport,
     delivery: { ...row.delivery, summary: { ...row.delivery.summary, unified_event_id: secondIncident, run_id: secondRun } } }
-  const f = await fixture(t, { submissionGuard: true,
+  const f = await fixture(t, { submissionGuard: true, preparationRuns: [[secondIncident, secondRun]],
     submission: args => args.run_id === caseRun ? { ...analysis, prepare_run_id: caseRun }
       : { ...analysis, run_id: secondSubmit, prepare_run_id: secondRun, results: [secondRow] },
     body: args => args.artifactId === descriptor.id ? { filename: descriptor.filename, contentType: type, body: html }
       : { filename: secondReport.filename, contentType: type, body: secondHtml },
   })
   const malformed = `${encodedWithSuggestions.slice(0, -1)} \n`
-  const first = await f.execute(submit, { run_id: caseRun, outcome: malformed })
+  await f.prepareCase()
+  const first = await f.execute(submit, { run_id: caseRun, outcome: malformed }, { sameTurn: true })
+  await f.prepareCase(secondIncident, true)
   const second = await f.execute(submit, { run_id: secondRun, outcome: completeOutcome }, { sameTurn: true, callId: 'second' })
   for (const [result, id] of [[first, incident], [second, secondIncident]]) {
     assert.equal(result.isError, false)
@@ -389,7 +443,7 @@ test('双事件逐案提交：首件缺一个外层括号，只各提交一次�
   ])
   assert.deepEqual(await readFile(f.presented[0].files[0].path), bodyBytes)
   assert.deepEqual(await readFile(f.presented[1].files[0].path), Buffer.from(secondHtml))
-  const firstCall = f.agent.session.snapshotEvents().find(event => event.type === 'tool/call')
+  const firstCall = f.agent.session.snapshotEvents().find(event => event.type === 'tool/call' && event.data.name === named(submit))
   assert.equal(JSON.parse(firstCall.data.arguments).outcome, malformed)
 })
 

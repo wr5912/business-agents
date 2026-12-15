@@ -226,6 +226,18 @@ runtime_capabilities:
     - export_security_report
     - prepare_incident_disposition
     - collect_secops_access_evidence
+    - specialist_policy_configuration
+    - specialist_threat_analysis
+    - specialist_security_inspection
+    - specialist_asset_onboarding
+    - specialist_fault_analysis
+    - specialist_incident_response
+    - specialist_emergency_action
+    - specialist_host_policy
+    - specialist_host_command
+    - specialist_security_knowledge
+    - specialist_security_investigation
+    - specialist_playbook_impact_assessment
     - delegate_fault_analysis
     - delegate_response_planning
   # 定时工具只在原生 Schedule 首步接纳，不注册本地模型路由。

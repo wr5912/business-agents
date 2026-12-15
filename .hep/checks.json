@@ -68,6 +68,8 @@
       "agents/business-agent-research/tests/inspection-preparation-runtime.test.mjs",
       "agents/business-agent-research/tests/inspection-receipt.test.mjs",
       "agents/business-agent-research/tests/knowledgebase-mcp.test.mjs",
+      "agents/business-agent-research/tests/mcp-resources.test.mjs",
+      "agents/business-agent-research/tests/mcp-scope-guard.test.mjs",
       "agents/business-agent-research/tests/model-output-budget.test.mjs",
       "agents/business-agent-research/tests/policy-dispatch-question.test.mjs",
       "agents/business-agent-research/tests/policy-preview-failure.test.mjs",
@@ -78,6 +80,7 @@
       "agents/business-agent-research/tests/soc-receipt.test.mjs",
       "agents/business-agent-research/tests/test_fault_endpoint_evidence.py",
       "agents/business-agent-research/tests/threat-candidate-selection.test.mjs",
+      "agents/business-agent-research/tests/threat-report-composition-delivery.test.mjs",
       "agents/business-agent-research/tests/workspace-boundary.test.mjs"
     ]
   }

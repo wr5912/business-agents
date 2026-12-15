@@ -15,6 +15,19 @@ const policyReadNames = [
   'get_workflow_instance_approval_summary', 'get_workflow_task_by_task_id',
 ].map(name => `mcp__policy-response__${name}`)
 
+function captureGuards() {
+  const callbacks = []
+  return {
+    guard(callback) { callbacks.push(callback) },
+    decide(exec) {
+      for (const callback of callbacks) {
+        const denial = callback(exec)
+        if (denial !== undefined) return denial
+      }
+    },
+  }
+}
+
 test('策略原始动作的精确拒绝不关闭 policy-response 读取和应急能力', () => {
   const guard = createSecurityOperationsGuard({ registeredMcp: () => true })
   const agent = { session: { header: { delegationDepth: 0 } } }
@@ -145,12 +158,13 @@ test('资源工具可调用，业务工具限制继续生效', () => {
 })
 
 test('原生作用域restrict不可用时保留逐调用Guard边界', async () => {
-  let preStep, decide
+  let preStep
+  const { guard, decide } = captureGuards()
   const agent = { session: { header: { delegationDepth: 0 } }, ctx: { tools: { restrict() { throw new Error('scoped tool restriction unavailable') } } } }
   apply({
     mcpSessionManager: { resolveTool: (source, raw) => `mcp__${source}__${raw}` },
     on(event, callback) { if (event === 'agent/pre-step') preStep = callback },
-    tools: { get: () => undefined, guard: callback => { decide = callback } },
+    tools: { get: () => undefined, guard },
     logger: { warn() {} },
   })
   await preStep({ agent, messages: [], step: 1 }, async () => ({ kind: 'enter' }))
@@ -172,7 +186,8 @@ test('主会话隐藏纳管组合和底层动作，保留其他分组的同名�
     'mcp__troubleshooting-compositions__get_composition_artifact']
   const denied = [...direct, ...remapped.map(operation => `mcp__managed-asset__${operation}`)]
   const mounted = new Set(['asset_onboarding', ...denied, ...readonly])
-  let preStep, decide, restriction
+  let preStep, restriction
+  const { guard, decide } = captureGuards()
   apply({
     mcpSessionManager: {
       resolveTool(source, raw) {
@@ -181,7 +196,7 @@ test('主会话隐藏纳管组合和底层动作，保留其他分组的同名�
       },
     },
     on(event, callback) { if (event === 'agent/pre-step') preStep = callback },
-    tools: { get: name => mounted.has(name) ? {} : undefined, guard: callback => { decide = callback } },
+    tools: { get: name => mounted.has(name) ? {} : undefined, guard },
   })
   const agent = { session: { header: { delegationDepth: 0 } }, ctx: { tools: { restrict(value) { restriction = value } } } }
   await preStep({ agent, messages: [], step: 1 }, async () => ({ kind: 'enter' }))
@@ -192,13 +207,14 @@ test('主会话隐藏纳管组合和底层动作，保留其他分组的同名�
 })
 
 test('后挂载的普通 MCP 仅在真实注册后向主会话开放，不扩大子角色权限', async () => {
-  let preStep, decide, resolverReady = false
+  let preStep, resolverReady = false
+  const { guard, decide } = captureGuards()
   const resolver = 'mcp__new-source__query'
   const agent = { session: { header: { delegationDepth: 0 }, snapshotEvents: () => [] }, ctx: { tools: { restrict() {} } } }
   apply({
     mcpSessionManager: { resolveTool: (source, raw) => `mcp__${source}__${raw}` },
     on(event, callback) { if (event === 'agent/pre-step') preStep = callback },
-    tools: { get: name => name === resolver && resolverReady ? {} : undefined, guard: callback => { decide = callback } },
+    tools: { get: name => name === resolver && resolverReady ? {} : undefined, guard },
     logger: { warn() {} },
   })
   const step = (number, text) => preStep({ agent, step: number, messages: [{ source: { kind: 'user' }, content: [{ type: 'text', text }] }] }, async () => ({ kind: 'enter' }))

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
+import { specialistTools } from '../dsh/profiles/web/harness-bundle/plugins/research-specialists.mjs'
 import { runtimeRequire } from '../dsh/profiles/web/harness-bundle/plugins/runtime-require.mjs'
 import { TOOL_ROUTES } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
 
@@ -15,14 +16,15 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   const ctx = { tools: { register(tool, options) { definitions.set(tool.name, tool); conditions.set(tool.name, options?.when) }, guard() {} },
     sessionProjections: { register: () => ({ stateOf: () => null }) },
     llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) }, on() {}, effect() {}, provide() {} }
-  for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs', 'policy-preview-runtime.mjs', 'incident-response-runtime.mjs']) {
+  for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs', 'policy-preview-runtime.mjs',
+    'incident-response-runtime.mjs', 'research-specialists.mjs']) {
     const plugin = await import(`../dsh/profiles/web/harness-bundle/plugins/${path}`)
     await plugin.apply(ctx)
   }
   const delegates = patch.flatMap(item => item.insert ?? [])
     .filter(item => item.name === '@deepseek-ai/dsh-tool-subagent' && item.disabled !== true).map(item => item.config.toolName)
   assert.deepEqual(delegates, ['delegate_fault_analysis', 'delegate_response_planning'])
-  assert.deepEqual(matrix.parent_direct_tools.delegates, delegates)
+  assert.deepEqual(matrix.parent_direct_tools.delegates, [...specialistTools, ...delegates])
   assert.deepEqual(matrix.roles['threat-analysis'].tools, [])
   // 固定间隔入口由平台依本 Harness 的声明注册，与本地插件一起走角色限制。
   const expectedTools = new Set([...matrix.parent_direct_tools.workspace, ...delegates, ...definitions.keys(), 'schedule_create_interval'])
