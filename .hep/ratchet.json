@@ -4,10 +4,10 @@
     "unmapped-rule": 0
   },
   "C-REV-01": {
-    "max-depth": 23,
+    "max-depth": 18,
     "max-lines": 0,
-    "max-lines-per-function": 12,
-    "sonarjs/cognitive-complexity": 23,
+    "max-lines-per-function": 9,
+    "sonarjs/cognitive-complexity": 21,
     "floating-promise": 0,
     "duplicate-blocks": 6,
     "ruff-complexity": 2,
