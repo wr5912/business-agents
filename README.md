@@ -42,4 +42,4 @@ python3 tools/check_agents.py
 
 业务插件在 Runtime 中通过 `PATH` 调用 `python3`、`node`，不绑定宿主机路径或具体次版本；需要指定解释器时优先使用显式配置，并在不可执行或低于最低版本时返回实际原因。标准 Runtime 负责提供解释器和依赖，镜像与依赖版本仍按平台锁文件构建；修改 Harness 无需重建镜像。
 
-分页巡检、固定资料研究与训练任务的共用源码位于 `shared/task-runtime.mjs`；`pnpm build` 将其物化到四个 Harness 的 `dsh/managed/task-runtime.mjs`，`pnpm check:build` 核对产物。
+`pnpm build` 构建当前安全运营 Harness 的报告运行组件。`pnpm check:build` 核对源码与生成产物。

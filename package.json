@@ -7,9 +7,9 @@
     "node": "^24.22.3 || >=26.13.1"
   },
   "scripts": {
-    "build": "./tools/with-env.sh node tools/build-task-runtime.mjs && ./tools/with-env.sh node tools/build-report-runtime.mjs && ./tools/with-env.sh node agents/security-operations-expert/dsh/managed/threat-analysis/build.mjs",
-    "check:build": "./tools/with-env.sh node tools/build-task-runtime.mjs --check && ./tools/with-env.sh node tools/build-report-runtime.mjs --check && ./tools/with-env.sh node agents/security-operations-expert/dsh/managed/threat-analysis/build.mjs --check",
-    "test": "./tools/with-env.sh node --test tests/build-report-runtime.test.mjs tests/task-runtime.test.mjs agents/ai-proposal-document-generator/dsh/managed/ai-proposal-workbench/test/workbench.test.mjs && ./tools/with-env.sh node --test 'agents/security-operations-expert/tests/*.test.mjs' 'agents/security-operations-expert/dsh/managed/inspection-report-card/test/*.test.mjs' 'agents/security-operations-expert/dsh/managed/test-threat-*.mjs' 'agents/security-operations-expert/dsh/managed/test-source-tcp-runtime.mjs' 'agents/security-operations-expert/dsh/managed/security-operations-ui/test-notification-*.mjs' 'agents/security-operations-expert/dsh/managed/security-operations-ui/*.test.mjs' && ./tools/with-env.sh python3 -B -m pytest -q tools agents/security-operations-expert/tests"
+    "build": "./tools/with-env.sh node tools/build-report-runtime.mjs",
+    "check:build": "./tools/with-env.sh node tools/build-report-runtime.mjs --check",
+    "test": "./tools/with-env.sh node --test tests/build-report-runtime.test.mjs 'agents/security-operations-expert/tests/*.test.mjs' 'agents/security-operations-expert/dsh/managed/inspection-report-card/test/*.test.mjs' 'agents/security-operations-expert/dsh/managed/test-threat-*.mjs' 'agents/security-operations-expert/dsh/managed/test-source-tcp-runtime.mjs' 'agents/security-operations-expert/dsh/managed/security-operations-ui/test-notification-*.mjs' 'agents/security-operations-expert/dsh/managed/security-operations-ui/*.test.mjs' && ./tools/with-env.sh python3 -B -m pytest -q tools agents/security-operations-expert/tests"
   },
   "devDependencies": {
     "@deepseek-ai/cordis": "4.2.0",
