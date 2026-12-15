@@ -31,14 +31,14 @@
     "description": "让模型在对话中渲染沙箱化 HTML 界面，并把用户的点击/选择/表单提交结构化送回模型（默认为一条新的用户消息）。"
   },
   "peerDependencies": {
-    "@deepseek-ai/dsh-llm": "^0.1.0-rc.6 || ^0.2.0-rc.1",
-    "@deepseek-ai/schemastery": "^3.18.1",
-    "react": "^18.2.0"
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
+    "@deepseek-ai/schemastery": "3.20.0",
+    "react": "^19.3.1"
   },
   "devDependencies": {
-    "@deepseek-ai/dsh-llm": "0.1.7-rc.2",
-    "@deepseek-ai/schemastery": "3.18.4",
-    "react": "^18.2.0"
+    "@deepseek-ai/dsh-llm": "0.3.0-rc.1",
+    "@deepseek-ai/schemastery": "3.20.0",
+    "react": "^19.3.1"
   },
   "scripts": {
     "test": "node --test test/"

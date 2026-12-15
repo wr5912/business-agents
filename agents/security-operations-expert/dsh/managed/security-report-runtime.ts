@@ -254,7 +254,7 @@ const faultRunStillRunning = '排故仍在执行，可回复“继续排故”�
 
 type ReportDelivery = {
   kind: 'inspection' | 'fault'; turn: number; step: number; runId: string; workflow: string; callId: string; sourceId: string;
-  resumed?: boolean; view?: 'summary' | 'verification'; intent?: string; emitted?: boolean; claimed?: boolean; closingText?: string; failure?: string; fieldFailure?: string
+  resumed?: boolean; view?: 'summary' | 'verification' | 'supplement'; intent?: string; emitted?: boolean; claimed?: boolean; closingText?: string; failure?: string; fieldFailure?: string
   start?: { name: string; args: RecordValue }
   resolveInput?: 'inspection-lookup' | 'inventory' | 'access'
   lookup?: InspectionLookup
@@ -1109,8 +1109,8 @@ export function apply(ctx: any) {
           }
           binding.assertCurrent()
           requireDelivery()
-          if (automatic.view === 'supplement') {
-            const origin = select()
+          if (automatic.view === 'supplement' && kind === 'fault') {
+            const origin = selectTroubleshootingRun(agent.id, events, runId, canonical)
             const previous = events.find(event => event.type === 'user/message' && event.seq === origin?.request_seq)
             if (!previous || previous.data.source?.kind !== 'user')
               throw new Error('原始排故请求不可核实')
