@@ -22,7 +22,8 @@
   },
   "test_suites": {
     "voice": [
-      "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/test/*.test.mjs"
+      "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/test/*.test.mjs",
+      "agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/test/*.test.mjs"
     ],
     "node": [
       "tools/**/test_*.py",
