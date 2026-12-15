@@ -91,6 +91,8 @@ AISOC 防火墙 ACL/ROUTE，以及未指定改变主机自身策略的「允许/
 5. 型号名、组织名、agent 名都不是资产名：`pc1` 这类 Wazuh agent 名走 `device-agents` 解析 `agentId`，不当作 hostname 查询。
 6. 解析只提供标识，不替代状态核对、预览、审批与执行授权；同一会话已解析结果直接复用，不重复查询，不跨会话保留。通用资产消歧可展示离线状态；AISOC 策略的执行设备候选以 `policy-configuration` Skill 的在线筛选为准，不沿用通用消歧清单作为下发选项。
 
+只读查看 SOC 资产详情时，用户询问资产编号或资产 ID，直接报告同一条详情回执的 `assetId`。主机名取同一回执的 `hostname`。如另问业务编码或序列号，分别读取对应字段；字段缺失时明确该字段未返回，并交付已核实的其他字段。
+
 AISOC 策略配置中，源、目的主机名按 [policy-configuration](skills/policy-configuration/SKILL.md#1-分开流量端点和执行设备) 解析，CIDR 原样保留；只确定流量地址，不把端点当成执行设备。明确指定防火墙时只核验指定目标和真实 `deviceId`，不查路径、不自动换设备。应急指令把 `assetId`（或 IP）传给组合，由组合归一到 `deviceId`，EDR 动作仍核对 `agentId`。
 
 ### 主机目标与来源
