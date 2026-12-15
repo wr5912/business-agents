@@ -21,7 +21,7 @@
 
 通知插件改动须通过以下接口回归与真实实例验收；这些检查不需要模型问答，不代表完成威胁研判或处置。
 
-1. `dsh/workspace/deployment.env.example` 的 `SECURITY_NOTIFICATIONS_USER_NAME` 经原生 Patch 传入 `anonymousUserName`，默认或留空使用 `admin`，自定义值去除首尾空格。独立实例或平台 `businessRuntime.requiresAuthentication()` 明确返回 `false` 时，按此配置选择通知接收人。免登录网关的共享身份不应导致已持久化的消息被全部过滤，也不能显示只发给其他接收人的通知。
+1. `deployment.env.example` 的 `SECURITY_NOTIFICATIONS_USER_NAME` 经原生 Patch 传入 `anonymousUserName`，默认或留空使用 `admin`，自定义值去除首尾空格。独立实例或平台 `businessRuntime.requiresAuthentication()` 明确返回 `false` 时，按此配置选择通知接收人。免登录网关的共享身份不应导致已持久化的消息被全部过滤，也不能显示只发给其他接收人的通知。
 2. 需要登录时继续按可信当前用户筛选。平台未明确免登录、身份缺失、共享身份或运行时异常均不能降级到配置接收人；通知列表、已读标记和事件状态查询使用同一归属口径。切换访问模式后重新判断，已读状态仍按用户独立保存。
 3. 用真实实例已有消息核对 NATS 订阅、持久记录与网关通知接口；重载后核对实际装载源码及事件卡片。通知去重、事件合并与新版本未读规则保持有效，不为验收向真实消息主题注入测试通知。
 4. 记录来源提交、文件摘要、实例和验收时间；分别报告自动回归、真实网关、外部事件状态查询和浏览器显示的结果，未执行的边界不得标为通过。

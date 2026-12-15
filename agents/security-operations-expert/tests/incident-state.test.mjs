@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createIncidentStateCache, normalizeIncidentState } from '../dsh/managed/security-operations-ui/incident-state.mjs'
+import { createIncidentStateCache, normalizeIncidentState } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-ui/incident-state.mjs'
 const id = 'INC-20261114-000029'
 const row = fields => ({ code: 200, data: { incidentId: id, judgeStatus: null, ...fields } })
 

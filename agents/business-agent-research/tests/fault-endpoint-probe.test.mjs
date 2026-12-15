@@ -4,9 +4,9 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { planAccessChecks, runAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
-import * as fieldVerification from '../dsh/managed/fault-field-verification.mjs'
-import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeDatagramIcmp, observeInstanceEndpoint, observeInstanceListener, readProbeNodeIp } from '../dsh/managed/fault-endpoint-probe.mjs'
+import { planAccessChecks, runAccessChecks } from '../dsh/profiles/web/harness-bundle/plugins/fault-field-verification.mjs'
+import * as fieldVerification from '../dsh/profiles/web/harness-bundle/plugins/fault-field-verification.mjs'
+import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeDatagramIcmp, observeInstanceEndpoint, observeInstanceListener, readProbeNodeIp } from '../dsh/profiles/web/harness-bundle/plugins/fault-endpoint-probe.mjs'
 
 test('only matching automatic URLs from the managed deployment can supply the node address', async t => {
   const assetRoot = await mkdtemp(join(tmpdir(), 'secops-node-'))

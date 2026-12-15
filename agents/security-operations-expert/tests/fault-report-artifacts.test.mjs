@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { mergeAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
-import { createFaultReportArtifacts, describeFaultReportTemplate, FAULT_REPORT_TEMPLATE_PATH } from '../dsh/managed/fault-report-artifacts.mjs'
+import { mergeAccessChecks } from '../dsh/profiles/web/harness-bundle/plugins/fault-field-verification.mjs'
+import { createFaultReportArtifacts, describeFaultReportTemplate, FAULT_REPORT_TEMPLATE_PATH } from '../dsh/profiles/web/harness-bundle/plugins/fault-report-artifacts.mjs'
 
-const path = 'agents/security-operations-expert/dsh/workspace/.agents/skills/fault-analysis/assets/fault-diagnosis.html'
-const template = await readFile(new URL('../dsh/workspace/.agents/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
+const path = 'agents/security-operations-expert/dsh/skills/fault-analysis/assets/fault-diagnosis.html'
+const template = await readFile(new URL('../dsh/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
 const hash = data => createHash('sha256').update(data).digest('hex')
 const templateSource = {
   path,

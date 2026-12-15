@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { runtimeRequire } from '../dsh/managed/runtime-require.mjs'
-import * as candidates from '../dsh/managed/policy-candidate-runtime.mjs'
-import * as preview from '../dsh/managed/policy-preview-runtime.mjs'
-import * as guard from '../dsh/managed/security-operations-guard.mjs'
+import { runtimeRequire } from '../dsh/profiles/web/harness-bundle/plugins/runtime-require.mjs'
+import * as candidates from '../dsh/profiles/web/harness-bundle/plugins/policy-candidate-runtime.mjs'
+import * as preview from '../dsh/profiles/web/harness-bundle/plugins/policy-preview-runtime.mjs'
+import * as guard from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
 
 const require = runtimeRequire()
 const load = name => import(pathToFileURL(require.resolve(`@deepseek-ai/${name}`)).href)

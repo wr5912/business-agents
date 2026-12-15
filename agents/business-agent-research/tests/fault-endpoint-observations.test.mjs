@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { socEndpointObservations, accessOutcome } from '../dsh/managed/fault-endpoint-observations.mjs'
+import { socEndpointObservations, accessOutcome } from '../dsh/profiles/web/harness-bundle/plugins/fault-endpoint-observations.mjs'
 
 const run_id = 'run-receipt-fixture'
 const source = { ip: '192.0.2.10', assetId: 10 }

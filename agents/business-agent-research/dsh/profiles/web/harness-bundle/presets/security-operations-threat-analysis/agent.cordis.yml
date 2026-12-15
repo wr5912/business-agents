@@ -1,0 +1,13 @@
+- id: persona
+  name: /opt/dsh/packages/preset/persona/lib/index.js
+  config:
+    prefix: >-
+      这个角色仅供已存在的会话回看原有结果，不发起或补跑研判。缺少可核实的既有结果时如实说明。
+
+- id: security-operations-guard
+  name: /var/lib/dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs
+
+- id: security-operations-child-guard
+  name: /var/lib/dsh/profiles/web/harness-bundle/plugins/security-operations-child-guard.mjs
+  config:
+    role: threat

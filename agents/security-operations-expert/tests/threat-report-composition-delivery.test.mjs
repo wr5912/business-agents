@@ -5,8 +5,8 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { basename, dirname, join } from 'node:path'
 import test from 'node:test'
-import { apply, createSessionReportHandler, inject } from '../dsh/managed/threat-report-download.mjs'
-import { apply as applyGuard } from '../dsh/managed/security-operations-guard.mjs'
+import { apply, createSessionReportHandler, inject } from '../dsh/profiles/web/harness-bundle/plugins/threat-report-download.mjs'
+import { apply as applyGuard } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
 
 // 装载与原生工具、会话事件和附件执行使用本地锁定版本。MCP 数据和连接为固定夹具。
 const anchor = process.env.DSH_MCP_CLIENT_ANCHOR ?? import.meta.filename

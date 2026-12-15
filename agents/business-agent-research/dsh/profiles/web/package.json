@@ -1,0 +1,20 @@
+{
+  "name": "dsh-profile-web",
+  "private": true,
+  "dependencies": {
+    "dsh-think-zh": "github:Len7183/DSH-Think-zh#2ba0a1e338410b44c07f221087907e210ad65b59",
+    "@hep-business/business-agent-research": "link:./harness-bundle"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-base",
+        "@deepseek-ai/dsh-web-app",
+        "@deepseek-ai/dsh-experimental-schedule-bundle",
+        "dsh-think-zh",
+        "@hep-business/business-agent-research"
+      ],
+      "patchReload": "startup"
+    }
+  }
+}

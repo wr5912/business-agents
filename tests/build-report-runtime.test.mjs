@@ -16,7 +16,7 @@ test('报告构建检查报告缺失源码和过期产物', t => {
   symlinkSync(compiler, join(root, 'node_modules/typescript'), 'dir')
   copyFileSync(new URL('../tools/build-report-runtime.mjs', import.meta.url), script)
   const run = (...args) => spawnSync(process.execPath, [script, ...args], { encoding: 'utf8' })
-  const main = join(root, 'agents/security-operations-expert/dsh/managed')
+  const main = join(root, 'agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins')
   const missing = run('--check')
   assert.equal(missing.status, 1)
   assert.match(missing.stderr, /security-operations-expert 缺少报告运行源码/)

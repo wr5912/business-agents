@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { runtimeRequire } from '../dsh/managed/runtime-require.mjs'
-import * as preparation from '../dsh/managed/inspection-preparation-runtime.mjs'
-import { createSecurityOperationsGuard } from '../dsh/managed/security-operations-guard.mjs'
+import { runtimeRequire } from '../dsh/profiles/web/harness-bundle/plugins/runtime-require.mjs'
+import * as preparation from '../dsh/profiles/web/harness-bundle/plugins/inspection-preparation-runtime.mjs'
+import { createSecurityOperationsGuard } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
 
 const require = runtimeRequire()
 const { Context } = require('@deepseek-ai/cordis')

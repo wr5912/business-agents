@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { apply, classifyRecommendations, dispositionReport, prepareDisposition, responseTool } from '../dsh/managed/incident-response-runtime.mjs'
-import { renderIncidentResponse } from '../dsh/managed/incident-response-presentation.mjs'
+import { apply, classifyRecommendations, dispositionReport, prepareDisposition, responseTool } from '../dsh/profiles/web/harness-bundle/plugins/incident-response-runtime.mjs'
+import { renderIncidentResponse } from '../dsh/profiles/web/harness-bundle/plugins/incident-response-presentation.mjs'
 
 const incidentId = 'INC-20261208-000097'
 const judgementId = 'JDG-1'

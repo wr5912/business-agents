@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { apply, policyFailure } from '../dsh/managed/policy-preview-failure.mjs'
+import { apply, policyFailure } from '../dsh/profiles/web/harness-bundle/plugins/policy-preview-failure.mjs'
 
 const toolName = 'mcp__policy-response-acceptance__policy_change'
 const positionRules = 'mcp__policy-response__get_admin_dispatch_task_position_rules'

@@ -2,9 +2,9 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-const skill = readFileSync(new URL('../dsh/workspace/.agents/skills/policy-configuration/SKILL.md', import.meta.url), 'utf8')
-const reference = readFileSync(new URL('../dsh/workspace/.agents/skills/policy-configuration/references/acl-match.md', import.meta.url), 'utf8')
-const instructions = readFileSync(new URL('../dsh/workspace/AGENTS.md', import.meta.url), 'utf8')
+const skill = readFileSync(new URL('../dsh/skills/policy-configuration/SKILL.md', import.meta.url), 'utf8')
+const reference = readFileSync(new URL('../dsh/skills/policy-configuration/references/acl-match.md', import.meta.url), 'utf8')
+const instructions = readFileSync(new URL('../dsh/AGENTS.md', import.meta.url), 'utf8')
 const evaluation = readFileSync(new URL('../evaluation.md', import.meta.url), 'utf8')
 // 静态资产回归，不代表真实模型遵循、实例实际装载或 SOC 业务通过。
 test('策略准备分开流量端点、资产标识和执行设备', () => {

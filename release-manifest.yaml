@@ -7,9 +7,8 @@ active_agent_ids:
 include:
   - harness.yaml
   - evaluation.md
-  - dsh/workspace
-  - dsh/presets
-  - dsh/managed
+  - dsh
+  - deployment.env.example
 forbidden_names:
   - node_modules
   - .git

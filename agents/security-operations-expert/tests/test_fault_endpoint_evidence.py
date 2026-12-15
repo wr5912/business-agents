@@ -8,7 +8,7 @@ import sys
 import pytest
 
 
-SCRIPT = (Path(__file__).parents[1] / "dsh/workspace/.agents/skills/fault-analysis"
+SCRIPT = (Path(__file__).parents[1] / "dsh/skills/fault-analysis"
           / "scripts/endpoint-evidence.py")
 
 

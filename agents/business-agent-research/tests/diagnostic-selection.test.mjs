@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { chooseDiagnosticCheck } from '../dsh/managed/diagnostic-proposal/selection.mjs'
+import { chooseDiagnosticCheck } from '../dsh/profiles/web/harness-bundle/plugins/diagnostic-proposal/selection.mjs'
 
 const args = { assetId: 20 }
 const schema = { type: 'object' }

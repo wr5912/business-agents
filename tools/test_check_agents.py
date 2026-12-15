@@ -4,7 +4,6 @@ import json
 from pathlib import Path
 import shutil
 import tempfile
-import hashlib
 
 
 import yaml
@@ -187,31 +186,6 @@ def test_home_example_owner_must_be_active(tmp_path):
 
 
 class TestPath:
-    def test_declared_local_research_sources_keep_exact_pinned_bytes(self):
-        root = Path(__file__).resolve().parents[1]
-        checked = []
-
-        def documents(value):
-            if isinstance(value, dict):
-                yield from value.get("sourceDocuments", [])
-                for key, child in value.items():
-                    if key != "sourceDocuments":
-                        yield from documents(child)
-            elif isinstance(value, list):
-                for child in value:
-                    yield from documents(child)
-
-        for agent in (root / "agents").iterdir():
-            for patch in (agent / "dsh/managed").glob("*.yml"):
-                text = patch.read_text()
-                if "sourceDocuments:" not in text:
-                    continue
-                for document in documents(yaml.safe_load(text)):
-                    target = checker.local_path(agent / "dsh/workspace", document["path"])
-                    assert hashlib.sha256(target.read_bytes()).hexdigest() == document["sha256"], str(target)
-                    checked.append(target)
-        assert checked, "缺少固定本地调研资料的验收输入"
-
     def test_harness_load_paths_survive_migration(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

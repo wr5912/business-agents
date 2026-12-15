@@ -1,22 +1,22 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import { runtimeRequire } from '../dsh/managed/runtime-require.mjs'
-import { TOOL_ROUTES } from '../dsh/managed/security-operations-guard.mjs'
+import { runtimeRequire } from '../dsh/profiles/web/harness-bundle/plugins/runtime-require.mjs'
+import { TOOL_ROUTES } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
 
 const require = runtimeRequire()
 
 test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由', async () => {
   const yaml = require('js-yaml')
-  const matrix = yaml.load(readFileSync(new URL('../dsh/managed/role-tool-matrix.yaml', import.meta.url), 'utf8'))
+  const matrix = yaml.load(readFileSync(new URL('../dsh/profiles/web/harness-bundle/plugins/role-tool-matrix.yaml', import.meta.url), 'utf8'))
   const schema = yaml.DEFAULT_SCHEMA.extend(new yaml.Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: value => value }))
-  const patch = yaml.load(readFileSync(new URL('../dsh/managed/security-operations-expert.patch.yml', import.meta.url), 'utf8'), { schema })
+  const patch = yaml.load(readFileSync(new URL('../dsh/profiles/web/harness-bundle/cordis.patch.yml', import.meta.url), 'utf8'), { schema })
   const definitions = new Map(), conditions = new Map(), adapters = new Map()
   const ctx = { tools: { register(tool, options) { definitions.set(tool.name, tool); conditions.set(tool.name, options?.when) }, guard() {} },
     sessionProjections: { register: () => ({ stateOf: () => null }) },
     llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) }, on() {}, effect() {}, provide() {} }
   for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs', 'policy-preview-runtime.mjs', 'incident-response-runtime.mjs']) {
-    const plugin = await import(`../dsh/managed/${path}`)
+    const plugin = await import(`../dsh/profiles/web/harness-bundle/plugins/${path}`)
     await plugin.apply(ctx)
   }
   const delegates = patch.flatMap(item => item.insert ?? [])
@@ -35,7 +35,7 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
 
 test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', () => {
   const { load, DEFAULT_SCHEMA, Type } = require('js-yaml')
-  const seed = load(readFileSync(new URL('../dsh/managed/web-profile.seed.patch.yml', import.meta.url), 'utf8'))
+  const seed = load(readFileSync(new URL('../dsh/profiles/web/cordis.patch.yml', import.meta.url), 'utf8'))
   const declaration = seed.flatMap(item => item.insert ?? []).find(item => item.id === 'mcp-session-manager')
   assert.equal(declaration.name, 'file:///opt/harness-native-mcp/index.mjs')
   const { config } = declaration
@@ -62,7 +62,7 @@ test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', 
     'get_correlate_incident', 'get_correlate_incident_judgements', 'prepare_threat_evidence', 'submit_threat_judgement', 'get_threat_judgement_report', 'get_composition_run', 'get_composition_artifact', 'get_composition_details',
   ] })
   assert.equal(server('threat-schedule'), undefined)
-  const matrix = load(readFileSync(new URL('../dsh/managed/role-tool-matrix.yaml', import.meta.url), 'utf8'))
+  const matrix = load(readFileSync(new URL('../dsh/profiles/web/harness-bundle/plugins/role-tool-matrix.yaml', import.meta.url), 'utf8'))
   const readonlyResource = matrix.parent_direct_tools['threat-readonly-resources']['threat-compositions']
   assert.equal(readonlyResource, 'get_correlate_incident_judgements')
   assert.deepEqual(matrix.parent_direct_tools.mcp['threat-compositions'],
@@ -70,16 +70,16 @@ test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', 
   assert.deepEqual(matrix.parent_direct_tools.mcp['threat-compositions'], TOOL_ROUTES.threatAnalysis)
   assert.ok(TOOL_ROUTES.deniedThreatWrites.every(name => matrix.denied_mcp_tools.includes(name)))
   assert.ok(!TOOL_ROUTES.policyResponse.includes('mcp__policy-response__get_correlate_incident'))
-  const skill = readFileSync(new URL('../dsh/workspace/.agents/skills/threat-analysis/SKILL.md', import.meta.url), 'utf8')
+  const skill = readFileSync(new URL('../dsh/skills/threat-analysis/SKILL.md', import.meta.url), 'utf8')
   assert.match(skill, /统一使用 `threat-compositions` 分组/u)
   const rows = skill.split('\n').filter(line => line.startsWith('|'))
   assert.ok(rows.some(row => row.includes('`get_correlate_incident`') && row.includes('`judgeStatus: "NONE"`')))
   assert.ok(rows.some(row => row.includes('`get_correlate_incident_judgements`') && row.includes('`incidentId`')))
-  const reference = readFileSync(new URL('../dsh/workspace/.agents/skills/threat-analysis/references/tool-contract.md', import.meta.url), 'utf8')
+  const reference = readFileSync(new URL('../dsh/skills/threat-analysis/references/tool-contract.md', import.meta.url), 'utf8')
   assert.match(skill, /\]\(references\/tool-contract\.md#提交研判\)/u)
   assert.match(reference, /^## 提交研判$/mu)
   assert.doesNotMatch(`${skill}\n${reference}`, /list_mcp_resource_templates|read_mcp_resource/u)
-  const patch = load(readFileSync(new URL('../dsh/managed/security-operations-expert.patch.yml', import.meta.url), 'utf8'),
+  const patch = load(readFileSync(new URL('../dsh/profiles/web/harness-bundle/cordis.patch.yml', import.meta.url), 'utf8'),
     { schema: DEFAULT_SCHEMA.extend(new Type('tag:yaml.org,2002:js', { kind: 'scalar', construct: value => value })) })
   const plugins = patch.flatMap(item => item.insert ?? [])
   assert.ok(plugins.some(item => item.id === 'preset-security-operations-threat-analysis'))

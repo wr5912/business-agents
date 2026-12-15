@@ -4,7 +4,7 @@ import ts from 'typescript'
 const reports = ['security-report-runtime', 'inspection-preparation-runtime']
 const check = process.argv.includes('--check')
 const id = 'security-operations-expert'
-const directory = new URL(`../agents/${id}/dsh/managed/`, import.meta.url)
+const directory = new URL(`../agents/${id}/dsh/profiles/web/harness-bundle/plugins/`, import.meta.url)
 for (const name of reports) {
   const source = new URL(name + '.ts', directory)
   const output = new URL(name + '.mjs', directory)
