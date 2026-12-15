@@ -62,6 +62,8 @@ export function renderIncidentResponse(report) {
   })
   return [
     `📌 **${plain(report.incidentId, 32)}｜${plain(report.verdict, 14)}${report.target ? `｜${plain(report.target, 48)}` : ''}**`,
+    ...(report.status === 'ready' && report.judgementId && alternatives.length
+      ? [`已只读核对事件详情与同案研判原文，当前有效研判：${plain(report.judgementId, 84)}。`] : []),
     '', immediate.length ? '⚡ **立即处置**' : '**处置状态**',
     ...(immediate.length ? immediate : [noImmediate(report, alternatives.length > 0)]),
     ...(alternatives.length ? ['', '🔍 **处置能力候选（仅核对，未下发）**', ...alternatives] : []),

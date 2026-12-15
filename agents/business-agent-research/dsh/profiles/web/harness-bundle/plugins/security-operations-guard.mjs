@@ -1,3 +1,4 @@
+import { readReview, readRole } from './research-routing.mjs'
 import { specialistTools, consult } from './research-specialists.mjs'
 /**
  * business-agent-research 的 DSH 原生单调 Guard。
@@ -1143,6 +1144,14 @@ ${message}` : message)
         return delivery ? closeThreatBatch(next(), delivery.text, request.signal) : next()
       }
     }
+    if (direct && turn.user.data.content?.every(part => part.type === 'text') && !specifiedThreatIncident(text) && text !== ORDERED_THREAT_REQUEST) {
+      const route = readReview({ turn, text, canonical: canonicalName, receipt: toolReceipt, say,
+        pending: hasQueuedHuman(agent) || request.signal?.aborted,
+        emit: (name, args) => available(name)
+          ? blocksStream([{ type: 'tool-call', id: `call_${randomUUID().replaceAll('-', '')}`, name, arguments: JSON.stringify(args) }])
+          : say('本次所需的专业核对或查询能力不可用，已停止办理。') })
+      if (route) return route
+    }
     if (direct ? text !== ORDERED_THREAT_REQUEST && !specifiedThreatIncident(text) : !text.includes(ORDERED_THREAT_REQUEST)) return next()
     return (async function* () {
       const state = stateFor(agent, turn, step.signal)
@@ -1393,6 +1402,7 @@ ${message}` : message)
     const role = tool === POLICY_COMPOSITION || tool === previewTool || tool === confirmTool ? 'policy_configuration'
       : tool === 'mcp__policy-response-acceptance__emergency_action' ? 'emergency_action'
       : tool === THREAT_SUBMIT && ['result_v2','repair_v2'].includes(decodeThreatOutcome(exec.arguments?.outcome)?.kind) ? 'threat_analysis'
+      : readRole(tool) ? readRole(tool).replaceAll('-', '_')
       : tool === responseTool ? 'incident_response'
       : tool === 'asset_onboarding' && ['commit','discover'].includes(exec.arguments?.action) ? 'asset_onboarding'
       : tool?.startsWith('mcp__troubleshooting-compositions__diagnose_') ? 'fault_analysis'
@@ -1403,6 +1413,10 @@ ${message}` : message)
       ? threatReview(turn, exec.arguments?.run_id, exec.callId).review
       : turn?.events.findLast(e=>e.seq>turn.user.seq && e.type==='tool/call' && e.data.name===`specialist_${role}`)
     const receipt = turn && toolReceipt(turn, call)
+    if (readRole(tool)) {
+      const review = toolPayload(receipt)
+      if (review?.role !== readRole(tool) || !review.child || review.authority !== false || !review.analysis?.trim()) return `请先由 specialist_${role} 完成本轮专业核对。`
+    }
     if (!receipt || receipt.isError || receipt.source?.kind!=='tool' || receipt.source.callId!==call.data.callId || hasQueuedHuman(exec.agent)) return `请先由 specialist_${role} 完成本轮专业核对，核实原始授权后再继续。`
   })
   // 常规巡检和已核实批次的首步由原生插件生成；也必须经专职子会话复核。

@@ -23,6 +23,7 @@ const legacyAddresses = ['srcIp', 'dstIp']
 // DSH 原生工具使用 JSON Schema 子集；一对地址字段的互斥、非空及地址格式由执行入口校验。
 const parameters = { type: 'object', additionalProperties: false, properties: {
   ...addressFields,
+  catalogOnly: { type: 'boolean', const: true, description: '仅咨询或刷新在线 ACL 新增防火墙目录时单独传 true，不与地址、协议、端口混传。' },
   srcIp: { ...ipv4, description: '旧形态兼容：须与 dstIp 配对，且不传地址数组。' },
   dstIp: { ...ipv4, description: '旧形态兼容：须与 srcIp 配对，且不传地址数组。' },
   protocol: { type: 'string', description: '已知的协议名，未知时省略。' },
@@ -57,6 +58,10 @@ const fault = code => Object.assign(new Error(code), { code })
 export function policyCandidateInput(input) {
   if (!object(input) || Object.keys(input).some(key => !Object.hasOwn(parameters.properties, key))) {
     throw new Error('只接受已声明的流量地址、协议和目的端口。')
+  }
+  if (Object.hasOwn(input, 'catalogOnly')) {
+    if (input.catalogOnly !== true || Object.keys(input).length !== 1) throw new Error('仅查目录时须单独传 catalogOnly: true。')
+    return { catalogOnly: true }
   }
   const addresses = policyAddresses(input, legacyAddresses)
   const { protocol, port } = input
@@ -236,16 +241,21 @@ export async function verifyPolicyFirewall(manager, deviceId, exec) {
 async function candidateSearch(manager, input, exec) {
   const read = readThrough(manager, exec), details = new Map()
   const { sourceAddresses, destinationAddresses, ...service } = input
-  const path = isSingleIpPair(input)
-    ? await lookupPath(read, { srcIp: sourceAddresses[0], dstIp: destinationAddresses[0], ...service })
-    : { ids: [], status: 'not_queried', reason: 'address_range_outside_single_ip_contract' }
+  const path = input.catalogOnly
+    ? { ids: [], status: 'not_queried', reason: 'catalog_only' }
+    : isSingleIpPair(input)
+      ? await lookupPath(read, { srcIp: sourceAddresses[0], dstIp: destinationAddresses[0], ...service })
+      : { ids: [], status: 'not_queried', reason: 'address_range_outside_single_ip_contract' }
   exec.signal.throwIfAborted()
   const catalog = await lookupCatalog(read)
   exec.signal.throwIfAborted()
   const diagnostics = { path: { status: path.status, firewallCount: path.ids.length,
     ...(path.incomplete === undefined ? {} : { incomplete: path.incomplete }), ...(path.reason ? { reason: path.reason } : {}) },
     catalog: { status: catalog.status, ...(catalog.reason ? { reason: catalog.reason } : {}) } }
-  const result = (status, candidates = []) => ({ schema_version: SCHEMA_VERSION, status, candidates, diagnostics })
+  const result = (status, candidates = []) => {
+    if (input.catalogOnly) diagnostics.catalog = { excluded: [], unverified: [], ...diagnostics.catalog, checkedAt: new Date().toISOString() }
+    return { schema_version: SCHEMA_VERSION, status, candidates, diagnostics }
+  }
   if (catalog.status !== 'read') return result('fallback_unavailable')
 
   async function check(ids) {
@@ -285,7 +295,7 @@ async function candidateSearch(manager, input, exec) {
 export function apply(ctx) {
   ctx.tools.register({
     name: candidateTool,
-    description: '未指定执行防火墙时，按已解析的流量地址只读查候选。两端各为一个单 IPv4 才查路径；含网段或多个地址时只列在线 ACL 新增设备。目录候选须人工选定。不预览、不建单、不执行。',
+    description: '只读咨询在线 ACL 新增防火墙清单时仅传 catalogOnly: true，不查路径、不要求选设备。未指定执行防火墙的规则按已解析的流量地址只读查候选。两端各为一个单 IPv4 才查路径；含网段或多个地址时只列在线 ACL 新增设备。目录候选须人工选定。不预览、不建单、不执行。',
     parameters, output, timeoutMs: 120_000, isConcurrencySafe: () => true,
     execute(args, exec) {
       const input = policyCandidateInput(args)

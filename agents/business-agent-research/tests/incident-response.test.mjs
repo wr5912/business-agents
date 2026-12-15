@@ -533,6 +533,20 @@ test('复合建议分开两项主机候选，逐项只读查目录，保留人�
   assert.ok(f.guard('ask_user_question'))
 })
 
+test('同地址异名只能报告身份有歧义，并注明只读核对的研判', async () => {
+  const f = harness(undefined, detail(), history([isolationAdvice(namedIsolation)]))
+  const { plan } = await f.prepare()
+  const { actionKey } = plan.alternatives[0]
+  const deviceId = 'test-directory'
+  f.record(candidates, { actionKey }, wire([{ mode: 'device', value: deviceId }]))
+  f.record(agentList, { deviceId }, wire([{ ip: namedTarget.ip, hostname: 'other-host', agentId: '005' }]))
+  const shown = (await f.stream()).find(chunk => chunk.type === 'text-delta')?.text
+  assert.match(shown, /当前有效研判：JDG-1/u)
+  assert.match(shown, /主机名不一致.*歧义.*未下发.*other-host/u)
+  assert.doesNotMatch(shown, /目录匹配/u)
+  assert.ok(f.guard(emergency, { actionKey, deviceId, stop: 'prepare' }))
+})
+
 test('按原 P1 的混合写法拆出命名终端，只读查候选而不解锁应急编排', async () => {
   const advice = isolationAdvice(`${namedIsolation}并核查两个文件的哈希与来源`)
   const f = harness(undefined, detail(), history([advice]))

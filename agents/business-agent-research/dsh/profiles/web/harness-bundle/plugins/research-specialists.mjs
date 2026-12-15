@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+
 export const name = 'research-specialists'
 export const inject = ['tools','subagents']
 export const standaloneProjection = 'native-v1'
@@ -31,13 +34,38 @@ function evidenceOf({events,user},id) {
   if (!msg || msg.isError || msg.source?.kind!=='tool' || msg.source.callId!==id) throw Error('缺少本轮同案取证回执')
   return msg.content.filter(b=>b.type==='text').map(b=>b.text).join('\n')
 }
-export async function consult(ctx,exec,role,args) {
+// 运行时在每个已绑定岗位的只读预设上投影最终模型；必须在首步准备前选定同一路由。
+function projectedPreset(preset) {
+  const source = readFileSync(new URL(`../presets/${preset}/agent.cordis.yml`, import.meta.url), 'utf8')
+  const { parseEntryYaml } = createRequire('/opt/dsh/apps/cli/package.json')('@deepseek-ai/cordis-plugin-include')
+  return parseEntryYaml(source)
+}
+function specialization(preset, load) {
+  const bindings = load(preset).filter(row => row?.id === 'harness-model-binding')
+  const row = bindings[0], selection = row?.config?.selection
+  const valid = value => typeof value === 'string' && !!value.trim()
+  if (bindings.length !== 1 || row.disabled || row.name !== 'file:///opt/harness-model-runtime/model-binding-runtime.mjs'
+    || row.config?.presetId !== preset || !valid(selection?.provider) || !valid(selection?.model)
+    || (selection.reasoningEffort !== undefined && !valid(selection.reasoningEffort))) {
+    throw Error('专岗模型绑定缺失或不一致，已停止委派')
+  }
+  const { provider, model, reasoningEffort } = selection
+  return { provider, model, ...(reasoningEffort === undefined ? {} : { reasoningEffort }) }
+}
+export async function consult(ctx,exec,role,args,load = projectedPreset) {
   const {agent,signal}=exec
   if (!Object.hasOwn(roles,role) || agent?.session.header.agentPreset!=='business-agent-research' || (agent.session.header.delegationDepth??0)!==0 || exec.parent) throw Error('仅业务智能体研究主会话可分派')
   const turn=request(agent)
   const evidence=args.receipt ? evidenceOf(turn,args.receipt) : undefined
   signal.throwIfAborted()
-  const run=await ctx.subagents.startActivation({provider:'spawn',delivery:'caller',parent:agent,agentPreset:`research-${role}`,maxDepth:ctx.subagents.resolveMaxDepth(1),label:roles[role],signal,prompt:[{type:'text',text:JSON.stringify({request:turn.text,assignment:args.task,evidence})}]})
+  const agentPreset = `research-${role}`
+  const bound = role === 'policy-configuration' || role === 'threat-analysis'
+  const run = await ctx.subagents.startActivation({
+    provider: 'spawn', delivery: 'caller', parent: agent, agentPreset,
+    ...(bound ? { agentOptions: specialization(agentPreset, load) } : {}),
+    maxDepth: ctx.subagents.resolveMaxDepth(1), label: roles[role], signal,
+    prompt: [{ type: 'text', text: JSON.stringify({ request: turn.text, assignment: args.task, evidence }) }],
+  })
   const abort=Promise.withResolvers()
   const cancel=()=>abort.reject(signal.reason)
   signal.addEventListener('abort',cancel,{once:true})
@@ -45,6 +73,9 @@ export async function consult(ctx,exec,role,args) {
     signal.throwIfAborted()
     const result=await Promise.race([run.result,abort.promise])
     signal.throwIfAborted()
+    if (result.stopReason === 'error' && result.diagnostic?.startsWith('Subagent failure (code: TRANSPORT')) {
+      throw Error('专岗服务连接失败，本轮专业核对未完成')
+    }
     if(result.stopReason!=='completed' || request(agent).user.seq!==turn.user.seq) throw Error('子任务中止或请求已变，不执行后续操作')
     const analysis=result.output.filter(b=>b.type==='text').map(b=>b.text).join('\n').trim()
     if(!analysis) throw Error('未取得业务结果')
@@ -54,11 +85,12 @@ export async function consult(ctx,exec,role,args) {
     await run.dispose()
   }
 }
-export function apply(ctx) {
+export function apply(ctx) { registerSpecialists(ctx, projectedPreset) }
+export function registerSpecialists(ctx, load) {
   for(const [role,label] of Object.entries(roles)) ctx.tools.register({
     name:entry(role),description:`委派${label}子智能体，等待专业结果。传原请求范围、约束和必要证据，禁止传凭据。返回分析或待执行草案，不代表用户授权或已提交。`,
     parameters:{type:'object',properties:{task:{type:'string',minLength:1},receipt:{type:'string',description:'本轮关联取证调用标识，固定流程提供'}},required:['task'],additionalProperties:false},
     output:{schema:{type:'object',additionalProperties:true},render:(_,value)=>[{type:'text',text:JSON.stringify(value)}]},
-    execute:(args,exec)=>consult(ctx,exec,role,args)
+    execute:(args,exec)=>consult(ctx,exec,role,args,load)
   })
 }

@@ -3,6 +3,23 @@
   reason: 语音插件离线安装直接读取此锁定依赖。已核对包锁完整性，并确认与安全运营智能体已跟踪的 Git 对象相同。期限内复核制品存储能否保持离线安装。
   expires: '2026-12-28'
 
+- id: C-REV-01
+  path: agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/incident-response-runtime.mjs
+  reason: 研究副本的先委派与同址异名核对把原有重复段分成多段。暂保留独立可加载的实现，避免跨业务引用或改写原版；期限内复查重复段和处置入口复杂度，并以只读候选与拒绝下发回归核验拆分。
+  expires: '2026-12-22'
+- id: C-REV-01
+  path: agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/incident-response-presentation.mjs
+  reason: 新增有效研判来源说明后研究副本与原版仍有两段相同的展示逻辑。暂保留独立渲染以免影响原版，期限内复核公共展示逻辑的维护方式与来源回归。
+  expires: '2026-12-22'
+- id: C-REV-01
+  path: agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs
+  reason: 只读分流改变了研究版重复片段的边界。暂保留两套 Harness 的独立守卫，期限内以专岗回执和授权回归核对可收敛的逻辑。
+  expires: '2026-12-22'
+- id: C-REV-01
+  path: agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/policy-candidate-runtime.mjs
+  reason: 设备目录核对将研究版与现网版的重复片段分段。暂保留独立装载，期限内用目录刷新、预览失败和授权回归核对可收敛的逻辑。
+  expires: '2026-12-22'
+
 - id: C-SSOT-06
   path: agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-ui-html/lib/client.js
   reason: 业务 Harness 按 Profile 直接装载的固定第三方 DSH 客户端，本仓无生成源码。保留主线对报告与资产预览的修复，期限内按来源记录复查。

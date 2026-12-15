@@ -105,7 +105,10 @@ export function classifyRecommendations(recommendations) {
   if (items.length > 16) throw new Error('原处置建议超出交付范围')
   const rows = deduplicate(items)
   return { manual: rows.filter(item => !item.actionKey), immediate: rows.filter(item => item.confirmLabel),
-    alternatives: rows.filter(item => item.actionKey && !item.confirmLabel) }
+    alternatives: rows.filter(item => item.actionKey && !item.confirmLabel).map(item => {
+      const hostname = recommendations[item.recommendation]?.target?.host_name
+      return typeof hostname === 'string' && hostname.trim() ? { ...item, expectedHostname: hostname.trim() } : item
+    }) }
 }
 
 function currentJudgement(detail) {
@@ -288,6 +291,10 @@ function alternativeReceipt(item, rows, candidateName, agentListName) {
   if (!matches.length) return { ...item, state: 'blocked', reason: '当前执行点未匹配到该研判目标的受管终端；未下发' }
   if (matches.length !== 1) return { ...item, state: 'selection', reason: '有多个终端匹配研判地址，需核对身份；未下发' }
   const limit = item.actionKey === 'host-selfblock-net' ? '仅本机限网，非摘网' : '未验证入站方向与目的端口的实际限制效果'
+  const hostname = typeof matches[0].hostname === 'string' ? matches[0].hostname.trim() : ''
+  if (item.expectedHostname && hostname && hostname.toLowerCase() !== item.expectedHostname.toLowerCase()) {
+    return { ...item, state: 'unknown', reason: `地址相同，但主机名不一致，终端身份有歧义，需人工核实；${limit}；执行未验证、未下发。目录主机名：${hostname}` }
+  }
   return { ...item, state: 'listed', reason: `按研判主机地址匹配到一个受管终端；${limit}；执行未验证、未下发` }
 }
 
@@ -615,7 +622,17 @@ export function apply(ctx, _config, dependencies = {}) {
       || (event.type === 'user/message' && event.data?.source?.kind === 'user'))
     const ids = [...new Set(turn.request.match(/\bINC-\d{8}-\d{6}\b/gu) ?? [])]
     const judgements = [...new Set(turn.request.match(/\bJDG-[A-Za-z0-9_-]{1,80}\b/gu) ?? [])]
-    if (!last && ids.length === 1 && judgements.length <= 1 && request.tools?.some(tool => tool.name === responseTool)) {
+    const reviewer = 'specialist_incident_response'
+    const reviewed = last?.type === 'tool/result' && turn.events.some(event => event.type === 'tool/call'
+      && event.data.name === reviewer && event.data.callId === last.data.message?.toolCallId)
+    if ((!last || reviewed) && ids.length === 1 && judgements.length <= 1 && hasTool(request, responseTool)) {
+      if (step.agent.session.header.agentPreset === 'business-agent-research') {
+        const stop = () => blocksStream([{ type: 'text', text: '未完成本轮事件处置范围核对，已停止办理。' }])
+        if (hasNewInput(step.agent) || step.signal?.aborted || !hasTool(request, reviewer)) return stop()
+        if (!last) return toolCall(reviewer, { task: '核对本轮事件编号、指定研判编号、只读限制及禁止事项。只返回范围和约束，主会话将查询同案记录，不自行查报告或生成操作。' })
+        const row = pairs(turn).find(item => item.name === reviewer && item.seq === last.seq)
+        if (!row || row.error || row.value?.role !== 'incident-response' || row.value.authority !== false || !row.value.child || !row.value.analysis?.trim()) return stop()
+      }
       const args = { mode: 'prepare', incidentId: ids[0], ...(judgements[0] ? { judgementId: judgements[0] } : {}) }
       return toolCall(responseTool, args)
     }

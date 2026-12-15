@@ -88,6 +88,52 @@ test('原生定义仅注册候选工具；拒绝非法端点、协议、端口�
   assert.deepEqual(f.calls, [])
 })
 
+test('独立目录输入必须明确为 true，不接受混入规则条件或其他动作', () => {
+  const f = fixture()
+  assert.equal(f.tool.parameters.properties.catalogOnly.const, true)
+  for (const args of [{}, { catalogOnly: false }, { catalogOnly: 'true' }, { catalogOnly: true, ...query },
+    { catalogOnly: true, ...addressQuery() }, { catalogOnly: true, port: 443 }, { catalogOnly: true, protocol: 'tcp' },
+    { catalogOnly: true, operation: 'DELETE' }]) assert.throws(() => f.run(args))
+  assert.deepEqual(f.lists, [])
+  assert.deepEqual(f.calls, [])
+})
+
+test('独立目录只列去重后的在线防火墙，保留排除和未核实原因，每次刷新重新核对', async () => {
+  let first = true
+  const f = fixture({ directory: template(body([11, 11, 22, 33, 44].map(id => mapping(id)))),
+    details: id => id === 22 ? asset(id, first ? 'offline' : 'online') : id === 33 ? asset(id, 'unknown')
+      : id === 44 ? asset(id, 'online', 'switch') : asset(id) })
+  const before = await f.run({ catalogOnly: true })
+  assert.equal(before.status, 'fallback_manual')
+  assert.deepEqual(before.diagnostics.path, { status: 'not_queried', reason: 'catalog_only', firewallCount: 0 })
+  assert.deepEqual(candidateIds(before), ['11'])
+  const { catalog } = before.diagnostics
+  assert.equal(catalog.status, 'verification_incomplete')
+  assert.equal(new Date(catalog.checkedAt).toISOString(), catalog.checkedAt)
+  assert.deepEqual(catalog.excluded, [{ assetId: '22', reason: 'offline' }, { assetId: '44', reason: 'not_firewall' }])
+  assert.deepEqual(catalog.unverified, [{ assetId: '33', reason: 'asset_online_unverified' }])
+  assert.deepEqual(JSON.parse(f.tool.output.render({}, before)[0].text), before)
+  first = false
+  assert.deepEqual(candidateIds(await f.run({ catalogOnly: true })), ['11', '22'])
+  assert.deepEqual(f.lists, [POLICY, READONLY, POLICY, READONLY])
+  assert.deepEqual(detailIds(f), [11, 22, 33, 44, 11, 22, 33, 44])
+  assert.ok(f.calls.every(call => [CATALOG, DETAIL].includes(call.operation)))
+})
+
+test('独立目录仅在完整核实后报空，缺页不可冒充没有设备', async () => {
+  for (const total of [0, 1]) {
+    const f = fixture({ directory: template(body([], { total })) })
+    const result = await f.run({ catalogOnly: true })
+    assert.equal(result.status, total ? 'fallback_unavailable' : 'no_candidates')
+    assert.equal(result.diagnostics.catalog.status, total ? 'unavailable' : 'verified')
+    assert.deepEqual(result.candidates, [])
+    assert.deepEqual(result.diagnostics.catalog.excluded, [])
+    assert.deepEqual(result.diagnostics.catalog.unverified, [])
+    assert.ok(Number.isFinite(Date.parse(result.diagnostics.catalog.checkedAt)))
+    assert.deepEqual(f.lists, [POLICY])
+  }
+})
+
 test('UNKNOWN/不完整图路径仍可推荐唯一候选，忽略确知不支持的路径资产且不读无关详情', async () => {
   const f = fixture({ path: paths([['asset:33', 'asset:11'], ['asset:11']]) })
   const result = await f.run({ ...query, protocol: 'tcp', port: 443 })

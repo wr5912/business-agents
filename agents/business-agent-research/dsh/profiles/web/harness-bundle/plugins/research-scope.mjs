@@ -8,10 +8,10 @@ const sources = {
   'security-inspection': {'soc-readonly':[...inventory,'get_admin_baseline_report_latest','get_soc_asset_vulnerabilities'],'inspection-compositions':['get_composition_run','get_composition_details']},
   'threat-analysis': {'threat-compositions':['get_correlate_incident','get_threat_judgement_report']},
   'fault-analysis': {'soc-readonly':[...inventory,'get_soc_asset_vulnerabilities'],'troubleshooting-compositions':['get_composition_run','get_composition_details']},
-  'policy-configuration': {'policy-response':['get_admin_dispatch_task_by_id','get_admin_dispatch_task_tracking','get_admin_dispatch_task_input_fields','get_ingest_dispatch_dispatchable_devices']},
+  'policy-configuration': {},
   'asset-onboarding': {'soc-readonly':inventory},
   'host-command': {'soc-readonly':inventory}, 'host-policy': {'soc-readonly':inventory},
-  'incident-response': {'threat-compositions':['get_threat_judgement_report']},
+  'incident-response': {},
   'emergency-action': {'policy-response':['get_resp_action_defs','get_resp_actions_executions_by_id']},
   'playbook-impact-assessment': {}
 }
@@ -20,6 +20,8 @@ export function apply(ctx, {role}) {
   const permitted = agent => {
     const header = agent?.session?.header
     if (header?.delegationDepth !== 1 || header.agentPreset !== `research-${role}`) return []
+    // 两类范围核对只读委派输入；主会话独立取得资产与研判原始回执。
+    if (role === 'incident-response' || role === 'policy-configuration') return []
     const names = role === 'threat-analysis' ? ['skill', 'read'] : ['skill']
     for (const [group, ops] of Object.entries(sources[role])) {
       for (const op of ops) {
@@ -48,7 +50,15 @@ export function apply(ctx, {role}) {
     }
   })
   const releases = new WeakMap()
+  // 首步在 pre-step 之前已经冻结工具目录，纯分析岗须从子会话创建时就隐藏工具。
+  const analysisOnly = role === 'incident-response' || role === 'policy-configuration'
+  ctx.on('agent/created', ({agent}) => {
+    if (analysisOnly && agent.session.header.agentPreset === `research-${role}`) {
+      releases.set(agent, agent.ctx.tools.restrict({ allow: [] }))
+    }
+  })
   ctx.on('agent/pre-step', ({agent},next) => {
+    if (analysisOnly && releases.has(agent)) return next()
     releases.get(agent)?.()
     const allow = permitted(agent).filter(id => ctx.tools.get(id,agent))
     releases.set(agent,agent.ctx.tools.restrict({allow}))

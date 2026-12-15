@@ -12,6 +12,8 @@ const model = 'offline-acl-fixture', provider = 'offline-acl', baseURL = 'https:
 const group = 'policy-response-acceptance', operation = 'policy_change'
 const original = `mcp__${group}__${operation}`, legacy = `${original}_legacy`, oldObject = `${original}_prior`
 const candidateTool = 'discover_policy_firewalls', askTool = 'ask_user_question'
+const reviewTool = 'specialist_policy_configuration'
+const policyReview = { tool: reviewTool, args: { task: '仅核对本轮策略范围和限制，不执行操作。' } }
 const selected = 'fixture-firewall-a', alternate = 'fixture-firewall-b'
 const firewallName = '示例防火墙', firewallIp = '203.0.113.24'
 const input = { deviceId: selected, sourceIp: '192.0.2.41', destinationIp: '198.51.100.82',
@@ -112,7 +114,7 @@ const errorValue = event => JSON.parse(outputText(event).replace(/^Error: /u, ''
 const answer = (id, selected, extra = {}) => ({ answers: [{ id, selected, ...extra }] })
 const positive = question => answer(question.id, [question.options[0].label])
 
-// 真实 DSH AgentLoop、ToolRuntime、MCP 适配、守卫、会话投影和问答；只合成模型 SSE、MCP 来源与人的面板选择。
+// 真实 DSH AgentLoop、ToolRuntime、MCP 适配、守卫、会话投影和问答；只合成模型 SSE、只读专岗、MCP 来源与人的面板选择。
 // 不加载真实 DSH 主页、模型凭据或 SOC，不调用发布/联调实例。
 test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
   const { Context } = await load('cordis')
@@ -182,6 +184,17 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
     return next()
   })
   await ctx.plugin({ name: 'offline-policy-mcp-source', inject: ['tools'], apply(inner) {
+    // 守卫必须真实装载；只读专岗由下方的原生测试工具承接，不启动外部子会话。
+    inner.provide('subagents', { startActivation() { assert.fail('离线夹具禁止真实子会话') } })
+    inner.tools.register({ name: reviewTool, description: '离线策略专岗，只核对范围，不授权或执行。',
+      parameters: object(['task'], { task: scalar('string') }),
+      output: { schema: { type: 'object', additionalProperties: true }, render: (_, value) => text(value) },
+      execute(args, exec) {
+        assert.deepEqual(args, policyReview.args)
+        assert.equal(exec.agent, run.agent)
+        return { role: 'policy-configuration', child: `offline-${exec.callId}`, authority: false, analysis: '按本轮范围核验设备，原生确认不可省略。' }
+      },
+    })
     for (const name of [original, legacy, oldObject]) {
       inner.tools.register(createMcpToolDefinition(inner, { name, rawName: operation,
         description: 'Offline composition fixture', inputSchema: { type: 'object', required: ['stop'], additionalProperties: false, properties: {
@@ -264,6 +277,7 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
     })
   } })
   await ctx.plugin(guard)
+  assert.ok(ctx.tools.get('read_cross_module_evidence'), '必须装载业务守卫')
   await ctx.plugin(candidates)
   await ctx.plugin(preview)
   ctx.on('tools/execute', (exec, next) => {
@@ -279,7 +293,9 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
     for (const turn of turns) {
       const last = turn.steps.at(-1)
       const ending = !options.malformed && (last?.tool || last?.calls?.length) ? [{ body: '离线夹具结束' }] : []
-      for (const step of [...turn.steps, ...ending]) {
+      // 纯文本和 JSON 解析失败用例无工具执行；每个实际业务轮先独立完成一次只读核对。
+      const review = !options.malformed && turn.steps.some(step => step.tool || step.calls?.length) ? [policyReview] : []
+      for (const step of [...review, ...turn.steps, ...ending]) {
         const stepCalls = (step.calls ?? (step.tool ? [step] : [])).map((item, index) => {
           const call = { ...item, id: `call-${id}-${script.length}-${index}` }
           calls.set(call.id, call)
@@ -369,6 +385,12 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
         assert.equal(result.data.turn, call.data.turn)
         return result
       })
+      assert.ok(run.requests[0].tools.some(tool => tool.function?.name === reviewTool))
+      for (const result of results(reviewTool)) {
+        assert.equal(result.data.message.isError, false)
+        assert.equal(result.data.message.source.callId, result.data.message.toolCallId)
+        assert.equal(outputValue(result).authority, false)
+      }
       assert.deepEqual(run.previews, options.previews ?? (options.request ? [options.request] : []))
       assert.deepEqual(run.writes, options.writes ?? [])
       assert.deepEqual(run.direct, options.compatibility ?? [], '未经允许的根调用不能到达 MCP 源头')
@@ -397,13 +419,13 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
     }) })
     if (!observed) return
     const [result] = observed.results(preview.previewTool)
-    assert.equal(result.data.step, steps.length)
+    assert.equal(result.data.step, 1 + steps.length)
     assert.equal(result.data.message.isError, !!options.error)
     if (options.error) assert.match(outputText(result), options.error)
     else return outputValue(result)
   }
 
-  await t.test('首个模型工具调用直接填整数；原生编排只收一次原生对象', async () => {
+  await t.test('专岗核对后首个预览调用直接填整数；原生编排只收一次原生对象', async () => {
     const output = await runPreview('first', { request, reads: 2, pathCalls: 0 })
     assert.deepEqual(output, { ...ready(request), previewInput: request,
       confirmationAvailable: false, draftMarkdown: exactDraft.split('\n\n确认后')[0] })
@@ -508,7 +530,7 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
       assert.equal(question.question, '是否下发？')
       assert.equal(question.multiSelect, false)
       assert.deepEqual(question.options.map(option => option.label), [risky ? '接受上述风险并执行下发' : '执行下发', '取消'])
-      assert.equal(state.requests.length, 2, '在原生面板等待期间不另起模型请求')
+      assert.equal(state.requests.length, 3, '在原生面板等待期间不另起模型请求')
       assert.equal(state.previews.length, 1)
       assert.deepEqual([state.writes, state.direct], [[], []], '原生问答前没有 apply 或 draft')
       const shown = state.agent.session.snapshotEvents().filter(e => e.type === 'assistant/message').map(visibleText).filter(Boolean)
@@ -677,7 +699,7 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
       steps: [callPreview(), callConfirm(markdown => markdown.replace('443', '8443')),
         callPreview(reordered), callConfirm(exactDraft), callConfirm(exactDraft)],
       answers: [(questions, state) => {
-        assert.equal(state.requests.length, 4, '直到原样展示才第一次弹框，等待期间不另起模型请求')
+        assert.equal(state.requests.length, 5, '直到原样展示才第一次弹框，等待期间不另起模型请求')
         assert.deepEqual(state.previews, [request], '重复调用未到达上游')
         assert.deepEqual([state.writes, state.direct], [[], []], '正选前无写入')
         assert.equal(questions.length, 1)
@@ -744,7 +766,7 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
       callComposition(request), callPreview(),
     ] })
     const directResults = observed.results(original)
-    assert.deepEqual(directResults.map(result => result.data.step), [1, 2, 4])
+    assert.deepEqual(directResults.map(result => result.data.step), [2, 3, 5])
     directResults.forEach(assertGuardDenied)
     const [first, repeated] = observed.results(preview.previewTool)
     assert.equal(outputValue(first).confirmationAvailable, true)
@@ -966,7 +988,7 @@ test('单条 ACL 原生预览与确认下发闭环（离线）', async t => {
   await t.test('用户 steer 主动结束挂起的原生问答，重复确认不能下发', async () => {
     const correction = '改成目的端口 8443，本次不要下发。'
     const observed = await runCase('steered', { user: userDispatch, request,
-      steps: [callPreview(), callConfirm(markdown => markdown), callConfirm(markdown => markdown)],
+      steps: [callPreview(), callConfirm(markdown => markdown), policyReview, callConfirm(markdown => markdown)],
       answers: [dispatchAnswer((_question, state, signal) => {
         state.agent.steer(llm.createUserMessage({ source: { kind: 'user' }, content: [{ type: 'text', text: correction }] }))
         assert.equal(signal.aborted, true, '新用户消息必须关闭还没有答复的面板')
