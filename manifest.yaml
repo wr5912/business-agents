@@ -1,6 +1,10 @@
 schema_version: 1
 repository: http://172.16.138.233/ai-soc/business-agents.git
 agents:
+- agent_id: business-agent-research
+  path: agents/business-agent-research
+  status: active
+  evaluation_path: agents/business-agent-research/evaluation.md
 - agent_id: security-operations-expert
   path: agents/security-operations-expert
   status: active

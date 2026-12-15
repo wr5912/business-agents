@@ -11,7 +11,7 @@ async function client(relative) {
     useMemo: run => run(), useRef: current => ({ current }), useEffect: noop, useState: initial => [initial, noop] }
   const window = { addEventListener: noop, removeEventListener: noop,
     __ModuleLoader__: { load(definition) { plugin = definition.factory(() => React) } } }
-  vm.runInNewContext(await readFile(new URL('../dsh/managed/' + relative, import.meta.url), 'utf8'), {
+  vm.runInNewContext(await readFile(new URL('../dsh/profiles/web/harness-bundle/plugins/' + relative, import.meta.url), 'utf8'), {
     window, document: { addEventListener: noop, removeEventListener: noop }, Map, Set, WeakSet,
   }, { filename: relative })
   plugin.apply({ effect: callback => callback(), locale: { register: noop }, inject: noop,

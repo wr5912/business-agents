@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { policyDispatchQuestion, policyDraftMarkdown } from '../dsh/managed/policy-dispatch-question.mjs'
-import { previewOnly } from '../dsh/managed/policy-dispatch-turn.mjs'
+import { policyDispatchQuestion, policyDraftMarkdown } from '../dsh/profiles/web/harness-bundle/plugins/policy-dispatch-question.mjs'
+import { previewOnly } from '../dsh/profiles/web/harness-bundle/plugins/policy-dispatch-turn.mjs'
 
 const input = { sessionId: 'session-test', previewRun: 'run-aaa', previewFingerprint: 'dispatch:' + 'a'.repeat(64), risky: false }
 const answer = (id, selected, extra = {}) => ({ answers: [{ id, selected, ...extra }] })

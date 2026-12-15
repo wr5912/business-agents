@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 
-const packageRoot = new URL('../dsh/managed/inspection-report-card/', import.meta.url)
+const packageRoot = new URL('../dsh/profiles/web/harness-bundle/plugins/inspection-report-card/', import.meta.url)
 const { exports } = JSON.parse(await readFile(new URL('package.json', packageRoot), 'utf8'))
 const { unpack, data, rows } = await import(new URL(exports['./soc-receipt-v1'], packageRoot).href)
 

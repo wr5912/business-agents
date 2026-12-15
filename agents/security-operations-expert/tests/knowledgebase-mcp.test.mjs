@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { createSecurityOperationsGuard } from '../dsh/managed/security-operations-guard.mjs'
+import { createSecurityOperationsGuard } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
 import { platform, platformIntegration, platformRequire } from './platform-mcp-fixture.mjs'
 
 const groupId = 'knowledgebase'
@@ -26,7 +26,7 @@ const names = Object.keys(contract)
 
 function knowledgeConnection() {
   const yaml = platformRequire('js-yaml')
-  const seed = yaml.load(readFileSync(new URL('../dsh/managed/web-profile.seed.patch.yml', import.meta.url), 'utf8'))
+  const seed = yaml.load(readFileSync(new URL('../dsh/profiles/web/cordis.patch.yml', import.meta.url), 'utf8'))
   const manager = seed.flatMap(row => row.insert ?? []).find(row => row.id === 'mcp-session-manager')
   const matching = manager.config.servers.filter(server => server.id === groupId)
   assert.equal(matching.length, 1)

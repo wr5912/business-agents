@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { createSecurityOperationsGuard } from '../dsh/managed/security-operations-guard.mjs'
-import { createGuard as createEmergencyGuard } from '../dsh/managed/emergency-action-guard.mjs'
-import { canWriteWorkspace, isWorkspacePath, resolveWorkspacePath, workspacePermission, workspaceRoot } from '../dsh/managed/workspace-boundary.mjs'
+import { createSecurityOperationsGuard } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
+import { createGuard as createEmergencyGuard } from '../dsh/profiles/web/harness-bundle/plugins/emergency-action-guard.mjs'
+import { canWriteWorkspace, isWorkspacePath, resolveWorkspacePath, workspacePermission, workspaceRoot } from '../dsh/profiles/web/harness-bundle/plugins/workspace-boundary.mjs'
 
 function withEnvironment(t, values) {
   const previous = Object.fromEntries(Object.keys(values).map(key => [key, process.env[key]]))

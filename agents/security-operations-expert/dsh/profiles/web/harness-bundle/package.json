@@ -1,0 +1,10 @@
+{
+  "name": "@hep-business/security-operations-expert",
+  "private": true,
+  "type": "module",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  }
+}
