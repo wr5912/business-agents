@@ -358,6 +358,10 @@
   reason: "本批合入的业务主线资产，本轮实测重复块 6 项、文件长度 1 项、函数长度 4 项、认知复杂度 5 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
+  path: "agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/security-operations-ui/client.js"
+  reason: "该文件由同目录 client.tsx 按锁定依赖生成，重建后与主线工作台制品产生重复块。临时保留浏览器装载入口，源文件继续纳入检查。"
+  expires: '2026-12-20'
+- id: C-REV-01
   path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-operations-ui/client.tsx"
   reason: "本批合入的业务主线资产，本轮实测重复块 8 项、文件长度 1 项、函数长度 4 项、认知复杂度 5 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'

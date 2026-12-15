@@ -37,11 +37,11 @@
       "agents/business-agent-research/tests/policy-preparation-contract.test.mjs",
       "agents/business-agent-research/tests/policy-preview-runtime.test.mjs",
       "agents/business-agent-research/tests/research-routing.test.mjs",
-      "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/inspection-report-card/test/*.test.mjs",
+      "agents/{security-operations-expert,business-agent-research}/dsh/profiles/web/harness-bundle/plugins/inspection-report-card/test/*.test.mjs",
       "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/test-threat-*.mjs",
       "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/test-source-tcp-runtime.mjs",
-      "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-operations-ui/test-notification-*.mjs",
-      "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-operations-ui/*.test.mjs"
+      "agents/{security-operations-expert,business-agent-research}/dsh/profiles/web/harness-bundle/plugins/security-operations-ui/test-notification-*.mjs",
+      "agents/{security-operations-expert,business-agent-research}/dsh/profiles/web/harness-bundle/plugins/security-operations-ui/*.test.mjs"
     ]
   }
 }
