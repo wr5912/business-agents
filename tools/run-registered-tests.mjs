@@ -6,7 +6,7 @@ import { dirname, join } from 'node:path'
 const root = dirname(import.meta.dirname)
 const registry = JSON.parse(readFileSync(join(root, '.hep/checks.json'), 'utf8'))
 const paths = globSync(registry.test_suites.node, { cwd: root }).sort()
-const build = 'tests/build-report-runtime.test.mjs'
+const build = 'tools/build-report-runtime.test.mjs'
 const nodeTests = paths.filter(path => path.endsWith('.mjs') && path !== build)
 const pythonTests = paths.filter(path => path.endsWith('.py'))
 assert.ok(paths.includes(build) && nodeTests.length && pythonTests.length, '业务测试登记缺少构建、Node 或 Python 用例')

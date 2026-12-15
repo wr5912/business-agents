@@ -28,7 +28,7 @@
     "node": [
       "tools/**/test_*.py",
       "agents/security-operations-expert/tests/**/test_*.py",
-      "tests/build-report-runtime.test.mjs",
+      "tools/build-report-runtime.test.mjs",
       "agents/security-operations-expert/tests/*.test.mjs",
       "agents/business-agent-research/tests/security-operations-guard.test.mjs",
       "agents/business-agent-research/tests/delegation-presentation.test.mjs",
