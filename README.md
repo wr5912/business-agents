@@ -14,7 +14,7 @@
 | `tools/` | 仓库资产维护工具 |
 
 - 安全运营智能体的[故障排查 FAQ](agents/security-operations-expert/troubleshooting.md)
-- 安全运营智能体的[基于黑名单的快速研判设计](agents/security-operations-expert/基于黑名单的快速研判设计.md)（未实施）
+- 安全运营智能体的[基于黑名单的快速研判设计](agents/security-operations-expert/docs/基于黑名单的快速研判设计.md)（未实施）
 
 托管与独立智能体使用同一套 DSH 原生 MCP 发现、调用、资源与重连机制。Harness 保存服务 ID、分组与工具选择；托管实例从平台当前登记动态取得连接参数及凭据，宿主回环服务通过平台 MCP 出口访问，不把现场 IP 固定在 Harness。独立实例使用目标环境的本地配置。分组 Token 由平台生成，保存分组即可取得连接。MCP 服务框架、LFX 和组合执行器由 `harness-engineering-platform` 维护并在平台端运行；用户组合、服务配置、Run 与实例状态由 `harness-engineering-platform-data` 管理，配置和开发方法由 `platform-manager-dsh-home` 维护。Harness 保持文件形式，不存入数据库。
 
