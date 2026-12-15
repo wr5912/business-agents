@@ -104,21 +104,45 @@ test('同一待办入口直接调用真实工具，未获授权或空队列时�
 
   events.push({ type: 'turn/start', seq: 9, data: { turn: 5 } }, { ...events.at(-1), seq: 10,
     data: { ...events.at(-1).data, id: 'specified-full' } })
-  request.tools.push({ name: 'skill' })
+  request.tools.push({ name: 'skill' }, { name: 'read' }, { name: 'specialist_threat_analysis' })
   await hooks.get('agent/pre-step')({ ...step, turn: 5 }, () => {})
-  assert.equal((await stream()).name, prepare)
+  const record = (tool, text, code) => {
+    const call = { type: 'tool/call', seq: events.length + 1, data: {
+      turn: 5, step: 1, name: tool.name, callId: tool.id, arguments: tool.arguments,
+    } }
+    events.push(call)
+    appendThreatReceipt(events, call, text, { code })
+  }
+  const full = await stream()
+  assert.equal(full.name, prepare)
+  const evidence = { ok: true, result: { incident_id, run_id, claim_status: 'claimed', status: 'full' } }
   await executors.reduceRight((next, hook) => () => hook({
     name: prepare, arguments: { incident_id }, agent, signal,
-  }, next), () => ({ structuredContent: { ok: true, result: {
-    incident_id, run_id, claim_status: 'claimed', status: 'full',
-  } } }))()
+  }, next), () => ({ structuredContent: evidence }))()
+  record(full, JSON.stringify(evidence))
   const skill = await stream()
   assert.equal(skill.name, 'skill')
-  await executors.reduceRight((next, hook) => () => hook({ name: 'skill', arguments: { name: 'threat-analysis' }, agent, signal }, next),
-    () => ({ isError: false }))()
-  assert.deepEqual(restrictions, [{ allow: [submit, artifact] }])
-  events.push({ type: 'tool/call', seq: 11, data: { name: skill.name, callId: skill.id } },
-    { type: 'tool/result', seq: 12, data: { message: { toolCallId: skill.id, isError: false } } })
+  assert.deepEqual(JSON.parse(skill.arguments), { name: 'threat-analysis' })
+  record(skill, '研判技能正文')
+  assert.deepEqual(restrictions, [])
+  const read = await stream()
+  const file_path = '/var/lib/dsh/skills/threat-analysis/references/tool-contract.md'
+  assert.equal(read.name, 'read')
+  assert.deepEqual(JSON.parse(read.arguments), { file_path })
+  const readExec = { name: read.name, callId: read.id, arguments: { file_path }, agent, signal }
+  assert.ok(guards.every(guard => guard(readExec) === undefined))
+  for (const bad of [{ arguments: { path: file_path } }, { arguments: { file_path: '/tmp/other.md' } }, { callId: 'unrelated' }]) {
+    assert.ok(guards.some(guard => guard({ ...readExec, ...bad })))
+  }
+  const noReceipt = await stream()
+  assert.match(noReceipt.text, /未能读取威胁研判工具合同.*停止提交/u)
+  await executors.reduceRight((next, hook) => () => hook(readExec, next), () => ({ isError: false }))()
+  record(read, '研判工具合同正文')
+  assert.deepEqual(restrictions, [{ allow: [submit, artifact, 'specialist_threat_analysis'] }])
+  const review = await stream()
+  assert.equal(review.name, 'specialist_threat_analysis')
+  assert.equal(JSON.parse(review.arguments).receipt, full.id)
+  record(review, '同案判断')
   let modelCalls = 0
   const invoke = hooks.get('llm/stream')(Object.freeze({ ...request }), async function* () { modelCalls++ })
   for await (const _chunk of invoke) assert.fail('预期由原生模型接续')
@@ -141,6 +165,10 @@ test('同一待办入口直接调用真实工具，未获授权或空队列时�
   await submitReply('original', { kind: 'result_v2', decision: {} }, {
     status: 'validation_failed', prepare_run_id: run_id, run_id: 'failed-run', repair_field: 'facts', error: '事实引用不完整',
   })
+  const revisedReview = await stream()
+  assert.equal(revisedReview.name, 'specialist_threat_analysis')
+  assert.equal(JSON.parse(revisedReview.arguments).receipt, full.id)
+  record(revisedReview, '同案复核')
   for await (const _chunk of hooks.get('llm/stream')(Object.freeze({ ...request }), async function* () { modelCalls++ })) assert.fail()
   assert.equal(modelCalls, 2)
   await submitReply('repair', { kind: 'repair_v2', failed_run_id: 'failed-run', patch: { facts: [] } }, {
@@ -390,14 +418,15 @@ test('序号研判只认实际展示的同批候选并核对原取证', async ()
   let sent = 0
   const call = (agent, name, args) => hooks.reduceRight((next, hook) => () => hook({ agent, name, callId: `c-${sent}`, arguments: args }, next), () => {
     sent++
-    if (name === submit) return { sent }
-    return { structuredContent: { ok: true, result: { incident_id: args.incident_id, status: 'full', claim_status: 'claimed', run_id: `evidence-${sent}` } } }
+    if (name === submit) return { sent, structuredContent: { ok: true, result: { status: 'completed' } } }
+    return { structuredContent: { ok: true, result: { incident_id: args.incident_id, status: 'fast', claim_status: 'claimed', run_id: `evidence-${sent}` } } }
   })()
   assert.match((await call(makeAgent('按资产汇总，共两条。'), prepare, { incident_id: second })).error.message, /没有可核对.*本轮未认领/u)
   const agent = makeAgent(`## 待研判候选（按显示顺序）\n\n1. ${first} — 2026-01-01 08:23:00\n2. ${second} — 2026-01-01 08:22:00`)
   assert.match((await call(agent, prepare, { incident_id: second })).error.message, /顺序.*本次未认领/u)
   assert.equal(sent, 0)
   assert.equal((await call(agent, prepare, { incident_id: first })).structuredContent.result.incident_id, first)
+  assert.match((await call(agent, prepare, { incident_id: second })).error.message, /先结束当前案件/u)
   assert.match((await call(agent, submit, { run_id: 'failed-submit', outcome: { kind: 'fast' } })).error.message, /原取证回执/u)
   assert.equal((await call(agent, submit, { run_id: 'evidence-1', outcome: { kind: 'fast' } })).sent, 2)
   assert.equal((await call(agent, prepare, { incident_id: second })).structuredContent.result.incident_id, second)
@@ -475,7 +504,7 @@ test('序号研判只认实际展示的同批候选并核对原取证', async ()
 test('研判对象和证据并集不合规时未派发，另一案仍可提交', async () => {
   const hooks = []
   apply({ tools: { guard() {} }, on: (name, hook) => { if (name === 'tools/execute') hooks.push(hook) } })
-  const agent = activeRequest('研判事件 INC-20260101-000001、INC-20260101-000002 和 INC-20260101-000003')
+  const agent = activeRequest('请继续之前的研判，按原取证回执提交。')
   const events = agent.session.snapshotEvents()
   const name = 'mcp__threat-compositions__submit_threat_judgement'
   const run = 'run-11111111-1111-4111-8111-111111111111'
@@ -668,9 +697,9 @@ test('已核验的请求共用待办选案、同案提交与停止规则', async
     assert.equal((await invoke(agent, prepare, { incident_id: second })).isError, true)
     const run_id = 'run-frozen'
     await invoke(agent, prepare, { next_pending: true }, { ok: true, result: { incident_id: second,
-      status: 'full', claim_status: 'claimed', run_id } })
+      status: 'fast', claim_status: 'claimed', run_id } })
     assert.equal((await invoke(agent, prepare, { next_pending: true })).isError, true)
-    const args = { run_id, outcome: { kind: 'result_v2', decision: {} } }
+    const args = { run_id, outcome: { kind: 'fast' } }
     const result = { ok: true, result: { status: 'unknown' } }
     assert.deepEqual((await invoke(agent, submit, args, result)).structuredContent, result)
     assert.equal((await invoke(agent, submit, args)).isError, true)
@@ -846,14 +875,16 @@ test('手工研判只调用实际注册的原生编排，旧委派、本地工�
   }))
   assert.ok(TOOL_ROUTES.deniedThreatWrites.some(name => actualNames.get(name) !== name))
   const registered = new Set([...actualNames.values(), ...disabled])
-  let decide, created
+  const guards = []
+  const decide = exec => guards.map(hook => hook(exec)).find(Boolean)
+  let created
   const restrictions = new Map()
   for (const agent of [root, child]) agent.ctx = { tools: { restrict(value) {
     restrictions.set(agent, value)
     return () => restrictions.delete(agent)
   } } }
   apply({
-    tools: { guard: hook => { decide = hook }, get: name => registered.has(name) ? {} : undefined },
+    tools: { guard: hook => guards.push(hook), get: name => registered.has(name) ? {} : undefined },
     mcpSessionManager: {
       sourceStatus: () => undefined,
       resolveTool: (source, operation) => actualNames.get(`mcp__${source}__${operation}`),

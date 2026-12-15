@@ -20,7 +20,7 @@ export function apply(ctx, {role}) {
   const permitted = agent => {
     const header = agent?.session?.header
     if (header?.delegationDepth !== 1 || header.agentPreset !== `research-${role}`) return []
-    const names = ['skill']
+    const names = role === 'threat-analysis' ? ['skill', 'read'] : ['skill']
     for (const [group, ops] of Object.entries(sources[role])) {
       for (const op of ops) {
         const id = ctx.mcpSessionManager.resolveTool(group,op)
@@ -32,6 +32,20 @@ export function apply(ctx, {role}) {
   ctx.tools.guard(exec => {
     if (!permitted(exec.agent).includes(exec.name)) return '子角色仅允许本领域已登记的只读工具'
     if (exec.name === 'skill' && exec.arguments?.name !== role) return '不能跨领域加载技能'
+    if (exec.name === 'read') {
+      const args = exec.arguments
+      if (args?.file_path !== '/var/lib/dsh/skills/threat-analysis/references/tool-contract.md'
+        || Object.keys(args).length !== 1) return '只允许读取威胁研判技能的工具合同'
+      const events = exec.agent.session.snapshotEvents()
+      const boundary = events.findLast(event => event.type === 'turn/start' || event.type === 'turn/end')
+      const skill = boundary?.type === 'turn/start' && events.findLast(event => event.seq > boundary.seq
+        && event.type === 'tool/call' && event.data.name === 'skill')
+      const receipt = skill && events.find(event => event.seq > skill.seq && event.type === 'tool/result'
+        && event.data.message?.toolCallId === skill.data.callId && event.data.message.source?.kind === 'tool'
+        && event.data.message.source.callId === skill.data.callId)?.data.message
+      if (!receipt || receipt.isError || !receipt.content?.some(part => part.type === 'text' && part.text?.trim()))
+        return '请先成功加载威胁研判技能'
+    }
   })
   const releases = new WeakMap()
   ctx.on('agent/pre-step', ({agent},next) => {
