@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { apply, createSecurityOperationsGuard, TOOL_ROUTES, visibleToolsForDepth } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
+import { runtimeRequire } from '../dsh/profiles/web/harness-bundle/plugins/runtime-require.mjs'
+import { apply, createSecurityOperationsGuard, inject, TOOL_ROUTES, visibleToolsForDepth } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
 import { selectTroubleshootingRun } from '../dsh/profiles/web/harness-bundle/plugins/security-report-source.mjs'
 
 const reportNotice = '原件已核验，见下方下载地址和按钮'
@@ -751,29 +752,102 @@ test('report artifacts are transferred by the export tool, not loaded into model
   assert.equal(guard.decide({ ...call, arguments: { ...call.arguments, artifactId: 'summary' } }), undefined)
 })
 
-test('both fault starts overwrite relative times from the trusted message clock', async () => {
+test('两类排故都要求调用参数提交来自原消息的历史时间窗', async () => {
   const observers = new Map()
-  apply({ tools: { guard() {} }, on: (event, fn) => observers.set(event, fn) })
+  let prompt
+  apply({ tools: { guard() {} }, on: (event, fn) => observers.set(event, fn),
+    inject: (_services, install) => install({ systemPrompt: { context: value => { prompt = value } } }) })
   const execute = observers.get('tools/execute')
   const timestamp = Date.parse('2026-11-20T22:30:00+08:00')
   for (const [raw, request] of [
     ['diagnose_business_access', '排查192.0.2.2访问192.0.2.8的 TCP/8080 最近三小时为什么失败。'],
     ['diagnose_device_offline', '对刚才第一台离线设备，用查到的观察设备分析最近 3 小时的情况。'],
   ]) {
-    const call = { agent: activeRequest(request, timestamp), name: `mcp__troubleshooting-compositions__${raw}`,
-      arguments: { from: '2026-01-01T00:00:00Z', to: '2026-01-01T01:00:00Z' } }
-    await execute(call, () => {
-      assert.deepEqual(call.arguments, { from: '2026-11-20T11:30:00.000Z', to: '2026-11-20T14:30:00.000Z' })
-    })
+    const call = { agent: activeRequest(request, timestamp), name: `mcp__troubleshooting-compositions__${raw}` }
+    assert.match(prompt.text({ agent: call.agent }), /2026-11-20T11:30:00\.000Z/u)
+    for (const args of [{}, { from: '2026-01-01T00:00:00Z', to: '2026-01-01T01:00:00Z' }]) {
+      const denied = await execute({ ...call, arguments: args }, () => assert.fail('历史窗口有误的调用不得派发'))
+      assert.equal(denied.isError, true)
+      assert.match(denied.error.message, /原消息时间/u)
+    }
+    const args = Object.freeze({ from: '2026-11-20T19:30:00+08:00', to: '2026-11-20T22:30:00+08:00' })
+    const accepted = Object.freeze({ ...call, arguments: args })
+    assert.equal(await execute(accepted, () => accepted.arguments), args)
   }
   const ambiguous = { agent: activeRequest('排查最近三小时和过去两小时的失败', timestamp),
     name: 'mcp__troubleshooting-compositions__diagnose_business_access', arguments: {} }
   assert.equal((await execute(ambiguous, () => assert.fail('must not start with ambiguous history'))).isError, true)
-  const detail = { agent: activeRequest('核对这个缺口', timestamp),
-    name: 'mcp__troubleshooting-compositions__get_composition_details', arguments: { run_id: 'run-fixture', node_id: 'node-1' } }
-  await execute(detail, () => assert.equal(detail.arguments.limit, 1))
-  detail.arguments = { ...detail.arguments, offset: 10, limit: 50 }
-  await execute(detail, () => assert.deepEqual(detail.arguments, { run_id: 'run-fixture', node_id: 'node-1', offset: 10, limit: 5 }))
+})
+
+test('巡检和排故的具名节点明细须显式提交分页范围', async () => {
+  const observers = new Map()
+  apply({ tools: { guard() {} }, on: (event, fn) => observers.set(event, fn) })
+  const execute = observers.get('tools/execute')
+  const query = { run_id: 'run-fixture', node_id: 'node-1', offset: 10 }
+  for (const group of ['inspection-compositions', 'troubleshooting-compositions']) {
+    const detail = { agent: activeRequest('核对这个缺口'), name: `mcp__${group}__get_composition_details` }
+    for (const limit of [undefined, 0, 1.5, '1', 6, 50]) {
+      const result = await execute({ ...detail, arguments: { ...query, limit } }, () => assert.fail('无效分页不得派发'))
+      assert.equal(result.isError, true)
+    }
+    for (const limit of [1, 5]) {
+      const call = Object.freeze({ ...detail, arguments: { ...query, limit } })
+      assert.equal(await execute(call, () => call.arguments), call.arguments)
+    }
+    const parent = { ...detail, parent: { callId: 'report' }, arguments: { ...query, limit: 50 } }
+    assert.deepEqual(await execute(parent, () => parent.arguments), { ...query, limit: 50 })
+  }
+})
+
+test('DSH 原生派发只把已通过检查的故障参数交给工具正文', async t => {
+  const require = runtimeRequire()
+  const { Context } = require('@deepseek-ai/cordis')
+  const { SystemPrompt } = require('@deepseek-ai/dsh-system-prompt')
+  const { ToolRuntime } = require('@deepseek-ai/dsh-tools')
+  const { ToolStep } = require('@deepseek-ai/dsh-tools/pipeline')
+  const { apply: applyNative } = require('@deepseek-ai/dsh-tool-registry-native')
+  const { createScope } = require('@deepseek-ai/dsh-scope')
+  const ctx = new Context(), calls = [], presented = new Map()
+  const name = 'mcp__troubleshooting-compositions__diagnose_business_access'
+  const services = await ctx.plugin({ name: 'fault-native-fixture', apply(inner) {
+    new SystemPrompt(inner, {})
+    new ToolRuntime(inner)
+    applyNative(inner)
+    inner.provide('mcpSessionManager', { resolveTool: (group, raw) => `mcp__${group}__${raw}` })
+    inner.provide('llm', {})
+    inner.on('tools/pre-execute', (exec, next) => {
+      presented.set(exec.token, structuredClone(exec.arguments))
+      return next()
+    })
+    inner.tools.register({ name, description: '只记录合成输入的排故工具',
+      parameters: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } } },
+      output: { schema: { type: 'object' }, render: () => [] },
+      execute(args, exec) {
+        assert.deepEqual(args, presented.get(exec.token))
+        calls.push(args)
+        return { ok: true }
+      },
+    })
+  } })
+  const guard = await ctx.plugin({ name: 'fault-native-guard', inject, apply: inner => apply(inner) })
+  const agent = activeRequest('排查192.0.2.2访问192.0.2.8的 TCP/8080 最近半小时为什么失败。', Date.parse('2026-11-20T14:30:00.000Z'))
+  agent.id = 'fault-fixture'
+  agent.session.id = agent.id
+  const scope = createScope(ctx, agent)
+  agent.ctx = scope.ctx
+  t.after(async () => { await scope.dispose(); await guard.dispose(); await services.dispose(); await ctx.fiber.dispose() })
+  const invoke = async (id, args) => {
+    const signal = new AbortController().signal, toolStep = ToolStep.capture(ctx.tools, agent)
+    const batch = await ctx.tools.execute({ agent, signal, toolStep, calls: [{ id, name, arguments: JSON.stringify(args) }] })
+    return batch.results[0].result
+  }
+  const denied = await invoke('missing-window', {})
+  assert.equal(denied.isError, true)
+  assert.match(denied.error.message, /原消息时间/u)
+  assert.deepEqual(calls, [])
+  const args = { from: '2026-11-20T14:00:00.000Z', to: '2026-11-20T14:30:00.000Z' }
+  assert.equal((await invoke('exact-window', args)).isError, false)
+  assert.deepEqual(calls, [args])
 })
 
 test('开发实例的受信项目工作区允许写入，验证工作区和受保护路径仍拒绝', () => {
@@ -810,9 +884,12 @@ test('a port reply keeps the intermittent symptom window tied to the earlier req
     },
   })
   const call = { agent, name: 'mcp__troubleshooting-compositions__diagnose_business_access', arguments: {} }
-  await observers.get('tools/execute')(call, () => {
-    assert.deepEqual(call.arguments, { from: '2026-11-20T14:00:00.000Z', to: '2026-11-20T14:30:00.000Z' })
-  })
+  const execute = observers.get('tools/execute')
+  const denied = await execute(call, () => assert.fail('端口补答不能省略原时间窗口'))
+  assert.equal(denied.isError, true)
+  assert.match(denied.error.message, /2026-11-20T14:00:00\.000Z/u)
+  const args = { from: '2026-11-20T14:00:00.000Z', to: '2026-11-20T14:30:00.000Z' }
+  assert.equal(await execute({ ...call, arguments: args }, () => args), args)
 })
 
 test('主会话的 Skill 切换不阻断已注册 MCP、定时任务及用户后续问题', () => {

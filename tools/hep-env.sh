@@ -54,10 +54,9 @@ hep_env_pick() {
 
 HEP_NODE="$(hep_env_pick "${HEP_NODE:-${HARNESS_NODE:-}}" \
   "${HARNESS_PROGRAM_ROOT:-}/.hep/toolchain/installed/node/bin/node" \
-  "${HARNESS_PROGRAM_ROOT:-}/runtime/node/bin/node" \
   "$hep_env_root/.hep/state/node/bin/node" \
   "$(command -v node 2>/dev/null || true)")" || {
-  echo "找不到 Node.js。请设置 HEP_NODE，或准备 runtime/node/bin/node。" >&2
+  echo "找不到 Node.js。请设置 HEP_NODE，或准备程序仓 .hep/toolchain/installed/node/bin/node。" >&2
   return 2
 }
 HEP_NODE=$(hep_env_absolute "$HEP_NODE")

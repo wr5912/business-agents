@@ -16,6 +16,7 @@ import tempfile
 HOOKS = ".hep/hooks/"
 LOCAL_ENTRY = "tools/hep_check.py"
 HOOK_NAMES = ("hep-check", "pre-commit", "commit-msg", "pre-push")
+MINIMUM_CHECKER_VERSION = (1, 0, 5)
 
 
 def git(root, *arguments):
@@ -77,8 +78,22 @@ def release(root):
                 or launcher.resolve() != launcher
                 or not launcher.is_file() or not os.access(launcher, os.X_OK)):
             raise ValueError(f"hep-check 版本包无效：{path}")
+        if tuple(int(part) for part in info["version"].split(".")) < MINIMUM_CHECKER_VERSION:
+            continue
         return launcher
     return None
+
+
+def workspace_checker(root):
+    if root.parent.name != "manager-workspace" or root.name != "business-agents":
+        return None
+    workspace = root.parent.parent
+    if not (workspace / ".hep/sources.json").is_file():
+        return None
+    runner = workspace / "harness-engineering-platform/scripts/check/runner.mts"
+    if not runner.is_file():
+        raise ValueError("五仓工作区缺少程序仓检查入口")
+    return [os.environ.get("HEP_NODE") or "node", str(runner)]
 
 
 def check_assets(root):
@@ -132,15 +147,25 @@ def run(root, arguments):
         status = check_assets(root)
         if status:
             return status
-    checker = release(root)
+    manual = command not in {"pre-commit", "commit-msg", "pre-push"}
+    if manual and any(arg == "--root" or arg.startswith("--root=") for arg in arguments):
+        raise ValueError("仓库入口固定检查所属 Git 仓库")
+    checker = workspace_checker(root)
+    if not checker:
+        launcher = release(root)
+        if launcher:
+            checker = [str(launcher)]
     if checker:
         checks = hooks.get(command, arguments)
         if command == "commit-msg":
             checks = [*checks, arguments[1]]
-        return subprocess.call([str(checker), "--root", str(root), *checks])
+        return subprocess.call([*checker, "--root", str(root), *checks])
     if command == "--version":
         print("hep-check local (完整版版本包未安装)")
         return 0
+    if manual:
+        minimum = ".".join(map(str, MINIMUM_CHECKER_VERSION))
+        raise ValueError(f"完整检查需要 hep-check {minimum} 或更新版本，请设置 HEP_CHECK_HOME")
     return deferred_checks(root, command, arguments)
 
 
