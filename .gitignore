@@ -27,6 +27,10 @@ screenshots/
 *.log
 *.tsbuildinfo
 
+# 原生 Harness 插件的运行库随智能体或变体版本保存。
+!/agents/*/dsh-home/profiles/*/harness-bundle/plugins/**/lib/
+!/agents/*/variants/VAR-*/dsh-home/profiles/*/harness-bundle/plugins/**/lib/
+
 # 语音唤醒制品按 SHA-256 从数据工作区制品库物化。
 /agents/*/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/sherpa-onnx-wasm-kws-main.data
 /agents/*/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/sherpa-onnx-wasm-kws-main.wasm
