@@ -2,8 +2,8 @@ import { createHash } from 'node:crypto'
 import { isIP } from 'node:net'
 import { injectJsonData } from './business-html.mjs'
 
-const faultReportSource = 'business:business-agent-research'
-export const FAULT_REPORT_TEMPLATE_PATH = 'agents/business-agent-research/dsh/skills/fault-analysis/assets/fault-diagnosis.html'
+const faultReportSource = 'business:security-operations-expert'
+export const FAULT_REPORT_TEMPLATE_PATH = 'agents/security-operations-expert/dsh-home/skills/fault-analysis/assets/fault-diagnosis.html'
 const rendererScript = /<script data-fault-renderer>([\s\S]*?)<\/script>/u
 const runtimeScript = /<script data-fault-runtime>([\s\S]*?)<\/script>/u
 const records = value => Array.isArray(value)

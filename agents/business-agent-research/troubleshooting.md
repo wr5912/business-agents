@@ -20,7 +20,7 @@
 2. 核对实例配置的 `SECURITY_NOTIFICATIONS_NATS_URL` 和 `SECURITY_NOTIFICATIONS_SUBJECTS`。默认主题为 `notify.ws.incident`，现场以实际发布和订阅配置为准。检查实例所在网络能否连接配置的 NATS 地址，在实例日志中查找 `security notifications NATS URL invalid`、`security notifications NATS connection error` 和 `security notifications NATS error`。请发布方核实近期正常投递的时间、主题、`type`、`user_names` 和事件 ID。实例使用实时订阅，连接恢复后以新投递或实例已有持久记录复测。
 3. 修改实际生效的配置。平台托管实例通过 `hep-lab/manager-workspace/harness-engineering-platform-data/config/deployment.yaml` 的 `runtimeEnvironment` 设置变量，该配置作用于采用此部署配置的实例。独立部署在安装目录的 `config/deployment.env` 设置，执行 `./standalone_agent_launcher restart` 并核对启动结果。平台侧按实例管理入口预览并重载目标实例，再核对实例实际环境和源码版本。
 
-变量的默认值和填写说明见 [deployment.env.example](deployment.env.example)，完整路径为 `hep-lab/manager-workspace/business-agents/agents/business-agent-research/deployment.env.example`。插件装载和配置映射见 [cordis.patch.yml](dsh/profiles/web/harness-bundle/cordis.patch.yml)，完整路径为 `hep-lab/manager-workspace/business-agents/agents/business-agent-research/dsh/profiles/web/harness-bundle/cordis.patch.yml`。
+变量的默认值和填写说明见 [deployment.env.example](deployment.env.example)，完整路径为 `hep-lab/manager-workspace/business-agents/agents/business-agent-research/deployment.env.example`。插件装载和配置映射见 [cordis.patch.yml](dsh-home/profiles/web/harness-bundle/cordis.patch.yml)，完整路径为 `hep-lab/manager-workspace/business-agents/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/cordis.patch.yml`。
 
 ### 复测
 

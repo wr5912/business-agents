@@ -22,7 +22,7 @@ candidate_sha256_at_preview: 0e4c461e9c4f929a67cf6262f157e9ba7cb2602b40d651e9b65
 source_id: source-80c0b333-fb0b-4a11-a36f-883c06c4ce6b
 source_fingerprint: 1f62a06b2a511693b3732dd133dde1c7005ea8dce2f3b17d5de7a83d7c2e73bc
 source_path: lib/client.js
-target_path: dsh/profiles/web/harness-bundle/plugins/dsh-decision-engine/lib/client.js
+target_path: dsh-home/profiles/web/harness-bundle/plugins/dsh-decision-engine/lib/client.js
 expected_source_sha256: 24861ab7cbe7b0c6cd1f95ad48ce6cb12906a8650e807ff8b6aa23a98663b96b
 expected_target_sha256: null
 operation: tasks/assembly-preview

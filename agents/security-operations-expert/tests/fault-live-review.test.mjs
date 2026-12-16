@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { createFaultLogReader, reviewLiveAccess } from '../dsh/profiles/web/harness-bundle/plugins/fault-live-review.mjs'
+import { createFaultLogReader, reviewLiveAccess } from '../dsh-home/profiles/web/harness-bundle/plugins/fault-live-review.mjs'
 
 const sourceIp = '192.0.2.17', targetIp = '192.0.2.21', port = 443, sourcePort = 41180
 const end = Date.parse('2026-11-30T08:00:01.000Z')

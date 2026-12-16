@@ -3,7 +3,7 @@ import { readFile } from 'node:fs/promises'
 import test from 'node:test'
 import vm from 'node:vm'
 
-const source = await readFile(new URL('../dsh/profiles/web/harness-bundle/plugins/dsh-ui-html/lib/client.js', import.meta.url), 'utf8')
+const source = await readFile(new URL('../dsh-home/profiles/web/harness-bundle/plugins/dsh-ui-html/lib/client.js', import.meta.url), 'utf8')
 const marker = '<meta name="dsh-ui-presentation" content="embedded">'
 const card = { callId: 'layout-fixture', meta: { status: 'static', html: `<head>${marker}</head>`, presentation: { schema: 'fault-chat/v1' } } }
 const plain = value => JSON.parse(JSON.stringify(value))

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import test from 'node:test'
 
-const packageRoot = new URL('../dsh/profiles/web/harness-bundle/plugins/inspection-report-card/', import.meta.url)
+const packageRoot = new URL('../dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/', import.meta.url)
 const { exports } = JSON.parse(readFileSync(new URL('package.json', packageRoot)))
 const { decodeInspectionReceipt, inspectionRequestErrorText } = await import(new URL(exports['./inspection-receipt-v1'], packageRoot).href)
 const block = value => ({ type: 'text', text: JSON.stringify(value) })

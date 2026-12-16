@@ -2,10 +2,10 @@ import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import { runInNewContext } from 'node:vm'
 import test from 'node:test'
-import { createFaultReportArtifacts, describeFaultReportTemplate } from '../dsh/profiles/web/harness-bundle/plugins/fault-report-artifacts.mjs'
-import { mergeAccessChecks } from '../dsh/profiles/web/harness-bundle/plugins/fault-field-verification.mjs'
+import { createFaultReportArtifacts, describeFaultReportTemplate } from '../dsh-home/profiles/web/harness-bundle/plugins/fault-report-artifacts.mjs'
+import { mergeAccessChecks } from '../dsh-home/profiles/web/harness-bundle/plugins/fault-field-verification.mjs'
 
-const template = await readFile(new URL('../dsh/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
+const template = await readFile(new URL('../dsh-home/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
 
 function render(report, receipts = [], standalone = false) {
   const payload = { textContent: JSON.stringify({ report, receipts }) }

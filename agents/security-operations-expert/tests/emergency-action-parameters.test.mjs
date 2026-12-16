@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { validateEmergencyActionParameters } from '../dsh/profiles/web/harness-bundle/plugins/emergency-action-contract/parameters.mjs'
+import { validateEmergencyActionParameters } from '../dsh-home/profiles/web/harness-bundle/plugins/emergency-action-contract/parameters.mjs'
 
 const schema = {
   required: ['name', 'count'],

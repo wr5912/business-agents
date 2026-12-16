@@ -12,11 +12,11 @@ import {createScope} from '@deepseek-ai/dsh-scope'
 import {createMcpToolDefinition} from '@deepseek-ai/dsh-mcp-client'
 import {isolateAssetState} from './asset-test-state.mjs'
 import {assetWorkbookBytes} from './asset-xlsx-fixture.mjs'
-import {apply as applyGuard, inject as injectGuard} from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
+import {apply as applyGuard, inject as injectGuard} from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
 
 await isolateAssetState()
 const {apply, inject, GROUP_ID, latestShowUi, htmlMatchesPreview, priorPreview, normalizeTaskId} =
-  await import(process.env.ASSET_RUNTIME_PATH || '../dsh/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.mjs')
+  await import(process.env.ASSET_RUNTIME_PATH || '../dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.mjs')
 
 async function fixture(t, {denied = false, showError = false, withoutUi = false, showStatus = 'presented', wrongUiId = false, discovery, omitInitialDiscovery = false, inventorySnapshot, taskContract = {type: 'string'}, query, start, replay, compositionReplies = {}, inventory = {}, direct, attachmentStream} = {}) {
   const sid = replay?.header.id ?? 'session-asset-native-' + randomUUID(), evidence = 'b'.repeat(64)

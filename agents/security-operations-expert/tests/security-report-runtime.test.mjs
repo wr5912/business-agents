@@ -7,9 +7,9 @@ import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { runtimeRequire } from '../dsh/profiles/web/harness-bundle/plugins/runtime-require.mjs'
-import { apply, inject } from '../dsh/profiles/web/harness-bundle/plugins/security-report-runtime.mjs'
-import { buildInspectionCard, dispatchEventToInput, eventFor } from '../dsh/profiles/web/harness-bundle/plugins/inspection-report-card/model.mjs'
+import { runtimeRequire } from '../dsh-home/profiles/web/harness-bundle/plugins/runtime-require.mjs'
+import { apply, inject } from '../dsh-home/profiles/web/harness-bundle/plugins/security-report-runtime.mjs'
+import { buildInspectionCard, dispatchEventToInput, eventFor } from '../dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/model.mjs'
 
 const require = runtimeRequire()
 const { Context } = require('@deepseek-ai/cordis')
@@ -438,7 +438,7 @@ test('常规与深度巡检从同次明细生成业务审计原件和独立打�
     const [audit, printing] = f.saved
     const reportBody = audit.data.toString('utf8')
     const reportSha = createHash('sha256').update(audit.data).digest('hex')
-    const template = readFileSync(new URL('../dsh/skills/security-inspection/assets/security-inspection.html', import.meta.url), 'utf8')
+    const template = readFileSync(new URL('../dsh-home/skills/security-inspection/assets/security-inspection.html', import.meta.url), 'utf8')
     const script = template.match(/<script>([\s\S]*?)<\/script>/u)[1]
     assert.match(reportBody, /inspection-results-dialog/u)
     assert.doesNotMatch(reportBody, /固定无害报告/u)

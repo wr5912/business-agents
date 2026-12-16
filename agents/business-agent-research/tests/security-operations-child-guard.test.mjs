@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { apply } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-child-guard.mjs'
+import { apply } from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-child-guard.mjs'
 
 function fixture(role) {
   let guard

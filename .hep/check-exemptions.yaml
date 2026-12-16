@@ -1,408 +1,408 @@
 - id: C-DATA-01
-  path: agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/vendor/talk-sdk-web-0.1.1.tgz
+  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/vendor/talk-sdk-web-0.1.1.tgz
   reason: 语音插件离线安装直接读取此锁定依赖。已核对包锁完整性，并确认与安全运营智能体已跟踪的 Git 对象相同。期限内复核制品存储能否保持离线安装。
   expires: '2026-12-28'
 
 - id: C-REV-01
-  path: agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/incident-response-runtime.mjs
+  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/incident-response-runtime.mjs
   reason: 研究副本的先委派与同址异名核对把原有重复段分成多段。暂保留独立可加载的实现，避免跨业务引用或改写原版；期限内复查重复段和处置入口复杂度，并以只读候选与拒绝下发回归核验拆分。
   expires: '2026-12-22'
 - id: C-REV-01
-  path: agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/incident-response-presentation.mjs
+  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/incident-response-presentation.mjs
   reason: 新增有效研判来源说明后研究副本与原版仍有两段相同的展示逻辑。暂保留独立渲染以免影响原版，期限内复核公共展示逻辑的维护方式与来源回归。
   expires: '2026-12-22'
 - id: C-REV-01
-  path: agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs
+  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs
   reason: 只读分流改变了研究版重复片段的边界。暂保留两套 Harness 的独立守卫，期限内以专岗回执和授权回归核对可收敛的逻辑。
   expires: '2026-12-22'
 - id: C-REV-01
-  path: agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/policy-candidate-runtime.mjs
+  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/policy-candidate-runtime.mjs
   reason: 设备目录核对将研究版与现网版的重复片段分段。暂保留独立装载，期限内用目录刷新、预览失败和授权回归核对可收敛的逻辑。
   expires: '2026-12-22'
 
 - id: C-SSOT-06
-  path: agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-ui-html/lib/client.js
+  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-ui-html/lib/client.js
   reason: 业务 Harness 按 Profile 直接装载的固定第三方 DSH 客户端，本仓无生成源码。保留主线对报告与资产预览的修复，期限内按来源记录复查。
   expires: '2026-12-14'
 
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/asset-onboarding-presentation.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-presentation.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 103 项、嵌套深度 16 项、文件长度 1 项、函数长度 8 项、认知复杂度 40 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts"
   reason: "本批合入的业务主线资产，本轮实测重复块 67 项、嵌套深度 3 项、文件长度 1 项、函数长度 5 项、认知复杂度 24 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/asset-workbook.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/asset-workbook.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 8 项、嵌套深度 10 项、文件长度 1 项、函数长度 1 项、认知复杂度 11 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/attachment-reader/attachment-read.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/attachment-read.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/attachment-reader/index.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/index.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/attachment-reader/policy-fields.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/policy-fields.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 4 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/attachment-reader/policy-headers.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/policy-headers.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/attachment-reader/session-attachments.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/session-attachments.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-extract.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-extract.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 3 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-xml.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-xml.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/attachment-reader/zip-reader.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/zip-reader.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/business-html.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/business-html.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/device-status-runtime.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/device-status-runtime.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 3 项、嵌套深度 1 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/diagnosis-runtime.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/diagnosis-runtime.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、函数长度 1 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/diagnosis-runtime.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/diagnosis-runtime.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、函数长度 1 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/diagnostic-proposal/selection.d.mts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/diagnostic-proposal/selection.d.mts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/diagnostic-proposal/selection.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/diagnostic-proposal/selection.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-decision-engine/scripts/migrate-profile.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-decision-engine/scripts/migrate-profile.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-decision-engine/src/credential-refs.js"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-decision-engine/src/credential-refs.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-think-zh/client.js"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-think-zh/client.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、函数长度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/kws-capture-worklet.js"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/kws-capture-worklet.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/kws-worker.js"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/kws-worker.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/sherpa-onnx-kws.js"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/sherpa-onnx-kws.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/build.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/build.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/analyze-fixture.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/analyze-fixture.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/bench-asr.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/bench-asr.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 2 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/bench-echo-gate.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/bench-echo-gate.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/check-anchors.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/check-anchors.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/list-voices.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/list-voices.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/prefetch.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/prefetch.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 6 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/smoke-client.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/smoke-client.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/verify.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/verify.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/aec.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/aec.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 1 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr-host.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr-host.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 4 项、函数长度 3 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr-remote.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr-remote.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 1 项、函数长度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 3 项、文件长度 1 项、函数长度 4 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/audio-worklet.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/audio-worklet.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/background.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/background.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/client.tsx"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/client.tsx"
   reason: "业务仓合并前的既有资产，本轮实测重复块 2 项、嵌套深度 9 项、文件长度 1 项、函数长度 9 项、认知复杂度 12 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/emotion.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/emotion.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/fixture-recorder.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/fixture-recorder.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/index.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/index.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、文件长度 1 项、函数长度 2 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/kws/audio-capture.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/kws/audio-capture.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/kws/keyword-tokens.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/kws/keyword-tokens.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/kws/sherpa-kws-engine.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/kws/sherpa-kws-engine.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/kws/types.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/kws/types.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/models.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/models.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 5 项、函数长度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/resample.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/resample.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/security.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/security.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/segmenter.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/segmenter.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/send-command.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/send-command.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/sense-worker.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/sense-worker.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-check.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-check.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-config.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-config.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-settings.tsx"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-settings.tsx"
   reason: "业务仓合并前的既有资产，本轮实测重复块 2 项、函数长度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/settings-form.tsx"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/settings-form.tsx"
   reason: "业务仓合并前的既有资产，本轮实测重复块 2 项、嵌套深度 1 项、文件长度 1 项、函数长度 5 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/speech-summary.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/speech-summary.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/strings.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/strings.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-local.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-local.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 3 项、函数长度 2 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-queue.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-queue.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 12 项、函数长度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-remote.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-remote.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-vits-worker.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-vits-worker.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 2 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/voice-remote.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/voice-remote.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/wakeword.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/wakeword.ts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/emergency-action-contract/parameters.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/emergency-action-contract/parameters.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/emergency-action-guard.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/emergency-action-guard.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/emergency-confirmation-runtime.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/emergency-confirmation-runtime.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/input-target-resolution.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/input-target-resolution.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 1 项、嵌套深度 1 项、函数长度 2 项、认知复杂度 6 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/inspection-preparation-runtime.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-preparation-runtime.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 1 项、嵌套深度 5 项、函数长度 3 项、认知复杂度 4 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/inspection-preparation-runtime.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-preparation-runtime.ts"
   reason: "本批合入的业务主线资产，本轮实测重复块 1 项、嵌套深度 5 项、函数长度 3 项、认知复杂度 4 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/inspection-report-card/advice.d.mts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/advice.d.mts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/inspection-report-card/advice.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/advice.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、函数长度 1 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/inspection-report-card/client.entry.js"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/client.entry.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项、函数长度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/inspection-report-card/client.js"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/client.js"
   reason: "业务仓合并前的既有资产，本轮实测重复块 3 项、嵌套深度 3 项、函数长度 4 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/inspection-report-card/diagnostic-evidence.d.mts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/diagnostic-evidence.d.mts"
   reason: "业务仓合并前的既有资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/inspection-report-card/diagnostic-evidence.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/diagnostic-evidence.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/inspection-report-card/presentation.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/presentation.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/model-output-budget.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/model-output-budget.mjs"
   reason: "迁移期保留 DSH 流式事件的首包耗时及用量计数，用于核对研判时延。限期复核流事件分支和重复度量。"
   expires: '2026-12-15'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/operation-result-delivery.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/operation-result-delivery.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 5 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/policy-preview-failure.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/policy-preview-failure.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 2 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs"
   reason: "迁移期保留本轮用户请求、原生投递回执和同案提交的逐项校验。限期结合真实研判验证复核分支与重复度量。"
   expires: '2026-12-15'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-operations-ui/client.js"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/client.js"
   reason: "本批合入的业务主线资产，本轮实测重复块 6 项、文件长度 1 项、函数长度 4 项、认知复杂度 5 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/security-operations-ui/client.js"
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/client.js"
   reason: "该文件由同目录 client.tsx 按锁定依赖生成，重建后与主线工作台制品产生重复块。临时保留浏览器装载入口，源文件继续纳入检查。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-operations-ui/client.tsx"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/client.tsx"
   reason: "本批合入的业务主线资产，本轮实测重复块 8 项、文件长度 1 项、函数长度 4 项、认知复杂度 5 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-operations-ui/notification-actions.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/notification-actions.ts"
   reason: "本批合入的业务主线资产，本轮实测重复块 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-operations-ui/test-notification-actions.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/test-notification-actions.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-report-download/client.js"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-report-download/client.js"
   reason: "本批合入的业务主线资产，本轮实测重复块 5 项、函数长度 3 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-report-runtime.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-report-runtime.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 31 项、嵌套深度 15 项、文件长度 1 项、函数长度 4 项、认知复杂度 7 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-report-runtime.ts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-report-runtime.ts"
   reason: "本批合入的业务主线资产，本轮实测重复块 29 项、嵌套深度 15 项、文件长度 1 项、函数长度 4 项、认知复杂度 7 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-report-source.d.mts"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-report-source.d.mts"
   reason: "本批合入的业务主线资产，本轮实测重复块 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-report-source.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-report-source.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 6 项、嵌套深度 1 项、认知复杂度 11 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/source-tcp-runtime.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/source-tcp-runtime.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 6 项、嵌套深度 2 项、函数长度 2 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/test-source-tcp-runtime.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/test-source-tcp-runtime.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/test-threat-report-download.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/test-threat-report-download.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 4 项、函数长度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-09'
 - id: C-REV-01
@@ -422,38 +422,38 @@
   reason: "干净基线与原样迁移后的文件均含 1 个重复块和 1 项 Python 复杂度问题。保留同案过滤行为以校验后续编排迁移。"
   expires: '2026-12-15'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/threat-report-download.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-report-download.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 6 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/workspace-boundary.mjs"
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/workspace-boundary.mjs"
   reason: "业务仓合并前的既有资产，本轮实测重复块 2 项、嵌套深度 3 项、认知复杂度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
   expires: '2026-12-20'
 - id: C-REV-01
-  path: agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/policy-preview-runtime.mjs
+  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/policy-preview-runtime.mjs
   reason: 主线的新策略与故障证据处理包含超阈值函数或分支，合并保留接口及行为，待独立拆分。
   expires: '2026-12-20'
 - id: C-REV-01
-  path: agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs
+  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs
   reason: 主线的新策略与故障证据处理包含超阈值函数或分支，合并保留接口及行为，待独立拆分。
   expires: '2026-12-20'
 - id: C-REV-01
-  path: agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/fault-field-verification.mjs
+  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/fault-field-verification.mjs
   reason: 主线的新策略与故障证据处理包含超阈值函数或分支，合并保留接口及行为，待独立拆分。
   expires: '2026-12-20'
 - id: C-REV-01
-  path: agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/fault-report-artifacts.mjs
+  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/fault-report-artifacts.mjs
   reason: 主线的新策略与故障证据处理包含超阈值函数或分支，合并保留接口及行为，待独立拆分。
   expires: '2026-12-20'
 - id: C-REV-01
-  path: agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/speech-control.tsx
+  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/speech-control.tsx
   reason: 主线语音交互包含长函数或与模拟 Harness 的重复块，暂保留原生界面装载和行为，待核对复用边界。
   expires: 2026-12-11
 - id: C-REV-01
-  path: agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-reply.ts
+  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-reply.ts
   reason: 主线语音交互包含长函数或与模拟 Harness 的重复块，暂保留原生界面装载和行为，待核对复用边界。
   expires: '2026-12-20'
 - id: C-REV-01
-  path: agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-button.tsx
+  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-button.tsx
   reason: 主线语音交互包含长函数或与模拟 Harness 的重复块，暂保留原生界面装载和行为，待核对复用边界。
   expires: 2026-12-11

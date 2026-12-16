@@ -4,7 +4,7 @@ import { readFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import vm from 'node:vm'
-import { createSecurityOperationsGuard, apply } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
+import { createSecurityOperationsGuard, apply } from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
 
 test('业务HTML和设备状态入口仅向主助手开放，原角色限制继续生效', () => {
   const guard = createSecurityOperationsGuard()
@@ -51,7 +51,7 @@ test('没有匹配原生报告时仍执行故障文字回显校验', async () =>
 })
 
 test('巡检模板按 DSH HOME 装载', async () => {
-  const { renderInspectionDocument } = await import(process.env.INSPECTION_TEMPLATE_MODULE || new URL('../dsh/profiles/web/harness-bundle/plugins/inspection-report-card/template.mjs', import.meta.url).href)
+  const { renderInspectionDocument } = await import(process.env.INSPECTION_TEMPLATE_MODULE || new URL('../dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/template.mjs', import.meta.url).href)
   const directory = await mkdtemp(join(tmpdir(), 'inspection-template-'))
   const previous = process.env.DSH_HOME
   const data = { kind: 'routine', run_id: 'run-own', checks: {} }
@@ -70,9 +70,9 @@ test('巡检模板按 DSH HOME 装载', async () => {
 })
 
 test('巡检入口源码保留原生同Run报告去重，后续构建不会恢复重复摘要', async () => {
-  const model = await import('../dsh/profiles/web/harness-bundle/plugins/inspection-report-card/model.mjs')
-  const advice = await import('../dsh/profiles/web/harness-bundle/plugins/inspection-report-card/advice.mjs')
-  const source = (await readFile(new URL('../dsh/profiles/web/harness-bundle/plugins/inspection-report-card/client.entry.js', import.meta.url), 'utf8')).replace(/^import .+$/gm, '')
+  const model = await import('../dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/model.mjs')
+  const advice = await import('../dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/advice.mjs')
+  const source = (await readFile(new URL('../dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/client.entry.js', import.meta.url), 'utf8')).replace(/^import .+$/gm, '')
   let registration, display = 'block'
   const card = { getAttribute: () => 'run-own', style: { getPropertyValue: () => display, getPropertyPriority: () => '', setProperty: (_key, value) => { display = value } } }
   vm.runInNewContext(source, { ...model, ...advice, window: { __ModuleLoader__: { load: value => { registration = value } } }, document: { body: {}, querySelectorAll: selector => selector === '[data-presentation-ref]' ? [{ getAttribute: () => 'run-own' }] : [card] }, MutationObserver: class { observe() {} disconnect() {} }, console, Map, Set })

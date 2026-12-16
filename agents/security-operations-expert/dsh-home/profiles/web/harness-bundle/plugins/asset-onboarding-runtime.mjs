@@ -1,17 +1,17 @@
-// manager-workspace/business-agents/agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts
+// dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts
 import { createHash as createHash4, randomUUID } from "node:crypto";
 import { isIP as isIP3 } from "node:net";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 
-// manager-workspace/business-agents/agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/asset-workbook.mjs
+// dsh-home/profiles/web/harness-bundle/plugins/asset-workbook.mjs
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
 import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 
-// manager-workspace/business-agents/agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/attachment-reader/zip-reader.mjs
+// dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/zip-reader.mjs
 import { inflateRawSync } from "node:zlib";
 var LIMITS = Object.freeze({
   maxBytes: 5 * 1024 * 1024,
@@ -137,7 +137,7 @@ function stripMarkup(text3) {
   return stripTags(text3);
 }
 
-// manager-workspace/business-agents/agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-xml.mjs
+// dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-xml.mjs
 function columnToIndex(letters) {
   let value = 0;
   for (const char of letters) {
@@ -190,7 +190,7 @@ function parseSharedStrings(buffer, byName, limits) {
   return strings;
 }
 
-// manager-workspace/business-agents/agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-extract.mjs
+// dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-extract.mjs
 function parseSheet(buffer, entry, sharedStrings, limits, issues, sheetName) {
   const xml = readEntry(buffer, entry, limits).toString("utf8");
   const rows = [];
@@ -288,7 +288,7 @@ function extractWorkbook(buffer, options = {}) {
   return { sheets, issues, features };
 }
 
-// manager-workspace/business-agents/agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/asset-workbook.mjs
+// dsh-home/profiles/web/harness-bundle/plugins/asset-workbook.mjs
 var ASSET_WORKBOOK_LIMITS = Object.freeze({
   ...LIMITS,
   maxOutputRows: 200,
@@ -1168,11 +1168,11 @@ async function readAssetWorkbooks(ctx, exec, attachmentIds, options) {
   }
 }
 
-// manager-workspace/business-agents/agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs
+// dsh-home/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs
 import { createHash as createHash3 } from "node:crypto";
 import { isIP as isIP2 } from "node:net";
 
-// manager-workspace/business-agents/agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/security-report-source.mjs
+// dsh-home/profiles/web/harness-bundle/plugins/security-report-source.mjs
 import { createHash as createHash2 } from "node:crypto";
 var inspectionTools = new Map(["status", "baseline", "vulnerabilities", "reachability", "routine", "deep"].map((kind) => [`mcp__inspection-compositions__inspection_${kind}`, `inspection-${kind}`]));
 var troubleshootingTools = /* @__PURE__ */ new Map([
@@ -1210,7 +1210,7 @@ var savedIdentityFields = [
 ];
 var savedPublicFields = [...savedIdentityFields, "generated_at", "message"];
 
-// manager-workspace/business-agents/agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs
+// dsh-home/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs
 var ASSET_LIST = "list_soc_asset";
 var THREAT_INVENTORY_TARGET = "threat-inventory-target";
 var object = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -1476,7 +1476,7 @@ function inventoryGapHandoff(events, resolveTool) {
   return { state: candidates.length > 1 ? "ambiguous" : "unknown" };
 }
 
-// manager-workspace/business-agents/agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/business-html.mjs
+// dsh-home/profiles/web/harness-bundle/plugins/business-html.mjs
 import { readFileSync, realpathSync } from "node:fs";
 import { dirname, isAbsolute, resolve, sep } from "node:path";
 import { fileURLToPath as fileURLToPath2 } from "node:url";
@@ -1519,7 +1519,7 @@ function injectJsonData(template, placeholder, data) {
   return template.replace(island, (_match, opening, closing) => opening + json + closing);
 }
 
-// manager-workspace/business-agents/agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/asset-onboarding-presentation.mjs
+// dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-presentation.mjs
 function renderAssetPreview(preview, overview) {
   if (!/^[a-f0-9]{64}$/.test(preview?.preview_digest) || !preview.session_id || !Array.isArray(preview.table?.columns) || !Array.isArray(preview.table?.rows)) {
     throw new Error("\u7F3A\u5C11\u5F53\u524D\u4F1A\u8BDD\u5B8C\u6574\u7684\u51BB\u7ED3\u8D44\u4EA7\u6E05\u5355");
@@ -1534,7 +1534,7 @@ function assetPreviewData(preview, overview) {
   return { preview_digest, session_id, source_file, table, summary, overview, managed, review, blocked: preview.blocked === true, requires_deploy_form: preview.route !== "manual" };
 }
 
-// manager-workspace/business-agents/agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/runtime-require.mjs
+// dsh-home/profiles/web/harness-bundle/plugins/runtime-require.mjs
 import { createRequire } from "node:module";
 function runtimeRequire() {
   if (process.env.DSH_MCP_CLIENT_ANCHOR) return createRequire(process.env.DSH_MCP_CLIENT_ANCHOR);
@@ -1548,7 +1548,7 @@ function runtimeRequire() {
   }
 }
 
-// manager-workspace/business-agents/agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts
+// dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts
 var name = "asset-onboarding-runtime";
 var inject = ["tools", "mcpSessionManager"];
 var TOOL_NAME = "asset_onboarding";

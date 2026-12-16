@@ -20,7 +20,7 @@
 
 托管 Web 实例在 `/var/lib/dsh` 装载原生 HOME。Git 管理的身份、Skill 和 Bundle 以只读方式装载，实例的配置与会话仍写入专用 HOME。任务文件保存在独立的 `/work/project`，重启时保留。验证模式在 `/work/task` 使用只读输入。
 
-当前来源使用 `business:<agent-id>`，固定版本使用 `business:<agent-id>@<URL编码后的Git tag或commit>`。通过平台资产、评测和实例入口使用同一 Harness；未提交修改允许运行，dirty 仅提醒。v2 原生 HOME 使用平台托管部署。独立包目前支持固定到 v1 合同的历史版本，模型及 MCP 连接由目标环境配置，使用平台组合服务仍需网络连接平台。
+当前来源使用 `business:<agent-id>`，固定版本使用 `business:<agent-id>@<URL编码后的Git tag或commit>`。通过平台资产、评测和实例入口使用同一 Harness；未提交修改允许运行，dirty 仅提醒。当前 Harness 以 v3 合同声明 `dsh-home/`。模型及 MCP 连接由目标环境配置，使用平台组合服务的独立实例仍需网络连接平台。
 
 变体草稿使用 `business:<agent-id>/variants/<variant-id>`。登记后的运行来源追加 `@<40位Git提交>`，评测、实例和独立运行包按该来源读取同一份资产。变体名称、父版和已登记的资产提交由同目录下的 `variant.json` 记录。平台先固定资产提交，再写入登记文件。
 

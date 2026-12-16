@@ -35,8 +35,9 @@ def asset_validators(major=1):
 
 
 def require_asset_contract(document, name, path):
-    native = name == "harness" and isinstance(document, dict) and document.get("schema_version") == "2.0"
-    error = next(asset_validators(2 if native else 1)[name].iter_errors(document), None)
+    version = document.get("schema_version") if name == "harness" and isinstance(document, dict) else None
+    major = {"2.0": 2, "3.0": 3}.get(version, 1)
+    error = next(asset_validators(major)[name].iter_errors(document), None)
     if error is None:
         return
     pointer = "/".join(str(part).replace("~", "~0").replace("/", "~1") for part in error.absolute_path)
@@ -144,7 +145,7 @@ def validate_harness(candidate, aid, status, *, variant=False):
     asset_status = harness["agent"].get("asset_status")
     if asset_status is not None and asset_status != status:
         raise ValueError("Harness asset_status 必须与 manifest.status 一致")
-    if harness["schema_version"] == "2.0":
+    if harness["schema_version"] in {"2.0", "3.0"}:
         validate_native_home(candidate, harness)
     else:
         validate_legacy_home(candidate, harness["loadable_assets"])

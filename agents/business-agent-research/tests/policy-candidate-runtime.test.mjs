@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { apply, inject, name } from '../dsh/profiles/web/harness-bundle/plugins/policy-candidate-runtime.mjs'
+import { apply, inject, name } from '../dsh-home/profiles/web/harness-bundle/plugins/policy-candidate-runtime.mjs'
 
 const TARGET = 'io.deepseek.dsh/mcp-group-target'
 const OWNER = 'io.deepseek.dsh/mcp-group-tool'

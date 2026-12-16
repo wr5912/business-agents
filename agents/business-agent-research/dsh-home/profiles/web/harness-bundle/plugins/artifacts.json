@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "groups": [
     {
-      "checksums": "dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/SHA256SUMS",
+      "checksums": "dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/SHA256SUMS",
       "files": [
         "sherpa-onnx-wasm-kws-main.data",
         "sherpa-onnx-wasm-kws-main.wasm"
