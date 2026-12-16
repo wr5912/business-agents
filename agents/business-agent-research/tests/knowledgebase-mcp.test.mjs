@@ -47,7 +47,7 @@ test('同一 DSH 会话在工具目录不变时读到新增领域，能回查正
   const { McpServer, createMcpHandler } = platformRequire('@modelcontextprotocol/server')
   const { toNodeHandler } = platformRequire('@modelcontextprotocol/node')
   const programRoot = process.env.HARNESS_PROGRAM_ROOT
-  const { runtimeRequire } = await import(pathToFileURL(join(programRoot, 'runtime/adapters/dsh-web/src/resolve-runtime.ts')).href)
+  const { runtimeRequire } = await import(pathToFileURL(join(programRoot, 'apps/web/dsh-adapter/src/resolve-runtime.ts')).href)
   const client = '@deepseek-ai/dsh-mcp-client'
   const manifest = '/opt/dsh/apps/cli/package.json'
   // 管理器和测试会话共用原生 MCP 客户端的作用域注册表。

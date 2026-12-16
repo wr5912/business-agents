@@ -21,7 +21,7 @@
 
 - Node.js 和 Python 标准库按目标 Runtime 约束使用；本地编译依赖与运行时依赖分别声明。
 - DSH 公开包包括 `@deepseek-ai/cordis`、`@deepseek-ai/schemastery`、`@deepseek-ai/dsh-llm`、`@deepseek-ai/dsh-session`、`@deepseek-ai/dsh-settings`、`@deepseek-ai/dsh-host-webserver`、`@deepseek-ai/dsh-api-*`、`@deepseek-ai/dsh-client-*`、`@deepseek-ai/dsh-mcp-*`、`@deepseek-ai/dsh-tools` 和 `@deepseek-ai/dsh-typert-*`。每次发布依照锁定 DSH 发行包的实际公开 exports 和目标角色核对；前缀描述公开 API 家族，具体包依赖须逐项声明。
-- 托管 Runtime 和独立 Runtime 的第三方白名单以其标准依赖锁和角色投影为准。Node 依赖由业务包声明，再用目标 Runtime 的 `runtime/adapters/dsh-container/standalone-deps/package-lock.json` 及角色选择核对。Python 包以业务依赖声明和目标 Runtime 锁定环境核对。L2 工具和浏览器随独立包或工具镜像的角色交付。
+- 托管 Runtime 和独立 Runtime 的第三方白名单以其标准依赖锁和角色投影为准。Node 依赖由业务包声明，再用目标 Runtime 的 `packages/runtime/hep-business-runtime/adapter/standalone-deps/package-lock.json` 及角色选择核对。Python 包以业务依赖声明和目标 Runtime 锁定环境核对。L2 工具和浏览器随独立包或工具镜像的角色交付。
 - 平台和业务构建仅通过上述公开依赖与资产合同交互。宿主内部模块、共享存储、容器控制、未发布的目录结构和平台私有源码属于其所有者的实现。
 
 变更新增依赖前先确认目标 Runtime 角色和目标架构的离线闭包。合同版本和顺序见 [变更记录](CHANGELOG.md)。

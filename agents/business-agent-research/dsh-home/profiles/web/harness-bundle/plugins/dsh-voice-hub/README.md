@@ -28,7 +28,7 @@ DSH Web 语音交互插件，npm 包名为 `@aisoc/dsh-voice-hub`。支持语音
 
 插件构建入口为 `npm run build`。`package.json` 的 `hep.build` 登记冻结构建输入和生成文件，构建依赖由 `package-lock.json` 固定。平台的 `release-prepare` 和独立包的 `agent-prepare` 在打包机准备这些文件。安装介质按原路径交付 `lib/`，目标机直接装载。
 
-WASM 和模型数据由数据工作区的 `.local/artifacts/business-assets/` 保存，业务仓的 [SHA256SUMS](assets/kws/SHA256SUMS) 锁定原始字节。在平台工具中运行 `platform/dsh-deploy agent-artifacts --source business:business-agent-research --mode publish --data-root <数据工作区>`，将已有的完整原始文件发布到制品库。开发工作区可用同一来源执行 `--mode prepare` 恢复原相对路径。托管实例启动和独立打包会从同一制品库补齐缺失文件，五仓全量介质携带安装所需的对象。运行时通过插件原有 HTTP 路由提供文件。
+WASM 和模型数据由数据工作区的 `.local/artifacts/business-assets/` 保存，业务仓的 [SHA256SUMS](assets/kws/SHA256SUMS) 锁定原始字节。在平台工具中运行 `packages/tooling/hep-deploy/platform-support/dsh-deploy agent-artifacts --source business:business-agent-research --mode publish --data-root <数据工作区>`，将已有的完整原始文件发布到制品库。开发工作区可用同一来源执行 `--mode prepare` 恢复原相对路径。托管实例启动和独立打包会从同一制品库补齐缺失文件，五仓全量介质携带安装所需的对象。运行时通过插件原有 HTTP 路由提供文件。
 
 ```bash
 # 在本 Candidate 的 dsh-voice-hub 目录运行
@@ -91,7 +91,7 @@ dsh plugin --profile web add "$PWD" --ignore-scripts
 
 ## 验证
 
-摘要功能的受控实例验证使用 `test/runtime-summary-probe.ts` 和 `test/runtime-summary-browser.ts`，不需要真实模型凭据。前者仅装载到隔离 DSH 实例，提供确定性模型、可延迟或失败的辅助调用以及 PCM 测试音调；后者检查实际设置页、共用连接、音频解码、取消和历史冷加载。先按本仓库 `runtime/adapters/dsh-container/prepare-verification-home.mjs` 初始化一次性 HOME，以锁定标准镜像装载当前 `lib/` 与 `assets/` 只读卷，再在该实例的 Web profile 中插入探针，并将主模型设置为 `voice-probe/main`。探针模块的 DSH 依赖须解析到同一 Runtime 安装，插件的其余运行依赖由锁文件恢复。
+摘要功能的受控实例验证使用 `test/runtime-summary-probe.ts` 和 `test/runtime-summary-browser.ts`，不需要真实模型凭据。前者仅装载到隔离 DSH 实例，提供确定性模型、可延迟或失败的辅助调用以及 PCM 测试音调；后者检查实际设置页、共用连接、音频解码、取消和历史冷加载。先按本仓库 `packages/runtime/hep-business-runtime/adapter/prepare-verification-home.mjs` 初始化一次性 HOME，以锁定标准镜像装载当前 `lib/` 与 `assets/` 只读卷，再在该实例的 Web profile 中插入探针，并将主模型设置为 `voice-probe/main`。探针模块的 DSH 依赖须解析到同一 Runtime 安装，插件的其余运行依赖由锁文件恢复。
 
 测试配置使用 `ttsEngine: remote`、`asrEngine: remote`，并关闭 `session-title-llm`。合成和取消地址使用隔离实例 Web 启动日志中的基础地址，分别追加 `/voice-probe/tts` 和 `/voice-probe/cancel/{generationId}`。编译产物放到仓库外的临时目录，避免进入 Candidate 摘要；浏览器产物所在目录需能解析当前 `playwright-core` 依赖。
 
