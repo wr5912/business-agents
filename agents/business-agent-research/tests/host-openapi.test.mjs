@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import test from 'node:test'
-import { platform, platformIntegration } from './platform-mcp-fixture.mjs'
+import { platform, platformIntegration } from '../../../tools/platform-mcp-fixture.mjs'
 
 const { loadOpenApi, callOpenApiTool } = platform?.openapi ?? {}
 

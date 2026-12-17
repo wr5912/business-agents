@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 async function fixture() {
-  const {apply}=await import('../dsh/profiles/web/harness-bundle/plugins/model-output-budget.mjs')
+  const {apply}=await import('../dsh-home/profiles/web/harness-bundle/plugins/model-output-budget.mjs')
   const hooks=new Map(),logs=[]
   apply({on:(name,fn)=>hooks.set(name,fn),logger:{info:text=>logs.push(JSON.parse(text))}})
   const signal=new AbortController().signal
@@ -39,7 +39,7 @@ test('length, cancellation and missing usage are recorded without creating conti
 })
 
 test('a logging failure cannot fail or alter a model stream',async()=>{
-  const {apply}=await import('../dsh/profiles/web/harness-bundle/plugins/model-output-budget.mjs');const hooks=new Map()
+  const {apply}=await import('../dsh-home/profiles/web/harness-bundle/plugins/model-output-budget.mjs');const hooks=new Map()
   apply({on:(n,f)=>hooks.set(n,f),logger:{info:()=>{throw Error('logger unavailable')}}})
   const signal=new AbortController().signal,agent={id:'s',session:{snapshotEvents:()=>[]}}
   await hooks.get('agent/request')({agent,turn:1,step:1,signal},async()=>({provider:'local',model:'Qwen3.8-27B'}))

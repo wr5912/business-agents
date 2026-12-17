@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { delegationReceipt } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-ui/delegation.js'
+import { delegationReceipt } from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/delegation.js'
 
 const content = [{ type: 'text', text: 'started subagent test-child-session' }]
 const args = JSON.stringify({ description: '研判威胁事件 INC-20261026-000022' })

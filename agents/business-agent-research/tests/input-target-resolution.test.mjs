@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import * as resolution from '../dsh/profiles/web/harness-bundle/plugins/input-target-resolution.mjs'
+import * as resolution from '../dsh-home/profiles/web/harness-bundle/plugins/input-target-resolution.mjs'
 
 const asset = (assetId, hostname, ip) => ({ assetId, hostname, ip, assetType: 'endpoint' })
 const issue = (rows, total = rows.length) => ({ rows, total })

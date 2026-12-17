@@ -1,6 +1,6 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { resolveThreatCandidateSelection as resolve } from '../dsh/profiles/web/harness-bundle/plugins/threat-candidate-selection.mjs'
+import { resolveThreatCandidateSelection as resolve } from '../dsh-home/profiles/web/harness-bundle/plugins/threat-candidate-selection.mjs'
 
 const QUERY = 'mcp__threat-compositions__get_correlate_incident'
 const A = 'INC-20990101-000101', B = 'INC-20990101-000102', C = 'INC-20990101-000103'

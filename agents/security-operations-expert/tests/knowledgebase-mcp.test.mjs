@@ -8,8 +8,8 @@ import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { createSecurityOperationsGuard } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
-import { platform, platformIntegration, platformRequire } from './platform-mcp-fixture.mjs'
+import { createSecurityOperationsGuard } from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
+import { platform, platformIntegration, platformRequire } from '../../../tools/platform-mcp-fixture.mjs'
 
 const groupId = 'knowledgebase'
 const groupPath = '/hep/mcp/groups/knowledgebase/v2'
@@ -26,7 +26,7 @@ const names = Object.keys(contract)
 
 function knowledgeConnection() {
   const yaml = platformRequire('js-yaml')
-  const seed = yaml.load(readFileSync(new URL('../dsh/profiles/web/cordis.patch.yml', import.meta.url), 'utf8'))
+  const seed = yaml.load(readFileSync(new URL('../dsh-home/profiles/web/cordis.patch.yml', import.meta.url), 'utf8'))
   const manager = seed.flatMap(row => row.insert ?? []).find(row => row.id === 'mcp-session-manager')
   const matching = manager.config.servers.filter(server => server.id === groupId)
   assert.equal(matching.length, 1)
@@ -47,7 +47,7 @@ test('同一 DSH 会话在工具目录不变时读到新增领域，能回查正
   const { McpServer, createMcpHandler } = platformRequire('@modelcontextprotocol/server')
   const { toNodeHandler } = platformRequire('@modelcontextprotocol/node')
   const programRoot = process.env.HARNESS_PROGRAM_ROOT
-  const { runtimeRequire } = await import(pathToFileURL(join(programRoot, 'runtime/adapters/dsh-web/src/resolve-runtime.ts')).href)
+  const { runtimeRequire } = await import(pathToFileURL(join(programRoot, 'apps/web/dsh-adapter/src/resolve-runtime.ts')).href)
   const client = '@deepseek-ai/dsh-mcp-client'
   const manifest = '/opt/dsh/apps/cli/package.json'
   // 管理器和测试会话共用原生 MCP 客户端的作用域注册表。

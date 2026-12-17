@@ -1,5 +1,9 @@
 # 业务资产合同变更记录
 
+## 3.0.0
+
+[原生 Harness v3 合同](asset-contract.v3.schema.json)将当前资产的 HOME 固定为 `dsh-home/`。Profile、Skill、Preset 和运行指令在 HOME 内仍沿用原生相对路径。先验证业务资产与平台消费者，再更新来源登记。历史 v1 和 v2 继续按固定提交读取。
+
 ## 2.0.0
 
 [`harness.yaml` v2](asset-contract.v2.schema.json) 的 `schema_version` 为 `'2.0'`。仓库索引、发布清单和变体登记继续使用原有合同。可参照[声明样例](fixtures/harness-native-home.yaml)。

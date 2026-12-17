@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { apply } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
+import { apply } from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
 
-const moduleUrl = '../dsh/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs'
+const moduleUrl = '../dsh-home/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs'
 const at = '2026-11-22T08:00:00Z'
 const time = Date.parse(at)
 const actual = (group, raw) => `mcp__${group}__${raw}`

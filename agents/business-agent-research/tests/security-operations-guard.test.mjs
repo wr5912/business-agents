@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import test from 'node:test'
-import { apply, createSecurityOperationsGuard, TOOL_ROUTES, visibleToolsForDepth } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
-import { selectTroubleshootingRun } from '../dsh/profiles/web/harness-bundle/plugins/security-report-source.mjs'
+import { apply, createSecurityOperationsGuard, TOOL_ROUTES, visibleToolsForDepth } from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
+import { selectTroubleshootingRun } from '../dsh-home/profiles/web/harness-bundle/plugins/security-report-source.mjs'
 
 const reportNotice = '原件已核验，见下方下载地址和按钮'
 const reportReceipt = (id, report = reportNotice, verdict = '真实告警') => `本次威胁研判

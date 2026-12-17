@@ -23,7 +23,7 @@ asset_builds:
         sha256: cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc
     source_sha256: dddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddddd
     platform_sources:
-      - path: runtime/adapters/dsh-web/src/resolve-runtime.ts
+      - path: apps/web/dsh-adapter/src/resolve-runtime.ts
         sha256: eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee
     platform_sources_sha256: ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
     source_inputs_version: 1

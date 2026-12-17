@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { apply, createSecurityOperationsGuard } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
-import { apply as applyChildGuard } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-child-guard.mjs'
-import { runtimeRequire } from '../dsh/profiles/web/harness-bundle/plugins/runtime-require.mjs'
+import { apply, createSecurityOperationsGuard } from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
+import { apply as applyChildGuard } from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-child-guard.mjs'
+import { runtimeRequire } from '../dsh-home/profiles/web/harness-bundle/plugins/runtime-require.mjs'
 
 const rawPolicyActions = [
   'preview_admin_dispatch_task', 'create_admin_dispatch_task', 'precheck_admin_dispatch_task',

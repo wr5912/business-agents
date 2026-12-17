@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, verify } from 'node:crypto'
 import test from 'node:test'
-import * as delivery from '../dsh/profiles/web/harness-bundle/plugins/operation-result-delivery.mjs'
-import * as emergency from '../dsh/profiles/web/harness-bundle/plugins/emergency-confirmation-runtime.mjs'
+import * as delivery from '../dsh-home/profiles/web/harness-bundle/plugins/operation-result-delivery.mjs'
+import * as emergency from '../dsh-home/profiles/web/harness-bundle/plugins/emergency-confirmation-runtime.mjs'
 
 const operationId = `op_${'1'.repeat(32)}`
 const digest = `sha256:${'a'.repeat(64)}`

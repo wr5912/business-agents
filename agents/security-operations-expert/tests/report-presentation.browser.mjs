@@ -3,9 +3,9 @@ import { readFile } from 'node:fs/promises'
 import { after, before, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import vm from 'node:vm'
-import { renderAssetPreview } from '../dsh/profiles/web/harness-bundle/plugins/asset-onboarding-presentation.mjs'
-import { renderInspectionDocument } from '../dsh/profiles/web/harness-bundle/plugins/inspection-report-card/template.mjs'
-import { injectJsonData } from '../dsh/profiles/web/harness-bundle/plugins/business-html.mjs'
+import { renderAssetPreview } from '../dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-presentation.mjs'
+import { renderInspectionDocument } from '../dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/template.mjs'
+import { injectJsonData } from '../dsh-home/profiles/web/harness-bundle/plugins/business-html.mjs'
 
 const playwright = process.env.SECOPS_PLAYWRIGHT_MODULE
 assert.ok(playwright, 'Set SECOPS_PLAYWRIGHT_MODULE to playwright-core/index.mjs')
@@ -239,7 +239,7 @@ test('巡检打印报告默认只含摘要与明细，可勾选原始证据', as
 })
 
 test('排故复验使用单列列表，作用不同的复验方式仍随所属操作显示', async () => {
-  const template = await readFile(new URL('../dsh/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
+  const template = await readFile(new URL('../dsh-home/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
   const first = { title: '查看监听', owner: '主机管理人员', authorization: '只读核查', completionCriteria: '取得监听记录', verificationMethod: '复核目标端口', evidenceRefs: ['port'] }
   const second = { title: '查看链路', owner: '网络管理人员', authorization: '只读核查', completionCriteria: '取得路径记录', verificationMethod: '复核回程' }
   const report = {
@@ -339,7 +339,7 @@ test('展开 12 条已纳管记录后，待纳管输入项和按钮仍能从对�
     useCallback: callback => callback, useState: initial => [typeof initial === 'function' ? initial() : initial, () => {}],
   }
   let plugin
-  const client = await readFile(new URL('../dsh/profiles/web/harness-bundle/plugins/dsh-ui-html/lib/client.js', import.meta.url), 'utf8')
+  const client = await readFile(new URL('../dsh-home/profiles/web/harness-bundle/plugins/dsh-ui-html/lib/client.js', import.meta.url), 'utf8')
   vm.runInNewContext(client, { window: { __ModuleLoader__: { load: ({ factory }) => { plugin = factory(() => React) } } } })
   const card = plugin.SettledCard({ callId: 'fixture', meta: { status: 'presented', html, presentation: { schema: 'asset-preview/v1' } } })
   const document = card.children.find(node => node?.props?.className === 'dsh-ui-html-frame').children[0].props.srcDoc

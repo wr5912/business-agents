@@ -3,12 +3,12 @@ import fs from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import test from 'node:test'
-import { renderAssetPreview } from '../dsh/profiles/web/harness-bundle/plugins/asset-onboarding-presentation.mjs'
+import { renderAssetPreview } from '../dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-presentation.mjs'
 import { isolateAssetState } from './asset-test-state.mjs'
 
 const receiptKey = Symbol.for('dsh.ui-html.receipts')
 const state = await isolateAssetState()
-const runtime = await import(process.env.ASSET_RUNTIME_PATH || '../dsh/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.mjs')
+const runtime = await import(process.env.ASSET_RUNTIME_PATH || '../dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.mjs')
 const publishedBindings = ['discover_assets', 'get_composition_run', 'get_composition_artifact']
   .map(tool => [tool, 'platform-compositions'])
 

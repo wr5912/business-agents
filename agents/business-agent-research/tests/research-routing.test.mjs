@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { apply } from '../dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
-import { apply as incidents } from '../dsh/profiles/web/harness-bundle/plugins/incident-response-runtime.mjs'
-import { registerSpecialists as specialists } from '../dsh/profiles/web/harness-bundle/plugins/research-specialists.mjs'
-import { apply as scope } from '../dsh/profiles/web/harness-bundle/plugins/research-scope.mjs'
+import { apply } from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
+import { apply as incidents } from '../dsh-home/profiles/web/harness-bundle/plugins/incident-response-runtime.mjs'
+import { registerSpecialists as specialists } from '../dsh-home/profiles/web/harness-bundle/plugins/research-specialists.mjs'
+import { apply as scope } from '../dsh-home/profiles/web/harness-bundle/plugins/research-scope.mjs'
 
 const policy = 'specialist_policy_configuration', qa = 'specialist_security_knowledge'
 const device = 'discover_policy_firewalls', search = 'mcp__knowledgebase__search_knowledge'

@@ -9,7 +9,7 @@ async function client() {
     useRef: current => ({current}), useEffect: () => {}, useMemo: callback => callback(),
     useCallback: callback => callback,
     useState: initial => [typeof initial === 'function' ? initial() : initial === 140 ? 2600 : initial, () => {}]}
-  vm.runInNewContext(await readFile(new URL('../dsh/profiles/web/harness-bundle/plugins/dsh-ui-html/lib/client.js', import.meta.url), 'utf8'), {
+  vm.runInNewContext(await readFile(new URL('../dsh-home/profiles/web/harness-bundle/plugins/dsh-ui-html/lib/client.js', import.meta.url), 'utf8'), {
     window: {__ModuleLoader__: {load: ({factory}) => {plugin = factory(() => React)}}}, Map, Set, URL,
   })
   return plugin

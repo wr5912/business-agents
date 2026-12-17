@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import test from 'node:test'
-import { platform, platformIntegration, platformRequire } from './platform-mcp-fixture.mjs'
+import { platform, platformIntegration, platformRequire } from '../../../tools/platform-mcp-fixture.mjs'
 
 test('平台 MCP 分组按 IP 定位 XX3AG 资产，以 sourceSoftwareId 执行主机命令和策略', platformIntegration, async t => {
   const { Client, StreamableHTTPClientTransport } = platformRequire('@modelcontextprotocol/client')

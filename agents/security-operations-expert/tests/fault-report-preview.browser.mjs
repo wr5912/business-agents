@@ -2,13 +2,13 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { pathToFileURL } from 'node:url'
-import { createFaultReportArtifacts, describeFaultReportTemplate } from '../dsh/profiles/web/harness-bundle/plugins/fault-report-artifacts.mjs'
-import { mergeAccessChecks } from '../dsh/profiles/web/harness-bundle/plugins/fault-field-verification.mjs'
+import { createFaultReportArtifacts, describeFaultReportTemplate } from '../dsh-home/profiles/web/harness-bundle/plugins/fault-report-artifacts.mjs'
+import { mergeAccessChecks } from '../dsh-home/profiles/web/harness-bundle/plugins/fault-field-verification.mjs'
 
 assert.ok(process.env.SECOPS_PLAYWRIGHT_MODULE, 'Set SECOPS_PLAYWRIGHT_MODULE to playwright-core/index.mjs')
 const { chromium } = await import(pathToFileURL(process.env.SECOPS_PLAYWRIGHT_MODULE).href)
-const template = await readFile(new URL('../dsh/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
-const client = await readFile(new URL('../dsh/profiles/web/harness-bundle/plugins/dsh-ui-html/lib/client.js', import.meta.url), 'utf8')
+const template = await readFile(new URL('../dsh-home/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
+const client = await readFile(new URL('../dsh-home/profiles/web/harness-bundle/plugins/dsh-ui-html/lib/client.js', import.meta.url), 'utf8')
 const createArtifacts = createFaultReportArtifacts(template, describeFaultReportTemplate(template, 'a'.repeat(40)))
 const hash = bytes => createHash('sha256').update(bytes).digest('hex')
 const runId = 'run-preview-browser-fixture'

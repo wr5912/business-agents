@@ -7,7 +7,7 @@ active_agent_ids:
 include:
   - harness.yaml
   - evaluation.md
-  - dsh
+  - dsh-home
   - deployment.env.example
 forbidden_names:
   - node_modules

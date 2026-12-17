@@ -22,8 +22,8 @@
   },
   "test_suites": {
     "voice": [
-      "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/test/*.test.mjs",
-      "agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/dsh-voice-hub/test/*.test.mjs"
+      "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/test/*.test.mjs",
+      "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/test/*.test.mjs"
     ],
     "node": [
       "tools/**/test_*.py",
@@ -37,13 +37,13 @@
       "agents/business-agent-research/tests/policy-preparation-contract.test.mjs",
       "agents/business-agent-research/tests/policy-preview-runtime.test.mjs",
       "agents/business-agent-research/tests/research-routing.test.mjs",
-      "agents/{security-operations-expert,business-agent-research}/dsh/profiles/web/harness-bundle/plugins/inspection-report-card/test/*.test.mjs",
-      "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/test-threat-*.mjs",
-      "agents/security-operations-expert/dsh/profiles/web/harness-bundle/plugins/test-source-tcp-runtime.mjs",
-      "agents/{security-operations-expert,business-agent-research}/dsh/profiles/web/harness-bundle/plugins/security-operations-ui/test-notification-*.mjs",
-      "agents/{security-operations-expert,business-agent-research}/dsh/profiles/web/harness-bundle/plugins/security-operations-ui/*.test.mjs",
-      "agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/test-source-tcp-runtime.mjs",
-      "agents/business-agent-research/dsh/profiles/web/harness-bundle/plugins/test-threat-report-download.mjs",
+      "agents/{security-operations-expert,business-agent-research}/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/test/*.test.mjs",
+      "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/test-threat-*.mjs",
+      "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/test-source-tcp-runtime.mjs",
+      "agents/{security-operations-expert,business-agent-research}/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/test-notification-*.mjs",
+      "agents/{security-operations-expert,business-agent-research}/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/*.test.mjs",
+      "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/test-source-tcp-runtime.mjs",
+      "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/test-threat-report-download.mjs",
       "agents/business-agent-research/tests/asset-commit-gate.test.mjs",
       "agents/business-agent-research/tests/asset-import.test.mjs",
       "agents/business-agent-research/tests/asset-preview-native.test.mjs",

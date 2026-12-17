@@ -3,7 +3,7 @@ import { execFileSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import * as workbook from '../dsh/profiles/web/harness-bundle/plugins/asset-workbook.mjs'
+import * as workbook from '../dsh-home/profiles/web/harness-bundle/plugins/asset-workbook.mjs'
 
 function source(name, bytes) {
   const result = sources([[name, bytes]])
