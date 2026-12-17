@@ -175,6 +175,40 @@ interface SessionQueue {
   errorNotified: boolean
 }
 
+type AudioChunk = Pick<TtsChunkFrame, 'mime' | 'encoding' | 'sampleRate'> & { audio: Buffer }
+
+async function synthesizeSentence(engine: TtsEngine, item: QueuedSentence, abort: AbortController): Promise<Buffer> {
+  const { signal } = abort
+  const synthesized = engine.synthesize(item.text, { signal })
+  let onAbort = () => {}
+  const cancelled = new Promise<never>((_, reject) => {
+    onAbort = () => reject(signal.reason)
+  })
+  signal.addEventListener('abort', onAbort, { once: true })
+  const timer = item.sourceMessageId
+    ? setTimeout(() => abort.abort(new Error('语音合成超时')), 10_000)
+    : undefined
+  try {
+    return await Promise.race([synthesized, cancelled])
+  } finally {
+    clearTimeout(timer)
+    signal.removeEventListener('abort', onAbort)
+  }
+}
+
+async function retrySynthesis(attempts: number, signal: AbortSignal, canRetry: () => boolean, synthesize: () => Promise<void>) {
+  for (let attempt = 0; attempt < attempts; attempt++) {
+    signal.throwIfAborted()
+    try {
+      await synthesize()
+      return
+    } catch (error) {
+      if (signal.aborted || !canRetry() || attempt === attempts - 1) throw error
+      await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)))
+    }
+  }
+}
+
 export class TtsQueue {
   private nextEpoch = 0
   private readonly queues = new Map<string, SessionQueue>()
@@ -298,79 +332,67 @@ export class TtsQueue {
     this.queues.delete(sessionId)
   }
 
+  private async emitAudio(q: SessionQueue, item: QueuedSentence, abort: AbortController, emit: (chunk: AudioChunk) => void) {
+    const { signal } = abort
+    if (!this.engine.synthesizeStream) {
+      const audio = await synthesizeSentence(this.engine, item, abort)
+      emit({ audio, mime: this.engine.mime })
+      return
+    }
+    for await (const chunk of this.engine.synthesizeStream(item.text, { signal })) {
+      signal.throwIfAborted()
+      if (item.epoch !== q.epoch) break
+      emit(chunk)
+    }
+  }
+
+  private broadcastFrame(frame: TtsChunkFrame, q: SessionQueue, item: QueuedSentence, startedAt: number) {
+    if (item.epoch !== q.epoch) return
+    if (frame.chunkId === 0 && !frame.final) {
+      frame.queueWaitMs = startedAt - item.queuedAt
+      frame.firstAudioMs = performance.now() - startedAt
+    }
+    for (const listener of this.listeners) {
+      try { listener(frame) } catch { /* 消费者异常时继续合成。 */ }
+    }
+  }
+
+  private async playSentence(sessionId: string, q: SessionQueue, item: QueuedSentence) {
+    const startedAt = performance.now()
+    const base = { sessionId, sentenceId: q.seq++, epoch: item.epoch, text: item.text,
+      ...(item.sourceMessageId ? { sourceMessageId: item.sourceMessageId } : {}) }
+    const send = (frame: TtsChunkFrame) => this.broadcastFrame(frame, q, item, startedAt)
+    const abort = new AbortController()
+    q.abort = abort
+    let chunkId = 0
+
+    // 首个音频块发出后，重试会造成重复播放。
+    const canRetry = () => chunkId === 0 && item.epoch === q.epoch
+    try {
+      await retrySynthesis(item.sourceMessageId ? 1 : 3, abort.signal, canRetry, async () => {
+        await this.emitAudio(q, item, abort, chunk => {
+          const audio = chunk.audio.toString('base64')
+          send({ ...base, ...chunk, audio, chunkId: chunkId++, final: false })
+        })
+        if (chunkId === 0) throw new Error('语音合成没有返回音频')
+      })
+      send({ ...base, chunkId, final: true, audio: '', mime: this.engine.mime })
+      q.errorNotified = false
+    } catch {
+      if (item.epoch !== q.epoch) return
+      if (chunkId > 0) send({ ...base, chunkId, final: true, failed: true, audio: '' })
+      this.onSkip?.(sessionId, item.text)
+    } finally {
+      q.abort = undefined
+      try { item.onSettled?.() } catch { /* 通知异常时继续处理队列。 */ }
+    }
+  }
+
   private async pump(sessionId: string, q: SessionQueue): Promise<void> {
     if (q.busy) return
     q.busy = true
     try {
-      while (q.pending.length > 0) {
-        const item = q.pending.shift()!
-        const startedAt = performance.now()
-        const sentenceId = q.seq++
-        let chunkId = 0
-        let sent = false
-        const base = { sessionId, sentenceId, epoch: item.epoch, text: item.text,
-          ...(item.sourceMessageId ? { sourceMessageId: item.sourceMessageId } : {}) }
-        const send = (frame: TtsChunkFrame): void => {
-          if (item.epoch !== q.epoch) return
-          if (frame.chunkId === 0 && !frame.final) {
-            frame.queueWaitMs = startedAt - item.queuedAt
-            frame.firstAudioMs = performance.now() - startedAt
-          }
-          for (const fn of this.listeners) { try { fn(frame) } catch { /* 消费者不阻塞合成。 */ } }
-        }
-        const abort = new AbortController()
-        q.abort = abort
-        let timer: ReturnType<typeof setTimeout> | undefined
-        let onAbort: () => void = () => {}
-        try {
-          const attempts = item.sourceMessageId ? 1 : 3
-          for (let attempt = 0; attempt < attempts; attempt++) {
-            abort.signal.throwIfAborted()
-            try {
-              if (this.engine.synthesizeStream) {
-                for await (const chunk of this.engine.synthesizeStream(item.text, { signal: abort.signal })) {
-                  abort.signal.throwIfAborted()
-                  if (item.epoch !== q.epoch) break
-                  send({ ...base, ...chunk, audio: chunk.audio.toString('base64'), chunkId: chunkId++, final: false })
-                  sent = true
-                }
-              } else {
-                const synthesized = this.engine.synthesize(item.text, { signal: abort.signal })
-                const cancelled = new Promise<never>((_, reject) => {
-                  onAbort = () => reject(abort.signal.reason)
-                  abort.signal.addEventListener('abort', onAbort, { once: true })
-                })
-                if (item.sourceMessageId) timer = setTimeout(() => abort.abort(new Error('语音合成超时')), 10000)
-                const buf = await Promise.race([synthesized, cancelled])
-                send({ ...base, chunkId: chunkId++, final: false, audio: buf.toString('base64'), mime: this.engine.mime })
-                sent = true
-              }
-              if (!sent) throw new Error('语音合成没有返回音频')
-              send({ ...base, chunkId, final: true, audio: '', mime: this.engine.mime })
-              q.errorNotified = false
-              break
-            } catch (error) {
-              if (abort.signal.aborted || item.epoch !== q.epoch) throw error
-              // 已经发送的流不能整句重试，否则用户会听到重复片段。
-              if (sent || attempt === attempts - 1) throw error
-              await new Promise(resolve => setTimeout(resolve, 400 * (attempt + 1)))
-            } finally {
-              clearTimeout(timer)
-              abort.signal.removeEventListener('abort', onAbort)
-            }
-          }
-        } catch {
-          if (item.epoch === q.epoch) {
-            if (sent) send({ ...base, chunkId, final: true, failed: true, audio: '' })
-            this.onSkip?.(sessionId, item.text)
-          }
-        } finally {
-          clearTimeout(timer)
-          abort.signal.removeEventListener('abort', onAbort)
-          q.abort = undefined
-          try { item.onSettled?.() } catch { /* 通知失败不阻塞后续句子。 */ }
-        }
-      }
+      while (q.pending.length > 0) await this.playSentence(sessionId, q, q.pending.shift()!)
     } catch {
       if (!q.errorNotified) {
         q.errorNotified = true

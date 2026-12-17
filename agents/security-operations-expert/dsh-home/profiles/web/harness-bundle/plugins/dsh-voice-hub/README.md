@@ -26,14 +26,15 @@ DSH Web 语音交互插件，npm 包名为 `@aisoc/dsh-voice-hub`。支持语音
 
 要求与本包 `engines` 一致的 Node.js 和 DSH，以及支持 Web Audio 和麦克风权限的浏览器。使用 `npm ci --legacy-peer-deps --ignore-scripts` 恢复锁定依赖。常开唤醒会加载随插件提供的浏览器端关键词模型；待机音频只在本机处理，唤醒后才连接 ASR。完整对话需要在 DSH 中配置可用的对话模型凭据。
 
-插件构建入口为 `npm run build`。`package.json` 的 `hep.build` 登记冻结构建输入和生成文件，构建依赖由 `package-lock.json` 固定。平台的 `release-prepare` 和独立包的 `agent-prepare` 在打包机准备这些文件。安装介质按原路径交付 `lib/`，目标机直接装载。
+手工构建在插件目录用业务仓的 `tools/with-env.sh` 调用 `npm run build`。五仓工作区通过数据仓 `.tmp/work/` 分配本次暂存，全部制品生成后发布到 `lib/`。`package.json` 的 `hep.build` 登记冻结构建输入和生成文件，构建依赖由 `package-lock.json` 固定。平台的 `release-prepare` 和独立包的 `agent-prepare` 在打包机准备这些文件。安装介质按原路径交付 `lib/`，目标机直接装载。
 
 WASM 和模型数据由数据工作区的 `.hep/state/artifacts/business-assets/` 保存，业务仓的 [SHA256SUMS](assets/kws/SHA256SUMS) 锁定原始字节。在平台工具中运行 `packages/tooling/hep-deploy/platform-support/dsh-deploy agent-artifacts --source business:security-operations-expert --mode publish --data-root <数据工作区>`，将已有的完整原始文件发布到制品库。开发工作区可用同一来源执行 `--mode prepare` 恢复原相对路径。托管实例启动和独立打包会从同一制品库补齐缺失文件，五仓全量介质携带安装所需的对象。运行时通过插件原有 HTTP 路由提供文件。
 
 ```bash
-# 在本 Candidate 的 dsh-voice-hub 目录运行
-npm ci --legacy-peer-deps --ignore-scripts
-npm run build
+# 在本智能体的 dsh-voice-hub 目录运行
+business_root=$(git rev-parse --show-toplevel)
+"$business_root/tools/with-env.sh" npm ci --legacy-peer-deps --ignore-scripts
+"$business_root/tools/with-env.sh" npm run build
 dsh plugin --profile web add "$PWD" --ignore-scripts
 # 重启正在运行的 DSH Web 进程
 ```
@@ -118,10 +119,11 @@ node /tmp/voice-summary-runtime/browser.mjs voice-summary-exp016 "$voice_probe_b
 以下集成检查默认连接本机 `8012`、`8002`、`8003` 端口。服务位于其他机器时，先设置 `DSHVM_ASR_STREAM_URL`、`DSHVM_ASR_BATCH_URL`、`DSHVM_TTS_STREAM_URL` 和 `DSHVM_TTS_CANCEL_URL` 环境变量，值均为完整接口地址。在插件目录运行：
 
 ```bash
-npm run typecheck
-npm run build
-npm test
-node test/remote-services.integration.mjs
+business_root=$(git rev-parse --show-toplevel)
+"$business_root/tools/with-env.sh" npm run build
+"$business_root/tools/with-env.sh" npm run typecheck
+"$business_root/tools/with-env.sh" npm test
+"$business_root/tools/with-env.sh" node test/remote-services.integration.mjs
 ```
 
 `remote-services.integration.mjs` 会访问所配置的真实语音服务：先合成测试语句，再将音频送入流式 ASR，核对返回文字。要单独验证批量识别接管，可运行：
@@ -133,7 +135,8 @@ DSHVM_ASR_STREAM_URL=ws://127.0.0.1:1/v1/asr/stream node test/remote-services.in
 完整浏览器闭环可运行：
 
 ```bash
-npm run verify:product
+business_root=$(git rev-parse --show-toplevel)
+"$business_root/tools/with-env.sh" npm run verify:product
 ```
 
 该命令安装当前 `@deepseek-ai/dsh@next` 到一次性目录，启动隔离 Web 实例，并用 Chrome 虚拟麦克风播放真实合成语音。检查语音转写、确认发送、唤醒后独立说自定义发送触发词、会话播报开关、审批提示音频解码和 ASR 双服务不可用时的中文提示；最后把 npm tarball 装入另一隔离 profile，确认插件能够激活。结束时删除隔离实例和临时令牌。需要本机有 `/usr/bin/google-chrome`，其他位置可设置 `DSHVM_CHROME`。测试会向隔离 DSH 发送语音消息；没有对话模型凭据时，模型回合会显示凭据缺失，语音插件的上述链路仍可验证。

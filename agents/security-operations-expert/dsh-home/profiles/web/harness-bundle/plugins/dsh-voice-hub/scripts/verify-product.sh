@@ -2,7 +2,15 @@
 set -euo pipefail
 
 plugin_dir=$(cd "$(dirname "$0")/.." && pwd)
-verify_dir=$(mktemp -d "${TMPDIR:-/tmp}/dsh-voice-product.XXXXXX")
+case "${TMPDIR:-}" in
+  /*/.tmp|/*/.tmp/*) ;;
+  *) echo '语音产品验证须通过业务仓 tools/with-env.sh 分配 .tmp 暂存' >&2; exit 2 ;;
+esac
+if [[ "$(CDPATH= cd -- "$TMPDIR" && pwd -P)" != "$TMPDIR" ]]; then
+  echo '语音产品验证暂存须为实体目录' >&2
+  exit 2
+fi
+verify_dir=$(mktemp -d "$TMPDIR/dsh-voice-product.XXXXXX")
 web_pid=''
 pack_pid=''
 cleanup() {
@@ -38,8 +46,8 @@ JS
 
 cd "$plugin_dir"
 npm install --ignore-scripts --package-lock=false
-npm run typecheck
 npm run build
+npm run typecheck
 npm test
 node test/remote-services.integration.mjs
 
