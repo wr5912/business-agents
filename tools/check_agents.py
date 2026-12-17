@@ -188,6 +188,48 @@ def validate_variant(candidate, aid, status):
     return validate_harness(candidate, aid, status, variant=True)
 
 
+def validate_evaluation(root, agent):
+    aid, status = agent["agent_id"], agent["status"]
+    evaluation_path = agent.get("evaluation_path")
+    if status == "active":
+        if evaluation_path != f"agents/{aid}/evaluation.md":
+            return f"{aid}: active Agent 必须声明 evaluation_path"
+        if not local_path(root, evaluation_path).is_file():
+            return f"{aid}: evaluation_path 不存在"
+    elif evaluation_path is not None:
+        try:
+            if not local_path(root, evaluation_path).is_file():
+                return f"{aid}: evaluation_path 不存在"
+        except ValueError as exc:
+            return f"{aid}: evaluation_path 无效: {exc}"
+    return None
+
+
+def validate_agent_assets(root, agent, errors):
+    aid, status = agent["agent_id"], agent["status"]
+    files = 0
+    try:
+        candidate = local_path(root, agent["path"])
+        files = validate_harness(candidate, aid, status)
+        variants = local_path(candidate, "variants")
+        if not variants.exists():
+            return 1, files
+        if not variants.is_dir():
+            raise ValueError("variants 须为普通目录")
+    except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
+        errors.append(f"{aid} ({agent['path']}): {exc}")
+        return 1, files
+
+    assets = 1
+    for variant in sorted(variants.iterdir()):
+        assets += 1
+        try:
+            files += validate_variant(variant, aid, status)
+        except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
+            errors.append(f"{aid} ({variant.relative_to(root).as_posix()}): {exc}")
+    return assets, files
+
+
 def validate(root, *, active_only=False):
     errors = []
     manifest = yaml.safe_load((root / "manifest.yaml").read_text(encoding="utf-8"))
@@ -231,36 +273,12 @@ def validate(root, *, active_only=False):
             errors.append(f"{aid}: 主资产路径与 Agent 身份不一致")
         if active_only and status != "active":
             continue
-        evaluation_path = agent.get("evaluation_path")
-        if status == "active":
-            if evaluation_path != f"agents/{aid}/evaluation.md":
-                errors.append(f"{aid}: active Agent 必须声明 evaluation_path")
-            elif not local_path(root, evaluation_path).is_file():
-                errors.append(f"{aid}: evaluation_path 不存在")
-        elif evaluation_path is not None:
-            try:
-                if not local_path(root, evaluation_path).is_file():
-                    errors.append(f"{aid}: evaluation_path 不存在")
-            except ValueError as exc:
-                errors.append(f"{aid}: evaluation_path 无效: {exc}")
-        assets += 1
-        try:
-            candidate = local_path(root, agent["path"])
-            files += validate_harness(candidate, aid, status)
-            variants = local_path(candidate, "variants")
-            if not variants.exists():
-                continue
-            if not variants.is_dir():
-                raise ValueError("variants 须为普通目录")
-        except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
-            errors.append(f"{aid} ({agent['path']}): {exc}")
-            continue
-        for variant in sorted(variants.iterdir()):
-            assets += 1
-            try:
-                files += validate_variant(variant, aid, status)
-            except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
-                errors.append(f"{aid} ({variant.relative_to(root).as_posix()}): {exc}")
+        evaluation_error = validate_evaluation(root, agent)
+        if evaluation_error is not None:
+            errors.append(evaluation_error)
+        agent_assets, agent_files = validate_agent_assets(root, agent, errors)
+        assets += agent_assets
+        files += agent_files
     discovered = {p.name for p in (root / "agents").iterdir() if p.is_dir() and not ephemeral_asset(p)}
     if discovered != ids:
         errors.append("manifest.yaml 未完整列出所有 Agent")
