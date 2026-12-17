@@ -20,11 +20,6 @@
   reason: 设备目录核对将研究版与现网版的重复片段分段。暂保留独立装载，期限内用目录刷新、预览失败和授权回归核对可收敛的逻辑。
   expires: '2026-12-22'
 
-- id: C-SSOT-06
-  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-ui-html/lib/client.js
-  reason: 业务 Harness 按 Profile 直接装载的固定第三方 DSH 客户端，本仓无生成源码。保留主线对报告与资产预览的修复，期限内按来源记录复查。
-  expires: '2026-12-14'
-
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-presentation.mjs"
   reason: "本批合入的业务主线资产，本轮实测重复块 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
