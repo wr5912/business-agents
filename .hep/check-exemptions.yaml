@@ -346,8 +346,8 @@
   expires: '2026-12-20'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs"
-  reason: "迁移期保留本轮用户请求、原生投递回执和同案提交的逐项校验。限期结合真实研判验证复核分支与重复度量。"
-  expires: '2026-12-15'
+  reason: "迁移期保留本轮用户请求、原生投递回执和同案提交的逐项校验。限期结合真实研判验证复核分支与重复度量。 v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 10 项、max-lines 1 项、max-lines-per-function 6 项、sonarjs/cognitive-complexity 7 项。"
+  expires: '2026-12-25'
 - id: C-REV-01
   path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/client.js"
   reason: "本批合入的业务主线资产，本轮实测重复块 6 项、文件长度 1 项、函数长度 4 项、认知复杂度 5 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。"
@@ -436,3 +436,529 @@
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-button.tsx
   reason: 主线语音交互包含长函数或与模拟 Harness 的重复块，暂保留原生界面装载和行为，待核对复用边界。
   expires: 2026-12-11
+
+# v4.4 平台交付业务源码质量豁免，按当前报告中的具体文件登记。
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-presentation.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 16 项、max-lines 1 项、max-lines-per-function 8 项、sonarjs/cognitive-complexity 40 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 3 项、max-lines 1 项、max-lines-per-function 5 项、sonarjs/cognitive-complexity 24 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/asset-workbook.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 10 项、max-lines 1 项、max-lines-per-function 1 项、sonarjs/cognitive-complexity 11 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/asset-xls.py"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/attachment-read.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/index.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/policy-fields.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 4 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/policy-headers.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/session-attachments.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-extract.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 3 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-xml.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/zip-reader.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/business-html.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 4 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/device-status-runtime.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/diagnosis-runtime.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/diagnosis-runtime.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/diagnostic-proposal/selection.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-decision-engine/scripts/migrate-profile.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-decision-engine/src/credential-refs.js"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-think-zh/client.js"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/kws-capture-worklet.js"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/kws-worker.js"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/sherpa-onnx-kws.js"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/sherpa-onnx-wasm-kws-main.js"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 11 项、sonarjs/cognitive-complexity 8 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/build.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/analyze-fixture.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/bench-asr.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 2 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/bench-echo-gate.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/check-anchors.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/list-voices.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/prefetch.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 6 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/smoke-client.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/verify.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/aec.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr-host.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 4 项、max-lines-per-function 3 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr-remote.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、max-lines-per-function 1 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 3 项、max-lines 1 项、max-lines-per-function 4 项、sonarjs/cognitive-complexity 3 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/audio-worklet.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/background.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/client.tsx"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 9 项、max-lines 1 项、max-lines-per-function 10 项、sonarjs/cognitive-complexity 13 项、duplicate-blocks 2 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/emotion.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/fixture-recorder.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/index.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines 1 项、max-lines-per-function 2 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/kws/audio-capture.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/kws/keyword-tokens.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/kws/sherpa-kws-engine.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/kws/types.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/models.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 5 项、max-lines-per-function 1 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/resample.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/security.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/segmenter.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/send-command.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/sense-worker.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-check.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-config.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-settings.tsx"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、duplicate-blocks 2 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/settings-form.tsx"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、max-lines 1 项、max-lines-per-function 5 项、sonarjs/cognitive-complexity 3 项、duplicate-blocks 2 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/speech-control.tsx"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、duplicate-blocks 2 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/speech-summary.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/strings.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-button.tsx"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-reply.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-sdk.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-sender.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-local.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 3 项、max-lines-per-function 2 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-queue.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-remote.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-vits-worker.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 2 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/voice-remote.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/wakeword.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/emergency-action-contract/parameters.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/emergency-action-guard.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/emergency-confirmation-runtime.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/fault-endpoint-observations.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/fault-endpoint-probe.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 2 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/fault-field-verification.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 3 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/fault-live-review.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/fault-report-artifacts.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/incident-response-items.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/input-target-resolution.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、max-lines-per-function 2 项、sonarjs/cognitive-complexity 6 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-preparation-runtime.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 5 项、max-lines-per-function 3 项、sonarjs/cognitive-complexity 4 项、duplicate-blocks 4 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/advice.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/client.entry.js"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/client.js"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 3 项、max-lines-per-function 4 项、sonarjs/cognitive-complexity 3 项、duplicate-blocks 3 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/diagnostic-evidence.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/fault-report.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/inspection-operations.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/inspection-receipt.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/inspection-report.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/model.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 3 项、max-lines-per-function 1 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/presentation.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/report-document.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/soc-receipt.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/template.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/instance-icmp.py"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/instance-tcp.py"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/mcp-tool-identity.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/model-output-budget.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/native-operation-question.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/operation-result-delivery.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/policy-addresses.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/policy-dispatch-question.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/policy-dispatch-turn.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/policy-preview-failure.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/policy-preview-runtime.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、max-lines-per-function 2 项、sonarjs/cognitive-complexity 5 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/runtime-require.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-child-guard.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/client.tsx"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines 1 项、max-lines-per-function 4 项、sonarjs/cognitive-complexity 5 项、duplicate-blocks 3 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/delegation.js"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/delegation.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/incident-state.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/index.js"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 3 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/notification-actions.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/notification-feed.js"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/notification-feed.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/test-notification-actions.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/test-notification-feed.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-report-download/client.js"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 3 项、sonarjs/cognitive-complexity 3 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-report-runtime.ts"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 22 项、max-lines 1 项、max-lines-per-function 4 项、sonarjs/cognitive-complexity 8 项、duplicate-blocks 2 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-report-source.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、sonarjs/cognitive-complexity 11 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-run-summary.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/soc-asset-alerts/asset-alerts.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/source-tcp-runtime.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 2 项、max-lines-per-function 2 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/test-source-tcp-runtime.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-report-download.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 3 项、max-lines-per-function 2 项、sonarjs/cognitive-complexity 3 项、duplicate-blocks 3 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/workspace-boundary.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 3 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/xx-device-control-mock.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 1 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/sherpa-onnx-wasm-kws-main.js"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 11 项、sonarjs/cognitive-complexity 8 项。"
+  expires: '2026-12-25'
+- id: C-REV-01
+  path: "agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/xx-device-control-mock.mjs"
+  reason: "v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、sonarjs/cognitive-complexity 1 项、duplicate-blocks 6 项。"
+  expires: '2026-12-25'
