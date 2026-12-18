@@ -1547,6 +1547,28 @@ function runtimeRequire() {
     return createRequire("/opt/dsh/packages/mcp/mcp-client/package.json");
   }
 }
+function ownsLoopRequest(request, signal) {
+  return Boolean(signal && !signal.aborted && request?.signal === signal && !request.purpose && runtimeRequire()("@deepseek-ai/dsh-llm").isAgentLoopRequest(request));
+}
+var kinds = /* @__PURE__ */ new Map([["get_composition_run", "run"], ["get_composition_details", "details"], ["get_composition_artifact", "artifact"]]);
+function resultReader(ctx, groupId) {
+  const service = ctx.get?.("businessCompositionResults") ?? ctx.businessCompositionResults;
+  if (!service?.supports?.(groupId) || typeof service.read !== "function") return;
+  return {
+    pageBytes: service.pageBytes,
+    async read(operation, args, execution) {
+      const kind = kinds.get(operation);
+      if (!kind || !service.supports(groupId)) throw Error("\u539F\u7EC4\u5408\u7ED3\u679C\u8BFB\u53D6\u672A\u6388\u6743");
+      const { run_id: runId, node_id: nodeId, artifactId, offset, limit } = args;
+      const selector = kind === "run" ? {} : kind === "details" ? { nodeId, offset, limit } : { artifactId, offset, limit };
+      execution.signal.throwIfAborted();
+      const reply = await service.read({ groupId, runId, kind, ...selector }, execution);
+      execution.signal.throwIfAborted();
+      if (!service.supports(groupId)) throw Error("\u539F\u7EC4\u5408\u7ED3\u679C\u8BFB\u53D6\u6743\u9650\u5DF2\u53D8\u5316");
+      return reply;
+    }
+  };
+}
 
 // dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts
 var name = "asset-onboarding-runtime";
@@ -1628,7 +1650,7 @@ function discoveryCompletion(facts, taskId) {
   const findings = facts?.findings;
   const ids = Array.isArray(findings) ? findings.map((row) => row?.findingId ?? row?.id) : [];
   const complete = identity && status === "done" && Object.values(counts).every((value) => value !== null) && counts.doneCount === counts.total && Array.isArray(findings) && ids.every(validSocId) && new Set(ids.map(String)).size === ids.length && findings.every((row) => isIP3(row?.ip) === 4 && (row.taskId === void 0 || sameTaskId(row.taskId, taskId)));
-  const eligible = Array.isArray(findings) ? findings.filter((row) => !row.adoptedAssetId && !row.identityConflict && row.conflict !== 1 && row.alive === 1 && typeof row.identifyStatus === "string" && !["pending", "identifying"].includes(row.identifyStatus)) : [];
+  const eligible = complete ? findings.filter((row) => row.identifyStatus === "done" && row.alive === 1 && !row.adoptedAssetId && !row.identityConflict && !row.conflict && row.reachable !== false && (row.id === void 0 || row.findingId === void 0 || String(row.id) === String(row.findingId))) : [];
   return {
     eligible_findings: eligible,
     excluded_findings: Array.isArray(findings) ? findings.filter((row) => !eligible.includes(row)) : [],
@@ -2692,7 +2714,7 @@ var DISCOVERY_COMPOSITION = "asset-discovery";
 var DISCOVERY_START = "discover_assets";
 var DISCOVERY_RUN = "get_composition_run";
 var DISCOVERY_ARTIFACT = "get_composition_artifact";
-var discoveryTools = [DISCOVERY_START, DISCOVERY_RUN, DISCOVERY_ARTIFACT];
+var discoveryTools = [DISCOVERY_START];
 var runningDiscovery = /* @__PURE__ */ new Set(["accepted", "running"]);
 var discoveryStatuses = /* @__PURE__ */ new Set([...runningDiscovery, "completed", "failed", "interrupted", "unknown"]);
 var nativeRunId = (value) => typeof value === "string" && /^run-[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/u.test(value);
@@ -2712,12 +2734,13 @@ var discoveryBindingErrors = /* @__PURE__ */ new Set([
   "ASSET_GROUP_API_UNAVAILABLE",
   "ASSET_GROUP_DIRECTORY_UNAVAILABLE",
   "ASSET_GROUP_CATALOG_INVALID",
+  "ASSET_RESULT_CHANNEL_UNAVAILABLE",
   missingCompositionBinding,
   "ASSET_GROUP_BINDING_NOT_UNIQUE",
   "ASSET_GROUP_BINDING_SOURCE_MISMATCH"
 ]);
 var discoveryServiceMessage = "\u8D44\u4EA7\u53D1\u73B0\u670D\u52A1\u6682\u672A\u5C31\u7EEA\uFF0C\u626B\u63CF\u672A\u542F\u52A8\u3002\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458\u68C0\u67E5\u672C\u5B9E\u4F8B\u7684 SOC \u8FDE\u63A5\u548C\u8D44\u4EA7\u7EB3\u7BA1\u5206\u7EC4\u3002";
-var discoveryPreflightMessage = (code) => code === missingCompositionBinding ? "\u8D44\u4EA7\u7EB3\u7BA1\u5206\u7EC4\u7F3A\u5C11\u8D44\u4EA7\u53D1\u73B0\u6240\u9700\u5DE5\u5177\u3002\u672C\u6B21\u672A\u542F\u52A8\u626B\u63CF\uFF0C\u4E5F\u672A\u767B\u8BB0\u8D44\u4EA7\u3002\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458\u68C0\u67E5\u5206\u7EC4\u914D\u7F6E\u3002" : discoveryServiceMessage;
+var discoveryPreflightMessage = (code) => code === "ASSET_RESULT_CHANNEL_UNAVAILABLE" ? "\u672C\u5B9E\u4F8B\u6CA1\u6709\u53D7\u4FE1\u7684\u539F\u8FD0\u884C\u7ED3\u679C\u8BFB\u53D6\u901A\u9053\uFF0C\u8D44\u4EA7\u53D1\u73B0\u4E0D\u53EF\u7528\u3002\u672A\u63D0\u4EA4\u4EFB\u52A1\u6216\u767B\u8BB0\u8D44\u4EA7\u3002" : code === missingCompositionBinding ? "\u8D44\u4EA7\u7EB3\u7BA1\u5206\u7EC4\u7F3A\u5C11\u8D44\u4EA7\u53D1\u73B0\u6240\u9700\u5DE5\u5177\u3002\u672C\u6B21\u672A\u542F\u52A8\u626B\u63CF\uFF0C\u4E5F\u672A\u767B\u8BB0\u8D44\u4EA7\u3002\u8BF7\u8054\u7CFB\u7EF4\u62A4\u4EBA\u5458\u68C0\u67E5\u5206\u7EC4\u914D\u7F6E\u3002" : discoveryServiceMessage;
 var bindingError = (code, details) => Object.assign(new Error(`\u8D44\u4EA7\u7EC4\u63A5\u7EBF\u672A\u5C31\u7EEA\uFF1A${code}\uFF1B\u672A\u53D1\u9001SOC\u4E1A\u52A1\u8BF7\u6C42\uFF0C\u4E0D\u8868\u793A\u8BBE\u5907\u79BB\u7EBF\u6216SOC\u65E0\u6570\u636E`), { code, details });
 function nativeDiscoveryValue(reply) {
   if (reply?.isError) throw toolFailure(reply);
@@ -2816,12 +2839,47 @@ async function readDiscoveryArtifact(runId, published, schema, read) {
   if (checksum.digest("hex") !== advertisedSha256) throw Error("\u53D1\u73B0\u4EA7\u7269\u5408\u5E76\u540E SHA-256 \u6821\u9A8C\u5931\u8D25");
   return { filename: published.filename, contentType: published.contentType, body: chunks.join("") };
 }
+var discoveryFailures = {
+  not_sent: "\u8BE5\u6B65\u9AA4\u672A\u6D3E\u53D1",
+  soc_rejected: "SOC \u5DF2\u660E\u786E\u62D2\u7EDD",
+  acceptance_unknown: "\u53D7\u7406\u72B6\u6001\u5C1A\u672A\u6838\u5B9E",
+  soc_task_failed: "SOC \u539F\u4EFB\u52A1\u6267\u884C\u5931\u8D25",
+  incomplete_result: "\u539F\u4EFB\u52A1\u7ED3\u679C\u4E0D\u5B8C\u6574",
+  terminal_not_confirmed: "\u5C1A\u672A\u6838\u5B9E\u539F\u4EFB\u52A1\u7EC8\u6001"
+};
+function discoveryFailureState(artifact, code) {
+  const { status, dispatch } = artifact.completion;
+  if (code === "incomplete_result") return "incomplete";
+  if (status !== "failed") return "unknown";
+  if (code === "soc_rejected" || code === "soc_task_failed") return "failed";
+  if (code !== "not_sent" || dispatch !== "not_sent") return "unknown";
+  return artifact.taskId || artifact.previewTaskId || artifact.facts?.connectivity ? "unknown" : "not_submitted";
+}
+function discoveryFailure(artifact) {
+  const { code, dispatch, operation, gap, complete } = artifact.completion ?? {};
+  const known = complete === false && typeof code === "string" && Object.hasOwn(discoveryFailures, code);
+  const state = known ? discoveryFailureState(artifact, code) : "unknown";
+  const note = known ? discoveryFailures[code] : "\u8D44\u4EA7\u53D1\u73B0\u4EA7\u7269\u672A\u8BC1\u660E\u4E1A\u52A1\u7ED3\u679C\u5B8C\u6574";
+  const hold = ["failed", "not_submitted"].includes(state) ? "" : "\u4EC5\u53EF\u6838\u5BF9\u539F\u8FD0\u884C\uFF0C\u672A\u91CD\u65B0\u542F\u52A8\u3002";
+  return { failure: {
+    state,
+    submission: state === "not_submitted" ? "not_sent" : "accepted",
+    business_code: known ? code : "unverified",
+    ...typeof dispatch === "string" && { business_dispatch: dispatch },
+    ...typeof operation === "string" && { business_operation: operation },
+    evidence_complete: false,
+    registration_ready: false,
+    ...normalizeTaskId(artifact.taskId) && { taskId: artifact.taskId },
+    ...normalizeTaskId(artifact.previewTaskId) && { previewTaskId: artifact.previewTaskId },
+    user_message: note + "\u3002\u672A\u751F\u6210\u53EF\u786E\u8BA4\u6E05\u5355\uFF0C\u672A\u767B\u8BB0\u8D44\u4EA7\u3002" + (typeof gap === "string" ? safeDiagnostic(gap) : "") + hold
+  } };
+}
 function nativeDiscoveryEvidence(value, run) {
   if (!/^application\/json(?:\s*;|$)/iu.test(value.contentType ?? "") || typeof value.body !== "string" || value.run_id !== void 0 && value.run_id !== run.native_run_id || value.artifact_id !== void 0 && value.artifact_id !== "discovery") throw Error("\u8D44\u4EA7\u53D1\u73B0\u4EA7\u7269\u6765\u6E90\u4E0D\u4E00\u81F4");
   const artifact = JSON.parse(value.body), { facts } = artifact;
   if (artifact.schema_version !== "asset-discovery/v1" || artifact.run_id !== run.native_run_id || normalizeRange(artifact.ranges).ranges !== run.ranges || (artifact.excluded_ranges ? normalizeRange(artifact.excluded_ranges).ranges : "") !== run.excluded_ranges || artifact.autoAdopt !== false || !object2(facts)) throw Error("\u8D44\u4EA7\u53D1\u73B0\u4EA7\u7269\u7684\u8FD0\u884C\u3001\u8303\u56F4\u6216\u767B\u8BB0\u8FB9\u754C\u4E0D\u4E00\u81F4");
   if (artifact.completion?.complete !== true || artifact.completion.status !== "completed") {
-    throw Error("\u8D44\u4EA7\u53D1\u73B0\u4EA7\u7269\u672A\u8BC1\u660E\u4E1A\u52A1\u7ED3\u679C\u5B8C\u6574\uFF0C\u5C1A\u65E0\u53EF\u786E\u8BA4\u6E05\u5355");
+    return discoveryFailure(artifact);
   }
   if (artifact.taskId === void 0 && artifact.previewTaskId === void 0 && isIP3(run.ranges) === 4 && !run.excluded_ranges) {
     if (facts.ip !== run.ranges || !object2(facts.connectivity) || !Object.keys(facts.connectivity).length || !object2(facts.identification) || !Object.keys(facts.identification).length) throw Error("\u5355IP\u53D1\u73B0\u4EA7\u7269\u7F3A\u5C11\u540C\u4E00\u8BBE\u5907\u7684\u8FDE\u901A\u53CA\u8BC6\u522B\u8BC1\u636E");
@@ -2900,10 +2958,19 @@ function createAssetGroupBackend(ctx) {
   const matches = (directory, operation) => directory.tools.filter((tool) => tool.name === operation);
   const verified = (tool, operation) => {
     const owner = tool?._meta?.[GROUP_OWNER];
-    return owner?.serverId === "ai-soc-master" && owner.sourceName === operation && owner.kind === ([TASK_QUERY, TASK_SCOPE].includes(operation) ? "template" : "tool");
+    if (owner?.serverId !== "ai-soc-master" || owner.sourceName !== operation) return false;
+    const paths = {
+      [TASK_QUERY]: "/soc/discovery/tasks/{taskId}",
+      [TASK_SCOPE]: "/soc/discovery/tasks/{taskId}/scope",
+      [ASSET_LIST2]: "/soc/asset/list",
+      [ASSET_DETAIL]: "/soc/asset/{assetId}"
+    };
+    if (!Object.hasOwn(paths, operation)) return owner.kind === "tool";
+    if (owner.kind === "template") return owner.sourceUri?.split("{?")[0]?.endsWith(paths[operation]) === true;
+    return owner.kind === "tool" && owner.httpOperation?.method === "GET" && owner.httpOperation.path === paths[operation];
   };
   const taskContract = (tool, operation = TASK_QUERY) => {
-    const uri = tool?._meta?.[GROUP_OWNER]?.sourceUri, schema = tool?.inputSchema;
+    const owner = tool?._meta?.[GROUP_OWNER], uri = owner?.httpOperation?.path ?? owner?.sourceUri, schema = tool?.inputSchema;
     const property = schema?.properties?.taskId;
     const type = taskArgumentSchema(property)?.type;
     if (!verified(tool, operation) || typeof uri !== "string" || !(operation === TASK_SCOPE ? /\/soc\/discovery\/tasks\/\{taskId\}\/scope$/u : /\/soc\/discovery\/tasks\/\{taskId\}$/u).test(uri) || /[{}]/u.test(uri.replace("{taskId}", "")) || schema?.type !== "object" || !Array.isArray(schema.required) || schema.required.length !== 1 || schema.required[0] !== "taskId" || !["integer", "number", "string"].includes(type)) throw bindingError("ASSET_TASK_TEMPLATE_INVALID");
@@ -2932,10 +2999,18 @@ function createAssetGroupBackend(ctx) {
     identity(exec);
     return nativeDiscoveryValue(await ctx.mcpSessionManager.callGroupTool(GROUP_ID, 2, binding.tool.name, args, binding.meta, exec));
   };
+  const requireResults = () => {
+    const reader = resultReader(ctx, GROUP_ID);
+    if (!reader) throw bindingError("ASSET_RESULT_CHANNEL_UNAVAILABLE", {});
+    return reader;
+  };
   const discoveryTarget = (directory) => {
     const missing = discoveryTools.filter((operation) => !matches(directory, operation).length);
     if (missing.length) throw bindingError(missingCompositionBinding, { operation: missing[0], missing_operations: missing });
     for (const operation of discoveryTools) compositionBinding(directory, operation);
+    const list = matches(directory, ASSET_LIST2);
+    if (list.length !== 1 || !verified(list[0], ASSET_LIST2)) throw bindingError("ASSET_GROUP_BINDING_NOT_UNIQUE", { operation: ASSET_LIST2 });
+    requireResults();
     return directory.meta[GROUP_TARGET].digest;
   };
   const dispatch = async (operation, args, exec) => {
@@ -2964,11 +3039,19 @@ function createAssetGroupBackend(ctx) {
       return discoveryTarget(await catalog(exec));
     },
     async composition(operation, args, digest, exec) {
-      return invokeComposition(compositionBinding(await catalog(exec), operation), args, digest, exec);
+      const directory = await catalog(exec);
+      if (discoveryTarget(directory) !== digest) throw Error("\u8D44\u4EA7\u53D1\u73B0\u5206\u7EC4\u76EE\u6807\u5DF2\u53D8\u5316\uFF0C\u4FDD\u7559\u539F\u8FD0\u884C\u4F9B\u6838\u5BF9");
+      if (operation === DISCOVERY_RUN) return nativeDiscoveryValue(await requireResults().read(operation, args, exec));
+      return invokeComposition(compositionBinding(directory, operation), args, digest, exec);
     },
     async discoveryArtifact(runId, published, digest, exec) {
-      const binding = compositionBinding(await catalog(exec), DISCOVERY_ARTIFACT);
-      return readDiscoveryArtifact(runId, published, binding.tool.inputSchema, (args) => invokeComposition(binding, args, digest, exec));
+      if (discoveryTarget(await catalog(exec)) !== digest) throw Error("\u8D44\u4EA7\u53D1\u73B0\u5206\u7EC4\u76EE\u6807\u5DF2\u53D8\u5316\uFF0C\u4FDD\u7559\u539F\u8FD0\u884C\u4F9B\u6838\u5BF9");
+      const reader = requireResults();
+      const schema = reader.pageBytes && { properties: { offset: { type: "integer" }, limit: { type: "integer", maximum: reader.pageBytes } } };
+      return readDiscoveryArtifact(runId, published, schema || void 0, async (args) => {
+        identity(exec);
+        return nativeDiscoveryValue(await reader.read(DISCOVERY_ARTIFACT, args, exec));
+      });
     },
     call: async (operation, args, exec) => {
       if (!operations.includes(operation)) throw bindingError("ASSET_OPERATION_OUT_OF_SCOPE");
@@ -2979,6 +3062,7 @@ function createAssetGroupBackend(ctx) {
       const binding = await lookup(operation, exec), uri = taskContract(binding.tool, operation);
       const result = await dispatch(operation, { taskId }, exec);
       if (result?.isError) throw toolFailure(result);
+      if (binding.tool._meta[GROUP_OWNER].kind === "tool") return unpack(result);
       const value = result?.structuredContent;
       const identities = /* @__PURE__ */ new Set([uri]);
       const stable = /^https?:\/\/[^/?#]+(\/.*)$/iu.exec(uri)?.[1];
@@ -2994,7 +3078,7 @@ function createAssetGroupBackend(ctx) {
     readAsset: async (operation, args, exec, scope = {}, capture) => {
       if (![ASSET_LIST2, ASSET_DETAIL].includes(operation)) throw bindingError("ASSET_READ_OUT_OF_SCOPE");
       const directory = await catalog(exec), rows = matches(directory, operation);
-      if (rows.length !== 1 || rows[0]?._meta?.[GROUP_OWNER]?.serverId !== "ai-soc-master" || rows[0]?._meta?.[GROUP_OWNER]?.sourceName !== operation) throw bindingError("ASSET_READ_BINDING_NOT_UNIQUE");
+      if (rows.length !== 1 || !verified(rows[0], operation)) throw bindingError("ASSET_READ_BINDING_NOT_UNIQUE");
       identity(exec);
       if (Object.entries(scope).some(([key, value]) => {
         const type = rows[0].inputSchema?.properties?.[key]?.type;
@@ -3002,7 +3086,7 @@ function createAssetGroupBackend(ctx) {
       })) throw new Error("\u5F53\u524D\u53F0\u8D26\u5165\u53E3\u4E0D\u80FD\u590D\u7528\u539F\u8303\u56F4\u7684\u8FC7\u6EE4\u6761\u4EF6\u3002");
       const result = await ctx.mcpSessionManager.callGroupTool(GROUP_ID, 2, rows[0].name, { ...scope, ...args }, directory.meta, exec);
       if (result?.isError) throw toolFailure(result);
-      const entries = result?.structuredContent?.contents;
+      const entries = result?.structuredContent?.contents ?? result?.content;
       if (!Array.isArray(entries) || entries.length !== 1 || typeof entries[0].text !== "string") throw new Error("\u8D44\u4EA7\u53EA\u8BFB\u56DE\u6267\u6B63\u6587\u7F3A\u5931");
       const body = entries[0].text;
       const data = unpack({ value: JSON.parse(body) });
@@ -3038,7 +3122,11 @@ function createAssetGroupBackend(ctx) {
       const templateReady = readyTemplate(templates, TASK_QUERY);
       const scopeReady = readyTemplate(scopeTemplates, TASK_SCOPE);
       const interfacesLoaded = interfaces.every((item) => item.source_verified);
-      const toolingReady = discovery_composition.ready && interfacesLoaded && templateReady && scopeReady;
+      const readReady = [ASSET_LIST2, ASSET_DETAIL].every((operation) => {
+        const rows = directory ? matches(directory, operation) : [];
+        return rows.length === 1 && verified(rows[0], operation);
+      });
+      const toolingReady = discovery_composition.ready && interfacesLoaded && templateReady && scopeReady && readReady;
       if (directory && !toolingReady) error ??= "ASSET_GROUP_BINDING_NOT_UNIQUE";
       return {
         configured: null,
@@ -3924,7 +4012,7 @@ function apply(ctx) {
   });
   ctx.on?.("llm/stream", (request, next) => {
     const reply = previewReplies.get(request.sessionId);
-    if (!reply || reply.signal !== request.signal) return next();
+    if (!reply || !ownsLoopRequest(request, reply.signal)) return next();
     previewReplies.delete(request.sessionId);
     return (async function* () {
       request.signal.throwIfAborted();
@@ -4055,8 +4143,8 @@ function apply(ctx) {
     validateDiscoveryIntent(request);
     const { range, excluded } = validateDiscoveryRanges(request, args.ranges, args.excluded_ranges);
     const scopeKey = discoveryScopeKey(range.ranges, excluded);
-    const original = history(identity.events).filter((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && ["discovery", "discovery-result"].includes(item.value.kind) && discoveryScopeKey(item.value.ranges, item.value.excluded_ranges) === scopeKey && item.value.submission !== "not_sent").at(-1)?.value;
-    const explicitlyNew = newDiscoveryPrefix.test(request) && original && ["completed", "failed"].includes(original.state) && original.native_user_message_id !== identity.messageId;
+    const original = history(identity.events).filter((item) => item.value.session_id === identity.sessionId && item.value.group_id === GROUP_ID && ["discovery", "discovery-result"].includes(item.value.kind) && discoveryScopeKey(item.value.ranges, item.value.excluded_ranges) === scopeKey).at(-1)?.value;
+    const explicitlyNew = original && original.native_user_message_id !== identity.messageId && (original.submission === "not_sent" && original.state === "not_submitted" || newDiscoveryPrefix.test(request) && ["completed", "failed"].includes(original.state));
     if (original && !explicitlyNew) return respond({
       ...original,
       replayed: true,
@@ -4697,7 +4785,9 @@ function apply(ctx) {
         if (reports.length !== 1 || typeof published.filename !== "string" || !positive(published.bytes)) throw Error("\u539F\u8FD0\u884C\u672A\u53D1\u5E03\u552F\u4E00\u7684\u53EF\u6838\u5BF9\u53D1\u73B0\u4EA7\u7269");
         const artifactStarted = performance.now();
         const artifact = await discoveryArtifact(runId, published, digest, exec);
-        const { facts: sourceFacts, taskId, ...verified } = nativeDiscoveryEvidence(artifact, original);
+        const evidence = nativeDiscoveryEvidence(artifact, original);
+        if (evidence.failure) return respond({ ...state, ...evidence.failure, native_run_status: run.status });
+        const { facts: sourceFacts, taskId, ...verified } = evidence;
         timings.discovery_artifact_read = durationMs(artifactStarted);
         const { scope_inventory: _ignoredScopeInventory, ...discovered } = sourceFacts;
         const skipped = frozenScanOverview({ facts: discovered }).managed_skipped;

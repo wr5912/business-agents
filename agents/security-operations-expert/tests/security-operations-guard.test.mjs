@@ -748,8 +748,8 @@ test('report artifacts are transferred by the export tool, not loaded into model
   const agent = activeRequest('给我刚才巡检的 HTML 报告')
   const call = { agent, name: 'mcp__inspection-compositions__get_composition_artifact', arguments: { run_id: 'run-fixture', artifactId: 'report' } }
   assert.match(guard.decide(call), /export_security_report/)
-  assert.equal(guard.decide({ ...call, parent: { callId: 'programmatic-export' } }), undefined)
-  assert.equal(guard.decide({ ...call, arguments: { ...call.arguments, artifactId: 'summary' } }), undefined)
+  assert.match(guard.decide({ ...call, parent: { callId: 'programmatic-export' } }), /未列入本角色真实注册目录/)
+  assert.match(guard.decide({ ...call, arguments: { ...call.arguments, artifactId: 'summary' } }), /未列入本角色真实注册目录/)
 })
 
 test('两类排故都要求调用参数提交来自原消息的历史时间窗', async () => {

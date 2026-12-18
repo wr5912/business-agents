@@ -49,7 +49,7 @@ SOC online=unknown的最终结论就是“SOC未采集到状态数据”，不�
 
 - `download_report（下载报告）`：调用 `export_security_report`，`kind:"inspection"`、`run_id` 为事件内真实 runId；不得用 Markdown、重绘或旧附件代替 HTML。
 - `show_markdown（查看同 Run Markdown）`：输出同一 Run 的聊天 Markdown（可带报告卡未展开的设备、规则摘要），不重绘 HTML。
-- `follow_up（继续追问）`：按该 runId 查询原运行回答；需要明细时使用 `get_composition_details` 按真实节点分页。
+- `follow_up（继续追问）`：按该 runId 查询原运行回答；需要明细时由运行时按原运行的真实节点分页读取。
 - `view_problems（查看主要问题）`、`view_devices（查看设备明细）`、`view_rules（查看规则）`、`view_vulnerabilities（查看漏洞）`：说明对应已取得结论；展开本身不触发工具。
 
 事件缺少 runId、运行不属于当前会话或读取失败时如实说明并停止，不猜测运行编号。业务写回、处置执行和重跑巡检不在本版范围。报告卡只展示同一 Run 的结构化结果与下载入口，原始证据默认收起，业务结论与真实执行缺口分开。

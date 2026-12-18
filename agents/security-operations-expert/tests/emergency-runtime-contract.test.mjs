@@ -1,3 +1,4 @@
+import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import assert from 'node:assert/strict'
 import { generateKeyPairSync, verify } from 'node:crypto'
 import test from 'node:test'
@@ -74,7 +75,7 @@ test('应急固定交付按来源解析实际工具名，在正文后接续原�
   delivery.apply(ctx)
   emergency.apply(ctx)
   const request = { agent, turn: 1, signal }
-  const stream = { sessionId: agent.id, signal }
+  const stream = markAgentLoopRequest({ sessionId: agent.id, signal })
   try {
     const accepted = { kind: 'accept' }
     assert.strictEqual(await hooks.get('tools/post-execute')({ name: registered, agent, arguments: { operationId } },
@@ -126,4 +127,22 @@ test('应急签名绑定当前草案版本和摘要，只使用临时密钥', t 
   assert.equal(verify('sha256', Buffer.from(encoded, 'ascii'), publicKey, Buffer.from(signature, 'base64url')), true)
   assert.equal(request.expected_version, 2)
   assert.equal(JSON.parse(Buffer.from(encoded, 'base64url')).snapshot_digest, digest)
+})
+
+test('辅助、伪造、错信号和已取消的请求不能领走主轮固定回复', async () => {
+  const hooks = new Map()
+  const runtime = await import('../dsh-home/profiles/web/harness-bundle/plugins/operation-result-delivery.mjs')
+  runtime.apply({ on: (name, fn) => hooks.set(name, fn), llm: { registerAdapter() {} } })
+  const agent = { id: 'test-delivery', session: { id: 'test-delivery', snapshotEvents: () => [] } }
+  const { signal } = new AbortController()
+  runtime.queueControlledOutput(agent.id, '已核对原回执')
+  await hooks.get('agent/request')({ agent, turn: 1, step: 1, signal }, async () => ({ provider: 'test' }))
+  const request = { sessionId: agent.id, signal }
+  const stream = value => hooks.get('llm/stream')(value, () => 'next')
+  assert.equal(stream(request), 'next')
+  for (const change of [{ purpose: 'session-title' }, { purpose: 'compaction' }, { signal: AbortSignal.abort() },
+    { signal: new AbortController().signal }]) assert.equal(stream(markAgentLoopRequest({ ...request, ...change })), 'next')
+  const chunks = await Array.fromAsync(stream(markAgentLoopRequest(request)))
+  assert.equal(chunks.find(row => row.type === 'text-delta').text, '已核对原回执')
+  assert.equal(stream(request), 'next')
 })

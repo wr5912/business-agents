@@ -1,3 +1,4 @@
+import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import assert from 'node:assert/strict'
 import {createHash, randomUUID} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
@@ -42,12 +43,20 @@ async function fixture(t, {denied = false, showError = false, withoutUi = false,
     new SystemPrompt(inner, {})
     new ToolRuntime(inner); applyNative(inner)
     if (attachmentStream) inner.provide('attachments', {readFileStream: attachmentStream})
+    inner.provide('businessCompositionResults', {supports: group => group === GROUP_ID, async read({groupId, runId, kind, artifactId}) {
+      assert.equal(groupId, GROUP_ID)
+      const name = 'get_composition_' + kind
+      reads.push(name)
+      const reply = compositionReplies[name]
+      const result = typeof reply === 'function' ? reply({run_id: runId, ...(artifactId && {artifactId})}) : reply
+      return {structuredContent: {ok: true, result}}
+    }})
     inner.provide('mcpSessionManager', {
       ...(direct && {
         resolveTool(group, name) { return !direct.nativeOnly && group === GROUP_ID && name === 'discover_assets' ? direct.name : undefined },
         ...(direct.nativeOnly && {currentGroup(group, version) { return group === GROUP_ID && version === 2 ? {targetDigest: 'a'.repeat(64)} : undefined }}),
       }),
-      async listGroupTools() { return {tools: [...Object.keys(compositionReplies).map(name => ({
+      async listGroupTools() { return {tools: [...Object.keys(compositionReplies).filter(name => name === 'discover_assets').map(name => ({
         name, _meta: {'io.deepseek.dsh/mcp-group-tool': {serverId: 'platform-compositions', sourceName: name, kind: 'tool'}},
       })), ...(query ? [false, true].map(scope => ({
         name: scope ? 'get_soc_discovery_tasks_scope' : 'get_soc_discovery_tasks_by_task_id',
@@ -59,16 +68,10 @@ async function fixture(t, {denied = false, showError = false, withoutUi = false,
         inputSchema: {type: 'object', properties: {taskId: taskContract}},
         _meta: {'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'start_soc_discovery_tasks', kind: 'tool'}},
       }] : []), {name: 'list_soc_asset', inputSchema: {type: 'object', properties: {deptId: {type: 'integer'}}}, _meta: {
-        'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'list_soc_asset', kind: 'tool'},
+        'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'list_soc_asset', kind: 'tool', httpOperation: {method: 'GET', path: '/soc/asset/list'}},
       }}], _meta: {'io.deepseek.dsh/mcp-group-target': {version: 2, digest: 'a'.repeat(64)}}} },
       async callGroupTool(_group, _version, name, args, _meta, exec) {
-        if (Object.hasOwn(compositionReplies, name)) {
-          assert.notEqual(name, 'discover_assets', 'Continuing must not start a second scope')
-          reads.push(name)
-          const reply = compositionReplies[name]
-          const result = typeof reply === 'function' ? reply(args) : reply
-          return {structuredContent: {ok: true, result}}
-        }
+        assert.ok(!name.startsWith('get_composition_'), '管理查询不能通过公开组调用')
         if (query && name.startsWith('get_soc_discovery_tasks')) {
           const scope = name.endsWith('_scope'), path = `/soc/discovery/tasks/{taskId}${scope ? '/scope' : ''}`
           const uri = `mcp-group:/${GROUP_ID}/ai-soc-master/t/${Buffer.from(path).toString('base64url')}?taskId=${args.taskId}`
@@ -143,7 +146,7 @@ async function fixture(t, {denied = false, showError = false, withoutUi = false,
     },
     async stream() {
       const chunks = []
-      for await (const chunk of ctx.waterfall('llm/stream', {sessionId: sid, signal: controller.signal}, async function* () {
+      for await (const chunk of ctx.waterfall('llm/stream', markAgentLoopRequest({sessionId: sid, signal: controller.signal}), async function* () {
         modelCalls++
         yield {type: 'text-delta', text: '| 序号 | IP | 部署形态 |\n| 1 | 192.0.2.1 | |\n可以直接确认。'}
       })) chunks.push(chunk)
@@ -778,6 +781,7 @@ test('原发现运行经原生 SDK 续查，交付待纳管候选和范围内已
         return { total: 2, rows: [registered, outside] }
       },
       compositionReplies: {
+        discover_assets: null,
         get_composition_run(args) {
           assert.deepEqual(args, {run_id: runId})
           return {run_id: runId, composition_id: 'asset-discovery', status: 'completed',

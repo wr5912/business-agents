@@ -1,3 +1,4 @@
+import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { apply, policyFailure } from '../dsh-home/profiles/web/harness-bundle/plugins/policy-preview-failure.mjs'
@@ -42,7 +43,7 @@ test('SOC 只在文本中报告 ACL 快照不完整时，交付设备侧归因�
   const agent = { session: { id: 'test-session', snapshotEvents: eventsWith } }
   const signal = new AbortController().signal
   const step = { agent, turn: 1, step: 9, signal }
-  const request = { sessionId: agent.session.id, signal }
+  const request = markAgentLoopRequest({ sessionId: agent.session.id, signal })
   await hooks.get('agent/pre-step')(step, async () => ({ kind: 'enter', messages: [] }))
   const output = []
   for await (const block of hooks.get('llm/stream')(request, () => assert.fail('快照阻断摘要由回执直接生成'))) output.push(block)

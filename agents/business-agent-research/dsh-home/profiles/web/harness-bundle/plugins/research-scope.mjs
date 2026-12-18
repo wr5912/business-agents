@@ -5,9 +5,9 @@ const inventory = ['list_soc_asset','get_soc_asset_by_asset_id','get_graph_resol
 const sources = {
   'security-knowledge': {knowledgebase: ['list_knowledge_bases','search_knowledge','list_documents','read_document','wiki_search','wiki_read_page','wiki_index']},
   'security-investigation': {'policy-response':['get_correlate_incident'],'soc-readonly':inventory},
-  'security-inspection': {'soc-readonly':[...inventory,'get_admin_baseline_report_latest','get_soc_asset_vulnerabilities'],'inspection-compositions':['get_composition_run','get_composition_details']},
+  'security-inspection': {'soc-readonly':[...inventory,'get_admin_baseline_report_latest','get_soc_asset_vulnerabilities']},
   'threat-analysis': {'threat-compositions':['get_correlate_incident','get_threat_judgement_report']},
-  'fault-analysis': {'soc-readonly':[...inventory,'get_soc_asset_vulnerabilities'],'troubleshooting-compositions':['get_composition_run','get_composition_details']},
+  'fault-analysis': {'soc-readonly':[...inventory,'get_soc_asset_vulnerabilities']},
   'policy-configuration': {},
   'asset-onboarding': {'soc-readonly':inventory},
   'host-command': {'soc-readonly':inventory}, 'host-policy': {'soc-readonly':inventory},

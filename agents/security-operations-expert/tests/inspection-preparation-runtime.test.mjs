@@ -1,3 +1,4 @@
+import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
@@ -91,7 +92,7 @@ async function fixture(t, { nativeGroup = false, foreignOwner = false, unavailab
     const message = agent.session.snapshotEvents().at(-1).data
     await ctx.waterfall('agent/pre-step', { agent, step: 1, signal }, async () => ({ kind: 'enter', messages: [message] }))
     const blocks = []
-    for await (const chunk of ctx.waterfall('llm/stream', { sessionId: agent.id, signal, tools: modelTools }, async function* () {
+    for await (const chunk of ctx.waterfall('llm/stream', markAgentLoopRequest({ sessionId: agent.id, signal, tools: modelTools }), async function* () {
       yield { type: 'ordinary-model-stream' }
     })) blocks.push(chunk)
     return blocks
@@ -199,8 +200,8 @@ test('confirmation following a prior exact batch start only continues the origin
   const agent = f.agent(session, 0, '确认执行', ['确认纳管', ...originalReceipt(session), '对刚纳管成功的设备做常规巡检', prior])
   await f.prepare(agent)
   assert.equal((await f.execute(agent, 'inspection_routine', 'duplicate', { scope: { assetIds: [21], ips: [first.ip] } })).isError, true)
-  assert.equal((await f.execute(agent, 'get_composition_run', 'original')).isError, false)
-  assert.deepEqual(f.calls.map(call => call.raw), ['get_composition_run'])
+  assert.equal((await f.execute(agent, 'get_composition_run', 'original')).isError, true)
+  assert.deepEqual(f.calls, [])
 })
 
 test('batch paraphrases and unresolved asset references cannot use the fleet default', async t => {
@@ -246,18 +247,18 @@ test('an accepted scoped run survives a host restart and short confirmation does
   await f.prepare(restarted)
   assert.equal((await f.execute(restarted, 'inspection_routine', 'wide', { scope: { all: true } })).isError, true)
   assert.equal((await f.execute(restarted, 'inspection_routine', 'repeat', { scope: { assetIds: [21], ips: [first.ip] } })).isError, true)
-  assert.equal((await f.execute(restarted, 'get_composition_run', 'original', { run_id: 'run-original' })).isError, false)
-  assert.deepEqual(f.calls, [{ raw: 'get_composition_run', args: { run_id: 'run-original' } }])
+  assert.equal((await f.execute(restarted, 'get_composition_run', 'original', { run_id: 'run-original' })).isError, true)
+  assert.deepEqual(f.calls, [])
 })
 
-test('an inspection call waits for a pending new user message while same-run reads remain available', async t => {
+test('an inspection call waits for a pending new user message and denies management queries', async t => {
   const f = await fixture(t), session = 'queued-cancellation'
   const agent = f.agent(session, 0, '对刚纳管成功的设备做常规巡检', ['确认纳管', ...originalReceipt(session)])
   agent.inbox = { nextStep: [{ role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: '取消本次巡检' }] }] }
   await f.prepare(agent)
   assert.equal((await f.execute(agent, 'inspection_routine', 'stale', { scope: { assetIds: [21], ips: [first.ip] } })).isError, true)
-  assert.equal((await f.execute(agent, 'get_composition_run', 'allowed-read')).isError, false)
-  assert.deepEqual(f.calls.map(call => call.raw), ['get_composition_run'])
+  assert.equal((await f.execute(agent, 'get_composition_run', 'allowed-read')).isError, true)
+  assert.deepEqual(f.calls, [])
 })
 
 test('cancelling a batch inspection by naming the batch does not launch it', async t => {
@@ -378,13 +379,13 @@ test('接班查询和追问缺口不允许启动，新常规巡检只启动一�
   assert.deepEqual(f.calls.map(call => call.raw), ['inspection_routine'])
 })
 
-test('consultation or preview cannot start an inspection but same-Run queries still work', async t => {
+test('consultation or preview cannot start an inspection or invoke management queries', async t => {
   const f = await fixture(t)
   for (const request of ['常规巡检都检查哪些内容？先不要执行。', '范围用全部已纳管设备。请回显范围和周期，先不要创建。', '取消本次巡检']) {
     const agent = f.agent(request, 0, request)
     await f.prepare(agent)
     assert.equal((await f.execute(agent, 'inspection_routine', 'start')).isError, true)
-    assert.equal((await f.execute(agent, 'get_composition_run', 'read')).isError, false)
+    assert.equal((await f.execute(agent, 'get_composition_run', 'read')).isError, true)
   }
   const cancelled = f.agent('cancelled', 0, '确认执行', ['取消本次巡检'])
   await f.prepare(cancelled)
@@ -430,11 +431,12 @@ test('inspection preparation is scoped, idempotent and never admits a child agen
   assert.equal((await f.execute(child, 'inspection_deep', 'child')).isError, true)
 })
 
-test('same-Run queries retain call identity and unloading preparation restores the guard denial', async t => {
+test('management queries remain blocked and unloading preparation restores the guard denial', async t => {
   const f = await fixture(t), agent = f.agent('inspection-query')
   await f.prepare(agent)
   const query = await f.execute(agent, 'get_composition_run', 'original-query')
-  assert.equal(query.isError, false); assert.equal(query.value.requestIdentity, 'original-query')
+  assert.equal(query.isError, true)
+  assert.deepEqual(f.calls, [])
   await f.plugin.dispose()
   assert.equal((await f.execute(agent, 'inspection_deep', 'after-unload')).isError, true)
 })

@@ -62,8 +62,6 @@
           mode: selected
           names:
           - discover_assets
-          - get_composition_run
-          - get_composition_artifact
           - create_soc_asset_probe
           - create_soc_discovery_identify
           - create_soc_discovery_tasks
@@ -115,9 +113,6 @@
           names:
           - diagnose_business_access
           - diagnose_device_offline
-          - get_composition_run
-          - get_composition_artifact
-          - get_composition_details
       - id: threat-compositions
         serverName: threat-compositions
         description: 威胁事件查询、认领取证、研判交付及报告回查
@@ -132,9 +127,6 @@
           - prepare_threat_evidence
           - submit_threat_judgement
           - get_threat_judgement_report
-          - get_composition_run
-          - get_composition_artifact
-          - get_composition_details
       - id: knowledgebase
         serverName: knowledgebase
         description: 按当前业务授权发现、检索和回读知识资料

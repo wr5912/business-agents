@@ -165,11 +165,9 @@ test('主会话隐藏纳管组合和底层动作，保留其他分组的同名�
   const sources = ['asset-management', 'ai-soc-master']
   const direct = sources.flatMap(source => operations.map(operation => `mcp__${source}__${operation}`))
   const reads = ['list_soc_asset', 'get_soc_asset_by_asset_id']
-  const composition = ['discover_assets', 'get_composition_run', 'get_composition_artifact']
+  const composition = ['discover_assets']
   const remapped = [...composition, ...reads]
-  const readonly = [...reads.map(operation => `mcp__soc-readonly__${operation}`),
-    'mcp__inspection-compositions__get_composition_run',
-    'mcp__troubleshooting-compositions__get_composition_artifact']
+  const readonly = reads.map(operation => `mcp__soc-readonly__${operation}`)
   const denied = [...direct, ...remapped.map(operation => `mcp__managed-asset__${operation}`)]
   const mounted = new Set(['asset_onboarding', ...denied, ...readonly])
   let preStep, decide, restriction

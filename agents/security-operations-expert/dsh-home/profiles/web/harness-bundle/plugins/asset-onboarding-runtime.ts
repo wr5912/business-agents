@@ -7,7 +7,7 @@ import { assetMarkdownTableIndex, collectAssetFileAttachments, parseAssetMarkdow
 import { assetPreviewDigest as previewHash, inventoryGapHandoff, threatInventoryPlan } from './cross-module-evidence.mjs'
 import { assetPreviewData, renderAssetPreview } from './asset-onboarding-presentation.mjs'
 import { displayBusinessTime } from './business-html.mjs'
-import { runtimeRequire } from './runtime-require.mjs'
+import { ownsLoopRequest, resultReader, runtimeRequire } from './runtime-require.mjs'
 
 type Value = Record<string, any>
 export const name = 'asset-onboarding-runtime'
@@ -94,7 +94,9 @@ export function discoveryCompletion(facts: any, taskId: any) {
     && counts.doneCount === counts.total && Array.isArray(findings)
     && ids.every(validSocId) && new Set(ids.map(String)).size === ids.length
     && findings.every((row: any) => isIP(row?.ip) === 4 && (row.taskId === undefined || sameTaskId(row.taskId, taskId)))
-  const eligible = Array.isArray(findings) ? findings.filter((row: any) => !row.adoptedAssetId && !row.identityConflict && row.conflict !== 1 && row.alive === 1 && typeof row.identifyStatus === 'string' && !['pending', 'identifying'].includes(row.identifyStatus)) : []
+  const eligible = complete ? findings.filter((row: any) => row.identifyStatus === 'done' && row.alive === 1
+    && !row.adoptedAssetId && !row.identityConflict && !row.conflict && row.reachable !== false
+    && (row.id === undefined || row.findingId === undefined || String(row.id) === String(row.findingId))) : []
   return { eligible_findings: eligible, excluded_findings: Array.isArray(findings) ? findings.filter((row: any) => !eligible.includes(row)) : [],
     candidate_selection_gap: Array.isArray(findings) && findings.some((row: any) => row.adoptedAssetId) ? '已纳管记录的C(e)重登记条件尚未核实，不自动选取' : null,
     state: identity && status === 'done' ? 'completed' : identity && status === 'failed' ? 'failed' : identity && status === 'running' ? 'pending' : 'unknown',
@@ -1126,7 +1128,7 @@ const DISCOVERY_COMPOSITION = 'asset-discovery'
 const DISCOVERY_START = 'discover_assets'
 const DISCOVERY_RUN = 'get_composition_run'
 const DISCOVERY_ARTIFACT = 'get_composition_artifact'
-const discoveryTools = [DISCOVERY_START, DISCOVERY_RUN, DISCOVERY_ARTIFACT]
+const discoveryTools = [DISCOVERY_START]
 const runningDiscovery = new Set(['accepted', 'running'])
 const discoveryStatuses = new Set([...runningDiscovery, 'completed', 'failed', 'interrupted', 'unknown'])
 const nativeRunId = (value: unknown): value is string => typeof value === 'string'
@@ -1145,10 +1147,12 @@ const ASSET_ROUTES = {
 const missingCompositionBinding = 'ASSET_GROUP_BINDING_MISSING'
 const discoveryBindingErrors = new Set([
   'ASSET_GROUP_API_UNAVAILABLE', 'ASSET_GROUP_DIRECTORY_UNAVAILABLE', 'ASSET_GROUP_CATALOG_INVALID',
-  missingCompositionBinding, 'ASSET_GROUP_BINDING_NOT_UNIQUE', 'ASSET_GROUP_BINDING_SOURCE_MISMATCH',
+  'ASSET_RESULT_CHANNEL_UNAVAILABLE', missingCompositionBinding, 'ASSET_GROUP_BINDING_NOT_UNIQUE', 'ASSET_GROUP_BINDING_SOURCE_MISMATCH',
 ])
 const discoveryServiceMessage = '资产发现服务暂未就绪，扫描未启动。请联系维护人员检查本实例的 SOC 连接和资产纳管分组。'
-const discoveryPreflightMessage = (code?: string) => code === missingCompositionBinding
+const discoveryPreflightMessage = (code?: string) => code === 'ASSET_RESULT_CHANNEL_UNAVAILABLE'
+  ? '本实例没有受信的原运行结果读取通道，资产发现不可用。未提交任务或登记资产。'
+  : code === missingCompositionBinding
   ? '资产纳管分组缺少资产发现所需工具。本次未启动扫描，也未登记资产。请联系维护人员检查分组配置。'
   : discoveryServiceMessage
 const bindingError = (code: string, details?: Value) => Object.assign(new Error(`资产组接线未就绪：${code}；未发送SOC业务请求，不表示设备离线或SOC无数据`), { code, details })
@@ -1262,7 +1266,35 @@ async function readDiscoveryArtifact(runId: string, published: Value, schema: Va
   return { filename: published.filename, contentType: published.contentType, body: chunks.join('') }
 }
 
-function nativeDiscoveryEvidence(value: any, run: any) {
+const discoveryFailures: Record<string, string> = {
+  not_sent: '该步骤未派发', soc_rejected: 'SOC 已明确拒绝', acceptance_unknown: '受理状态尚未核实',
+  soc_task_failed: 'SOC 原任务执行失败', incomplete_result: '原任务结果不完整', terminal_not_confirmed: '尚未核实原任务终态',
+}
+
+function discoveryFailureState(artifact: Value, code: string) {
+  const { status, dispatch } = artifact.completion
+  if (code === 'incomplete_result') return 'incomplete'
+  if (status !== 'failed') return 'unknown'
+  if (code === 'soc_rejected' || code === 'soc_task_failed') return 'failed'
+  if (code !== 'not_sent' || dispatch !== 'not_sent') return 'unknown'
+  return artifact.taskId || artifact.previewTaskId || artifact.facts?.connectivity ? 'unknown' : 'not_submitted'
+}
+
+function discoveryFailure(artifact: Value): Value {
+  const { code, dispatch, operation, gap, complete } = artifact.completion ?? {}
+  const known = complete === false && typeof code === 'string' && Object.hasOwn(discoveryFailures, code)
+  const state = known ? discoveryFailureState(artifact, code) : 'unknown'
+  const note = known ? discoveryFailures[code] : '资产发现产物未证明业务结果完整'
+  const hold = ['failed', 'not_submitted'].includes(state) ? '' : '仅可核对原运行，未重新启动。'
+  return { failure: { state, submission: state === 'not_submitted' ? 'not_sent' : 'accepted', business_code: known ? code : 'unverified',
+    ...(typeof dispatch === 'string' && { business_dispatch: dispatch }), ...(typeof operation === 'string' && { business_operation: operation }),
+    evidence_complete: false, registration_ready: false,
+    ...(normalizeTaskId(artifact.taskId) && { taskId: artifact.taskId }),
+    ...(normalizeTaskId(artifact.previewTaskId) && { previewTaskId: artifact.previewTaskId }),
+    user_message: note + '。未生成可确认清单，未登记资产。' + (typeof gap === 'string' ? safeDiagnostic(gap) : '') + hold } }
+}
+
+function nativeDiscoveryEvidence(value: any, run: any): Value {
   if (!/^application\/json(?:\s*;|$)/iu.test(value.contentType ?? '') || typeof value.body !== 'string'
     || value.run_id !== undefined && value.run_id !== run.native_run_id
     || value.artifact_id !== undefined && value.artifact_id !== 'discovery') throw Error('资产发现产物来源不一致')
@@ -1272,7 +1304,7 @@ function nativeDiscoveryEvidence(value: any, run: any) {
     || (artifact.excluded_ranges ? normalizeRange(artifact.excluded_ranges).ranges : '') !== run.excluded_ranges
     || artifact.autoAdopt !== false || !object(facts)) throw Error('资产发现产物的运行、范围或登记边界不一致')
   if (artifact.completion?.complete !== true || artifact.completion.status !== 'completed') {
-    throw Error('资产发现产物未证明业务结果完整，尚无可确认清单')
+    return discoveryFailure(artifact)
   }
   if (artifact.taskId === undefined && artifact.previewTaskId === undefined && isIP(run.ranges) === 4 && !run.excluded_ranges) {
     if (facts.ip !== run.ranges || !object(facts.connectivity) || !Object.keys(facts.connectivity).length
@@ -1347,10 +1379,15 @@ export function createAssetGroupBackend(ctx: any) {
   const matches = (directory: any, operation: string) => directory.tools.filter((tool: any) => tool.name === operation)
   const verified = (tool: any, operation: string) => {
     const owner = tool?._meta?.[GROUP_OWNER]
-    return owner?.serverId === 'ai-soc-master' && owner.sourceName === operation && owner.kind === ([TASK_QUERY, TASK_SCOPE].includes(operation) ? 'template' : 'tool')
+    if (owner?.serverId !== 'ai-soc-master' || owner.sourceName !== operation) return false
+    const paths: Record<string, string> = { [TASK_QUERY]: '/soc/discovery/tasks/{taskId}', [TASK_SCOPE]: '/soc/discovery/tasks/{taskId}/scope',
+      [ASSET_LIST]: '/soc/asset/list', [ASSET_DETAIL]: '/soc/asset/{assetId}' }
+    if (!Object.hasOwn(paths, operation)) return owner.kind === 'tool'
+    if (owner.kind === 'template') return owner.sourceUri?.split('{?')[0]?.endsWith(paths[operation]) === true
+    return owner.kind === 'tool' && owner.httpOperation?.method === 'GET' && owner.httpOperation.path === paths[operation]
   }
   const taskContract = (tool: any, operation = TASK_QUERY) => {
-    const uri = tool?._meta?.[GROUP_OWNER]?.sourceUri, schema = tool?.inputSchema
+    const owner = tool?._meta?.[GROUP_OWNER], uri = owner?.httpOperation?.path ?? owner?.sourceUri, schema = tool?.inputSchema
     const property = schema?.properties?.taskId
     const type = taskArgumentSchema(property)?.type
     if (!verified(tool, operation) || typeof uri !== 'string' || !(operation === TASK_SCOPE ? /\/soc\/discovery\/tasks\/\{taskId\}\/scope$/u : /\/soc\/discovery\/tasks\/\{taskId\}$/u).test(uri)
@@ -1381,10 +1418,18 @@ export function createAssetGroupBackend(ctx: any) {
     identity(exec)
     return nativeDiscoveryValue(await ctx.mcpSessionManager.callGroupTool(GROUP_ID, 2, binding.tool.name, args, binding.meta, exec))
   }
+  const requireResults = () => {
+    const reader = resultReader(ctx, GROUP_ID)
+    if (!reader) throw bindingError('ASSET_RESULT_CHANNEL_UNAVAILABLE', {})
+    return reader
+  }
   const discoveryTarget = (directory: any) => {
     const missing = discoveryTools.filter(operation => !matches(directory, operation).length)
     if (missing.length) throw bindingError(missingCompositionBinding, { operation: missing[0], missing_operations: missing })
     for (const operation of discoveryTools) compositionBinding(directory, operation)
+    const list = matches(directory, ASSET_LIST)
+    if (list.length !== 1 || !verified(list[0], ASSET_LIST)) throw bindingError('ASSET_GROUP_BINDING_NOT_UNIQUE', { operation: ASSET_LIST })
+    requireResults()
     return directory.meta[GROUP_TARGET].digest
   }
   const dispatch = async (operation: string, args: any, exec: any) => {
@@ -1409,11 +1454,19 @@ export function createAssetGroupBackend(ctx: any) {
       return discoveryTarget(await catalog(exec))
     },
     async composition(operation: string, args: Value, digest: string, exec: any) {
-      return invokeComposition(compositionBinding(await catalog(exec), operation), args, digest, exec)
+      const directory = await catalog(exec)
+      if (discoveryTarget(directory) !== digest) throw Error('资产发现分组目标已变化，保留原运行供核对')
+      if (operation === DISCOVERY_RUN) return nativeDiscoveryValue(await requireResults().read(operation, args, exec))
+      return invokeComposition(compositionBinding(directory, operation), args, digest, exec)
     },
     async discoveryArtifact(runId: string, published: Value, digest: string, exec: any) {
-      const binding = compositionBinding(await catalog(exec), DISCOVERY_ARTIFACT)
-      return readDiscoveryArtifact(runId, published, binding.tool.inputSchema, args => invokeComposition(binding, args, digest, exec))
+      if (discoveryTarget(await catalog(exec)) !== digest) throw Error('资产发现分组目标已变化，保留原运行供核对')
+      const reader = requireResults()
+      const schema = reader.pageBytes && { properties: { offset: { type: 'integer' }, limit: { type: 'integer', maximum: reader.pageBytes } } }
+      return readDiscoveryArtifact(runId, published, schema || undefined, async args => {
+        identity(exec)
+        return nativeDiscoveryValue(await reader.read(DISCOVERY_ARTIFACT, args, exec))
+      })
     },
     call: async (operation: string, args: any, exec: any) => {
       if (!operations.includes(operation)) throw bindingError('ASSET_OPERATION_OUT_OF_SCOPE')
@@ -1424,6 +1477,7 @@ export function createAssetGroupBackend(ctx: any) {
       const binding = await lookup(operation, exec), uri = taskContract(binding.tool, operation)
       const result = await dispatch(operation, { taskId }, exec)
       if (result?.isError) throw toolFailure(result)
+      if (binding.tool._meta[GROUP_OWNER].kind === 'tool') return unpack(result)
       const value = result?.structuredContent
       // OpenAPI分组使用去除部署地址的稳定路径身份，同时兼容旧版绝对地址代理。
       // 两种身份都只从本次已核来源和精确任务模板派生，不从返回正文猜测或放宽绑定。
@@ -1441,7 +1495,7 @@ export function createAssetGroupBackend(ctx: any) {
     readAsset: async (operation: string, args: any, exec: any, scope: Record<string, unknown> = {}, capture?: (body: string) => void) => {
       if (![ASSET_LIST, ASSET_DETAIL].includes(operation)) throw bindingError('ASSET_READ_OUT_OF_SCOPE')
       const directory = await catalog(exec), rows = matches(directory, operation)
-      if (rows.length !== 1 || rows[0]?._meta?.[GROUP_OWNER]?.serverId !== 'ai-soc-master' || rows[0]?._meta?.[GROUP_OWNER]?.sourceName !== operation) throw bindingError('ASSET_READ_BINDING_NOT_UNIQUE')
+      if (rows.length !== 1 || !verified(rows[0], operation)) throw bindingError('ASSET_READ_BINDING_NOT_UNIQUE')
       identity(exec)
       if (Object.entries(scope).some(([key, value]) => {
         const type = rows[0].inputSchema?.properties?.[key]?.type
@@ -1449,7 +1503,7 @@ export function createAssetGroupBackend(ctx: any) {
       })) throw new Error('当前台账入口不能复用原范围的过滤条件。')
       const result = await ctx.mcpSessionManager.callGroupTool(GROUP_ID, 2, rows[0].name, { ...scope, ...args }, directory.meta, exec)
       if (result?.isError) throw toolFailure(result)
-      const entries = result?.structuredContent?.contents
+      const entries = result?.structuredContent?.contents ?? result?.content
       if (!Array.isArray(entries) || entries.length !== 1 || typeof entries[0].text !== 'string') throw new Error('资产只读回执正文缺失')
       const body = entries[0].text
       const data = unpack({ value: JSON.parse(body) })
@@ -1479,7 +1533,11 @@ export function createAssetGroupBackend(ctx: any) {
       const templateReady = readyTemplate(templates, TASK_QUERY)
       const scopeReady = readyTemplate(scopeTemplates, TASK_SCOPE)
       const interfacesLoaded = interfaces.every(item => item.source_verified)
-      const toolingReady = discovery_composition.ready && interfacesLoaded && templateReady && scopeReady
+      const readReady = [ASSET_LIST, ASSET_DETAIL].every(operation => {
+        const rows = directory ? matches(directory, operation) : []
+        return rows.length === 1 && verified(rows[0], operation)
+      })
+      const toolingReady = discovery_composition.ready && interfacesLoaded && templateReady && scopeReady && readReady
       if (directory && !toolingReady) error ??= 'ASSET_GROUP_BINDING_NOT_UNIQUE'
       return { configured: null, configuration_check_supported: false, expected_namespace: GROUP_ID, expected_member: 'ai-soc-master',
         transport: 'group-v2-public-service', group_api_supported: supported(), local_tool_registration_required: false,
@@ -2399,7 +2457,7 @@ export function apply(ctx: any) {
   })
   ctx.on?.('llm/stream', (request: any, next: any) => {
     const reply = previewReplies.get(request.sessionId)
-    if (!reply || reply.signal !== request.signal) return next()
+    if (!reply || !ownsLoopRequest(request, reply.signal)) return next()
     previewReplies.delete(request.sessionId)
     return (async function* () {
       request.signal.throwIfAborted()
@@ -2497,10 +2555,10 @@ export function apply(ctx: any) {
     const scopeKey = discoveryScopeKey(range.ranges, excluded)!
     const original = history(identity.events).filter(item => item.value.session_id === identity.sessionId
       && item.value.group_id === GROUP_ID && ['discovery', 'discovery-result'].includes(item.value.kind)
-      && discoveryScopeKey(item.value.ranges, item.value.excluded_ranges) === scopeKey
-      && item.value.submission !== 'not_sent').at(-1)?.value
-    const explicitlyNew = newDiscoveryPrefix.test(request) && original && ['completed', 'failed'].includes(original.state)
-      && original.native_user_message_id !== identity.messageId
+      && discoveryScopeKey(item.value.ranges, item.value.excluded_ranges) === scopeKey).at(-1)?.value
+    const explicitlyNew = original && original.native_user_message_id !== identity.messageId
+      && (original.submission === 'not_sent' && original.state === 'not_submitted'
+        || newDiscoveryPrefix.test(request) && ['completed', 'failed'].includes(original.state))
     if (original && !explicitlyNew) return respond({ ...original, replayed: true, native_phase: 'original',
       user_message: '同一范围已有原请求，已保留原任务，没有重新启动。' })
     const state: any = { kind: 'discovery', ranges: range.ranges, excluded_ranges: excluded,
@@ -2956,7 +3014,9 @@ export function apply(ctx: any) {
         if (reports.length !== 1 || typeof published.filename !== 'string' || !positive(published.bytes)) throw Error('原运行未发布唯一的可核对发现产物')
         const artifactStarted = performance.now()
         const artifact = await discoveryArtifact(runId, published, digest, exec)
-        const { facts: sourceFacts, taskId, ...verified } = nativeDiscoveryEvidence(artifact, original)
+        const evidence = nativeDiscoveryEvidence(artifact, original)
+        if (evidence.failure) return respond({ ...state, ...evidence.failure, native_run_status: run.status })
+        const { facts: sourceFacts, taskId, ...verified } = evidence
         timings.discovery_artifact_read = durationMs(artifactStarted)
         const { scope_inventory: _ignoredScopeInventory, ...discovered } = sourceFacts
         const skipped = frozenScanOverview({ facts: discovered }).managed_skipped

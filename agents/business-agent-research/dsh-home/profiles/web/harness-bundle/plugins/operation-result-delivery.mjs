@@ -1,3 +1,4 @@
+import { ownsLoopRequest } from './runtime-require.mjs'
 import { randomUUID } from 'node:crypto'
 import { canonicalToolName, canonicalToolEvents } from './mcp-tool-identity.mjs'
 
@@ -377,7 +378,7 @@ export function apply(ctx) {
       agent.model.select(modelRoute(selected, agent.session.snapshotEvents(), agent.options))
     }
   })
-  ctx.on('agent/request', async ({ agent, turn }, next) => {
+  ctx.on('agent/request', async ({ agent, turn, signal }, next) => {
     const config = await next()
     // 首次固定交付可能先于首个模型调用；此时尚无原始 request/header。
     if (config.provider !== DELIVERY_PROVIDER) originalRoutes.set(agent.id, config)
@@ -391,7 +392,7 @@ export function apply(ctx) {
     queuedOutputs.delete(agent.id)
     const markdown = queued ?? deliveryMarkdown(events, turn)
     if (typeof markdown === 'string') {
-      pending.set(agent.id, markdown)
+      pending.set(agent.id, { markdown, signal })
       return config
     }
     pending.delete(agent.id)
@@ -407,7 +408,9 @@ export function apply(ctx) {
       return { model: await this.resolveModel(provider, model, signal), stream: options => this.stream(options) }
     },
     async *stream(request) {
-      const initialText = pending.get(request.sessionId)
+      const delivery = pending.get(request.sessionId)
+      if (!ownsLoopRequest(request, delivery?.signal)) throw new Error('controlled operation request mismatch')
+      const initialText = delivery.markdown
       if (typeof initialText !== 'string') throw new Error('missing controlled operation result')
       pending.delete(request.sessionId)
       request.signal?.throwIfAborted()
@@ -429,7 +432,7 @@ export function apply(ctx) {
     },
   }
   ctx.llm.registerAdapter([DELIVERY_PROVIDER], deliveryAdapter)
-  ctx.on('llm/stream', (request, next) => pending.has(request.sessionId) ? deliveryAdapter.stream(request) : next())
+  ctx.on('llm/stream', (request, next) => ownsLoopRequest(request, pending.get(request.sessionId)?.signal) ? deliveryAdapter.stream(request) : next())
   ctx.on('agent/disposed', ({ agent }) => {
     pending.delete(agent.id)
     originalRoutes.delete(agent.id)

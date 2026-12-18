@@ -74,7 +74,7 @@ asset_builds:
     compiler:
       typescript: 5.9.3
       esbuild: 0.25.12
-      platform_lock_sha256: d74eb016b9094f194dee4edb4ea596460669e125d2a9ee3337782076ea7ca1c4
+      platform_lock_sha256: 571fb1479eb05e7a1ef1e47494f4931bf84806bdec4564cd7df274b5c0e179d3
       standard_lock_sha256: bf88f4aa76aac5650135f376a89e0cdaba83f2dc997fa440209826bd2ac009af
     dependencies_sha256: null
     source_files:
@@ -83,7 +83,7 @@ asset_builds:
       - path: dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-presentation.mjs
         sha256: ba0006e400ab5a95db831bd4b0234c67e77a19acbe0e4146ae41c21d915b750b
       - path: dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts
-        sha256: 939d7e9f985dcbc46c358ca3c71d7c972e0fc1104e2d042ac93a02ef94d19320
+        sha256: f77ef63d98684c2317918e0d8c78716f66a54469baff26ecbc07d12a11a90ff7
       - path: dsh-home/profiles/web/harness-bundle/plugins/asset-workbook.d.mts
         sha256: c32d658aeb5d00f3dc0a2885b21da3f93973ae45ec9e1e53863008b5561c6ae8
       - path: dsh-home/profiles/web/harness-bundle/plugins/asset-workbook.mjs
@@ -103,12 +103,12 @@ asset_builds:
       - path: dsh-home/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs
         sha256: db909affc001533eb5b64bdd846b830f920f6651b7a87e1442ffb99dec82066c
       - path: dsh-home/profiles/web/harness-bundle/plugins/runtime-require.d.mts
-        sha256: 8be7c25b2f091a160eb1202d2c7aabb989e747c801069b07a8704a6ed2aca334
+        sha256: 15a0b99921a6f3661a2ce533957f966a71f92ad6c6752571b4016479f5bb3ae5
       - path: dsh-home/profiles/web/harness-bundle/plugins/runtime-require.mjs
-        sha256: 32a1475016b9fa2abbba93ac326e02afcb94b95cda1a2f3852f92034a98d5665
+        sha256: 9bb054ddb2232cf0155f8c8dacc3a366cf993cf7f2a9bf74b242a3448279d325
       - path: dsh-home/profiles/web/harness-bundle/plugins/security-report-source.mjs
         sha256: 1b94eeb70a8fc31179146183d7f99d8b151890615e5b4ea8d1f825574a86e257
-    source_sha256: d8b5ad0b67ddbda6ee95e2ec0169fa11c2aba2a812c8d8c4b0e86983dfdb3a1f
+    source_sha256: 8076fd5f97d203b31dee73cf9c256ff5f5d9f4684a8f399091580a081418acaf
     platform_sources:
       - path: packages/host/hep-context/contracts/dsh-runtime.ts
         sha256: 5ba86227e5e98cd7d7ed4cf120e2d0b2ccc599514d48f5b7746f24d78eaef57b
@@ -125,5 +125,5 @@ asset_builds:
       - node:zlib
       - node:fs
       - node:module
-    build_digest: ea7680a72d79cc59e68451c05dee41362dd6235b9a506fd7ffea1d39aa6247c6
-    esm_sha256: 58f45afe8122e2d56f599636ed551f5caec2147093b12f7a513cf262c759f68a
+    build_digest: 84347b4a65612ffa65bbe268e88dba59b8d7db66b44c6368ff4f96f9cc51f1a5
+    esm_sha256: 3b30e7602fa1cc1a9522e7324101c9f1375618afd46b187fe169d5bacb6fc369

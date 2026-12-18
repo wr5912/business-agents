@@ -102,8 +102,6 @@ export const TOOL_ROUTES = Object.freeze({
     'create_soc_asset',
   ].map(operation => `mcp__${source}__${operation}`)).concat(
     'mcp__asset-management__discover_assets',
-    'mcp__asset-management__get_composition_run',
-    'mcp__asset-management__get_composition_artifact',
     'mcp__asset-management__list_soc_asset',
     'mcp__asset-management__get_soc_asset_by_asset_id',
   )),
@@ -129,9 +127,6 @@ export const TOOL_ROUTES = Object.freeze({
     'mcp__inspection-compositions__inspection_reachability',
     'mcp__inspection-compositions__inspection_routine',
     'mcp__inspection-compositions__inspection_deep',
-    'mcp__inspection-compositions__get_composition_run',
-    'mcp__inspection-compositions__get_composition_details',
-    'mcp__inspection-compositions__get_composition_artifact',
     // 同次巡检或故障结果的本地HTML导出；来源仍由工具自身核验。
     'export_security_report',
   ]),
@@ -139,9 +134,6 @@ export const TOOL_ROUTES = Object.freeze({
     'collect_secops_access_evidence',
     'mcp__troubleshooting-compositions__diagnose_business_access',
     'mcp__troubleshooting-compositions__diagnose_device_offline',
-    'mcp__troubleshooting-compositions__get_composition_run',
-    'mcp__troubleshooting-compositions__get_composition_artifact',
-    'mcp__troubleshooting-compositions__get_composition_details',
   ]),
   faultAnalysis: Object.freeze([
     'mcp__sec-ops__search_graph_assets',
@@ -165,9 +157,6 @@ export const TOOL_ROUTES = Object.freeze({
     'mcp__threat-compositions__prepare_threat_evidence',
     'mcp__threat-compositions__submit_threat_judgement',
     'mcp__threat-compositions__get_threat_judgement_report',
-    'mcp__threat-compositions__get_composition_run',
-    'mcp__threat-compositions__get_composition_artifact',
-    'mcp__threat-compositions__get_composition_details',
   ]),
   delegates: Object.freeze([
     ...specialistTools,

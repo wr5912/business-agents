@@ -1,3 +1,4 @@
+import { ownsLoopRequest } from './runtime-require.mjs'
 import { previewTool, confirmTool } from './policy-dispatch-turn.mjs'
 
 export const name = 'policy-preview-failure'
@@ -223,15 +224,16 @@ export function apply(ctx) {
       entityData: resolve('get_admin_entity_data'),
       taskDetail: resolve('get_admin_dispatch_task_by_id'),
     })
-    if (text) pending.set(agent.session.id, text)
+    if (text) pending.set(agent.session.id, { text, signal })
     return decision
   })
   ctx.on('llm/stream', (request, next) => {
-    const text = pending.get(request.sessionId)
-    if (!text || request.purpose) return next()
-    pending.delete(request.sessionId)
+    const reply = pending.get(request.sessionId)
+    if (!reply || !ownsLoopRequest(request, reply.signal)) return next()
+    const { text } = reply
     if (text.startsWith(`**设备侧问题 · ${snapshotHeading}**`)
       && request.tools?.some(tool => /(?:^|[_-])snapshot[_-]status$/.test(tool.name))) return next()
+    pending.delete(request.sessionId)
     return (async function* () {
       request.signal?.throwIfAborted()
       yield { type: 'block-start', index: 0, blockType: 'text' }

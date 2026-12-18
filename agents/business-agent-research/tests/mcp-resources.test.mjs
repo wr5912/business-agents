@@ -61,7 +61,7 @@ test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', 
   assert.equal(threat.enabled, true)
   assert.equal(threat.serverName, 'threat-compositions')
   assert.deepEqual(threat.tools, { mode: 'selected', names: [
-    'get_correlate_incident', 'get_correlate_incident_judgements', 'prepare_threat_evidence', 'submit_threat_judgement', 'get_threat_judgement_report', 'get_composition_run', 'get_composition_artifact', 'get_composition_details',
+    'get_correlate_incident', 'get_correlate_incident_judgements', 'prepare_threat_evidence', 'submit_threat_judgement', 'get_threat_judgement_report',
   ] })
   assert.equal(server('threat-schedule'), undefined)
   const matrix = load(readFileSync(new URL('../dsh-home/profiles/web/harness-bundle/plugins/role-tool-matrix.yaml', import.meta.url), 'utf8'))

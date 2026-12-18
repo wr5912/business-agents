@@ -112,6 +112,18 @@ async function fixture(t, options = {}) {
       }
       assert.fail('意外派发只读范围外的工具')
     }
+    inner.provide('businessCompositionResults', {
+      supports: group => group === 'threat-compositions' && rawNames.includes(artifact),
+      async read({ runId, artifactId, kind }, exec) {
+        assert.equal(kind, 'artifact')
+        if (options.denied === artifact) throw Error('拒绝')
+        const args = { run_id: runId, artifactId }
+        const error = options.mcpError?.(artifact, args)
+        if (error) { calls.push({ raw: artifact, args, exec }); throw Error(error) }
+        const receipt = { ok: true, result: response(artifact, args, exec) }
+        return { structuredContent: receipt, content: [{ type: 'text', text: JSON.stringify(receipt) }] }
+      },
+    })
     for (const raw of rawNames) inner.tools.register(createMcpToolDefinition(inner, {
       name: named(raw), rawName: raw, description: raw,
       inputSchema: raw === submit ? { type: 'object', required: ['run_id', 'outcome'],

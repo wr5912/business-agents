@@ -24,6 +24,12 @@ test('报告构建检查报告缺失源码和过期产物', t => {
   for (const name of ['security-report-runtime', 'inspection-preparation-runtime']) {
     writeFileSync(join(main, name + '.ts'), 'export const entry: string = "fixture"\n')
   }
+  const research = join(root, 'agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins')
+  assert.match(run().stderr, /business-agent-research 缺少报告运行源码/)
+  mkdirSync(research, { recursive: true })
+  for (const name of ['security-report-runtime', 'inspection-preparation-runtime']) {
+    copyFileSync(join(main, name + '.ts'), join(research, name + '.ts'))
+  }
   assert.equal(run().status, 0)
   assert.equal(run('--check').status, 0)
   const output = join(main, 'security-report-runtime.mjs')

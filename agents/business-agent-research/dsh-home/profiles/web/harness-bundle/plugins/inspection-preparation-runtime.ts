@@ -1,3 +1,4 @@
+import { ownsLoopRequest } from './runtime-require.mjs'
 import { createHash, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { assetPreviewDigest } from './cross-module-evidence.mjs'
@@ -7,7 +8,6 @@ type Value = Record<string, any>
 export const name = 'inspection-preparation-runtime'
 export const inject = ['tools', 'mcpSessionManager']
 const runs = ['inspection_baseline', 'inspection_vulnerabilities', 'inspection_reachability', 'inspection_routine', 'inspection_deep']
-const queries = ['get_composition_run', 'get_composition_details', 'get_composition_artifact']
 const statusDetail = 'get_soc_asset_by_asset_id'
 const statusOwners: Record<string, string> = {
   [statusDetail]: 'ai-soc-master',
@@ -401,11 +401,11 @@ export function apply(ctx: any) {
     let entries = mounted.get(agent)
     if (!entries) { entries = new Map(); mounted.set(agent, entries) }
     const groups = await Promise.all([
-      bindings(ctx, agent, 'inspection-compositions', 'platform-compositions', [...runs, ...queries]),
+      bindings(ctx, agent, 'inspection-compositions', 'platform-compositions', runs),
       bindings(ctx, agent, 'soc-readonly', statusOwners, statusReads),
     ])
     const candidates = [
-      ...[...runs, ...queries].map(raw => ({ raw, binding: groups[0], toolName: groups[0].bound.get(raw) })),
+      ...runs.map(raw => ({ raw, binding: groups[0], toolName: groups[0].bound.get(raw) })),
       ...statusReads.map(raw => ({ raw, binding: groups[1], toolName: groups[1].bound.get(raw) })),
       { raw: allStatus, binding: undefined, toolName: allStatus },
     ]
@@ -417,7 +417,6 @@ export function apply(ctx: any) {
       if (!original) continue
       const wrapper = { ...original, execute(args: Value, exec: Value) {
         binding?.assertCurrent()
-        if (queries.includes(raw)) return original.execute(args, exec)
         const readOnly = statusReads.includes(raw), context = activeInspection(exec)
         if (!readOnly && [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])].some(message => message?.source?.kind === 'user')) {
           throw new Error('有新的用户消息正在等待，先处理改参或取消，再决定是否巡检')
@@ -540,11 +539,11 @@ export function apply(ctx: any) {
   })
   ctx.on('llm/stream', (request: Value, next: () => any) => {
     const reply = batchReplies.get(request.sessionId)
-    if (!reply || reply.signal !== request.signal) return next()
-    batchReplies.delete(request.sessionId)
+    if (!reply || !ownsLoopRequest(request, reply.signal)) return next()
     // A registered MCP definition need not be admitted in this step.
     // Leave discovery to the native model route when the step defers it.
     if (reply.name && !request.tools?.some((tool: Value) => tool.name === reply.name && tool.deferLoading !== true)) return next()
+    batchReplies.delete(request.sessionId)
     return (async function* () {
       reply.signal.throwIfAborted()
       if (reply.name) {

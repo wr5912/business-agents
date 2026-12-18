@@ -2,7 +2,7 @@ import { constants } from 'node:fs'
 import { open, realpath } from 'node:fs/promises'
 import { createHash, randomUUID } from 'node:crypto'
 import { isAbsolute, join, resolve } from 'node:path'
-import { runtimeRequire } from './runtime-require.mjs'
+import { resultReader } from './runtime-require.mjs'
 import { isAuthorizedScheduledThreatSubmission } from './security-operations-guard.mjs'
 import { originalThreatReport, threatDeliveryFields, threatDeliveryHeading, threatVerdicts } from './threat-result-delivery.mjs'
 
@@ -400,9 +400,7 @@ function registerDelivery(ctx) {
     return tool && (!toolStep || toolStep.declares(tool)) ? tool : undefined
   }
   const actual = (exec, raw) => resolveTool(raw) === exec.name && !!findTool(exec.name, exec.agent, exec.toolStep)
-  const allowedArtifacts = new Map()
   const pendingFiles = new WeakMap()
-  let pipeline
   const operationOf = exec => actual(exec, SUBMIT) ? SUBMIT : actual(exec, HISTORY) ? HISTORY : undefined
 
   const active = new Map()
@@ -432,16 +430,12 @@ function registerDelivery(ctx) {
   // 正文只允许本插件按本次调用核验后的制品 ID 在原生执行管线内取回。普通模型调用（包括程序子调用）不能读正文。
   ctx.tools.guard(exec => {
     if (!actual(exec, ARTIFACT)) return
-    const permit = allowedArtifacts.get(exec.callId)
-    if (permit && permit.parent === exec.parent?.token && permit.agent === exec.agent && permit.runId === exec.arguments?.run_id
-      && permit.artifactId === exec.arguments?.artifactId) return
     return '完整研判报告由原生交付自动提取。请按事件和研判记录查看报告。'
   })
 
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const decision = await next()
     if (decision.kind !== 'accept' || Object.hasOwn(decision, 'value')) return decision
-    if (allowedArtifacts.has(exec.callId)) return { ...decision, content: asText('已处理原研判报告制品读取回执。') }
     const operation = operationOf(exec)
     if (!operation || exec.signal.aborted) return decision
     if (result.isError) return { ...decision, content: asText(executionFailure(operation, result.error)) }
@@ -457,33 +451,19 @@ function registerDelivery(ctx) {
       runId = value.run_id
       const groupDigest = () => ctx.mcpSessionManager.currentGroup?.(GROUP, 2)?.targetDigest
       const originalDigest = groupDigest()
-      const registered = resolveTool(ARTIFACT)
-      const definition = registered && findTool(registered, exec.agent, exec.toolStep)
+      const reader = resultReader(ctx, GROUP)
       const assertCurrent = () => {
         source.assertCurrent()
         if (groupDigest() !== originalDigest || operationOf(exec) !== operation) fail()
       }
       const readReport = async artifactId => {
         assertCurrent()
-        if (!definition || registered !== resolveTool(ARTIFACT) || definition !== findTool(registered, exec.agent, exec.toolStep)) fail()
-        const callId = `threat-report:${randomUUID()}`
-        const args = { run_id: runId, artifactId }
+        if (!reader) fail()
         const signal = AbortSignal.any([exec.signal, AbortSignal.timeout(30_000)])
-        allowedArtifacts.set(callId, { parent: exec.token, agent: exec.agent, runId, artifactId })
-        try {
-          if (!pipeline) {
-            const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline')
-            pipeline = new ToolExecutionPipeline(ctx, { get: findTool })
-          }
-          const prepared = await pipeline.prepare({ name: registered, arguments: args, callId,
-            agent: exec.agent, toolStep: exec.toolStep, rootCallId: exec.rootCallId, parent: { token: exec.token, host: exec.host }, signal })
-          const outcome = prepared.kind === 'dispatch' ? await pipeline.dispatch(prepared.exec) : prepared
-          const response = await pipeline.complete(prepared.exec, outcome)
-          assertCurrent()
-          signal.throwIfAborted()
-          if (response.isError || registered !== resolveTool(ARTIFACT) || definition !== findTool(registered, exec.agent, exec.toolStep)) fail()
-          return unwrap(response.value)
-        } finally { allowedArtifacts.delete(callId) }
+        const reply = await reader.read(ARTIFACT, { run_id: runId, artifactId },
+          { callId: 'threat-report:' + randomUUID(), agent: exec.agent, signal })
+        assertCurrent()
+        return unwrap(reply)
       }
       const header = operation === HISTORY ? '历史威胁报告' : threatDeliveryHeading
       const show = message => ({ ...decision, content: asText(`${header}

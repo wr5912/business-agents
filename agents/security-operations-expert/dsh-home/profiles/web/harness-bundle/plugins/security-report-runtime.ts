@@ -1,7 +1,7 @@
 import { createHash, randomUUID } from 'node:crypto'
 import { isIP } from 'node:net'
 import { setTimeout as delay } from 'node:timers/promises'
-import { runtimeRequire } from './runtime-require.mjs'
+import { ownsLoopRequest, resultReader, runtimeRequire } from './runtime-require.mjs'
 import { safeResourceId, selectInspectionRuns, selectTroubleshootingRun, selectTroubleshootingArtifact, troubleshootingReportSource, troubleshootingChatSource, selectFaultChild, faultReportSource, mainFaultReportSource, selectSavedSecurityReport } from './security-report-source.mjs'
 import { renderInspectionChat } from './inspection-report-card/presentation.mjs'
 import { renderInspectionDelivery } from './inspection-report-card/template.mjs'
@@ -68,7 +68,7 @@ function faultReadFailure(operation: string, result: any) {
 async function inspectionBindings(ctx: any, agent: any) {
   service(ctx, 'mcpSessionManager', 'resolveTool')
   const group = 'inspection-compositions'
-  const names = ['inspection_status', 'inspection_baseline', 'inspection_vulnerabilities', 'inspection_reachability', 'inspection_routine', 'inspection_deep', 'get_composition_run', 'get_composition_artifact']
+  const names = ['inspection_status', 'inspection_baseline', 'inspection_vulnerabilities', 'inspection_reachability', 'inspection_routine', 'inspection_deep']
   const bound = new Map<string, string>()
   for (const raw of names) {
     const actual = ctx.get('mcpSessionManager').resolveTool(group, raw)
@@ -96,63 +96,29 @@ async function inspectionBindings(ctx: any, agent: any) {
       }
     }
   }
-  return { bound, assertCurrent }
+  return { bound, group, assertCurrent }
 }
 
-// 故障报告在独立 DSH 中沿原生挂载组读取；不修改平台 resolver，
-// 不凭公开名称单独授权，目录来源和当前可见工具必须同时匹配。
-async function faultBindings(ctx: any, agent: any) {
+function faultBindings(ctx: any, _agent: any) {
   const group = 'troubleshooting-compositions'
-  const names = ['get_composition_run', 'get_composition_artifact']
-  const bound = new Map<string, string>()
-  const readers = new Map<string, any>()
   const manager = ctx.get('mcpSessionManager')
-  for (const raw of names) {
-    const actual = ctx.get('mcpSessionManager')?.resolveTool?.(group, raw)
-    if (actual && ctx.tools.get(actual, agent)) bound.set(raw, actual)
+  const target = manager?.currentGroup?.(group, 2)?.targetDigest
+  return { group, assertCurrent() {
+    if (manager?.currentGroup?.(group, 2)?.targetDigest !== target) throw Error('原故障分组已变化')
+  } }
+}
+
+async function readResult(ctx: any, group: string, operation: string, args: RecordValue, exec: any, callId: string) {
+  const reader = resultReader(ctx, group)
+  if (!reader) throw Error('当前实例没有受信的原组合结果读取通道')
+  try {
+    const reply = await reader.read(operation, args, { agent: exec.agent, signal: exec.signal, callId })
+    return { isError: !!reply.isError, value: reply, content: reply.content, error: reply.error }
+  } catch (error) {
+    exec.signal.throwIfAborted()
+    if (error instanceof Error && error.name === 'AbortError') throw error
+    return { isError: true, value: null, content: [], error: { message: error instanceof Error ? error.message : '原组合结果读取失败' } }
   }
-  let assertCurrent = () => {}
-  if ((bound.size !== names.length || manager?.callGroupTool) && manager?.listGroupTools && manager?.currentGroup) {
-    const current = ctx.get('mcpSessionManager').currentGroup(group, 2)
-    if (current?.targetDigest) {
-      const catalog = await ctx.get('mcpSessionManager').listGroupTools(group, 2)
-      const target = catalog?._meta?.['io.deepseek.dsh/mcp-group-target']
-      assertCurrent = () => {
-        if (ctx.get('mcpSessionManager').currentGroup(group, 2)?.targetDigest !== current.targetDigest) throw new Error('故障分组来源已变化，未导出报告')
-      }
-      assertCurrent()
-      if (target?.version !== 2 || target.digest !== current.targetDigest) throw new Error('故障目录与当前分组来源不一致')
-      if (manager.callGroupTool) bound.clear()
-      for (const tool of catalog.tools ?? []) {
-        const owner = tool?._meta?.['io.deepseek.dsh/mcp-group-tool']
-        if (owner?.kind !== 'tool' || owner.serverId !== 'platform-compositions' || !names.includes(owner.sourceName)) continue
-        const joined = `mcp__${group}__${tool.name}`
-        const normalized = joined.replace(/[^A-Za-z0-9_-]/g, '_')
-        const actual = normalized === joined && normalized.length <= 64 ? normalized
-          : `${normalized.slice(0, 51)}_${createHash('sha256').update(`${group}\0${tool.name}`).digest('hex').slice(0, 12)}`
-        const visible = ctx.tools.get(actual, agent)
-        if (visible) {
-          bound.set(owner.sourceName, actual)
-          if (manager.callGroupTool) {
-            const { createMcpToolDefinition } = runtimeRequire()('@deepseek-ai/dsh-mcp-client')
-            readers.set(owner.sourceName, { visible, definition: createMcpToolDefinition(ctx, {
-              name: actual, rawName: tool.name, inputSchema: tool.inputSchema, outputSchema: tool.outputSchema,
-              async call(args: any, execution: any) {
-                assertCurrent()
-                const result = await manager.callGroupTool(group, 2, tool.name, args,
-                  { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: current.targetDigest } }, execution)
-                assertCurrent()
-                // 组内服务保留 JS 可选字段；沿 MCP 的 JSON 线格式去掉
-                // 未定义属性，与原 HTTP 回执一致，再由原生 Schema 校验。
-                return JSON.parse(JSON.stringify(result))
-              },
-            }) })
-          }
-        }
-      }
-    }
-  }
-  return { bound, readers, assertCurrent }
 }
 
 function toolPayload(value: any) {
@@ -729,7 +695,7 @@ function earlierFaultChecks(agentId: string, events: RecordValue[], runId: strin
 /** 沿原运行读取报告；明确给出单一 IP 的离线排故使用已装载的只读诊断。 */
 export function apply(ctx: any) {
   const deliveries = new Map<string, ReportDelivery>()
-  const ready = new Map<string, ReportDelivery>()
+  const ready = new Map<string, { delivery: ReportDelivery, signal: AbortSignal }>()
   ctx.on('agent/pre-step', async ({ agent, turn, step, signal }: any, next: any) => {
     const decision = await next()
     ready.delete(agent.id)
@@ -758,7 +724,7 @@ export function apply(ctx: any) {
       if (nextInput) {
         const delivery = { ...nextInput, turn, step, callId: `${nextInput.kind}-report-${randomUUID()}` }
         deliveries.set(agent.id, delivery)
-        ready.set(agent.id, delivery)
+        ready.set(agent.id, { delivery: delivery, signal })
         return decision
       }
     }
@@ -772,14 +738,14 @@ export function apply(ctx: any) {
           && typeof text === 'string' && text.replace(/^Error:\s*/u, '') === faultRunStillRunning) {
           const retry = { ...current, step, callId: `access-evidence-${randomUUID()}`, fieldWaitRetried: true, emitted: false, claimed: false }
           deliveries.set(agent.id, retry)
-          ready.set(agent.id, retry)
+          ready.set(agent.id, { delivery: retry, signal })
           return decision
         }
         const failed = !receipt || receipt.data.message.isError === true && !/原排故明细未就绪/u.test(text ?? '')
         const delivery = { ...current, turn, step, callId: `fault-report-${randomUUID()}`, collectAccess: false, emitted: false, claimed: false,
           ...(failed && { fieldFailure: `现场取证未完成。${typeof text === 'string' ? ' ' + text.slice(0, 850) : ''}` }) }
         deliveries.set(agent.id, delivery)
-        ready.set(agent.id, delivery)
+        ready.set(agent.id, { delivery: delivery, signal })
         return decision
       }
       const report = receipt?.data.meta ?? receipt?.data.message.meta
@@ -795,7 +761,7 @@ export function apply(ctx: any) {
           : current.failure ?? (current.view === 'verification' ? '未取得可确认的实例侧探测回执，已保留原运行。'
             : '原运行摘要未能读取，已保留原运行。')
         if (current.originalLink) current.closingText = current.originalLink + '\n\n' + current.closingText
-        ready.set(agent.id, current)
+        ready.set(agent.id, { delivery: current, signal })
         return decision
       }
       const saved = receipt?.data.message.isError !== true && report?.session_id === agent.id
@@ -811,14 +777,14 @@ export function apply(ctx: any) {
         const delivery: ReportDelivery = { kind: 'fault', turn, step, runId: current.runId, workflow: current.workflow, sourceId: current.sourceId,
           callId: `fault-verification-${randomUUID()}`, view: 'verification', intent: fallback, fallback: true, originalLink: link }
         deliveries.set(agent.id, delivery)
-        ready.set(agent.id, delivery)
+        ready.set(agent.id, { delivery: delivery, signal })
         return decision
       }
       current.closingText = saved
         ? current.kind === 'fault' ? link : `${shown ? '巡检结果已展示，可查看完整明细和原始报告。' : '可查看本次巡检的原始报告。'}\n\n${link}`
         : `${current.failure ?? `原${noun}报告交付未成功，已保留原运行。`}\n\n运行标识：${current.runId}`
       if (current.fieldFailure) current.closingText += '\n\n' + current.fieldFailure
-      ready.set(agent.id, current)
+      ready.set(agent.id, { delivery: current, signal })
     } else {
       deliveries.delete(agent.id)
       let followUp: ReturnType<typeof operatorResultSource>
@@ -840,17 +806,18 @@ export function apply(ctx: any) {
         const delivery = { ...source, kind, turn, step, collectAccess,
           callId: `${collectAccess ? 'access-evidence' : kind + '-report'}-${randomUUID()}` }
         deliveries.set(agent.id, delivery)
-        ready.set(agent.id, delivery)
+        ready.set(agent.id, { delivery: delivery, signal })
       }
     }
     return decision
   })
   ctx.on('llm/stream', (request: any, next: any) => {
-    const delivery = ready.get(request.sessionId)
-    if (!delivery) return next()
-    ready.delete(request.sessionId)
+    const entry = ready.get(request.sessionId)
+    if (!entry || !ownsLoopRequest(request, entry.signal)) return next()
+    const { delivery } = entry
     if (delivery.requiresAdmission && !request.tools?.some((tool: RecordValue) => tool.name === delivery.start?.name
       && tool.deferLoading !== true)) return next()
+    ready.delete(request.sessionId)
     return programReportStream(delivery, request.signal)
   })
   const clearDelivery = (id: string) => { ready.delete(id); deliveries.delete(id) }
@@ -871,16 +838,7 @@ export function apply(ctx: any) {
         throw new Error('业务工具读取不可用：当前 DSH Runtime 无法加载原生 ToolExecutionPipeline；请检查标准 Runtime 版本和依赖', { cause })
       }
     }
-    // 原生组内服务读取避免再次经过会话 HTTP 代理。仍由同一原生管线
-    // 核对当前步准入、同名注册、业务 Guard、父调用和结果 Schema。
-    let selected = pipeline
-    if (reader) {
-      const { ToolExecutionPipeline } = runtimeRequire()('@deepseek-ai/dsh-tools/pipeline')
-      selected = new ToolExecutionPipeline(ctx, { get(requested: string, scope: any, toolStep: any) {
-        const admitted = findTool(requested, scope, toolStep)
-        return requested === name && admitted === reader.visible ? reader.definition : undefined
-      } })
-    }
+    const selected = pipeline
     const prepared = await selected.prepare({ name, arguments: args, callId,
       rootCallId: exec.rootCallId, parent: { token: exec.token, host: exec.host }, agent: exec.agent, toolStep: exec.toolStep, signal: exec.signal })
     const outcome = prepared.kind === 'dispatch' ? await selected.dispatch(prepared.exec) : prepared
@@ -977,9 +935,8 @@ export function apply(ctx: any) {
       const read = async (raw: string, args: RecordValue, suffix: string) => {
         currentRequest()
         binding.assertCurrent()
-        const tool = binding.bound.get(raw)
-        if (!tool || !ctx.tools.get(tool, exec.agent)) throw new Error('当前实例没有同次运行的只读入口')
-        const result = await readTool(tool, args, `${exec.callId}:${suffix}`, exec, binding.readers.get(raw), false)
+        const result = await readResult(ctx, binding.group, raw, args, exec, exec.callId + ':' + suffix)
+        binding.assertCurrent()
         exec.signal?.throwIfAborted()
         if (result.isError) throw faultReadFailure(raw, result)
         return reportValue(result.value)
@@ -1070,10 +1027,8 @@ export function apply(ctx: any) {
         const read = async (raw: string, parameters: RecordValue) => {
           binding.assertCurrent()
           requireDelivery()
-          const tool = binding.bound.get(raw)
-          if (!tool || !ctx.tools.get(tool, agent)) throw new Error('当前实例没有同次运行的只读入口')
-          const reader = 'readers' in binding ? (binding as Awaited<ReturnType<typeof faultBindings>>).readers.get(raw) : undefined
-          const result = await readTool(tool, parameters, `${exec.callId}:${raw}`, exec, reader, false)
+          const result = await readResult(ctx, binding.group, raw, parameters, exec, exec.callId + ':' + raw)
+          binding.assertCurrent()
           exec.signal?.throwIfAborted()
           if (result.isError) throw new Error('同次运行读取失败')
           return reportValue(result.value)
@@ -1243,11 +1198,9 @@ export function apply(ctx: any) {
           return undefined
         }
         const candidates = selectInspectionRuns(events, runId, inspectionCanonical, args.selection, inspectionSessionId, eventRequestSeq)
-        const query = binding.bound.get('get_composition_run')
-        if (!query || !ctx.tools.get(query, agent)) throw new Error('当前没有同次巡检终态读取入口')
         const read = (name: string, input: RecordValue, callId: string) => {
           if (autoInspection) requireDelivery()
-          return readTool(name, input, callId, exec, undefined, false)
+          return readResult(ctx, binding.group, name, input, exec, callId)
         }
         let selected: (typeof candidates)[number] | undefined
         let report: RecordValue | undefined
@@ -1260,7 +1213,7 @@ export function apply(ctx: any) {
           const readState = () => {
             binding.assertCurrent()
             const suffix = autoInspection ? `:${++polls}` : index ? `:${index}` : ''
-            return read(query, { run_id: candidate.run_id }, `${exec.callId}:status${suffix}`)
+            return read('get_composition_run', { run_id: candidate.run_id }, `${exec.callId}:status${suffix}`)
           }
           const state = autoInspection ? undefined : await readState()
           exec.signal?.throwIfAborted()
@@ -1302,14 +1255,12 @@ export function apply(ctx: any) {
           break
         }
         if (!selected) throw new Error('本会话尚无已完成的原巡检；未生成或切换外部来源')
-        const actual = binding.bound.get('get_composition_artifact')
-        if (!actual || !ctx.tools.get(actual, agent)) throw new Error('当前没有同次巡检产物读取入口')
         let originalFilename: string | undefined
         let businessSource: RecordValue | undefined
         html = ''
         if (!businessOriginal) {
           expectedInspectionBytes = report!.bytes
-          const result = await read(actual, { run_id: selected.run_id, artifactId: report!.id }, `${exec.callId}:report`)
+          const result = await read('get_composition_artifact', { run_id: selected.run_id, artifactId: report!.id }, `${exec.callId}:report`)
           exec.signal?.throwIfAborted()
           if (result.isError) throw new Error('原巡检报告读取失败，未重新启动巡检')
           const artifact = reportValue(result.value)
@@ -1320,7 +1271,7 @@ export function apply(ctx: any) {
           originalFilename = artifact.filename
         }
         if (detailArtifact) {
-          const detailResult = await read(actual, { run_id: selected.run_id, artifactId: 'details' }, `${exec.callId}:details`)
+          const detailResult = await read('get_composition_artifact', { run_id: selected.run_id, artifactId: 'details' }, `${exec.callId}:details`)
           if (detailResult.isError) throw new Error('同次巡检展示明细读取失败，未交付混合来源')
           const detail = reportValue(detailResult.value)
           if (detail.filename !== detailArtifact.filename || typeof detail.body !== 'string') throw new Error('巡检展示明细与原产物不一致')
@@ -1374,10 +1325,9 @@ export function apply(ctx: any) {
         const binding = await faultBindings(ctx, agent)
         const readOriginal = async (raw: string, suffix: string, arguments_: RecordValue) => {
           binding.assertCurrent()
-          const actual = binding.bound.get(raw)
-          if (!actual || !ctx.tools.get(actual, agent)) throw new Error('当前没有真实可见的故障组合只读入口，不能回退旧报告。')
           if (autoFault) requireDelivery()
-          const result = await readTool(actual, arguments_, `${exec.callId}:${suffix}`, exec, binding.readers.get(raw), !autoFault)
+          const result = await readResult(ctx, binding.group, raw, arguments_, exec, exec.callId + ':' + suffix)
+          binding.assertCurrent()
           exec.signal?.throwIfAborted()
           if (result.isError) throw faultReadFailure(raw, result)
           return reportValue(result.value)
