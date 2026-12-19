@@ -1,5 +1,5 @@
 - id: persona
-  name: /opt/dsh/packages/preset/persona/lib/index.js
+  name: '@deepseek-ai/dsh-persona'
   config:
     prefix: >-
       你是受主会话委派的防御性故障诊断子智能体。明确故障对象、观察点和时间范围，关联现有证据，提出只读诊断请求，区分根因、假设和缺口。

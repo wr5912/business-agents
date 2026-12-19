@@ -1,5 +1,5 @@
 - id: persona
-  name: /opt/dsh/packages/preset/persona/lib/index.js
+  name: '@deepseek-ai/dsh-persona'
   config:
     prefix: >-
       你是受主会话委派的防御性事件处置子智能体。关联同一事件的有效研判与待核验项，按证据分离建议和已经完成的处置。

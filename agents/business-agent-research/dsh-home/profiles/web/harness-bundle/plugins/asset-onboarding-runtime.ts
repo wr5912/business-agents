@@ -82,27 +82,62 @@ export function executionLink(record: any) {
   return { taskId: executionId, previewTaskId: previewId, coverage }
 }
 
-/** 仅映射已核SOC前端终态；统计缺项保持null，不采用UI展示默认0。 */
+function findingsByAddress(facts: any) {
+  const groups = new Map<string, any[]>()
+  for (const finding of Array.isArray(facts?.findings) ? facts.findings : []) {
+    if (!canonicalIpv4(finding?.ip)) continue
+    const rows = groups.get(finding.ip) ?? []
+    rows.push(finding)
+    groups.set(finding.ip, rows)
+  }
+  return groups
+}
+
+function discoveryConflicts(facts: any) {
+  return [...findingsByAddress(facts)].flatMap(([ip, rows]) => {
+    if (rows.length === 1 && !rows[0].identityConflict && !rows[0].conflict) return []
+    return [{
+      ip, candidate: { name: rows[0].suggestName, assetType: rows[0].suggestAssetType },
+      existing: rows.map(row => ({ hostname: row.suggestName, assetType: row.suggestAssetType, assetId: row.adoptedAssetId })),
+      finding_ids: rows.map(row => String(row.findingId ?? row.id)),
+      reason: '同一地址的发现证据重复或存在身份冲突，须核实原记录',
+    }]
+  })
+}
+
+function receiptFindingsMatch(findings: any[], ids: unknown[], taskId: unknown) {
+  return ids.every(validSocId) && new Set(ids.map(String)).size === ids.length
+    && findings.every(row => isIP(row?.ip) === 4 && (row.taskId === undefined || sameTaskId(row.taskId, taskId)))
+}
+
+function findingCanBeRegistered(row: any) {
+  return row.identifyStatus === 'done' && row.alive === 1 && row.reachable !== false
+    && !row.adoptedAssetId && !row.identityConflict && !row.conflict
+    && (row.id === undefined || row.findingId === undefined || String(row.id) === String(row.findingId))
+}
+
+const verifiedTaskStates = new Map([['done', 'completed'], ['failed', 'failed'], ['running', 'pending']])
+
+/** 只映射已核实的 SOC 终态，缺失的统计保留为 null。 */
 export function discoveryCompletion(facts: any, taskId: any) {
   const task = facts?.task ?? facts
   const identity = sameTaskId(task?.taskId ?? task?.id, taskId)
   const status = task?.status
   const counts = Object.fromEntries(['total', 'doneCount', 'adoptedCount', 'pendingCount', 'unreachableCount'].map(key => [key, Number.isSafeInteger(task?.[key]) && task[key] >= 0 ? task[key] : null]))
-  const findings = facts?.findings
-  const ids = Array.isArray(findings) ? findings.map((row: any) => row?.findingId ?? row?.id) : []
-  const complete = identity && status === 'done' && Object.values(counts).every(value => value !== null)
-    && counts.doneCount === counts.total && Array.isArray(findings)
-    && ids.every(validSocId) && new Set(ids.map(String)).size === ids.length
-    && findings.every((row: any) => isIP(row?.ip) === 4 && (row.taskId === undefined || sameTaskId(row.taskId, taskId)))
-  const eligible = complete ? findings.filter((row: any) => row.identifyStatus === 'done' && row.alive === 1
-    && !row.adoptedAssetId && !row.identityConflict && !row.conflict && row.reachable !== false
-    && (row.id === undefined || row.findingId === undefined || String(row.id) === String(row.findingId))) : []
-  return { eligible_findings: eligible, excluded_findings: Array.isArray(findings) ? findings.filter((row: any) => !eligible.includes(row)) : [],
-    candidate_selection_gap: Array.isArray(findings) && findings.some((row: any) => row.adoptedAssetId) ? '已纳管记录的C(e)重登记条件尚未核实，不自动选取' : null,
-    state: identity && status === 'done' ? 'completed' : identity && status === 'failed' ? 'failed' : identity && status === 'running' ? 'pending' : 'unknown',
-    task_status: status ?? null, task_identity_verified: identity,
-    completion_contract_verified: identity && ['done', 'failed', 'running'].includes(status), counts,
-    candidate_complete: Boolean(complete), evidence_complete: Boolean(complete), registration_ready: Boolean(complete && eligible.length),
+  const reported = Array.isArray(facts?.findings)
+  const findings: any[] = reported ? facts.findings : []
+  const ids = findings.map(row => row?.findingId ?? row?.id)
+  const state = identity ? verifiedTaskStates.get(status) ?? 'unknown' : 'unknown'
+  const complete = state === 'completed' && Object.values(counts).every(value => value !== null)
+    && counts.doneCount === counts.total && reported && receiptFindingsMatch(findings, ids, taskId)
+  const finding_conflicts = complete ? discoveryConflicts(facts) : []
+  const contested = new Set(finding_conflicts.map(row => row.ip))
+  const eligible = complete ? findings.filter(row => !contested.has(row.ip) && findingCanBeRegistered(row)) : []
+  return { eligible_findings: eligible, finding_conflicts, excluded_findings: findings.filter(row => !eligible.includes(row)),
+    candidate_selection_gap: findings.some(row => row?.adoptedAssetId) ? '已纳管记录的C(e)重登记条件尚未核实，不自动选取' : null,
+    state, task_status: status ?? null, task_identity_verified: identity,
+    completion_contract_verified: state !== 'unknown', counts,
+    candidate_complete: Boolean(complete), evidence_complete: Boolean(complete), registration_ready: Boolean(complete && eligible.length && !finding_conflicts.length),
     result_shape_valid: Boolean(complete), collection_completeness: 'unknown', displayed_findings: ids.length,
     completeness_gap: '仅对本回执已核实选定子集授权预览，不宣称候选集合全量' }
 }
@@ -887,6 +922,21 @@ async function loadVerifiedSource(identity: any, source: Value) {
   }
   return record
 }
+async function verifyDiscoveryBeforeCommit(identity: any, preview: any) {
+  if (preview.source?.kind !== 'discovery') return
+  const source = await loadVerifiedSource(identity, preview.source)
+  if (normalizeTaskId(source.taskId) !== normalizeTaskId(preview.taskId)) throw Error('原发现任务与确认清单不一致')
+  const contested = new Set(discoveryConflicts(source.facts).map(row => row.ip))
+  const managed = new Set(managedDiscoveryRows(source.facts).map(row => row.ip))
+  if (preview.assets.some((asset: any) => contested.has(asset.ip) || managed.has(asset.ip))) {
+    throw Error('确认清单含重复、冲突或已纳管的发现记录，请重新预览')
+  }
+  if (!source.taskId && source.raw_evidence && singleDiscoveryConnectivity(source.facts) !== 'responded') {
+    throw Error('单设备原始证据未核实，请重新预览')
+  }
+  assertCandidateIdentities(source, preview.assets)
+}
+
 type ManagedDiscoveryRow = { ip: string, name: string, assetId: string, reason: string, lookup_verified?: true }
 type ScopeInventory = { rows: ManagedDiscoveryRow[], skipped: number, checked_at: string | null }
 
@@ -900,12 +950,13 @@ function managedDiscoveryRows(facts: any) {
     const assetId = String(adoptedAssetId)
     rows.set(`${ip}/${assetId}`, { ip, name: '', assetId, reason: 'SOC发现记录已标记纳管' })
   }
-  return [...rows.values()]
+  const contested = new Set(discoveryConflicts(facts).map(row => row.ip))
+  return [...rows.values()].filter(row => !contested.has(row.ip))
 }
 
 function previewCandidates(source: any, assets: any[]) {
   if (Array.isArray(assets) && assets.length === 0 && nativeRunId(source.native_run_id)
-    && source.raw_evidence && (source.facts?.scope_inventory || managedDiscoveryRows(source.facts).length)) return []
+    && source.raw_evidence && (source.facts?.scope_inventory || discoveryConflicts(source.facts).length || managedDiscoveryRows(source.facts).length)) return []
   return normalizeAssets(assets)
 }
 
@@ -973,8 +1024,23 @@ function importSourceRows(source: any) {
   return rows
 }
 
+function assertDiscoveryCandidates(source: any, candidates: any[]) {
+  const findings = findingsByAddress(source.facts)
+  const completion = discoveryCompletion(source.facts, source.taskId)
+  const conflicts = new Set(completion.finding_conflicts.map(row => row.ip))
+  const eligible = new Set(completion.eligible_findings)
+  for (const asset of candidates) {
+    if (!validSocId(asset.findingId)) throw new Error('任务发现结果必须保留findingId并使用发现纳管，不能改走手工登记')
+    const matches = (findings.get(asset.ip) ?? []).filter(row => sameSocId(row.findingId ?? row.id, asset.findingId))
+    if (matches.length !== 1) throw new Error('findingId与IP未唯一绑定到同一真实发现结果')
+    const [finding] = matches
+    if (!finding.adoptedAssetId && !conflicts.has(asset.ip) && source.facts?.task && !eligible.has(finding)) {
+      throw new Error('所选候选不可达、识别未完成或存在冲突，禁止登记')
+    }
+  }
+}
+
 function assertCandidateIdentities(source: any, candidates: any[]): WorkbookSelection | undefined {
-  const findings = Array.isArray(source.facts?.findings) ? source.facts.findings : []
   const parsedTable = source.kind === 'workbook' && ['batch', 'markdown'].includes(source.import_format)
   const locations = source.kind === 'workbook' && (parsedTable || Array.isArray(source.import_candidates)) ? importSourceRows(source) : undefined
   if (parsedTable) {
@@ -988,18 +1054,14 @@ function assertCandidateIdentities(source: any, candidates: any[]): WorkbookSele
     return { rows, importRows: rows, coverage: { selected_rows: rows.length, identified_address_rows: identified,
       unselected_address_rows: identified - rows.length, unresolved_rows: unresolved, scope_complete: identified === rows.length && unresolved === 0 } }
   }
+  if (source.taskId) {
+    assertDiscoveryCandidates(source, candidates)
+    return undefined
+  }
   const worksheetIPs = source.kind === 'workbook' ? workbookAddressRows(source.sheets) : null
   const workbookRows: WorkbookRow[] = []
   const errorFor = (ip: string) => new Error(`IP ${ip}没有所选来源的实际设备记录，不允许用范围、文件名或元数据补造设备`)
   for (const asset of candidates) {
-    if (source.taskId) {
-      if (!validSocId(asset.findingId)) throw new Error('任务发现结果必须保留findingId并使用发现纳管，不能改走手工登记')
-      const matches = findings.filter((row: any) => row?.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId))
-      if (matches.length !== 1) throw new Error('findingId与IP未唯一绑定到同一真实发现结果')
-      const [finding] = matches
-      if (!finding.adoptedAssetId && source.facts?.task && !discoveryCompletion(source.facts, source.taskId).eligible_findings.includes(finding)) throw new Error('所选候选不可达、识别未完成或存在冲突，禁止登记')
-      continue
-    }
     if (asset.findingId !== undefined) throw new Error('findingId需要真实的发现任务绑定')
     if (worksheetIPs) {
       const rows = worksheetIPs.byIP.get(asset.ip) ?? []
@@ -1022,48 +1084,70 @@ function assertCandidateIdentities(source: any, candidates: any[]): WorkbookSele
     unselected_address_rows: remaining, unresolved_rows: worksheetIPs.unresolvedRows, scope_complete: remaining === 0 && worksheetIPs.unresolvedRows === 0 } }
 }
 
-function buildAssetPreview(identity: any, args: any, source: any, candidates: any[], managed?: Map<string, any>, workbook?: WorkbookSelection,
-  discoveredManaged = managedDiscoveryRows(source.facts), inventoryTarget?: string) {
-  const taskId = normalizeTaskId(source.taskId)
-  if (source.taskId != null && !taskId) throw new Error('发现回执任务号无法无损核实')
-  const route = taskId ? 'adopt' : 'manual'
-  const findings = Array.isArray(source.facts?.findings) ? source.facts.findings : []
+type PreviewResolution = { pending: Value[]; skipped: Value[]; conflicts: Value[]; unverified: Value[] }
+
+function applyInventoryEvidence(asset: Value, baseline: any, resolution: PreviewResolution) {
+  const { pending, skipped, conflicts, unverified } = resolution
+  const defer = (reason: string) => unverified.push({ ip: asset.ip, name: asset.hostname ?? '', reason })
+  const rows = baseline?.rows
+  if (!Array.isArray(rows) || !Number.isSafeInteger(baseline.total) || baseline.total !== rows.length) {
+    defer('SOC台账读取失败或记录不完整'); return
+  }
+  if (!rows.length) { pending.push({ ...asset, lookup: 'absent' }); return }
+  if (rows.some((row: any) => !object(row) || row.ip !== asset.ip)) {
+    defer('SOC台账返回地址与候选不一致'); return
+  }
+  const [row] = rows
+  const fields = ['hostname', 'assetType']
+  const present = (value: any) => typeof value === 'string' && value.trim().length > 0
+  const agrees = (key: string) => key === 'assetType' ? sameAssetType(asset[key], row[key]) : asset[key] === row[key]
+  const differs = fields.some(key => present(asset[key]) && present(row[key]) && !agrees(key))
+  if (rows.length !== 1 || differs) {
+    conflicts.push({ ip: asset.ip, candidate: { name: asset.hostname ?? '', assetType: asset.assetType ?? '' },
+      existing: rows.map((item: any) => ({ assetId: item.assetId ?? item.id ?? null, hostname: item.hostname ?? '', assetType: item.assetType ?? '', source: item.source ?? null })),
+      reason: rows.length !== 1 ? '同IP命中多条台账记录，不能自动选定' : '同IP名称或设备类型冲突' })
+    return
+  }
+  const assetId = row.assetId ?? row.id
+  if (!validAssetId(assetId) || !fields.every(key => present(asset[key]) && present(row[key]) && agrees(key))) {
+    defer('同IP命中台账，但身份依据不足'); return
+  }
+  skipped.push({ ip: asset.ip, name: row.hostname, assetId: String(assetId), reason: 'SOC台账唯一匹配，名称和类型一致', lookup_verified: true })
+}
+
+function resolvePreviewCandidates(source: any, candidates: any[], taskId: string | null, managed: Map<string, any> | undefined,
+  discoveredManaged: ManagedDiscoveryRow[]) {
+  const findings = findingsByAddress(source.facts)
+  const findingsWithConflict = taskId ? discoveryConflicts(source.facts) : []
+  const contested = new Set(findingsWithConflict.map(row => row.ip))
   const selected = new Set(candidates.map(asset => asset.ip))
   const observedManaged = taskId ? discoveredManaged.filter(row => !selected.has(row.ip)) : []
-  const pending: any[] = [], skipped: any[] = [...observedManaged], conflicts: any[] = [], unverified: any[] = []
-  const defer = (asset: any, reason: string) => unverified.push({ ip: asset.ip, name: asset.hostname ?? '', reason })
+  const result: PreviewResolution = { pending: [], skipped: [...observedManaged], conflicts: [...findingsWithConflict], unverified: [] }
+  const { skipped, unverified } = result
+  const recorded = new Set(discoveredManaged.map(row => row.ip))
+  const defer = (asset: Value, reason: string) => unverified.push({ ip: asset.ip, name: asset.hostname ?? '', reason })
   for (const asset of candidates) {
-    const finding = findings.find((row: any) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId))
+    if (contested.has(asset.ip)) continue
+    const finding = findings.get(asset.ip)?.find(row => sameSocId(row.findingId ?? row.id, asset.findingId))
     if (validAssetId(finding?.adoptedAssetId)) {
       skipped.push({ ip: asset.ip, name: '', assetId: String(finding.adoptedAssetId), reason: 'SOC发现记录已标记纳管' })
       continue
     }
     if (finding?.adoptedAssetId) { defer(asset, '发现记录的登记身份无法核实'); continue }
-    const baseline = managed?.get(asset.ip), rows = baseline?.rows
-    if (!Array.isArray(rows) || !Number.isSafeInteger(baseline.total) || baseline.total !== rows.length) {
-      defer(asset, 'SOC台账读取失败或记录不完整'); continue
+    if (recorded.has(asset.ip)) {
+      defer(asset, '同一地址在已核实的范围台账中有登记记录'); continue
     }
-    if (!rows.length) { pending.push({ ...asset, lookup: 'absent' }); continue }
-    if (rows.some((row: any) => !object(row) || row.ip !== asset.ip)) {
-      defer(asset, 'SOC台账返回地址与候选不一致'); continue
-    }
-    const [row] = rows
-    const fields = ['hostname', 'assetType']
-    const present = (value: any) => typeof value === 'string' && value.trim().length > 0
-    const agrees = (key: string) => key === 'assetType' ? sameAssetType(asset[key], row[key]) : asset[key] === row[key]
-    const differs = fields.some(key => present(asset[key]) && present(row[key]) && !agrees(key))
-    if (rows.length !== 1 || differs) {
-      conflicts.push({ ip: asset.ip, candidate: { name: asset.hostname ?? '', assetType: asset.assetType ?? '' },
-        existing: rows.map((item: any) => ({ assetId: item.assetId ?? item.id ?? null, hostname: item.hostname ?? '', assetType: item.assetType ?? '', source: item.source ?? null })),
-        reason: rows.length !== 1 ? '同IP命中多条台账记录，不能自动选定' : '同IP名称或设备类型冲突' })
-      continue
-    }
-    const assetId = row.assetId ?? row.id
-    if (!validAssetId(assetId) || !fields.every(key => present(asset[key]) && present(row[key]) && agrees(key))) {
-      defer(asset, '同IP命中台账，但身份依据不足'); continue
-    }
-    skipped.push({ ip: asset.ip, name: row.hostname, assetId: String(assetId), reason: 'SOC台账唯一匹配，名称和类型一致', lookup_verified: true })
+    applyInventoryEvidence(asset, managed?.get(asset.ip), result)
   }
+  return { ...result, findings, candidateCount: new Set([...selected, ...observedManaged.map(row => row.ip), ...contested]).size }
+}
+
+function buildAssetPreview(identity: any, args: any, source: any, candidates: any[], managed?: Map<string, any>, workbook?: WorkbookSelection,
+  discoveredManaged = managedDiscoveryRows(source.facts), inventoryTarget?: string) {
+  const taskId = normalizeTaskId(source.taskId)
+  if (source.taskId != null && !taskId) throw new Error('发现回执任务号无法无损核实')
+  const route = taskId ? 'adopt' : 'manual'
+  const { pending, skipped, conflicts, unverified, findings, candidateCount } = resolvePreviewCandidates(source, candidates, taskId, managed, discoveredManaged)
   const types: Record<string, number> = {}
   for (const asset of pending) { const key = asset.assetType ?? '未知'; types[key] = (types[key] ?? 0) + 1 }
   const summary = {
@@ -1074,7 +1158,7 @@ function buildAssetPreview(identity: any, args: any, source: any, candidates: an
       matched: source.facts.scope_inventory.rows.length,
       checked_at: source.facts.scope_inventory.checked_at,
     } }),
-    candidates: candidates.length + observedManaged.length, already_managed: skipped.length, pending: pending.length,
+    candidates: candidateCount, already_managed: skipped.length, pending: pending.length,
     type_distribution: types, missing_deploy_form: pending.filter((asset: any) => !asset.deployForm).length,
     type_unknown: pending.filter((asset: any) => !asset.assetType).length,
     conflicts: conflicts.length, unreachable: frozenScanOverview(source).unreachable, baseline_unknown: unverified.length,
@@ -1088,7 +1172,7 @@ function buildAssetPreview(identity: any, args: any, source: any, candidates: an
   const preview_digest = previewHash(identity.sessionId, frozen)
   const rows = pending.map((asset: any, index: number) => {
     const key = missingRegistrationFields(asset, route).length ? 'incomplete' : 'submittable'
-    const finding = findings.find((row: any) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId))
+    const finding = findings.get(asset.ip)?.find(row => sameSocId(row.findingId ?? row.id, asset.findingId))
     return { index: index + 1, ip: asset.ip, name: asset.hostname ?? '', assetType: asset.assetType ?? '未知',
       os: asset.os ?? finding?.osName ?? '未识别', deployForm: asset.deployForm ?? '', status_key: key,
       status: STATUS_STYLE[key].text, color: STATUS_STYLE[key].color }
@@ -1277,7 +1361,14 @@ function discoveryFailureState(artifact: Value, code: string) {
   if (status !== 'failed') return 'unknown'
   if (code === 'soc_rejected' || code === 'soc_task_failed') return 'failed'
   if (code !== 'not_sent' || dispatch !== 'not_sent') return 'unknown'
-  return artifact.taskId || artifact.previewTaskId || artifact.facts?.connectivity ? 'unknown' : 'not_submitted'
+  const { connectivity, started, task } = artifact.facts ?? {}
+  return artifact.taskId != null || started != null || task != null || connectivity != null ? 'unknown' : 'not_submitted'
+}
+
+function discoverySubmission(state: string, code: unknown, dispatch: unknown) {
+  if (state === 'not_submitted') return 'not_sent'
+  if (state === 'failed' && code === 'soc_rejected' && dispatch === 'rejected') return 'rejected'
+  return dispatch === 'accepted' ? 'accepted' : 'acceptance_unknown'
 }
 
 function discoveryFailure(artifact: Value): Value {
@@ -1286,7 +1377,8 @@ function discoveryFailure(artifact: Value): Value {
   const state = known ? discoveryFailureState(artifact, code) : 'unknown'
   const note = known ? discoveryFailures[code] : '资产发现产物未证明业务结果完整'
   const hold = ['failed', 'not_submitted'].includes(state) ? '' : '仅可核对原运行，未重新启动。'
-  return { failure: { state, submission: state === 'not_submitted' ? 'not_sent' : 'accepted', business_code: known ? code : 'unverified',
+  const submission = discoverySubmission(state, code, dispatch)
+  return { failure: { state, submission, business_code: known ? code : 'unverified',
     ...(typeof dispatch === 'string' && { business_dispatch: dispatch }), ...(typeof operation === 'string' && { business_operation: operation }),
     evidence_complete: false, registration_ready: false,
     ...(normalizeTaskId(artifact.taskId) && { taskId: artifact.taskId }),
@@ -1330,8 +1422,12 @@ function singleDiscoveryConnectivity(facts: any) {
     || [connectivity, identification].some(row => row.ip !== undefined && row.ip !== ip)) return 'unknown'
   const positive = connectivity.reachable === true || connectivity.alive === 1
   const negative = connectivity.reachable === false || connectivity.alive === 0
-  if (positive && (negative || identification.reachable === false || identification.alive === 0)) return 'unknown'
-  return positive ? 'responded' : negative ? 'no_response' : 'unknown'
+  if (negative && !positive) return 'no_response'
+  const identifiesDevice = ['suggestName', 'hostname', 'suggestAssetType', 'assetType', 'osName'].some(key =>
+    typeof identification[key] === 'string' && identification[key].trim().length > 0)
+  if (!positive || negative || !identifiesDevice || identification.reachable === false || identification.alive === 0
+    || [connectivity, identification].some(row => row.conflict || row.identityConflict || row.adoptedAssetId || row.status === 'failed')) return 'unknown'
+  return 'responded'
 }
 
 function nativePreviewAssets(source: any) {
@@ -3044,7 +3140,7 @@ export function apply(ctx: any) {
             user_message: connectivity === 'no_response'
               ? '本次未取得该地址的响应，不代表设备不存在；未生成待纳管清单，也未登记资产。'
               : '该地址的连通性或设备身份未能核实；未生成待纳管清单，也未登记资产。' })
-        } else if (!facts.scope_inventory && !nativePreviewAssets({ facts, taskId }).length && !managedDiscoveryRows(facts).length) return respond({ ...record, candidate_summary: [],
+        } else if (!facts.scope_inventory && !verified.finding_conflicts?.length && !nativePreviewAssets({ facts, taskId }).length && !managedDiscoveryRows(facts).length) return respond({ ...record, candidate_summary: [],
           native_no_candidates: true, user_message: '当前回执没有可纳管的候选，不代表没有遗漏；未登记资产。' })
         return respond(record)
       } catch (error: any) {
@@ -3352,6 +3448,7 @@ export function apply(ctx: any) {
       throw error
     }
     // 不再逐格重新preview；确认时仍复核SOC基线，避免绕过原去重/冲突门禁。
+    await verifyDiscoveryBeforeCommit(identity, preview)
     const confirmedBaseline: any[] = []
     const baselineStarted = performance.now()
     for (const asset of preview.assets) {

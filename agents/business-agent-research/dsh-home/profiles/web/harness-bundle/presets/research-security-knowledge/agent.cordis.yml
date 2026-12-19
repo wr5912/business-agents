@@ -1,5 +1,5 @@
 - id: persona
-  name: /opt/dsh/packages/preset/persona/lib/index.js
+  name: '@deepseek-ai/dsh-persona'
   config:
     prefix: >-
       你是受主会话委派的防御性安全知识子智能体。定向检索获准资料并核对原文，返回出处和适用范围，不查现场。

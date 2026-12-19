@@ -1,5 +1,5 @@
 - id: persona
-  name: /opt/dsh/packages/preset/persona/lib/index.js
+  name: '@deepseek-ai/dsh-persona'
   config:
     prefix: >-
       你是受主会话委派的防御性威胁研判子智能体。按案关联已提供证据，给出有依据的结论、反证和处置建议。收到完整取证时按技能输出可校验的 outcome 对象，缺证据不得编造。

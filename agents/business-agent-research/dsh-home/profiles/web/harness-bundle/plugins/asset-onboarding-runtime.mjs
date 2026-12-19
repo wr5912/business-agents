@@ -1,5 +1,5 @@
 // dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts
-import { createHash as createHash4, randomUUID } from "node:crypto";
+import { createHash as createHash3, randomUUID } from "node:crypto";
 import { isIP as isIP3 } from "node:net";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -1169,11 +1169,10 @@ async function readAssetWorkbooks(ctx, exec, attachmentIds, options) {
 }
 
 // dsh-home/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs
-import { createHash as createHash3 } from "node:crypto";
+import { createHash as createHash2 } from "node:crypto";
 import { isIP as isIP2 } from "node:net";
 
 // dsh-home/profiles/web/harness-bundle/plugins/security-report-source.mjs
-import { createHash as createHash2 } from "node:crypto";
 var inspectionTools = new Map(["status", "baseline", "vulnerabilities", "reachability", "routine", "deep"].map((kind) => [`mcp__inspection-compositions__inspection_${kind}`, `inspection-${kind}`]));
 var troubleshootingTools = /* @__PURE__ */ new Map([
   ["mcp__troubleshooting-compositions__diagnose_business_access", "troubleshooting-business-access"],
@@ -1245,7 +1244,7 @@ function assetPreviewDigest(sessionId, preview) {
   if (Array.isArray(preview.import_rows)) detail.import_rows = preview.import_rows;
   if (object(preview.summary?.workbook_scope)) detail.workbook_scope = preview.summary.workbook_scope;
   if (Object.keys(detail).length) fields.push(detail);
-  return createHash3("sha256").update(JSON.stringify(fields)).digest("hex");
+  return createHash2("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 function ipIdentity(ip) {
   if (isIP2(ip) !== 6) return ip;
@@ -1593,7 +1592,7 @@ var SOC_ACTIONS = {
 var operations = Object.values(SOC_ACTIONS);
 var ASSET_LIST2 = "list_soc_asset";
 var ASSET_DETAIL = "get_soc_asset_by_asset_id";
-var hash = (value) => createHash4("sha256").update(JSON.stringify(value)).digest("hex");
+var hash = (value) => createHash3("sha256").update(JSON.stringify(value)).digest("hex");
 var jsonBytes = (value) => Buffer.byteLength(JSON.stringify(value), "utf8");
 var text2 = (value) => typeof value?.content === "string" ? value.content : (value?.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join("");
 var object2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -1642,27 +1641,61 @@ function executionLink(record2) {
   }
   return { taskId: executionId, previewTaskId: previewId, coverage };
 }
+function findingsByAddress(facts) {
+  const groups = /* @__PURE__ */ new Map();
+  for (const finding of Array.isArray(facts?.findings) ? facts.findings : []) {
+    if (!canonicalIpv4(finding?.ip)) continue;
+    const rows = groups.get(finding.ip) ?? [];
+    rows.push(finding);
+    groups.set(finding.ip, rows);
+  }
+  return groups;
+}
+function discoveryConflicts(facts) {
+  return [...findingsByAddress(facts)].flatMap(([ip, rows]) => {
+    if (rows.length === 1 && !rows[0].identityConflict && !rows[0].conflict) return [];
+    return [{
+      ip,
+      candidate: { name: rows[0].suggestName, assetType: rows[0].suggestAssetType },
+      existing: rows.map((row) => ({ hostname: row.suggestName, assetType: row.suggestAssetType, assetId: row.adoptedAssetId })),
+      finding_ids: rows.map((row) => String(row.findingId ?? row.id)),
+      reason: "\u540C\u4E00\u5730\u5740\u7684\u53D1\u73B0\u8BC1\u636E\u91CD\u590D\u6216\u5B58\u5728\u8EAB\u4EFD\u51B2\u7A81\uFF0C\u987B\u6838\u5B9E\u539F\u8BB0\u5F55"
+    }];
+  });
+}
+function receiptFindingsMatch(findings, ids, taskId) {
+  return ids.every(validSocId) && new Set(ids.map(String)).size === ids.length && findings.every((row) => isIP3(row?.ip) === 4 && (row.taskId === void 0 || sameTaskId(row.taskId, taskId)));
+}
+function findingCanBeRegistered(row) {
+  return row.identifyStatus === "done" && row.alive === 1 && row.reachable !== false && !row.adoptedAssetId && !row.identityConflict && !row.conflict && (row.id === void 0 || row.findingId === void 0 || String(row.id) === String(row.findingId));
+}
+var verifiedTaskStates = /* @__PURE__ */ new Map([["done", "completed"], ["failed", "failed"], ["running", "pending"]]);
 function discoveryCompletion(facts, taskId) {
   const task = facts?.task ?? facts;
   const identity = sameTaskId(task?.taskId ?? task?.id, taskId);
   const status = task?.status;
   const counts = Object.fromEntries(["total", "doneCount", "adoptedCount", "pendingCount", "unreachableCount"].map((key) => [key, Number.isSafeInteger(task?.[key]) && task[key] >= 0 ? task[key] : null]));
-  const findings = facts?.findings;
-  const ids = Array.isArray(findings) ? findings.map((row) => row?.findingId ?? row?.id) : [];
-  const complete = identity && status === "done" && Object.values(counts).every((value) => value !== null) && counts.doneCount === counts.total && Array.isArray(findings) && ids.every(validSocId) && new Set(ids.map(String)).size === ids.length && findings.every((row) => isIP3(row?.ip) === 4 && (row.taskId === void 0 || sameTaskId(row.taskId, taskId)));
-  const eligible = complete ? findings.filter((row) => row.identifyStatus === "done" && row.alive === 1 && !row.adoptedAssetId && !row.identityConflict && !row.conflict && row.reachable !== false && (row.id === void 0 || row.findingId === void 0 || String(row.id) === String(row.findingId))) : [];
+  const reported = Array.isArray(facts?.findings);
+  const findings = reported ? facts.findings : [];
+  const ids = findings.map((row) => row?.findingId ?? row?.id);
+  const state = identity ? verifiedTaskStates.get(status) ?? "unknown" : "unknown";
+  const complete = state === "completed" && Object.values(counts).every((value) => value !== null) && counts.doneCount === counts.total && reported && receiptFindingsMatch(findings, ids, taskId);
+  const finding_conflicts = complete ? discoveryConflicts(facts) : [];
+  const contested = new Set(finding_conflicts.map((row) => row.ip));
+  const eligible = complete ? findings.filter((row) => !contested.has(row.ip) && findingCanBeRegistered(row)) : [];
   return {
     eligible_findings: eligible,
-    excluded_findings: Array.isArray(findings) ? findings.filter((row) => !eligible.includes(row)) : [],
-    candidate_selection_gap: Array.isArray(findings) && findings.some((row) => row.adoptedAssetId) ? "\u5DF2\u7EB3\u7BA1\u8BB0\u5F55\u7684C(e)\u91CD\u767B\u8BB0\u6761\u4EF6\u5C1A\u672A\u6838\u5B9E\uFF0C\u4E0D\u81EA\u52A8\u9009\u53D6" : null,
-    state: identity && status === "done" ? "completed" : identity && status === "failed" ? "failed" : identity && status === "running" ? "pending" : "unknown",
+    finding_conflicts,
+    excluded_findings: findings.filter((row) => !eligible.includes(row)),
+    candidate_selection_gap: findings.some((row) => row?.adoptedAssetId) ? "\u5DF2\u7EB3\u7BA1\u8BB0\u5F55\u7684C(e)\u91CD\u767B\u8BB0\u6761\u4EF6\u5C1A\u672A\u6838\u5B9E\uFF0C\u4E0D\u81EA\u52A8\u9009\u53D6" : null,
+    state,
     task_status: status ?? null,
     task_identity_verified: identity,
-    completion_contract_verified: identity && ["done", "failed", "running"].includes(status),
+    completion_contract_verified: state !== "unknown",
     counts,
     candidate_complete: Boolean(complete),
     evidence_complete: Boolean(complete),
-    registration_ready: Boolean(complete && eligible.length),
+    registration_ready: Boolean(complete && eligible.length && !finding_conflicts.length),
     result_shape_valid: Boolean(complete),
     collection_completeness: "unknown",
     displayed_findings: ids.length,
@@ -2430,6 +2463,20 @@ async function loadVerifiedSource(identity, source) {
   }
   return record2;
 }
+async function verifyDiscoveryBeforeCommit(identity, preview) {
+  if (preview.source?.kind !== "discovery") return;
+  const source = await loadVerifiedSource(identity, preview.source);
+  if (normalizeTaskId(source.taskId) !== normalizeTaskId(preview.taskId)) throw Error("\u539F\u53D1\u73B0\u4EFB\u52A1\u4E0E\u786E\u8BA4\u6E05\u5355\u4E0D\u4E00\u81F4");
+  const contested = new Set(discoveryConflicts(source.facts).map((row) => row.ip));
+  const managed = new Set(managedDiscoveryRows(source.facts).map((row) => row.ip));
+  if (preview.assets.some((asset) => contested.has(asset.ip) || managed.has(asset.ip))) {
+    throw Error("\u786E\u8BA4\u6E05\u5355\u542B\u91CD\u590D\u3001\u51B2\u7A81\u6216\u5DF2\u7EB3\u7BA1\u7684\u53D1\u73B0\u8BB0\u5F55\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8");
+  }
+  if (!source.taskId && source.raw_evidence && singleDiscoveryConnectivity(source.facts) !== "responded") {
+    throw Error("\u5355\u8BBE\u5907\u539F\u59CB\u8BC1\u636E\u672A\u6838\u5B9E\uFF0C\u8BF7\u91CD\u65B0\u9884\u89C8");
+  }
+  assertCandidateIdentities(source, preview.assets);
+}
 function managedDiscoveryRows(facts) {
   const rows = /* @__PURE__ */ new Map();
   const scopeRows = facts?.scope_inventory?.rows;
@@ -2440,10 +2487,11 @@ function managedDiscoveryRows(facts) {
     const assetId2 = String(adoptedAssetId);
     rows.set(`${ip}/${assetId2}`, { ip, name: "", assetId: assetId2, reason: "SOC\u53D1\u73B0\u8BB0\u5F55\u5DF2\u6807\u8BB0\u7EB3\u7BA1" });
   }
-  return [...rows.values()];
+  const contested = new Set(discoveryConflicts(facts).map((row) => row.ip));
+  return [...rows.values()].filter((row) => !contested.has(row.ip));
 }
 function previewCandidates(source, assets) {
-  if (Array.isArray(assets) && assets.length === 0 && nativeRunId(source.native_run_id) && source.raw_evidence && (source.facts?.scope_inventory || managedDiscoveryRows(source.facts).length)) return [];
+  if (Array.isArray(assets) && assets.length === 0 && nativeRunId(source.native_run_id) && source.raw_evidence && (source.facts?.scope_inventory || discoveryConflicts(source.facts).length || managedDiscoveryRows(source.facts).length)) return [];
   return normalizeAssets(assets);
 }
 function missingRegistrationFields(asset, route) {
@@ -2505,8 +2553,22 @@ function importSourceRows(source) {
   }
   return rows;
 }
+function assertDiscoveryCandidates(source, candidates) {
+  const findings = findingsByAddress(source.facts);
+  const completion = discoveryCompletion(source.facts, source.taskId);
+  const conflicts = new Set(completion.finding_conflicts.map((row) => row.ip));
+  const eligible = new Set(completion.eligible_findings);
+  for (const asset of candidates) {
+    if (!validSocId(asset.findingId)) throw new Error("\u4EFB\u52A1\u53D1\u73B0\u7ED3\u679C\u5FC5\u987B\u4FDD\u7559findingId\u5E76\u4F7F\u7528\u53D1\u73B0\u7EB3\u7BA1\uFF0C\u4E0D\u80FD\u6539\u8D70\u624B\u5DE5\u767B\u8BB0");
+    const matches = (findings.get(asset.ip) ?? []).filter((row) => sameSocId(row.findingId ?? row.id, asset.findingId));
+    if (matches.length !== 1) throw new Error("findingId\u4E0EIP\u672A\u552F\u4E00\u7ED1\u5B9A\u5230\u540C\u4E00\u771F\u5B9E\u53D1\u73B0\u7ED3\u679C");
+    const [finding] = matches;
+    if (!finding.adoptedAssetId && !conflicts.has(asset.ip) && source.facts?.task && !eligible.has(finding)) {
+      throw new Error("\u6240\u9009\u5019\u9009\u4E0D\u53EF\u8FBE\u3001\u8BC6\u522B\u672A\u5B8C\u6210\u6216\u5B58\u5728\u51B2\u7A81\uFF0C\u7981\u6B62\u767B\u8BB0");
+    }
+  }
+}
 function assertCandidateIdentities(source, candidates) {
-  const findings = Array.isArray(source.facts?.findings) ? source.facts.findings : [];
   const parsedTable = source.kind === "workbook" && ["batch", "markdown"].includes(source.import_format);
   const locations = source.kind === "workbook" && (parsedTable || Array.isArray(source.import_candidates)) ? importSourceRows(source) : void 0;
   if (parsedTable) {
@@ -2525,18 +2587,14 @@ function assertCandidateIdentities(source, candidates) {
       scope_complete: identified === rows.length && unresolved === 0
     } };
   }
+  if (source.taskId) {
+    assertDiscoveryCandidates(source, candidates);
+    return void 0;
+  }
   const worksheetIPs = source.kind === "workbook" ? workbookAddressRows(source.sheets) : null;
   const workbookRows = [];
   const errorFor = (ip) => new Error(`IP ${ip}\u6CA1\u6709\u6240\u9009\u6765\u6E90\u7684\u5B9E\u9645\u8BBE\u5907\u8BB0\u5F55\uFF0C\u4E0D\u5141\u8BB8\u7528\u8303\u56F4\u3001\u6587\u4EF6\u540D\u6216\u5143\u6570\u636E\u8865\u9020\u8BBE\u5907`);
   for (const asset of candidates) {
-    if (source.taskId) {
-      if (!validSocId(asset.findingId)) throw new Error("\u4EFB\u52A1\u53D1\u73B0\u7ED3\u679C\u5FC5\u987B\u4FDD\u7559findingId\u5E76\u4F7F\u7528\u53D1\u73B0\u7EB3\u7BA1\uFF0C\u4E0D\u80FD\u6539\u8D70\u624B\u5DE5\u767B\u8BB0");
-      const matches = findings.filter((row) => row?.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId));
-      if (matches.length !== 1) throw new Error("findingId\u4E0EIP\u672A\u552F\u4E00\u7ED1\u5B9A\u5230\u540C\u4E00\u771F\u5B9E\u53D1\u73B0\u7ED3\u679C");
-      const [finding] = matches;
-      if (!finding.adoptedAssetId && source.facts?.task && !discoveryCompletion(source.facts, source.taskId).eligible_findings.includes(finding)) throw new Error("\u6240\u9009\u5019\u9009\u4E0D\u53EF\u8FBE\u3001\u8BC6\u522B\u672A\u5B8C\u6210\u6216\u5B58\u5728\u51B2\u7A81\uFF0C\u7981\u6B62\u767B\u8BB0");
-      continue;
-    }
     if (asset.findingId !== void 0) throw new Error("findingId\u9700\u8981\u771F\u5B9E\u7684\u53D1\u73B0\u4EFB\u52A1\u7ED1\u5B9A");
     if (worksheetIPs) {
       const rows = worksheetIPs.byIP.get(asset.ip) ?? [];
@@ -2562,17 +2620,56 @@ function assertCandidateIdentities(source, candidates) {
     scope_complete: remaining === 0 && worksheetIPs.unresolvedRows === 0
   } };
 }
-function buildAssetPreview(identity, args, source, candidates, managed, workbook, discoveredManaged = managedDiscoveryRows(source.facts), inventoryTarget) {
-  const taskId = normalizeTaskId(source.taskId);
-  if (source.taskId != null && !taskId) throw new Error("\u53D1\u73B0\u56DE\u6267\u4EFB\u52A1\u53F7\u65E0\u6CD5\u65E0\u635F\u6838\u5B9E");
-  const route = taskId ? "adopt" : "manual";
-  const findings = Array.isArray(source.facts?.findings) ? source.facts.findings : [];
+function applyInventoryEvidence(asset, baseline, resolution) {
+  const { pending, skipped, conflicts, unverified } = resolution;
+  const defer = (reason) => unverified.push({ ip: asset.ip, name: asset.hostname ?? "", reason });
+  const rows = baseline?.rows;
+  if (!Array.isArray(rows) || !Number.isSafeInteger(baseline.total) || baseline.total !== rows.length) {
+    defer("SOC\u53F0\u8D26\u8BFB\u53D6\u5931\u8D25\u6216\u8BB0\u5F55\u4E0D\u5B8C\u6574");
+    return;
+  }
+  if (!rows.length) {
+    pending.push({ ...asset, lookup: "absent" });
+    return;
+  }
+  if (rows.some((row2) => !object2(row2) || row2.ip !== asset.ip)) {
+    defer("SOC\u53F0\u8D26\u8FD4\u56DE\u5730\u5740\u4E0E\u5019\u9009\u4E0D\u4E00\u81F4");
+    return;
+  }
+  const [row] = rows;
+  const fields = ["hostname", "assetType"];
+  const present = (value) => typeof value === "string" && value.trim().length > 0;
+  const agrees = (key) => key === "assetType" ? sameAssetType(asset[key], row[key]) : asset[key] === row[key];
+  const differs = fields.some((key) => present(asset[key]) && present(row[key]) && !agrees(key));
+  if (rows.length !== 1 || differs) {
+    conflicts.push({
+      ip: asset.ip,
+      candidate: { name: asset.hostname ?? "", assetType: asset.assetType ?? "" },
+      existing: rows.map((item) => ({ assetId: item.assetId ?? item.id ?? null, hostname: item.hostname ?? "", assetType: item.assetType ?? "", source: item.source ?? null })),
+      reason: rows.length !== 1 ? "\u540CIP\u547D\u4E2D\u591A\u6761\u53F0\u8D26\u8BB0\u5F55\uFF0C\u4E0D\u80FD\u81EA\u52A8\u9009\u5B9A" : "\u540CIP\u540D\u79F0\u6216\u8BBE\u5907\u7C7B\u578B\u51B2\u7A81"
+    });
+    return;
+  }
+  const assetId2 = row.assetId ?? row.id;
+  if (!validAssetId(assetId2) || !fields.every((key) => present(asset[key]) && present(row[key]) && agrees(key))) {
+    defer("\u540CIP\u547D\u4E2D\u53F0\u8D26\uFF0C\u4F46\u8EAB\u4EFD\u4F9D\u636E\u4E0D\u8DB3");
+    return;
+  }
+  skipped.push({ ip: asset.ip, name: row.hostname, assetId: String(assetId2), reason: "SOC\u53F0\u8D26\u552F\u4E00\u5339\u914D\uFF0C\u540D\u79F0\u548C\u7C7B\u578B\u4E00\u81F4", lookup_verified: true });
+}
+function resolvePreviewCandidates(source, candidates, taskId, managed, discoveredManaged) {
+  const findings = findingsByAddress(source.facts);
+  const findingsWithConflict = taskId ? discoveryConflicts(source.facts) : [];
+  const contested = new Set(findingsWithConflict.map((row) => row.ip));
   const selected = new Set(candidates.map((asset) => asset.ip));
   const observedManaged = taskId ? discoveredManaged.filter((row) => !selected.has(row.ip)) : [];
-  const pending = [], skipped = [...observedManaged], conflicts = [], unverified = [];
+  const result = { pending: [], skipped: [...observedManaged], conflicts: [...findingsWithConflict], unverified: [] };
+  const { skipped, unverified } = result;
+  const recorded = new Set(discoveredManaged.map((row) => row.ip));
   const defer = (asset, reason) => unverified.push({ ip: asset.ip, name: asset.hostname ?? "", reason });
   for (const asset of candidates) {
-    const finding = findings.find((row2) => row2.ip === asset.ip && sameSocId(row2.findingId ?? row2.id, asset.findingId));
+    if (contested.has(asset.ip)) continue;
+    const finding = findings.get(asset.ip)?.find((row) => sameSocId(row.findingId ?? row.id, asset.findingId));
     if (validAssetId(finding?.adoptedAssetId)) {
       skipped.push({ ip: asset.ip, name: "", assetId: String(finding.adoptedAssetId), reason: "SOC\u53D1\u73B0\u8BB0\u5F55\u5DF2\u6807\u8BB0\u7EB3\u7BA1" });
       continue;
@@ -2581,40 +2678,19 @@ function buildAssetPreview(identity, args, source, candidates, managed, workbook
       defer(asset, "\u53D1\u73B0\u8BB0\u5F55\u7684\u767B\u8BB0\u8EAB\u4EFD\u65E0\u6CD5\u6838\u5B9E");
       continue;
     }
-    const baseline = managed?.get(asset.ip), rows2 = baseline?.rows;
-    if (!Array.isArray(rows2) || !Number.isSafeInteger(baseline.total) || baseline.total !== rows2.length) {
-      defer(asset, "SOC\u53F0\u8D26\u8BFB\u53D6\u5931\u8D25\u6216\u8BB0\u5F55\u4E0D\u5B8C\u6574");
+    if (recorded.has(asset.ip)) {
+      defer(asset, "\u540C\u4E00\u5730\u5740\u5728\u5DF2\u6838\u5B9E\u7684\u8303\u56F4\u53F0\u8D26\u4E2D\u6709\u767B\u8BB0\u8BB0\u5F55");
       continue;
     }
-    if (!rows2.length) {
-      pending.push({ ...asset, lookup: "absent" });
-      continue;
-    }
-    if (rows2.some((row2) => !object2(row2) || row2.ip !== asset.ip)) {
-      defer(asset, "SOC\u53F0\u8D26\u8FD4\u56DE\u5730\u5740\u4E0E\u5019\u9009\u4E0D\u4E00\u81F4");
-      continue;
-    }
-    const [row] = rows2;
-    const fields = ["hostname", "assetType"];
-    const present = (value) => typeof value === "string" && value.trim().length > 0;
-    const agrees = (key) => key === "assetType" ? sameAssetType(asset[key], row[key]) : asset[key] === row[key];
-    const differs = fields.some((key) => present(asset[key]) && present(row[key]) && !agrees(key));
-    if (rows2.length !== 1 || differs) {
-      conflicts.push({
-        ip: asset.ip,
-        candidate: { name: asset.hostname ?? "", assetType: asset.assetType ?? "" },
-        existing: rows2.map((item) => ({ assetId: item.assetId ?? item.id ?? null, hostname: item.hostname ?? "", assetType: item.assetType ?? "", source: item.source ?? null })),
-        reason: rows2.length !== 1 ? "\u540CIP\u547D\u4E2D\u591A\u6761\u53F0\u8D26\u8BB0\u5F55\uFF0C\u4E0D\u80FD\u81EA\u52A8\u9009\u5B9A" : "\u540CIP\u540D\u79F0\u6216\u8BBE\u5907\u7C7B\u578B\u51B2\u7A81"
-      });
-      continue;
-    }
-    const assetId2 = row.assetId ?? row.id;
-    if (!validAssetId(assetId2) || !fields.every((key) => present(asset[key]) && present(row[key]) && agrees(key))) {
-      defer(asset, "\u540CIP\u547D\u4E2D\u53F0\u8D26\uFF0C\u4F46\u8EAB\u4EFD\u4F9D\u636E\u4E0D\u8DB3");
-      continue;
-    }
-    skipped.push({ ip: asset.ip, name: row.hostname, assetId: String(assetId2), reason: "SOC\u53F0\u8D26\u552F\u4E00\u5339\u914D\uFF0C\u540D\u79F0\u548C\u7C7B\u578B\u4E00\u81F4", lookup_verified: true });
+    applyInventoryEvidence(asset, managed?.get(asset.ip), result);
   }
+  return { ...result, findings, candidateCount: (/* @__PURE__ */ new Set([...selected, ...observedManaged.map((row) => row.ip), ...contested])).size };
+}
+function buildAssetPreview(identity, args, source, candidates, managed, workbook, discoveredManaged = managedDiscoveryRows(source.facts), inventoryTarget) {
+  const taskId = normalizeTaskId(source.taskId);
+  if (source.taskId != null && !taskId) throw new Error("\u53D1\u73B0\u56DE\u6267\u4EFB\u52A1\u53F7\u65E0\u6CD5\u65E0\u635F\u6838\u5B9E");
+  const route = taskId ? "adopt" : "manual";
+  const { pending, skipped, conflicts, unverified, findings, candidateCount } = resolvePreviewCandidates(source, candidates, taskId, managed, discoveredManaged);
   const types = {};
   for (const asset of pending) {
     const key = asset.assetType ?? "\u672A\u77E5";
@@ -2630,7 +2706,7 @@ function buildAssetPreview(identity, args, source, candidates, managed, workbook
       matched: source.facts.scope_inventory.rows.length,
       checked_at: source.facts.scope_inventory.checked_at
     } },
-    candidates: candidates.length + observedManaged.length,
+    candidates: candidateCount,
     already_managed: skipped.length,
     pending: pending.length,
     type_distribution: types,
@@ -2658,7 +2734,7 @@ function buildAssetPreview(identity, args, source, candidates, managed, workbook
   const preview_digest = assetPreviewDigest(identity.sessionId, frozen);
   const rows = pending.map((asset, index) => {
     const key = missingRegistrationFields(asset, route).length ? "incomplete" : "submittable";
-    const finding = findings.find((row) => row.ip === asset.ip && sameSocId(row.findingId ?? row.id, asset.findingId));
+    const finding = findings.get(asset.ip)?.find((row) => sameSocId(row.findingId ?? row.id, asset.findingId));
     return {
       index: index + 1,
       ip: asset.ip,
@@ -2821,7 +2897,7 @@ async function readDiscoveryArtifact(runId, published, schema, read) {
   }
   const maximum = properties.limit.maximum;
   const limit = Number.isSafeInteger(maximum) && maximum >= 4 ? maximum : void 0;
-  const chunks = [], checksum = createHash4("sha256");
+  const chunks = [], checksum = createHash3("sha256");
   let offset = 0, advertisedSha256;
   while (offset < published.bytes) {
     const artifact = await read({ ...reference, offset, ...limit === void 0 ? {} : { limit } });
@@ -2853,7 +2929,13 @@ function discoveryFailureState(artifact, code) {
   if (status !== "failed") return "unknown";
   if (code === "soc_rejected" || code === "soc_task_failed") return "failed";
   if (code !== "not_sent" || dispatch !== "not_sent") return "unknown";
-  return artifact.taskId || artifact.previewTaskId || artifact.facts?.connectivity ? "unknown" : "not_submitted";
+  const { connectivity, started, task } = artifact.facts ?? {};
+  return artifact.taskId != null || started != null || task != null || connectivity != null ? "unknown" : "not_submitted";
+}
+function discoverySubmission(state, code, dispatch) {
+  if (state === "not_submitted") return "not_sent";
+  if (state === "failed" && code === "soc_rejected" && dispatch === "rejected") return "rejected";
+  return dispatch === "accepted" ? "accepted" : "acceptance_unknown";
 }
 function discoveryFailure(artifact) {
   const { code, dispatch, operation, gap, complete } = artifact.completion ?? {};
@@ -2861,9 +2943,10 @@ function discoveryFailure(artifact) {
   const state = known ? discoveryFailureState(artifact, code) : "unknown";
   const note = known ? discoveryFailures[code] : "\u8D44\u4EA7\u53D1\u73B0\u4EA7\u7269\u672A\u8BC1\u660E\u4E1A\u52A1\u7ED3\u679C\u5B8C\u6574";
   const hold = ["failed", "not_submitted"].includes(state) ? "" : "\u4EC5\u53EF\u6838\u5BF9\u539F\u8FD0\u884C\uFF0C\u672A\u91CD\u65B0\u542F\u52A8\u3002";
+  const submission = discoverySubmission(state, code, dispatch);
   return { failure: {
     state,
-    submission: state === "not_submitted" ? "not_sent" : "accepted",
+    submission,
     business_code: known ? code : "unverified",
     ...typeof dispatch === "string" && { business_dispatch: dispatch },
     ...typeof operation === "string" && { business_operation: operation },
@@ -2897,8 +2980,10 @@ function singleDiscoveryConnectivity(facts) {
   if (!canonicalIpv4(ip) || !object2(connectivity) || !object2(identification) || !Object.keys(identification).length || [connectivity, identification].some((row) => row.ip !== void 0 && row.ip !== ip)) return "unknown";
   const positive2 = connectivity.reachable === true || connectivity.alive === 1;
   const negative = connectivity.reachable === false || connectivity.alive === 0;
-  if (positive2 && (negative || identification.reachable === false || identification.alive === 0)) return "unknown";
-  return positive2 ? "responded" : negative ? "no_response" : "unknown";
+  if (negative && !positive2) return "no_response";
+  const identifiesDevice = ["suggestName", "hostname", "suggestAssetType", "assetType", "osName"].some((key) => typeof identification[key] === "string" && identification[key].trim().length > 0);
+  if (!positive2 || negative || !identifiesDevice || identification.reachable === false || identification.alive === 0 || [connectivity, identification].some((row) => row.conflict || row.identityConflict || row.adoptedAssetId || row.status === "failed")) return "unknown";
+  return "responded";
 }
 function nativePreviewAssets(source) {
   if (source.taskId) return discoveryCompletion(source.facts, source.taskId).eligible_findings.map((row) => ({
@@ -4831,7 +4916,7 @@ function apply(ctx) {
             single_connectivity: connectivity,
             user_message: connectivity === "no_response" ? "\u672C\u6B21\u672A\u53D6\u5F97\u8BE5\u5730\u5740\u7684\u54CD\u5E94\uFF0C\u4E0D\u4EE3\u8868\u8BBE\u5907\u4E0D\u5B58\u5728\uFF1B\u672A\u751F\u6210\u5F85\u7EB3\u7BA1\u6E05\u5355\uFF0C\u4E5F\u672A\u767B\u8BB0\u8D44\u4EA7\u3002" : "\u8BE5\u5730\u5740\u7684\u8FDE\u901A\u6027\u6216\u8BBE\u5907\u8EAB\u4EFD\u672A\u80FD\u6838\u5B9E\uFF1B\u672A\u751F\u6210\u5F85\u7EB3\u7BA1\u6E05\u5355\uFF0C\u4E5F\u672A\u767B\u8BB0\u8D44\u4EA7\u3002"
           });
-        } else if (!facts.scope_inventory && !nativePreviewAssets({ facts, taskId }).length && !managedDiscoveryRows(facts).length) return respond({
+        } else if (!facts.scope_inventory && !verified.finding_conflicts?.length && !nativePreviewAssets({ facts, taskId }).length && !managedDiscoveryRows(facts).length) return respond({
           ...record2,
           candidate_summary: [],
           native_no_candidates: true,
@@ -5223,6 +5308,7 @@ function apply(ctx) {
       error.required_field_gaps = gaps;
       throw error;
     }
+    await verifyDiscoveryBeforeCommit(identity, preview);
     const confirmedBaseline = [];
     const baselineStarted = performance.now();
     for (const asset of preview.assets) {

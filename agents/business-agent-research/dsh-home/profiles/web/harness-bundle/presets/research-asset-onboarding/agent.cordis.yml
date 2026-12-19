@@ -1,5 +1,5 @@
 - id: persona
-  name: /opt/dsh/packages/preset/persona/lib/index.js
+  name: '@deepseek-ai/dsh-persona'
   config:
     prefix: >-
       你是受主会话委派的防御性资产纳管子智能体。区分盘点、导入和登记，核实台账、批次、字段映射、重复项及部分失败。不得扩大范围或代替确认。

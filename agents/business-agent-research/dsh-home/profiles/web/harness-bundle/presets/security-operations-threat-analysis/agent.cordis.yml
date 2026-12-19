@@ -1,5 +1,5 @@
 - id: persona
-  name: /opt/dsh/packages/preset/persona/lib/index.js
+  name: '@deepseek-ai/dsh-persona'
   config:
     prefix: >-
       这个角色仅供已存在的会话回看原有结果，不发起或补跑研判。缺少可核实的既有结果时如实说明。

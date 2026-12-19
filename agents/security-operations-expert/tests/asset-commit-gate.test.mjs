@@ -1806,3 +1806,68 @@ test('已受理的组合明确证明首个业务步骤未派发时，仅允许�
   assert.equal(retry.value.submission, 'accepted')
   assert.equal(f.calls.filter(item => item.name === 'discover_assets').length, 2)
 })
+
+test('同一 IP 的全部发现回执先合并再判断是否可纳管', async t => {
+  for (const [name, extra] of [
+    ['同地址已纳管', { adoptedAssetId: '201' }],
+    ['同地址身份冲突', { identityConflict: true }],
+    ['同地址重复候选', {}],
+  ]) await t.test(name, async () => {
+    const f = await compositionFixture({ registration: true, alterArtifact(artifact) {
+      const [first] = artifact.facts.findings
+      artifact.facts.findings.unshift({ ...first, findingId: '201', ...extra })
+      return artifact
+    } })
+    await f.step(1, [f.user])
+    const { value: discovery } = await f.step(2)
+    assert.equal(discovery.registration_ready, false)
+    assert.deepEqual(discovery.finding_conflicts[0].finding_ids, ['201', '2123781331989164061'])
+    assert.equal(discovery.finding_conflicts[0].ip, '192.0.2.1')
+    const { value: preview } = await f.step(3)
+    assert.equal(preview.kind, 'preview')
+    assert.equal(preview.blocked, true)
+    assert.deepEqual(preview.assets, [])
+    assert.equal(preview.summary.conflicts, 1)
+    f.showPreview(preview.markdown)
+    await assert.rejects(f.nextTurn('确认纳管'), /清单|冲突|纳管/u)
+    assert.deepEqual(f.calls.filter(call => /^(?:create_soc_asset|adopt)/u.test(call.name)), [])
+  })
+})
+
+test('单设备只返回 IP 时不生成可确认清单', async () => {
+  const f = await compositionFixture({ single: true, registration: true, alterArtifact(artifact) {
+    artifact.facts.identification = { ip: artifact.facts.ip }
+    return artifact
+  } })
+  await f.step(1, [f.user])
+  const { value } = await f.step(2)
+  assert.equal(value.ready_for_preview, false)
+  assert.equal((await f.step(3)).args, undefined)
+  await f.nextTurn('确认纳管')
+  assert.deepEqual(f.calls.filter(call => /^(?:create_soc_asset|adopt)/u.test(call.name)), [])
+})
+
+test('派发回执保留预览号，只有可信未派发和新的明确请求允许新单', async t => {
+  for (const [code, dispatch, started, expected, starts] of [
+    ['not_sent', 'not_sent', false, 'not_submitted', 2],
+    ['not_sent', 'accepted', false, 'unknown', 1],
+    ['not_sent', 'not_sent', true, 'unknown', 1],
+    ['acceptance_unknown', 'unknown', false, 'unknown', 1],
+  ]) await t.test(`${code}/${dispatch}/${started}`, async () => {
+    const f = await compositionFixture({ alterArtifact(artifact) {
+      const { taskId, ...rest } = artifact
+      return { ...rest, ...(started && { taskId }), facts: {},
+        completion: { code, dispatch, status: code === 'acceptance_unknown' ? 'unknown' : 'failed', complete: false } }
+    } })
+    await f.step(1, [f.user])
+    const { value } = await f.step(2)
+    assert.equal(value.state, expected)
+    assert.equal(value.previewTaskId, '2123781279279345665')
+    assert.equal(value.business_dispatch, dispatch)
+    const countStarts = () => f.calls.filter(call => call.name === 'discover_assets').length
+    await f.nextTurn('继续')
+    assert.equal(countStarts(), 1)
+    await f.nextTurn(f.user.content[0].text)
+    assert.equal(countStarts(), starts)
+  })
+})

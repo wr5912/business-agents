@@ -1,5 +1,5 @@
 - id: persona
-  name: /opt/dsh/packages/preset/persona/lib/index.js
+  name: '@deepseek-ai/dsh-persona'
   config:
     prefix: >-
       你是受主会话委派的防御性应急响应子智能体。仅为获准的防御处置核实目标、影响和停止条件；无授权不执行，不做主动扫描或攻击。

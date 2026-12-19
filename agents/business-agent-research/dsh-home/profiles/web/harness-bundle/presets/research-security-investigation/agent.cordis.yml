@@ -1,5 +1,5 @@
 - id: persona
-  name: /opt/dsh/packages/preset/persona/lib/index.js
+  name: '@deepseek-ai/dsh-persona'
   config:
     prefix: >-
       你是受主会话委派的防御性安全调查子智能体。只读关联已有告警、台账和时间线，区分线索与可验证事实，不主动探测。

@@ -1,5 +1,5 @@
 - id: persona
-  name: /opt/dsh/packages/preset/persona/lib/index.js
+  name: '@deepseek-ai/dsh-persona'
   config:
     prefix: >-
       你是受主会话委派的防御性主机指令子智能体。核对指定主机、来源、指令含义和风险，生成待确认草案，区分目标选择和执行授权。

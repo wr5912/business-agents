@@ -322,3 +322,65 @@ class TestPath:
             result = checker.validate(root)
             assert not (result["valid"])
             assert ("evaluation_path 不存在") in (" ".join(result["errors"]))
+
+def test_active_v3_structural_check_reads_native_yaml(tmp_path):
+    loadable = {"home": "dsh-home", "profile": "web", "preset_id": "sample"}
+    harness = {"schema_version": "3.0", "loadable_assets": loadable}
+    home = tmp_path / "dsh-home"
+    profile = home / "profiles/web"
+    bundle = profile / "harness-bundle"
+    name, external = "@hep/sample", "pinned-extra"
+    packages = ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", name, external]
+    dependencies = {name: "link:./harness-bundle", external: "github:example/extra#" + "a" * 40}
+
+    def write(path, text):
+        path.parent.mkdir(exist_ok=True, parents=True)
+        path.write_text(text, encoding="utf-8")
+
+    def package(selected):
+        write(profile / "package.json", json.dumps({"dependencies": dependencies,
+            "dsh": {"profile": {"bundles": selected}}}))
+
+    package(packages)
+    write(home / "AGENTS.md", "# Sample")
+    write(profile / "cordis.patch.yml", "- id: sample\n  config: {enabled: !!js flag}\n")
+    write(bundle / "package.json", json.dumps({"name": name, "dsh": {"bundle": {"patch": "./cordis.patch.yml"}}}))
+    patch = bundle / "cordis.patch.yml"
+    registration = "- name: '@deepseek-ai/dsh-agent-preset'\n  config: {id: sample}\n"
+    write(patch, registration)
+    preset = bundle / "presets/sample/agent.cordis.yml"
+    write(preset, "[]")
+    dependency = bundle / "plugins" / external / "package.json"
+    write(dependency, "{}")
+    checker.validate_native_home(tmp_path, harness)
+
+    for selected in [packages[1:], [*packages, name]]:
+        package(selected)
+        with pytest.raises(ValueError, match="Base|Bundle|harness-bundle"):
+            checker.validate_native_home(tmp_path, harness)
+    package(packages)
+
+    for replacement, error in [("- invalid: [", "YAML"),
+            (registration + "- name: /var/lib/dsh/profiles/web/harness-bundle/plugins/missing.mjs\n", "装配文件"),
+            ("[]", "未启用 Preset")]:
+        write(patch, replacement)
+        with pytest.raises(ValueError, match=error):
+            checker.validate_native_home(tmp_path, harness)
+    write(patch, registration)
+    write(preset, "invalid: [")
+    with pytest.raises(ValueError, match="YAML"):
+        checker.validate_native_home(tmp_path, harness)
+    write(preset, "- name: file:///opt/dsh/packages/preset/persona/lib/index.js\n  disabled: true\n")
+    checker.validate_native_home(tmp_path, harness)
+    with pytest.raises(ValueError, match="DSH 公开包入口"):
+        checker.validate_native_home(tmp_path, harness, public_plugins=True)
+    write(preset, "- name: '@deepseek-ai/dsh-persona'\n")
+    checker.validate_native_home(tmp_path, harness, public_plugins=True)
+
+    dependency.unlink()
+    with pytest.raises(ValueError, match="装配文件"):
+        checker.validate_native_home(tmp_path, harness)
+    write(dependency, "{}")
+    harness["role_instructions"] = {"unregistered": "unregistered.md"}
+    with pytest.raises(ValueError, match="未启用 Preset"):
+        checker.validate_native_home(tmp_path, harness)

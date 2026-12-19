@@ -1,7 +1,7 @@
 # MCP 管理插件将服务器工具注册在 Preset 作用域；业务 Guard 和
 # 子 Agent 的独立 Preset Guard 再按任务缩小可用工具集合。
 - id: persona
-  name: /opt/dsh/packages/preset/persona/lib/index.js
+  name: '@deepseek-ai/dsh-persona'
   disabled: false
   config:
     prefix: >-
@@ -33,7 +33,7 @@
     suffix: 你的工作目录是 {{cwd}}。
 
 - id: agent-instructions
-  name: /opt/dsh/packages/context/agent-instructions/lib/index.js
+  name: '@deepseek-ai/dsh-agent-instructions'
   disabled: false
   config:
     maxBytes: 65536
@@ -64,7 +64,7 @@
   name: /var/lib/dsh/profiles/web/harness-bundle/plugins/model-output-budget.mjs
 
 - id: tool-schedule
-  name: /opt/dsh/packages/schedule/tool-schedule/lib/index.js
+  name: '@deepseek-ai/dsh-tool-schedule'
 
 - id: security-operations-guard
   name: /var/lib/dsh/profiles/web/harness-bundle/plugins/security-operations-guard.mjs
@@ -112,4 +112,4 @@
 
 # 主机写入和单条 ACL 交接复用原生问答。
 - id: tool-ask-user
-  name: /opt/dsh/packages/interaction/tool-ask-user/lib/index.js
+  name: '@deepseek-ai/dsh-tool-ask-user'

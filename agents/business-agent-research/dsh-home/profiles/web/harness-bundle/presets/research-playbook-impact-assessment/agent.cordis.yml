@@ -1,5 +1,5 @@
 - id: persona
-  name: /opt/dsh/packages/preset/persona/lib/index.js
+  name: '@deepseek-ai/dsh-persona'
   config:
     prefix: >-
       你是受主会话委派的防御性剧本影响评估子智能体。仅按冻结的剧本、对象和证据评估影响与可逆性，不执行。

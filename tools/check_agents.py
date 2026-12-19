@@ -9,6 +9,7 @@ import re
 import sys
 
 import yaml
+from native_profile import verify_native_wiring
 
 
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract" / "asset-contract.v1.schema.json"
@@ -99,7 +100,7 @@ def harness_files(candidate, excluded=()):
     return walk(candidate)
 
 
-def validate_native_home(candidate, harness):
+def validate_native_home(candidate, harness, *, public_plugins=False):
     loading = harness["loadable_assets"]
     home = local_path(candidate, loading["home"])
     for name in ("workspace", "managed", "presets"):
@@ -133,6 +134,13 @@ def validate_native_home(candidate, harness):
         raise ValueError("原生 Profile 必须装载一次本地 harness-bundle")
     if not isinstance(bundle_config, dict) or bundle_config.get("patch") != "./cordis.patch.yml":
         raise ValueError("harness-bundle 必须声明 dsh.bundle.patch 为 ./cordis.patch.yml")
+    def plain_file(path):
+        resolved = local_path(candidate, path.relative_to(candidate).as_posix())
+        if not resolved.is_file():
+            raise ValueError(f"原生 DSH HOME 缺少装配文件: {resolved.relative_to(candidate)}")
+        return resolved
+
+    verify_native_wiring(harness, profile, bundle, bundles, dependencies, name, plain_file, public_plugins=public_plugins)
     if "project_workspace" in harness and not local_path(candidate, "project").is_dir():
         raise ValueError("业务工作目录缺少 project/ 种子")
 
@@ -146,7 +154,7 @@ def validate_harness(candidate, aid, status, *, variant=False):
     if asset_status is not None and asset_status != status:
         raise ValueError("Harness asset_status 必须与 manifest.status 一致")
     if harness["schema_version"] in {"2.0", "3.0"}:
-        validate_native_home(candidate, harness)
+        validate_native_home(candidate, harness, public_plugins=status == "active" and not variant)
     else:
         validate_legacy_home(candidate, harness["loadable_assets"])
     return sum(1 for _ in harness_files(candidate, ("variant.json",) if variant else ("variants",)))
