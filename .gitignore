@@ -128,3 +128,11 @@ screenshots/
 /.hep/operations/
 /.hep/evidence/
 /.hep/releases/
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/speech-control-runtime.d.mts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/speech-control-runtime.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-button-runtime.d.mts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-button-runtime.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/speech-control-runtime.d.mts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/speech-control-runtime.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-button-runtime.d.mts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-button-runtime.mjs

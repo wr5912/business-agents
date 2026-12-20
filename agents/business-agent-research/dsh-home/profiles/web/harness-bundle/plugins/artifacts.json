@@ -66,6 +66,15 @@
         "notification-actions.ts",
         "notification-feed.ts"
       ]
+    },
+    {
+      "checksums": "dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/voice-controls.SHA256SUMS",
+      "files": [
+        "speech-control-runtime.d.mts",
+        "speech-control-runtime.mjs",
+        "talk-button-runtime.d.mts",
+        "talk-button-runtime.mjs"
+      ]
     }
   ]
 }
