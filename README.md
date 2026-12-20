@@ -7,9 +7,9 @@
 | `agents/<agent-id>/harness.yaml` | 智能体身份与资产装载声明 |
 | `agents/<agent-id>/evaluation.md` | 当前业务需求、Case 与验收标准 |
 | `agents/<agent-id>/troubleshooting.md` | 已整理的业务智能体故障、修复与复测方法 |
-| `agents/<agent-id>/dsh/` | v2 原生 DSH HOME 源码，含 `AGENTS.md`、`skills/`、`references/` 和 `profiles/`。Preset 与插件随 Profile 的本地 Bundle 保存 |
-| `agents/<agent-id>/project/` | v2 可选任务目录初始内容。托管实例有独立的可写任务目录 |
-| `agents/<agent-id>/variants/<variant-id>/` | 算力变体的独立资产根。目录内的 `harness.yaml`、`dsh/` 和 `variant.json` 分别声明装载、存放原生文件和登记固定来源 |
+| `agents/<agent-id>/dsh-home/` | 原生 DSH HOME 源码，含 `AGENTS.md`、`skills/`、`references/` 和 `profiles/`。Preset 与插件随 Profile 的本地 Bundle 保存 |
+| `agents/<agent-id>/project/` | 可选任务目录初始内容。托管实例有独立的可写任务目录 |
+| `agents/<agent-id>/variants/<variant-id>/` | 算力变体的独立资产根。目录内的 `harness.yaml`、`dsh-home/` 和 `variant.json` 分别声明装载、存放原生文件和登记固定来源 |
 | [`contract/`](contract/CHANGELOG.md) | 版本化业务资产合同、公开接口与检验样例 |
 | `tools/` | 仓库资产维护工具 |
 
@@ -42,3 +42,5 @@ python3 tools/check_agents.py
 业务插件在 Runtime 中通过 `PATH` 调用 `python3`、`node`，不绑定宿主机路径或具体次版本；需要指定解释器时优先使用显式配置，并在不可执行或低于最低版本时返回实际原因。标准 Runtime 负责提供解释器和依赖，镜像与依赖版本仍按平台锁文件构建；修改 Harness 无需重建镜像。
 
 `pnpm build` 构建安全运营报告插件，`pnpm check:build` 核对生成产物。
+
+安全运营与研究智能体共用 `@hep-business/security-operations-common@0.1.3`。各自的 `plugins/artifacts.json` 为共用运行模块和工作簿读取模块分别固定 SHA-256。托管与独立部署按摘要装载这些文件。在已有对应制品的开发工作区，执行 `hep deploy agent-artifacts --source business:<agent-id> --mode prepare` 准备本地测试需要的文件。

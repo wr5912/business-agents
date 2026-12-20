@@ -1,5 +1,6 @@
 import pytest
 import importlib.util
+from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
@@ -12,6 +13,42 @@ import yaml
 spec = importlib.util.spec_from_file_location("checker", Path(__file__).with_name("check_agents.py"))
 checker = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(checker)
+
+
+@pytest.fixture
+def staged_plugins(tmp_path):
+    staged, source = tmp_path / "snapshot", tmp_path / "source"
+    plugin_dir = Path("dsh-home/profiles/web/harness-bundle/plugins")
+    mounted, origin = staged / plugin_dir, source / plugin_dir
+    mounted.mkdir(parents=True)
+    origin.mkdir(parents=True)
+    content = b"export const name = 'fixture'\n"
+    (origin / "example.mjs").write_bytes(content)
+    (mounted / "SHA256SUMS").write_text(f"{sha256(content).hexdigest()}  example.mjs\n")
+    (mounted / "artifacts.json").write_text(json.dumps({"schemaVersion": 1, "groups": [
+        {"checksums": (plugin_dir / "SHA256SUMS").as_posix(), "files": ["example.mjs"]},
+    ]}))
+    return staged, mounted, source, origin
+
+
+def test_staged_artifact_restores_only_the_locked_bytes(staged_plugins):
+    staged, mounted, source, origin = staged_plugins
+    checker.restore_staged_artifacts(staged, mounted, source)
+    assert (mounted / "example.mjs").read_bytes() == (origin / "example.mjs").read_bytes()
+
+
+@pytest.mark.parametrize("linked", [False, True])
+def test_staged_artifact_rejects_changed_or_linked_bytes(staged_plugins, linked):
+    staged, mounted, source, origin = staged_plugins
+    artifact = origin / "example.mjs"
+    if linked:
+        actual = origin / "equivalent.mjs"
+        artifact.rename(actual)
+        artifact.symlink_to(actual)
+    else:
+        artifact.write_text("export const name = 'uncommitted version'\n")
+    with pytest.raises(ValueError, match="制品未准备" if linked else "与暂存摘要不符"):
+        checker.restore_staged_artifacts(staged, mounted, source)
 
 
 @pytest.mark.parametrize(("file", "definition", "invalid"), [

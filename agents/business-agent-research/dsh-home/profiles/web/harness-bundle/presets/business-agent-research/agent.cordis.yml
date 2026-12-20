@@ -84,14 +84,8 @@
 - id: policy-candidate-runtime
   name: /var/lib/dsh/profiles/web/harness-bundle/plugins/policy-candidate-runtime.mjs
   disabled: false
-
-- id: policy-preview-runtime
-  name: /var/lib/dsh/profiles/web/harness-bundle/plugins/policy-preview-runtime.mjs
-  disabled: false
-
-- id: policy-preview-failure
-  name: /var/lib/dsh/profiles/web/harness-bundle/plugins/policy-preview-failure.mjs
-  disabled: false
+  config:
+    catalogOnly: true
 
 # 高层入口独立核对真实会话、完整清单及确认；旧附件工具保持停用。
 - id: asset-onboarding-runtime
@@ -102,11 +96,6 @@
 - id: inspection-preparation-runtime
   name: /var/lib/dsh/profiles/web/harness-bundle/plugins/inspection-preparation-runtime.mjs
   disabled: false
-
-# 旧诊断服务不参与已迁移的报告链；保留来源，不恢复Java依赖。
-- id: security-operations-diagnosis-runtime
-  name: /var/lib/dsh/profiles/web/harness-bundle/plugins/diagnosis-runtime.mjs
-  disabled: true
 
 # 从本会话原巡检/故障编排HTML导出；无新故障来源才保留legacy真实证据，不新增探测/处置权限。
 - id: security-report-runtime

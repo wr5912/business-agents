@@ -11,7 +11,7 @@
 
 服务条件支持 TCP/UDP 单目的端口、任意源端口，不支持取反。含 CIDR 或多个地址仍可是一条受管规则，不替换为完整变更数组；确实无法用受管字段表达的独立复杂规则才按设备实时合同走既有完整入口，不缩小规则范围。
 
-受管预览把下例 `changes` 内的业务字段平铺给 `preview_single_acl_change`；有任务标题 `name` 或变更理由 `changeReason` 时作为独立字段传入。不传 `changes`、`stop`、`payload` 或 `match`。下例是**程序发给组合的原始预览请求**的形状，不是本地工具入参，也不是确认参数。
+将下例按原结构传给 `policy_change` 做 `stop=preview`。任务标题和变更说明按需传入外围字段。
 
 `ruleName`、`direction`、`positionMode`（`FIRST`/`LAST`）、`policyConfigKey` 是 Schema 的可选项，但 SOC 合同要求时须补齐。`ruleName` 对应规则的 `rule_name`，外层任务标题 `name` 不能代替规则名。合同允许规则名及末尾插入、不要求方向，且用户给出规则名并指定末尾而未指定方向时，如下用 `LAST`，不补 `direction` 或 `both`；合同要求方向时，用户明确给出方向并指定首位且合同支持，才按用户明确的方向和 `FIRST` 填写，不擅自改位置。配置不唯一时明确选择 `policyConfigKey`，不取首项。缺必填仅补问缺项，显式值不受支持或合同无法核实时停在参数准备，不进入 SOC 预览。
 
@@ -33,9 +33,9 @@
 }
 ```
 
-`previewInput` 是上述原始请求，不是组合展开后的完整数组。按 [Skill 的受管单条流程](../SKILL.md#受管单条-acl程序草案和程序确认) 确认可下发时，同一助手消息的可见正文仅原样显示当次 `draftMarkdown`，紧接且只调用 `confirm_single_acl_dispatch`（`{}`）。模型不重填 `previewInput`、缺省字段、原指纹或 `riskAck`，不直调 `draft` / `apply`。本地能力未装载或合同不足时按 Skill 如实说明停点。
+仅在本轮有可确认草案时用 `stop=apply` 和原预览 `run_id` 请求执行。继续核对 [策略 Skill](../SKILL.md#3-预览保存草稿与执行)。
 
-独立明确只存草稿、批量、原 `taskId` 及未升级部署中的旧合同按 [既有组合入口](../SKILL.md#独立请求既有组合入口) 办理。只有旧 Schema 确实提供 `aclAdd` 且全局、`FIRST`、方向等均符合本次意图时才用 `aclAdd`；该旧路径额外需要 `aclPreviewFingerprint`。无已公布的适用合同则停止，不为受管请求换入口。
+明确只存草稿时使用 `stop=draft`。批量或复杂规则以完整的 `changes` 数组预览，续办原草稿以 `taskId` 预览。按 [策略办理步骤](../SKILL.md#3-预览保存草稿与执行) 核对当前工具合同。
 
 ## 完整组合输入
 

@@ -32,17 +32,19 @@ function managedAssetRows(count) {
   ])
 }
 
-function assetXlsx(sheets) {
+function assetXlsx(sheets, relationshipConflict = false) {
   return execFileSync('python3', ['-I', '-S', '-B', '-c', `
 import io, json, sys, zipfile
 from xml.sax.saxutils import escape
-sheets = json.load(sys.stdin)
+sheets, relationship_conflict = json.load(sys.stdin)
 out = io.BytesIO()
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
     archive.writestr('[Content_Types].xml', '<Types/>')
     tabs = ''.join(f'<sheet name="{name}" r:id="rId{index}"/>' for index, (name, _) in enumerate(sheets))
     archive.writestr('xl/workbook.xml', f'<workbook><sheets>{tabs}</sheets></workbook>')
     rels = ''.join(f'<Relationship Id="rId{index}" Target="worksheets/sheet{index}.xml"/>' for index in range(len(sheets)))
+    if relationship_conflict:
+        rels += '<Relationship Id="rId0" Target="worksheets/sheet1.xml"/>'
     archive.writestr('xl/_rels/workbook.xml.rels', f'<Relationships>{rels}</Relationships>')
     for index, (_, values) in enumerate(sheets):
         rows = []
@@ -51,8 +53,20 @@ with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as archive:
             rows.append(f'<row r="{row_no}">{cells}</row>')
         archive.writestr(f'xl/worksheets/sheet{index}.xml', '<worksheet><sheetData>' + ''.join(rows) + '</sheetData></worksheet>')
 sys.stdout.buffer.write(out.getvalue())
-`], { input: JSON.stringify(sheets) })
+`], { input: JSON.stringify([sheets, relationshipConflict]) })
 }
+
+test('工作表关系有冲突时拒绝生成纳管候选', async () => {
+  const fixture = source('资产清单.xlsx', assetXlsx([
+    ['一号表', [['IP', '名称'], ['192.0.2.1', '原记录']]],
+    ['二号表', [['IP', '名称'], ['192.0.2.2', '另一条记录']]],
+  ], true))
+  const result = await workbook.readAssetWorkbook(fixture.ctx, fixture.exec, fixture.attachmentId)
+  assert.equal(result.kind, 'error')
+  assert.equal(result.code, 'INVALID_WORKBOOK')
+  assert.match(result.error, /工作簿关系含重复/u)
+  assert.equal(result.sheets, undefined)
+})
 
 function assetXlsWithNumericModel(template, value) {
   const bytes = Buffer.from(template)

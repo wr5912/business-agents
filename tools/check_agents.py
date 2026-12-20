@@ -9,7 +9,7 @@ import re
 import sys
 
 import yaml
-from native_profile import verify_native_wiring
+from native_profile import restore_staged_artifacts, verify_native_wiring
 
 
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract" / "asset-contract.v1.schema.json"
@@ -100,7 +100,7 @@ def harness_files(candidate, excluded=()):
     return walk(candidate)
 
 
-def validate_native_home(candidate, harness, *, public_plugins=False):
+def validate_native_home(candidate, harness, *, public_plugins=False, artifact_source=None):
     loading = harness["loadable_assets"]
     home = local_path(candidate, loading["home"])
     for name in ("workspace", "managed", "presets"):
@@ -108,6 +108,8 @@ def validate_native_home(candidate, harness, *, public_plugins=False):
             raise ValueError(f"原生 DSH HOME 含旧目录: {home.name}/{name}")
     profile = home / "profiles" / loading["profile"]
     bundle = profile / "harness-bundle"
+    if artifact_source is not None:
+        restore_staged_artifacts(candidate, bundle / "plugins", artifact_source)
     files = [home / "AGENTS.md", profile / "package.json", profile / "cordis.patch.yml",
              bundle / "package.json", bundle / "cordis.patch.yml",
              bundle / "presets" / loading["preset_id"] / "agent.cordis.yml"]
@@ -145,7 +147,7 @@ def validate_native_home(candidate, harness, *, public_plugins=False):
         raise ValueError("业务工作目录缺少 project/ 种子")
 
 
-def validate_harness(candidate, aid, status, *, variant=False):
+def validate_harness(candidate, aid, status, *, variant=False, artifact_source=None):
     harness = yaml.safe_load(local_path(candidate, "harness.yaml").read_text(encoding="utf-8"))
     require_asset_contract(harness, "harness", "harness.yaml")
     if harness["agent"]["id"] != aid:
@@ -154,7 +156,8 @@ def validate_harness(candidate, aid, status, *, variant=False):
     if asset_status is not None and asset_status != status:
         raise ValueError("Harness asset_status 必须与 manifest.status 一致")
     if harness["schema_version"] in {"2.0", "3.0"}:
-        validate_native_home(candidate, harness, public_plugins=status == "active" and not variant)
+        validate_native_home(candidate, harness, public_plugins=status == "active" and not variant,
+                             artifact_source=artifact_source)
     else:
         validate_legacy_home(candidate, harness["loadable_assets"])
     return sum(1 for _ in harness_files(candidate, ("variant.json",) if variant else ("variants",)))
@@ -176,7 +179,7 @@ def validate_legacy_home(candidate, loading):
         raise ValueError("运行工作区缺少 AGENTS.md")
 
 
-def validate_variant(candidate, aid, status):
+def validate_variant(candidate, aid, status, *, artifact_source=None):
     if candidate.is_symlink() or not candidate.is_dir() or not VARIANT_ID.fullmatch(candidate.name):
         raise ValueError("变体须使用 VAR- 编号和普通目录")
     if (candidate / "variants").exists() or (candidate / "variants").is_symlink():
@@ -194,7 +197,7 @@ def validate_variant(candidate, aid, status):
         if record["parent_commit"] == record["source_commit"]:
             raise ValueError("变体和父版须使用不同的 Git 提交")
     # 登记文件在首次冻结提交之后保存。尚未登记的目录也须满足原生 Harness 合同。
-    return validate_harness(candidate, aid, status, variant=True)
+    return validate_harness(candidate, aid, status, variant=True, artifact_source=artifact_source)
 
 
 def validate_evaluation(root, agent):
@@ -214,12 +217,13 @@ def validate_evaluation(root, agent):
     return None
 
 
-def validate_agent_assets(root, agent, errors):
+def validate_agent_assets(root, agent, errors, *, artifact_source=None):
     aid, status = agent["agent_id"], agent["status"]
     files = 0
     try:
         candidate = local_path(root, agent["path"])
-        files = validate_harness(candidate, aid, status)
+        source = artifact_source / agent["path"] if artifact_source is not None else None
+        files = validate_harness(candidate, aid, status, artifact_source=source)
         variants = local_path(candidate, "variants")
         if not variants.exists():
             return 1, files
@@ -233,13 +237,14 @@ def validate_agent_assets(root, agent, errors):
     for variant in sorted(variants.iterdir()):
         assets += 1
         try:
-            files += validate_variant(variant, aid, status)
+            source = artifact_source / variant.relative_to(root) if artifact_source is not None else None
+            files += validate_variant(variant, aid, status, artifact_source=source)
         except (KeyError, ValueError, OSError, yaml.YAMLError) as exc:
             errors.append(f"{aid} ({variant.relative_to(root).as_posix()}): {exc}")
     return assets, files
 
 
-def validate(root, *, active_only=False):
+def validate(root, *, active_only=False, artifact_source=None):
     errors = []
     manifest = yaml.safe_load((root / "manifest.yaml").read_text(encoding="utf-8"))
     try:
@@ -285,7 +290,7 @@ def validate(root, *, active_only=False):
         evaluation_error = validate_evaluation(root, agent)
         if evaluation_error is not None:
             errors.append(evaluation_error)
-        agent_assets, agent_files = validate_agent_assets(root, agent, errors)
+        agent_assets, agent_files = validate_agent_assets(root, agent, errors, artifact_source=artifact_source)
         assets += agent_assets
         files += agent_files
     discovered = {p.name for p in (root / "agents").iterdir() if p.is_dir() and not ephemeral_asset(p)}
@@ -302,9 +307,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("--active-only", action="store_true", help="只核验 active Agent 的 Harness 装载文件")
+    parser.add_argument("--artifact-source", type=Path, help="使用工作树中已准备制品补全 Git 暂存快照")
     args = parser.parse_args()
     try:
-        report = validate(args.root, active_only=args.active_only)
+        root = args.root.resolve(strict=True)
+        source = args.artifact_source.resolve(strict=True) if args.artifact_source is not None else None
+        if source is not None and (root.parent != source / ".tmp" or not root.name.startswith("hep-business-index-")):
+            raise ValueError("制品只可投影到本业务仓的 Git 暂存快照")
+        report = validate(root, active_only=args.active_only, artifact_source=source)
     except (OSError, ValueError, yaml.YAMLError) as exc:
         report = {"valid": False, "errors": [str(exc)]}
     print(json.dumps(report, ensure_ascii=False, indent=2))

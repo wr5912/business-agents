@@ -7,6 +7,34 @@
         "sherpa-onnx-wasm-kws-main.data",
         "sherpa-onnx-wasm-kws-main.wasm"
       ]
+    },
+    {
+      "checksums": "dsh-home/profiles/web/harness-bundle/plugins/security-operations-common.SHA256SUMS",
+      "files": [
+        "mcp-tool-identity.mjs",
+        "model-output-budget.mjs",
+        "policy-addresses.mjs",
+        "policy-candidate-runtime.mjs",
+        "policy-dispatch-approval.mjs",
+        "policy-dispatch-turn.mjs",
+        "response-plan-contract.mjs",
+        "runtime-require.mjs",
+        "security-operations-access.mjs",
+        "security-operations-roles.mjs",
+        "security-operations-session.mjs",
+        "threat-candidate-selection.mjs",
+        "threat-incident-reader.mjs",
+        "threat-result-delivery.mjs",
+        "workspace-boundary.mjs"
+      ]
+    },
+    {
+      "checksums": "dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/security-workbooks.SHA256SUMS",
+      "files": [
+        "xlsx-extract.mjs",
+        "xlsx-xml.mjs",
+        "zip-reader.mjs"
+      ]
     }
   ]
 }

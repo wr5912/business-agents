@@ -273,18 +273,22 @@ export async function apply(ctx, config = {}, dependencies = {}) {
     ? businessRuntime.registerApiRoute(options.path, options.handler)
     : ctx.webServer.register(options)
   await ctx.effect(async () => {
+    await using initializing = new AsyncDisposableStack()
     const overviewDomain = await ctx.storageDomain.open({
       name: 'security_operations_overview', version: 1,
       tables: { calls: { valueSchema: schema }, activities: { valueSchema: activitySchema } },
     })
+    initializing.defer(() => overviewDomain.close())
     const notificationDomain = await ctx.storageDomain.open({
       name: 'security_operations_notifications', version: 1,
       tables: { events: { valueSchema: notificationSchema }, reads: { valueSchema: readSchema } },
     })
+    initializing.defer(() => notificationDomain.close())
     const activityDomain = await ctx.storageDomain.open({
       name: 'security_operations_notification_activity', version: 1,
       tables: { incidents: { valueSchema: incidentActivitySchema } },
     })
+    initializing.defer(() => activityDomain.close())
     const calls = overviewDomain.table('calls')
     const activities = overviewDomain.table('activities')
     const events = notificationDomain.table('events')
@@ -292,10 +296,10 @@ export async function apply(ctx, config = {}, dependencies = {}) {
     const incidentActivity = activityDomain.table('incidents')
     const activityKey = (userKey, incidentId) => JSON.stringify([userKey, incidentId])
     let queue = Promise.resolve()
+    initializing.defer(() => queue)
     let storageFailed = false
     let notificationStorageFailed = false
     let lastPruned = 0
-    const disposers = []
     const runIds = new Map()
     const incidentStates = createIncidentStateCache()
     const incidentIdsOf = row => [...new Set([row?.incidentId, ...(row?.incidentIds ?? [])].filter(Boolean))]
@@ -392,221 +396,209 @@ export async function apply(ctx, config = {}, dependencies = {}) {
         await pruneNotifications(Date.now())
       })
     }
-    try {
-      disposers.push(ctx.on('tools/execute', async (exec, next) => {
-        invalidateAfterThreatActivity(exec)
-        if (!ROLE_NAMES.has(exec.name)) return next()
-        const key = `${exec.agent?.session?.id ?? 'unknown'}:${exec.callId}`
-        await enqueue(() => calls.put(key, {
+    initializing.defer(ctx.on('tools/execute', async (exec, next) => {
+      invalidateAfterThreatActivity(exec)
+      if (!ROLE_NAMES.has(exec.name)) return next()
+      const key = `${exec.agent?.session?.id ?? 'unknown'}:${exec.callId}`
+      await enqueue(() => calls.put(key, {
+        role: exec.name, callId: String(exec.callId),
+        parentSessionId: String(exec.agent?.session?.id ?? 'unknown'),
+        startedAt: Date.now(), status: 'running',
+      }))
+      return context.run(key, next)
+    }))
+    initializing.defer(ctx.on('subagent/start', info => {
+      const key = context.getStore()
+      if (!key) return
+      runIds.set(String(info.runId), key)
+      void patch(key, { childSessionId: String(info.id), runId: String(info.runId) })
+    }))
+    initializing.defer(ctx.on('subagent/end', info => {
+      const key = runIds.get(String(info.runId))
+      if (!key) return
+      runIds.delete(String(info.runId))
+      void enqueue(async () => {
+        const old = calls.get(key)
+        if (old) await calls.put(key, { ...old, stopReason: String(info.stopReason),
+          ...(old.endedAt ? { status: old.status === 'failed' || info.stopReason !== 'completed' ? 'failed' : 'completed' } : {}) })
+      })
+    }))
+    initializing.defer(ctx.on('tools/result', (exec, result) => {
+      const sessionId = exec.agent?.session?.id
+      if (sessionId) void recordActivity(`${sessionId}:tool:${exec.callId}`, {
+        sessionId: String(sessionId), at: Date.now(), toolCalls: 1,
+        skillLoads: exec.name === 'skill' && !result.isError ? 1 : 0,
+      })
+      invalidateAfterThreatActivity(exec, result)
+      if (!ROLE_NAMES.has(exec.name)) return
+      const key = `${exec.agent?.session?.id ?? 'unknown'}:${exec.callId}`
+      void enqueue(async () => {
+        const old = calls.get(key)
+        const row = old ?? {
           role: exec.name, callId: String(exec.callId),
-          parentSessionId: String(exec.agent?.session?.id ?? 'unknown'),
-          startedAt: Date.now(), status: 'running',
-        }))
-        return context.run(key, next)
-      }))
-      disposers.push(ctx.on('subagent/start', info => {
-        const key = context.getStore()
-        if (!key) return
-        runIds.set(String(info.runId), key)
-        void patch(key, { childSessionId: String(info.id), runId: String(info.runId) })
-      }))
-      disposers.push(ctx.on('subagent/end', info => {
-        const key = runIds.get(String(info.runId))
-        if (!key) return
-        runIds.delete(String(info.runId))
-        void enqueue(async () => {
-          const old = calls.get(key)
-          if (old) await calls.put(key, { ...old, stopReason: String(info.stopReason),
-            ...(old.endedAt ? { status: old.status === 'failed' || info.stopReason !== 'completed' ? 'failed' : 'completed' } : {}) })
-        })
-      }))
-      disposers.push(ctx.on('tools/result', (exec, result) => {
-        const sessionId = exec.agent?.session?.id
-        if (sessionId) void recordActivity(`${sessionId}:tool:${exec.callId}`, {
-          sessionId: String(sessionId), at: Date.now(), toolCalls: 1,
-          skillLoads: exec.name === 'skill' && !result.isError ? 1 : 0,
-        })
-        invalidateAfterThreatActivity(exec, result)
-        if (!ROLE_NAMES.has(exec.name)) return
-        const key = `${exec.agent?.session?.id ?? 'unknown'}:${exec.callId}`
-        void enqueue(async () => {
-          const old = calls.get(key)
-          const row = old ?? {
-            role: exec.name, callId: String(exec.callId),
-            parentSessionId: String(exec.agent?.session?.id ?? 'unknown'), startedAt: Date.now(),
-          }
-          await calls.put(key, {
-            ...row, endedAt: Date.now(),
-            status: row.childSessionId
-              ? result.isError || row.stopReason && row.stopReason !== 'completed' ? 'failed'
-                : row.stopReason === 'completed' ? 'completed' : 'running'
-              : 'no_child',
-          })
-        })
-      }))
-      disposers.push(ctx.on('session/event', (session, event) => {
-        if (event.type !== 'user/message' || event.data.source.kind !== 'skill-invocation') return
-        void recordActivity(`${session.id}:skill:${event.seq}`, {
-          sessionId: String(session.id), at: event.time, toolCalls: 0, skillLoads: 1,
-        })
-      }))
-      disposers.push(registerApiRoute({ kind: 'exact', path: '/api/security-operations/ui-config', handler: async (req, res) => {
-        if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }); res.end(); return }
-        // Expose only presentation settings, never the plugin's connection configuration.
-        const value = config.icons ?? {}
-        const icon = input => typeof input === 'string' && input.length <= 2000 ? input.trim() : ''
-        const dictionary = input => Object.fromEntries(Object.entries(input && typeof input === 'object' ? input : {})
-          .filter(([key]) => /^[A-Za-z0-9_-]{1,128}$/.test(key)).map(([key, value]) => [key, icon(value)]))
-        sendJson(res, 200, { icons: { hero: icon(value.hero), mainAgent: icon(value.mainAgent),
-          childAgents: dictionary(value.childAgents), employees: dictionary(value.employees) } })
-      }}))
-      disposers.push(registerApiRoute({ kind: 'exact', path: '/api/security-operations/overview', handler: async (req, res) => {
-        if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }); res.end(); return }
-          try {
-            await queue
-            if (storageFailed) throw new Error('overview storage unavailable')
-            const { items } = await ctx.sessionController.list({}, new AbortController().signal)
-            const since = Date.now() - hours * 3_600_000
-            const allCalls = [...calls.entries()].map(([, row]) => row)
-            const recent = allCalls.filter(row => row.startedAt >= since)
-            const sessions = new Map(items.map(item => [String(item.sessionId), item]))
-            const parent = items.filter(item => !item.parentSessionId && !item.blank)
-            const activeParent = parent.filter(item => item.running)
-            const activity = [...activities.entries()].map(([, row]) => row).filter(row => row.at >= since)
-            const counts = ids => activity.reduce((sum, row) => {
-              if (ids.has(row.sessionId)) {
-                sum.toolCalls += row.toolCalls
-                sum.skillLoads += row.skillLoads
-              }
-              return sum
-            }, { toolCalls: 0, skillLoads: 0 })
-            const roles = ROLES.map(([id, title]) => {
-              const rows = recent.filter(row => row.role === id).sort((a, b) => b.startedAt - a.startedAt)
-              const children = new Set(allCalls.filter(row => row.role === id && row.childSessionId).map(row => row.childSessionId))
-              const active = rows.filter(row => row.status === 'running' && sessions.get(row.childSessionId)?.running).length
-              const unknown = rows.filter(row => row.status === 'running' && !sessions.get(row.childSessionId)?.running).length
-              return {
-                id, title, state: active ? 'running' : unknown ? 'unknown' : 'idle',
-                ...counts(children),
-                active, completed: rows.filter(row => row.status === 'completed').length,
-                failed: rows.filter(row => row.status === 'failed').length,
-                noChild: rows.filter(row => row.status === 'no_child').length,
-                unknown, recent: rows.slice(0, 5),
-              }
-            })
-            res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-            res.end(JSON.stringify({
-              windowHours: hours, asOf: Date.now(),
-              parent: { state: activeParent.length ? 'running' : 'idle', active: activeParent.length,
-                sessions: parent.length, recentSessionId: parent[0]?.sessionId ?? null,
-                ...counts(new Set(parent.map(item => String(item.sessionId)))) },
-              roles,
-            }))
-          } catch (error) {
-            ctx.logger.error('security-operations-ui overview unavailable', error)
-            res.writeHead(503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
-            res.end(JSON.stringify({ error: 'overview unavailable' }))
-          }
-        },
-      }))
-      disposers.push(registerApiRoute({ kind: 'exact', path: '/api/security-operations/notifications', handler: async (req, res) => {
-        if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }); res.end(); return }
-        try {
-          await queue
-          if (notificationStorageFailed) throw new Error('notification storage unavailable')
-          sendJson(res, 200, notificationSnapshot(identityFor()))
-        } catch (error) {
-          ctx.logger.error('security-operations-ui notifications unavailable', error)
-          sendJson(res, 503, { error: 'notifications unavailable', items: [], unreadCount: 0 })
+          parentSessionId: String(exec.agent?.session?.id ?? 'unknown'), startedAt: Date.now(),
         }
-      }}))
-      disposers.push(registerApiRoute({ kind: 'exact', path: '/api/security-operations/incidents/state', handler: async (req, res) => {
-        if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); res.end(); return }
-        let readerPromise
+        await calls.put(key, {
+          ...row, endedAt: Date.now(),
+          status: row.childSessionId
+            ? result.isError || row.stopReason && row.stopReason !== 'completed' ? 'failed'
+              : row.stopReason === 'completed' ? 'completed' : 'running'
+            : 'no_child',
+        })
+      })
+    }))
+    initializing.defer(ctx.on('session/event', (session, event) => {
+      if (event.type !== 'user/message' || event.data.source.kind !== 'skill-invocation') return
+      void recordActivity(`${session.id}:skill:${event.seq}`, {
+        sessionId: String(session.id), at: event.time, toolCalls: 0, skillLoads: 1,
+      })
+    }))
+    initializing.defer(registerApiRoute({ kind: 'exact', path: '/api/security-operations/ui-config', handler: async (req, res) => {
+      if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }); res.end(); return }
+      // Expose only presentation settings, never the plugin's connection configuration.
+      const value = config.icons ?? {}
+      const icon = input => typeof input === 'string' && input.length <= 2000 ? input.trim() : ''
+      const dictionary = input => Object.fromEntries(Object.entries(input && typeof input === 'object' ? input : {})
+        .filter(([key]) => /^[A-Za-z0-9_-]{1,128}$/.test(key)).map(([key, value]) => [key, icon(value)]))
+      sendJson(res, 200, { icons: { hero: icon(value.hero), mainAgent: icon(value.mainAgent),
+        childAgents: dictionary(value.childAgents), employees: dictionary(value.employees) } })
+    }}))
+    initializing.defer(registerApiRoute({ kind: 'exact', path: '/api/security-operations/overview', handler: async (req, res) => {
+      if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }); res.end(); return }
         try {
-          let body
-          try { body = JSON.parse(await readBody(req)) }
-          catch { sendJson(res, 400, { error: 'invalid request body' }); return }
-          if (!Array.isArray(body?.incidentIds) || body.incidentIds.length > 50 || !body.incidentIds.length
-            || body.incidentIds.some(id => typeof id !== 'string' || !/^INC-[A-Za-z0-9_-]{1,100}$/.test(id))
-            || (body.refresh !== undefined && typeof body.refresh !== 'boolean')) {
-            sendJson(res, 400, { error: 'invalid incidentIds or refresh' }); return
-          }
           await queue
-          if (notificationStorageFailed) throw new Error('notification storage unavailable')
-          const userKey = identityFor()
-          const visible = new Set(visibleRows(userKey).flatMap(incidentIdsOf))
-          const ids = [...new Set(body.incidentIds)]
-          if (ids.some(id => !visible.has(id))) { sendJson(res, 404, { error: 'incident not found' }); return }
-          const runtime = businessRuntime ?? ctx.mcpSessionManager
-          const groupId = config.runtimeGroupId ?? THREAT_GROUP
-          if (!runtime?.groupUrl || !runtime?.groupFetch) throw new Error('trusted incident transport unavailable')
-          const groupUrl = runtime.groupUrl(groupId)
-          const scope = JSON.stringify([userKey, runtime.binding, groupId, groupUrl])
-          const read = async id => {
-            if (!readerPromise) readerPromise = (async () => {
-              const createReader = dependencies.createIncidentResourceReader
-                ?? (await import('../threat-incident-reader.mjs')).createIncidentResourceReader
-              return createReader({ groupUrl, fetch: runtime.groupFetch(groupId), requestTimeoutMs: 15000 })
-            })()
-            return (await readerPromise).read(id)
-          }
-          const items = await Promise.all(ids.map(id => incidentStates.get(scope, id, body.refresh === true, read)))
-          await enqueueNotification(async () => {
-            for (const state of items) {
-              const key = activityKey(userKey, state.incidentId)
-              const previous = incidentActivity.get(key)
-              const next = nextIncidentActivity(previous, userKey, state, Date.now(), value => createHash('sha256').update(value).digest('hex'))
-              if (next && next !== previous) await incidentActivity.put(key, next)
+          if (storageFailed) throw new Error('overview storage unavailable')
+          const { items } = await ctx.sessionController.list({}, new AbortController().signal)
+          const since = Date.now() - hours * 3_600_000
+          const allCalls = [...calls.entries()].map(([, row]) => row)
+          const recent = allCalls.filter(row => row.startedAt >= since)
+          const sessions = new Map(items.map(item => [String(item.sessionId), item]))
+          const parent = items.filter(item => !item.parentSessionId && !item.blank)
+          const activeParent = parent.filter(item => item.running)
+          const activity = [...activities.entries()].map(([, row]) => row).filter(row => row.at >= since)
+          const counts = ids => activity.reduce((sum, row) => {
+            if (ids.has(row.sessionId)) {
+              sum.toolCalls += row.toolCalls
+              sum.skillLoads += row.skillLoads
+            }
+            return sum
+          }, { toolCalls: 0, skillLoads: 0 })
+          const roles = ROLES.map(([id, title]) => {
+            const rows = recent.filter(row => row.role === id).sort((a, b) => b.startedAt - a.startedAt)
+            const children = new Set(allCalls.filter(row => row.role === id && row.childSessionId).map(row => row.childSessionId))
+            const active = rows.filter(row => row.status === 'running' && sessions.get(row.childSessionId)?.running).length
+            const unknown = rows.filter(row => row.status === 'running' && !sessions.get(row.childSessionId)?.running).length
+            return {
+              id, title, state: active ? 'running' : unknown ? 'unknown' : 'idle',
+              ...counts(children),
+              active, completed: rows.filter(row => row.status === 'completed').length,
+              failed: rows.filter(row => row.status === 'failed').length,
+              noChild: rows.filter(row => row.status === 'no_child').length,
+              unknown, recent: rows.slice(0, 5),
             }
           })
-          sendJson(res, 200, { items: items.map(state => ({ ...state,
-            updatedAt: incidentActivity.get(activityKey(userKey, state.incidentId))?.updatedAt ?? 0 })), queriedAt: Date.now() })
+          res.writeHead(200, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+          res.end(JSON.stringify({
+            windowHours: hours, asOf: Date.now(),
+            parent: { state: activeParent.length ? 'running' : 'idle', active: activeParent.length,
+              sessions: parent.length, recentSessionId: parent[0]?.sessionId ?? null,
+              ...counts(new Set(parent.map(item => String(item.sessionId)))) },
+            roles,
+          }))
         } catch (error) {
-          ctx.logger.error('incident state query unavailable', error)
-          sendJson(res, 503, { error: 'incident state unavailable' })
-        } finally {
-          if (readerPromise) await readerPromise.then(reader => reader.close()).catch(() => undefined)
+          ctx.logger.error('security-operations-ui overview unavailable', error)
+          res.writeHead(503, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+          res.end(JSON.stringify({ error: 'overview unavailable' }))
         }
-      }}))
-      disposers.push(registerApiRoute({ kind: 'exact', path: '/api/security-operations/notifications/read', handler: async (req, res) => {
-        if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); res.end(); return }
-        try {
-          const userKey = identityFor()
-          const body = JSON.parse(await readBody(req))
-          const eventKey = typeof body?.eventKey === 'string' ? body.eventKey : ''
-          if (body?.updatedAt !== undefined && (!Number.isFinite(body.updatedAt) || body.updatedAt < 0)) {
-            sendJson(res, 400, { error: 'invalid updatedAt' }); return
-          }
-          await queue
-          const row = visibleRows(userKey).find(item => item.eventKey === eventKey)
-          if (!eventKey || !row) { sendJson(res, 404, { error: 'notification not found' }); return }
-          // Only acknowledge the displayed revision; a concurrent newer update stays unread.
-          const readAt = Math.min(body.updatedAt ?? row.updatedAt, row.updatedAt)
-          await enqueueNotification(() => {
-            const key = `${userKey}:${eventKey}`
-            return reads.put(key, { userKey, eventKey, readAt: Math.max(readAt, reads.get(key)?.readAt ?? 0) })
-          })
-          await queue
-          sendJson(res, 200, notificationSnapshot(userKey))
-        } catch (error) {
-          ctx.logger.error('security-operations-ui notification read failed', error)
-          sendJson(res, 400, { error: 'notification read failed' })
-        }
-      }}))
-      if (natsUrl) disposers.push(createNatsSubscriber({ url: natsUrl, subjects, onMessage: receiveNotification, logger: ctx.logger }))
-      return async () => {
-        for (const dispose of disposers.reverse()) await dispose()
+      },
+    }))
+    initializing.defer(registerApiRoute({ kind: 'exact', path: '/api/security-operations/notifications', handler: async (req, res) => {
+      if (req.method !== 'GET') { res.writeHead(405, { allow: 'GET' }); res.end(); return }
+      try {
         await queue
-        await activityDomain.close()
-        await notificationDomain.close()
-        await overviewDomain.close()
+        if (notificationStorageFailed) throw new Error('notification storage unavailable')
+        sendJson(res, 200, notificationSnapshot(identityFor()))
+      } catch (error) {
+        ctx.logger.error('security-operations-ui notifications unavailable', error)
+        sendJson(res, 503, { error: 'notifications unavailable', items: [], unreadCount: 0 })
       }
-    } catch (error) {
-      await activityDomain.close()
-      await notificationDomain.close()
-      await overviewDomain.close()
-      throw error
-    }
+    }}))
+    initializing.defer(registerApiRoute({ kind: 'exact', path: '/api/security-operations/incidents/state', handler: async (req, res) => {
+      if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); res.end(); return }
+      let readerPromise
+      try {
+        let body
+        try { body = JSON.parse(await readBody(req)) }
+        catch { sendJson(res, 400, { error: 'invalid request body' }); return }
+        if (!Array.isArray(body?.incidentIds) || body.incidentIds.length > 50 || !body.incidentIds.length
+          || body.incidentIds.some(id => typeof id !== 'string' || !/^INC-[A-Za-z0-9_-]{1,100}$/.test(id))
+          || (body.refresh !== undefined && typeof body.refresh !== 'boolean')) {
+          sendJson(res, 400, { error: 'invalid incidentIds or refresh' }); return
+        }
+        await queue
+        if (notificationStorageFailed) throw new Error('notification storage unavailable')
+        const userKey = identityFor()
+        const visible = new Set(visibleRows(userKey).flatMap(incidentIdsOf))
+        const ids = [...new Set(body.incidentIds)]
+        if (ids.some(id => !visible.has(id))) { sendJson(res, 404, { error: 'incident not found' }); return }
+        const runtime = businessRuntime ?? ctx.mcpSessionManager
+        const groupId = config.runtimeGroupId ?? THREAT_GROUP
+        if (!runtime?.groupUrl || !runtime?.groupFetch) throw new Error('trusted incident transport unavailable')
+        const groupUrl = runtime.groupUrl(groupId)
+        const scope = JSON.stringify([userKey, runtime.binding, groupId, groupUrl])
+        const read = async id => {
+          if (!readerPromise) readerPromise = (async () => {
+            const createReader = dependencies.createIncidentResourceReader
+              ?? (await import('../threat-incident-reader.mjs')).createIncidentResourceReader
+            return createReader({ groupUrl, fetch: runtime.groupFetch(groupId), requestTimeoutMs: 15000 })
+          })()
+          return (await readerPromise).read(id)
+        }
+        const items = await Promise.all(ids.map(id => incidentStates.get(scope, id, body.refresh === true, read)))
+        await enqueueNotification(async () => {
+          for (const state of items) {
+            const key = activityKey(userKey, state.incidentId)
+            const previous = incidentActivity.get(key)
+            const next = nextIncidentActivity(previous, userKey, state, Date.now(), value => createHash('sha256').update(value).digest('hex'))
+            if (next && next !== previous) await incidentActivity.put(key, next)
+          }
+        })
+        sendJson(res, 200, { items: items.map(state => ({ ...state,
+          updatedAt: incidentActivity.get(activityKey(userKey, state.incidentId))?.updatedAt ?? 0 })), queriedAt: Date.now() })
+      } catch (error) {
+        ctx.logger.error('incident state query unavailable', error)
+        sendJson(res, 503, { error: 'incident state unavailable' })
+      } finally {
+        if (readerPromise) await readerPromise.then(reader => reader.close()).catch(() => undefined)
+      }
+    }}))
+    initializing.defer(registerApiRoute({ kind: 'exact', path: '/api/security-operations/notifications/read', handler: async (req, res) => {
+      if (req.method !== 'POST') { res.writeHead(405, { allow: 'POST' }); res.end(); return }
+      try {
+        const userKey = identityFor()
+        const body = JSON.parse(await readBody(req))
+        const eventKey = typeof body?.eventKey === 'string' ? body.eventKey : ''
+        if (body?.updatedAt !== undefined && (!Number.isFinite(body.updatedAt) || body.updatedAt < 0)) {
+          sendJson(res, 400, { error: 'invalid updatedAt' }); return
+        }
+        await queue
+        const row = visibleRows(userKey).find(item => item.eventKey === eventKey)
+        if (!eventKey || !row) { sendJson(res, 404, { error: 'notification not found' }); return }
+        // Only acknowledge the displayed revision; a concurrent newer update stays unread.
+        const readAt = Math.min(body.updatedAt ?? row.updatedAt, row.updatedAt)
+        await enqueueNotification(() => {
+          const key = `${userKey}:${eventKey}`
+          return reads.put(key, { userKey, eventKey, readAt: Math.max(readAt, reads.get(key)?.readAt ?? 0) })
+        })
+        await queue
+        sendJson(res, 200, notificationSnapshot(userKey))
+      } catch (error) {
+        ctx.logger.error('security-operations-ui notification read failed', error)
+        sendJson(res, 400, { error: 'notification read failed' })
+      }
+    }}))
+    if (natsUrl) initializing.defer(createNatsSubscriber({ url: natsUrl, subjects, onMessage: receiveNotification, logger: ctx.logger }))
+    const mounted = initializing.move()
+    return () => mounted.disposeAsync()
   })
 }

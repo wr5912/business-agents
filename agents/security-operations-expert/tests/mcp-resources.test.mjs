@@ -15,7 +15,7 @@ test('Runtime 能力声明覆盖实际本地工具、委派和受信模型路由
   const ctx = { tools: { register(tool, options) { definitions.set(tool.name, tool); conditions.set(tool.name, options?.when) }, guard() {} },
     sessionProjections: { register: () => ({ stateOf: () => null }) },
     llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) }, on() {}, effect() {}, provide() {} }
-  for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs', 'policy-preview-runtime.mjs', 'incident-response-runtime.mjs']) {
+  for (const path of ['attachment-reader/index.mjs', 'asset-onboarding-runtime.mjs', 'security-report-runtime.mjs', 'incident-response-runtime.mjs']) {
     const plugin = await import(`../dsh-home/profiles/web/harness-bundle/plugins/${path}`)
     await plugin.apply(ctx)
   }

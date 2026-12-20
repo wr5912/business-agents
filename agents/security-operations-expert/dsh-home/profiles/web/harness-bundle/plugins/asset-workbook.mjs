@@ -7,7 +7,8 @@ import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
 import { isIP } from 'node:net'
 import { fileURLToPath } from 'node:url'
-import { extractWorkbook } from './attachment-reader/xlsx-extract.mjs'
+import { extractWorkbook, ExtractError } from './attachment-reader/xlsx-extract.mjs'
+import { parseWorkbookSheets } from './attachment-reader/xlsx-xml.mjs'
 import { LIMITS, readZipEntries, readEntry, decodeEntities } from './attachment-reader/zip-reader.mjs'
 
 export const ASSET_WORKBOOK_LIMITS = Object.freeze({
@@ -327,28 +328,18 @@ export function validateAssetWorkbookXml(archive, limits = ASSET_WORKBOOK_LIMITS
   requireXmlRoot(rels, 'Relationships')
   requireXmlRoot(xmls.get('[Content_Types].xml'), 'Types')
   if (xmls.has('xl/sharedStrings.xml')) requireXmlRoot(xmls.get('xl/sharedStrings.xml'), 'sst')
-  const relationships = new Map()
-  const relTags = [...rels.matchAll(/<Relationship\b[^>]*\/>/g)]
-  if (relTags.length !== (rels.match(/<Relationship\b/g) ?? []).length) fail('UNSUPPORTED_XML', '工作簿关系表示不受支持。')
-  for (const [tag] of relTags) {
-    const id = /\bId="([^"]+)"/.exec(tag)?.[1]
-    const target = /\bTarget="([^"]+)"/.exec(tag)?.[1]
-    if (!id || !target || /&/.test(id + target) || relationships.has(id) || /^[a-z][a-z\d+.-]*:/i.test(target)) fail('INVALID_WORKBOOK', '工作簿关系含重复、外部或无效目标。')
-    relationships.set(id, target.replace(/^\//, ''))
-  }
-  const defs = [...workbook.matchAll(/<sheet\b[^>]*\/>/g)]
-  if (defs.length === 0 || defs.length > LIMITS.maxSheets || defs.length !== (workbook.match(/<sheet\b/g) ?? []).length) {
-    fail('SHEET_LIMIT_OR_STRUCTURE', '工作表数量或表示不符合受控解析要求。')
+  let defs
+  try {
+    defs = parseWorkbookSheets(workbook, rels, LIMITS.maxSheets)
+  } catch (error) {
+    if (error instanceof ExtractError) fail(error.code, error.message)
+    throw error
   }
   const paths = new Set()
   const names = new Set()
-  return defs.map(([tag]) => {
-    const id = /\br:id="([^"]+)"/.exec(tag)?.[1]
-    const name = /\bname="([^"]+)"/.exec(tag)?.[1]
-    const target = relationships.get(id)
-    const nameKey = name ? decodeEntities(name).normalize('NFC').toLowerCase() : ''
-    if (!name || !target || names.has(nameKey)) fail('AMBIGUOUS_SHEETS', '工作簿含无效或重复工作表名称、引用。')
-    const path = target.startsWith('xl/') ? target : `xl/${target}`
+  return defs.map(({ name, path }) => {
+    const nameKey = name.normalize('NFC').toLowerCase()
+    if (!name || !path || names.has(nameKey)) fail('AMBIGUOUS_SHEETS', '工作簿含无效或重复工作表名称、引用。')
     const key = canonicalZipPath(path)
     if (!/^xl\/worksheets\/[^/]+\.xml$/.test(path) || paths.has(key) || !xmls.has(path)) {
       fail('AMBIGUOUS_SHEETS', '工作表引用重复、越界、不受支持或数据缺失。')

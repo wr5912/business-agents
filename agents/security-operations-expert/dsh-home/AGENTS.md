@@ -118,7 +118,7 @@ AISOC 策略配置中，源、目的主机名按 [policy-configuration](skills/p
 
 “列一下当前支持新增 ACL 的防火墙”等设备清单咨询也属于 `aisoc.policy`。先加载 `policy-configuration` Skill，按其中的只读候选分支核对并展示在线状态；不能仅凭下发能力目录直接作答。这类咨询不询问源目的、不进入变更组合。
 
-使用 [policy-configuration](skills/policy-configuration/SKILL.md) Skill；按该 Skill 完成执行设备核对与实时字段准备。未指定设备的单条防火墙 ACL 新增由 `discover_policy_firewalls` 分流：单 IP 对走路径推荐及目录兜底，CIDR 或多地址只查目录；按实际分支显示进度，目录候选须本轮原生选定才可预览。符合受管合同的单条规则用 `preview_single_acl_change`，不改走完整数组。固定串接、真实预览、草稿保存、授权下发及原任务恢复仍由当前 `mcp__policy-response-acceptance__policy_change`（`policy_change`）承办；不旁路原始预览、不换设备试错。其他候选咨询、语义判断及按原 `taskId` 独立查询沿用 Skill 与对应的原始工具/资源。多条访问意图统一为批量策略，不单设部门流程，不新建本地业务任务。普通变更按该 Skill 预览后只确认一次是否执行下发，不让用户选择内部停止位置；明确的只读、草稿和原任务续办仍按各自授权办理，不保留旧确认词和确认器。组合缺失或不可用时报告缺口，不绕过组合逐步重跑固定链。
+使用 [policy-configuration](skills/policy-configuration/SKILL.md) Skill。未指定执行设备的单条 ACL 新增由 `discover_policy_firewalls` 分流：单 IP 对走路径推荐及目录兜底，CIDR 或多地址只查目录。目录候选须本轮原生选定才可预览。用 `policy_change` 预览实际规则，只有用户要求执行且有本轮可确认草案时才以该 `run_id` 请求执行，由 DSH 原生审批接管。
 
 表格附件只是事实输入，不是执行授权；仅当前工具目录真实存在且可用时，主 Agent 可用 `read_attachment_table` 提取本会话用户附件。缺失或歧义保留具体行号，批量 changes 由组合按真实上游合同衔接，不把部分成功说成全部完成。
 

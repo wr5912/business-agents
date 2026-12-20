@@ -99,7 +99,7 @@ def workspace_checker(root):
 def check_assets(root):
     changed = set(os.fsdecode(item) for item in git(root, "diff", "--cached", "--name-only", "-z", "--").split(b"\0") if item)
     if not any(path.startswith(("agents/", "contract/")) or path in {
-            "manifest.yaml", "release-manifest.yaml", "tools/check_agents.py",
+            "manifest.yaml", "release-manifest.yaml", "tools/check_agents.py", "tools/native_profile.py",
     } for path in changed):
         return 0
     temporary = root / ".tmp"
@@ -108,7 +108,8 @@ def check_assets(root):
         raise ValueError("业务仓 .tmp 须为实体目录")
     with tempfile.TemporaryDirectory(prefix="hep-business-index-", dir=temporary) as snapshot:
         git(root, "checkout-index", "--all", "--prefix=" + snapshot + "/")
-        return subprocess.call([sys.executable, str(Path(snapshot) / "tools/check_agents.py"), "--root", snapshot])
+        return subprocess.call([sys.executable, str(Path(snapshot) / "tools/check_agents.py"),
+                                "--root", snapshot, "--artifact-source", str(root)])
 
 
 def deferred_checks(root, command, arguments):

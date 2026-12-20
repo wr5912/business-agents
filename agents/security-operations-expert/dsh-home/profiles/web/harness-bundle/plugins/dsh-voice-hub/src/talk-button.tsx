@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactElement } from 'react'
+import { useEffect, useRef, useState, type ReactElement, type Dispatch, type SetStateAction } from 'react'
 import type { TalkSession, TalkSessionOptions, TalkState } from '@talk-sdk/web'
 import { speakDshTurn, type TalkBinding } from './talk-reply.ts'
 
@@ -41,6 +41,44 @@ const status = {
 
 const endpoint = (path: string): string => new URL(`voice-mode/${path}`, document.baseURI).href
 
+interface TalkCallbacks {
+  current: () => boolean
+  stop: () => void
+  setState: (next: TalkState) => void
+  setError: (message: string) => void
+  setTranscript: Dispatch<SetStateAction<string>>
+  markSpoken: Props['markSpoken']
+}
+
+function listenToTalkSession(sdk: TalkSession, binding: TalkBinding, callbacks: TalkCallbacks) {
+  let triedConnecting = false
+  sdk.on('state', next => {
+    if (!callbacks.current()) return
+    if (next === 'connecting') triedConnecting = true
+    if (next === 'waking' && !triedConnecting) return
+    callbacks.setState(next)
+    if (next === 'idle' || next === 'waking' || next === 'error') callbacks.stop()
+  })
+  sdk.on('error', ({ message, recoverable }) => {
+    if (!callbacks.current()) return
+    callbacks.setError(message)
+    if (!recoverable) callbacks.stop()
+  })
+  sdk.on('transcript', event => {
+    if (callbacks.current() && event.role === 'user') callbacks.setTranscript(event.text)
+  })
+  sdk.on('userTurn', turn => {
+    if (!callbacks.current()) return
+    callbacks.setTranscript(current => current || turn.text)
+    const reply = turn.reply()
+    void speakDshTurn(binding, turn.text, reply, callbacks.markSpoken).catch(error => {
+      if (!callbacks.current() || reply.signal.aborted) return
+      reply.abort()
+      callbacks.setError(error instanceof Error ? error.message : '未能完成这次语音消息')
+    })
+  })
+}
+
 export function TalkButton({ binding, disabled, acquire, markSpoken, renderMic, presentStatus }: Props): ReactElement {
   const [profile, setProfile] = useState<VoiceProfile | null>(null)
   const [state, setState] = useState<TalkState>('idle')
@@ -52,7 +90,11 @@ export function TalkButton({ binding, disabled, acquire, markSpoken, renderMic, 
     const active = activation.current
     if (!active) return
     active.close ??= Promise.resolve().then(async () => {
-      try { await active.sdk?.stop() } finally {
+      try {
+        await active.sdk?.stop()
+      } catch (error) {
+        if (update && activation.current === active) setError(error instanceof Error ? error.message : '实时语音未能正常停止')
+      } finally {
         if (activation.current === active) activation.current = null
         active.release()
         if (update) { setState('idle'); setTranscript('') }
@@ -99,31 +141,8 @@ export function TalkButton({ binding, disabled, acquire, markSpoken, renderMic, 
         ...profile, tokenUrl: endpoint('talk/token'), brain: 'external', wake: false, interruption: 'voice',
       })
       active.sdk = sdk
-      let triedConnecting = false
       const isCurrent = (): boolean => activation.current === active && !active.close
-      sdk.on('state', next => {
-        if (!isCurrent()) return
-        if (next === 'connecting') triedConnecting = true
-        if (next === 'waking' && !triedConnecting) return
-        setState(next)
-        if (next === 'idle' || next === 'waking' || next === 'error') stop()
-      })
-      sdk.on('error', ({ message, recoverable }) => {
-        if (!isCurrent()) return
-        setError(message)
-        if (!recoverable) stop()
-      })
-      sdk.on('transcript', event => { if (isCurrent() && event.role === 'user') setTranscript(event.text) })
-      sdk.on('userTurn', turn => {
-        if (!isCurrent()) return
-        setTranscript(current => current || turn.text)
-        const reply = turn.reply()
-        void speakDshTurn(currentBinding, turn.text, reply, markSpoken).catch(error => {
-          if (!isCurrent() || reply.signal.aborted) return
-          reply.abort()
-          setError(error instanceof Error ? error.message : '未能完成这次语音消息')
-        })
-      })
+      listenToTalkSession(sdk, currentBinding, { current: isCurrent, stop, setState, setError, setTranscript, markSpoken })
       await sdk.start()
       if (isCurrent()) await sdk.wake()
     } catch (error) {

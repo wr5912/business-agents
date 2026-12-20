@@ -27,7 +27,7 @@ test('策略原始动作的精确拒绝不关闭 policy-response 读取和应急
     ]) assert.match(decide(name), /永久禁用/u, name)
   }
   for (const name of [...policyReadNames, 'list_mcp_resources', 'list_mcp_resource_templates', 'read_mcp_resource',
-    'discover_policy_firewalls', 'preview_single_acl_change',
+    'discover_policy_firewalls',
     'mcp__policy-response-acceptance__policy_change', 'mcp__policy-response-acceptance__emergency_action',
     'mcp__policy-response__execute_resp_agent_actions', 'mcp__policy-response__get_resp_actions_target_candidates',
     'mcp__policy-response__get_resp_agent_actions_executions', 'mcp__policy-response__search_graph_assets',
@@ -35,7 +35,7 @@ test('策略原始动作的精确拒绝不关闭 policy-response 读取和应急
     'mcp__unrelated-source__approve_workflow_task',
   ]) assert.equal(decide(name), undefined, name)
   for (const depth of [1, 2]) {
-    assert.match(guard.decide({ agent: { session: { header: { delegationDepth: depth } } }, name: 'preview_single_acl_change' }), /主 Agent/u)
+    assert.match(guard.decide({ agent: { session: { header: { delegationDepth: depth } } }, name: 'mcp__policy-response-acceptance__policy_change' }), /主 Agent/u)
   }
 })
 

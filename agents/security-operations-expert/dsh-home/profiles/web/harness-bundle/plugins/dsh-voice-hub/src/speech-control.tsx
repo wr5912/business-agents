@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 
 /*! Fluent System Icons · Read Aloud 20 Regular
  * Copyright (c) 2020 Microsoft Corporation. MIT license, see LICENSE.
@@ -26,33 +26,16 @@ export function ReplySpeechIcon({ active }: { active: boolean }) {
   )
 }
 
-interface SpeechControlProps {
+function SpeechTooltip({ anchor, label, description }: {
+  anchor: RefObject<HTMLButtonElement | null>
   label: string
   description?: string
-  checked?: boolean
-  messageId?: string
-  active: boolean
-  onAction: () => Promise<unknown>
-  children: ReactNode
-}
-
-export function SpeechControl({ label, description, checked, messageId, active, onAction, children }: SpeechControlProps) {
-  const descriptionId = useId()
-  const button = useRef<HTMLButtonElement>(null)
+}) {
   const tooltip = useRef<HTMLSpanElement>(null)
-  const requestInFlight = useRef(false)
-  const [pending, setPending] = useState(false)
-  const [hovered, setHovered] = useState(false)
-  const [keyboardFocused, setKeyboardFocused] = useState(false)
-  const [dismissed, setDismissed] = useState(false)
-  const open = (hovered || keyboardFocused) && !dismissed
-  const isSwitch = checked !== undefined
-  const size = isSwitch ? 32 : 28
-
   useLayoutEffect(() => {
-    const trigger = button.current
+    const trigger = anchor.current
     const panel = tooltip.current
-    if (!open || !trigger || !panel) return
+    if (!trigger || !panel) return
     panel.showPopover?.()
     const place = () => {
       const anchor = trigger.getBoundingClientRect()
@@ -72,7 +55,44 @@ export function SpeechControl({ label, description, checked, messageId, active, 
       window.removeEventListener('resize', place)
       window.removeEventListener('scroll', place, true)
     }
-  }, [open, label, description])
+  }, [anchor, label, description])
+
+  return (
+    <span ref={tooltip} popover="manual" aria-hidden="true" data-dshvm-speech-tooltip=""
+        style={{
+          position: 'fixed', inset: 'auto', margin: 0, boxSizing: 'border-box',
+          width: 'max-content', maxWidth: 'min(280px, calc(100vw - 16px))', padding: '6px 8px',
+          border: '1px solid var(--dsw-alias-border-l2, currentColor)', borderRadius: 6,
+          background: 'var(--dsw-alias-bg-layer-2, Canvas)', color: 'var(--dsw-alias-label-primary, CanvasText)',
+          boxShadow: '0 2px 8px rgb(0 0 0 / 18%)', fontSize: 12, lineHeight: 1.4, zIndex: 20,
+        }}>
+        {label}
+        {description && <span style={{ display: 'block' }}>{description}</span>}
+      </span>
+  )
+}
+
+interface SpeechControlProps {
+  label: string
+  description?: string
+  checked?: boolean
+  messageId?: string
+  active: boolean
+  onAction: () => Promise<unknown>
+  children: ReactNode
+}
+
+export function SpeechControl({ label, description, checked, messageId, active, onAction, children }: SpeechControlProps) {
+  const descriptionId = useId()
+  const button = useRef<HTMLButtonElement>(null)
+  const requestInFlight = useRef(false)
+  const [pending, setPending] = useState(false)
+  const [hovered, setHovered] = useState(false)
+  const [keyboardFocused, setKeyboardFocused] = useState(false)
+  const [dismissed, setDismissed] = useState(false)
+  const open = (hovered || keyboardFocused) && !dismissed
+  const isSwitch = checked !== undefined
+  const size = isSwitch ? 32 : 28
 
   useEffect(() => {
     if (!open) return
@@ -126,17 +146,7 @@ export function SpeechControl({ label, description, checked, messageId, active, 
         {children}
       </button>
       {description && <span id={descriptionId} hidden>{description}</span>}
-      {open && <span ref={tooltip} popover="manual" aria-hidden="true" data-dshvm-speech-tooltip=""
-        style={{
-          position: 'fixed', inset: 'auto', margin: 0, boxSizing: 'border-box',
-          width: 'max-content', maxWidth: 'min(280px, calc(100vw - 16px))', padding: '6px 8px',
-          border: '1px solid var(--dsw-alias-border-l2, currentColor)', borderRadius: 6,
-          background: 'var(--dsw-alias-bg-layer-2, Canvas)', color: 'var(--dsw-alias-label-primary, CanvasText)',
-          boxShadow: '0 2px 8px rgb(0 0 0 / 18%)', fontSize: 12, lineHeight: 1.4, zIndex: 20,
-        }}>
-        {label}
-        {description && <span style={{ display: 'block' }}>{description}</span>}
-      </span>}
+      {open && <SpeechTooltip anchor={button} label={label} description={description} />}
     </span>
   )
 }

@@ -1,10 +1,12 @@
 """解析业务 DSH Profile 的静态装配引用。"""
 
 from collections import deque
+from hashlib import sha256
 from pathlib import Path
 import json
 from posixpath import normpath
 import re
+from shutil import copyfile
 from urllib.parse import unquote, urlsplit
 
 import yaml
@@ -16,6 +18,10 @@ DSH_BUNDLES = {
     "@deepseek-ai/dsh-experimental-schedule-bundle",
 }
 PINNED_GITHUB = re.compile(r"github:[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[a-fA-F0-9]{40}")
+ARTIFACT_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
+ARTIFACT_SUM = re.compile(r"([a-f0-9]{64}) [ *]([^\r\n]+)")
+NON_ASSET_PARTS = {"", ".", "..", ".env", "runs", "history", "RuntimeHOME", "sessions", "cache",
+                   ".git", "node_modules", "__pycache__"}
 
 
 class CordisLoader(yaml.SafeLoader):
@@ -129,6 +135,79 @@ def verify_local_module(reference, plugins, plain_file):
                     raise ValueError(f"装配文件 {reference.name} 的构建输入无效: {declared}")
             return
     plain_file(reference)
+
+
+def artifact_path(candidate, plugins, value):
+    if not isinstance(value, str) or "\\" in value:
+        raise ValueError("业务制品须使用插件目录内的 POSIX 相对路径")
+    if any(part in NON_ASSET_PARTS or part.startswith(".env.") or part.endswith(".llm-api-key")
+           for part in value.split("/")):
+        raise ValueError("业务制品路径包含非装配内容")
+    path = candidate / value
+    if not path.is_relative_to(plugins) or path.resolve() != path:
+        raise ValueError(f"业务制品路径越过插件目录或包含链接: {value}")
+    return path
+
+
+def locked_artifact_group(candidate, plugins, group):
+    if not isinstance(group, dict) or not isinstance(group.get("files"), list) or not group["files"]:
+        raise ValueError("业务制品组缺少文件声明")
+    checksum = artifact_path(candidate, plugins, group.get("checksums"))
+    directory = artifact_path(candidate, plugins, group["directory"]) if "directory" in group else checksum.parent
+    sums = {}
+    for line in checksum.read_text(encoding="utf-8").splitlines():
+        if record := ARTIFACT_SUM.fullmatch(line):
+            digest, name = record.groups()
+            sums.setdefault(name, []).append(digest)
+    files = {}
+    for name in group["files"]:
+        if not isinstance(name, str) or not ARTIFACT_NAME.fullmatch(name) or len(sums.get(name, [])) != 1:
+            raise ValueError(f"业务制品没有唯一的内容摘要: {name}")
+        target = artifact_path(candidate, plugins, (directory / name).relative_to(candidate).as_posix())
+        if target in files:
+            raise ValueError(f"重复的业务制品声明: {target.relative_to(candidate)}")
+        files[target] = sums[name][0]
+    return checksum, files
+
+
+def restore_staged_artifacts(candidate, plugins, source):
+    declaration = plugins / "artifacts.json"
+    if not declaration.exists() and not declaration.is_symlink():
+        return
+    artifact_path(candidate, plugins, declaration.relative_to(candidate).as_posix())
+    manifest = json.loads(declaration.read_text(encoding="utf-8"))
+    if not isinstance(manifest, dict) or type(manifest.get("schemaVersion")) is not int or manifest["schemaVersion"] != 1 \
+            or not isinstance(manifest.get("groups"), list) or not manifest["groups"]:
+        raise ValueError("业务制品组声明无效")
+    metadata, artifacts = {declaration}, {}
+    for group in manifest["groups"]:
+        checksum, files = locked_artifact_group(candidate, plugins, group)
+        if artifacts.keys() & files.keys():
+            raise ValueError("重复的业务制品声明")
+        metadata.add(checksum)
+        artifacts.update(files)
+    if metadata & artifacts.keys():
+        raise ValueError("制品清单与制品文件必须分开声明")
+    for target, expected in artifacts.items():
+        verify_staged_artifact(target, expected, candidate, source)
+
+
+def verify_staged_artifact(target, expected, candidate, source):
+    relative = target.relative_to(candidate)
+    if not target.exists():
+        origin = source / relative
+        if origin.resolve() != origin or not origin.is_file():
+            raise ValueError(f"业务制品未准备: {relative}")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        copyfile(origin, target)
+    if not target.is_file():
+        raise ValueError(f"业务制品须为实体文件: {relative}")
+    digest = sha256()
+    with target.open("rb") as content:
+        for block in iter(lambda: content.read(1024 * 1024), b""):
+            digest.update(block)
+    if digest.hexdigest() != expected:
+        raise ValueError(f"业务制品与暂存摘要不符: {relative}")
 
 
 def scan_patches(home, paths, plugins, plain_file, *, public_plugins=False):

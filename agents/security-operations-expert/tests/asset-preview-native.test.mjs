@@ -919,10 +919,15 @@ test('继续查询在候选就绪时也只返回状态', async t => {
 })
 
 test('候选明细超过预算时继续查询仍以确定性状态结束', async t => {
-  const f = await fixture(t, {discovery: accepted(queryTask), query(id, scope) {
-    const snapshot = taskSnapshot(id, scope, {ready: true})
-    if (!scope) snapshot.findings = Array.from({length: 800}, (_, index) =>
-      ({...snapshot.findings[0], findingId: String(index + 1), suggestName: 'a'.repeat(250)}))
+  const range = '192.0.2.1-192.0.5.32'
+  const f = await fixture(t, {discovery: {...accepted(queryTask), ranges: range}, query(id, scope) {
+    const snapshot = taskSnapshot(id, scope, {ready: true, range})
+    if (scope) return {...snapshot, scanTargetCount: 800, managedSkipped: 0}
+    Object.assign(snapshot.task, {total: 800, doneCount: 800, unreachableCount: 0})
+    snapshot.findings = Array.from({length: 800}, (_, index) => ({
+      ...snapshot.findings[0], ip: `192.0.${2 + ((index + 1) >> 8)}.${(index + 1) & 255}`,
+      findingId: String(index + 1), suggestName: 'a'.repeat(250),
+    }))
     return snapshot
   }})
   await f.enterStep({turn: 2, step: 1, messages: [f.appendUser('继续查询')]})

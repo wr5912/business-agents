@@ -7,18 +7,21 @@ import { specialistTools, consult } from './research-specialists.mjs'
  * 业务状态和接口校验由原服务负责；父子角色的职责边界在共享实例中同样生效。
  */
 
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
-import { canonicalToolName } from './mcp-tool-identity.mjs'
+import { bindSecurityOperationsSession } from './security-operations-session.mjs'
 import { guardEchoViolations as echoViolations, structuredSummary as structuredEchoSummary } from './inspection-report-card/advice.mjs'
-import { canWriteWorkspace, isWorkspacePath, resolveWorkspacePath } from './workspace-boundary.mjs'
+import { activeUserTurn, createSecurityOperationsAccess, currentTurn, delegationDepth, isRecord, userText,
+  visibleRoleTools } from './security-operations-access.mjs'
+export { validateResponsePlanInput, validateResponsePlanOutput } from './response-plan-contract.mjs'
 import { inspectionIntent, isOrdinaryRoutine } from './inspection-preparation-runtime.mjs'
 import { assetOnboardingBackground, businessAccessRequest, deviceOfflineRequest, offlinePathEndpoints, inspectionOfflineHandoff, inventoryGapHandoff, readThreatInventoryTarget, THREAT_INVENTORY_TARGET } from './cross-module-evidence.mjs'
 import { inventoryTargetForTurn, markNamedAccessSubmitted, namedAccessEndpoints, selectedAssetTargets,
   targetBindingProblem, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 import { selectTroubleshootingRun } from './security-report-source.mjs'
 import { blocksStream } from './source-tcp-runtime.mjs'
-import { previewTool, confirmTool } from './policy-dispatch-turn.mjs'
+import { policyCandidateInput, verifyPolicyFirewall } from './policy-candidate-runtime.mjs'
+import { POLICY_COMPOSITION, securityOperationsRoutes } from './security-operations-roles.mjs'
 import { responseTool } from './incident-response-runtime.mjs'
 import { defaultPendingThreatQuery, isDefiniteThreatOrdinalRequest, pendingThreatQueryArgs,
   renderPendingThreatCandidates, resolveThreatCandidateSelection } from './threat-candidate-selection.mjs'
@@ -32,377 +35,10 @@ export const standaloneProjection = 'native-v1'
 
 const CROSS_MODULE_EVIDENCE = 'read_cross_module_evidence'
 const inspectionReadInstruction = read => `请使用巡检分组的 ${read.tool} 读取原运行，参数 ${JSON.stringify(read.arguments)}。`
-// 只禁止原始策略动作；同组的 GET dry-run、原任务回读及应急不属于这条限制。
-// 同时识别组工具原名、旧组成员别名及原来源直连名，由真实注册目录解析实际名称。
-const POLICY_COMPOSITION = 'mcp__policy-response-acceptance__policy_change'
-const RAW_POLICY_MCP_TOOLS = Object.entries({
-  'ai-soc-ingest': [
-    'preview_admin_dispatch_task', 'create_admin_dispatch_task', 'precheck_admin_dispatch_task',
-    'submit_admin_dispatch_task', 'execute_admin_dispatch_task', 'rollback_admin_dispatch_task',
-  ],
-  'ai-soc-framework': ['approve_workflow_task'],
-}).flatMap(([source, operations]) => operations.flatMap(operation => [
-  `mcp__policy-response__${operation}`,
-  `mcp__policy-response__${source}__${operation}`,
-  `mcp__policy-response__mcp__${source}__${operation}`,
-  `mcp__${source}__${operation}`,
-]))
+export const TOOL_ROUTES = securityOperationsRoutes([CROSS_MODULE_EVIDENCE, TARGET_RESOLUTION, responseTool], specialistTools)
 
-export const TOOL_ROUTES = Object.freeze({
-  workspace: Object.freeze([
-    'read',
-    'write',
-    'edit',
-    'glob',
-    'grep',
-    'skill',
-  ]),
-  attachment: Object.freeze(['read_attachment_table']),
-  policyResponse: Object.freeze([
-    'discover_policy_firewalls',
-    previewTool,
-    confirmTool,
-    POLICY_COMPOSITION,
-    'mcp__policy-response-acceptance__emergency_action',
-    'mcp__policy-response__execute_resp_agent_actions',
-    'mcp__policy-response__search_graph_assets',
-    'mcp__policy-response__get_graph_resolve_ip_host',
-    'mcp__policy-response__get_resp_action_defs',
-    'mcp__policy-response__get_admin_dispatch_task',
-    'mcp__policy-response__get_ingest_dispatch_dispatchable_devices',
-    'mcp__policy-response__get_admin_dispatch_task_by_id',
-    'mcp__policy-response__get_admin_dispatch_task_tracking',
-    'mcp__policy-response__dry_run_admin_dispatch_task',
-    'mcp__policy-response__get_admin_dispatch_task_policy_configs',
-    'mcp__policy-response__get_admin_dispatch_task_input_fields',
-    'mcp__policy-response__get_dispatch_task_by_workflow_tracking',
-    'mcp__policy-response__get_resp_action_defs_by_action_key',
-    'mcp__policy-response__get_resp_agent_actions_executions',
-    'mcp__policy-response__get_resp_actions_target_candidates',
-    'mcp__policy-response__get_resp_actions_recommend',
-    'mcp__policy-response__get_resp_actions_executions',
-    'mcp__policy-response__get_resp_actions_executions_by_id',
-    'mcp__policy-response__get_resp_actions_device_agents',
-    'mcp__policy-response__get_resp_actions_by_workflow_tracking',
-  ]),
-  resources: Object.freeze([
-    'list_mcp_resources',
-    'list_mcp_resource_templates',
-    'read_mcp_resource',
-  ]),
-  assetOnboarding: Object.freeze(['asset_onboarding']),
-  crossModuleEvidence: Object.freeze([CROSS_MODULE_EVIDENCE, TARGET_RESOLUTION, responseTool]),
-  // 分组和直连来源均保留给受信纳管运行时，主会话只调用 asset_onboarding。
-  assetOnboardingSoc: Object.freeze(['asset-management', 'ai-soc-master'].flatMap(source => [
-    'create_soc_asset_probe',
-    'create_soc_discovery_identify',
-    'create_soc_discovery_tasks',
-    'start_soc_discovery_tasks',
-    'create_soc_discovery_tasks_adopt',
-    'create_soc_asset',
-  ].map(operation => `mcp__${source}__${operation}`)).concat(
-    'mcp__asset-management__discover_assets',
-    'mcp__asset-management__list_soc_asset',
-    'mcp__asset-management__get_soc_asset_by_asset_id',
-  )),
-  readonly: Object.freeze([
-    'mcp__soc-readonly__search_graph_assets',
-    'mcp__soc-readonly__get_graph_resolve_ip_host',
-    'mcp__soc-readonly__get_soc_asset_by_asset_id',
-    'mcp__soc-readonly__list_soc_asset',
-    'mcp__soc-readonly__get_soc_asset_vulnerabilities',
-    'mcp__soc-readonly__get_admin_baseline_report_latest',
-    'mcp__soc-readonly__get_graph_path_query',
-  ]),
-  schedule: Object.freeze([
-    'schedule_create',
-    'schedule_create_interval',
-    'schedule_list',
-    'schedule_view',
-    'schedule_edit',
-  ]),
-  inspection: Object.freeze([
-    'mcp__inspection-compositions__inspection_baseline',
-    'mcp__inspection-compositions__inspection_vulnerabilities',
-    'mcp__inspection-compositions__inspection_reachability',
-    'mcp__inspection-compositions__inspection_routine',
-    'mcp__inspection-compositions__inspection_deep',
-    // 同次巡检或故障结果的本地HTML导出；来源仍由工具自身核验。
-    'export_security_report',
-  ]),
-  troubleshooting: Object.freeze([
-    'collect_secops_access_evidence',
-    'mcp__troubleshooting-compositions__diagnose_business_access',
-    'mcp__troubleshooting-compositions__diagnose_device_offline',
-  ]),
-  faultAnalysis: Object.freeze([
-    'mcp__sec-ops__search_graph_assets',
-    'mcp__sec-ops__get_graph_resolve_ip_host',
-    'mcp__sec-ops__get_soc_asset_by_asset_id',
-    'mcp__sec-ops__list_soc_asset',
-    'mcp__sec-ops__get_soc_asset_biz_systems',
-    'mcp__sec-ops__get_soc_asset_vulnerabilities',
-    'mcp__sec-ops__get_ingest_devices_by_asset_by_asset_id',
-    'mcp__sec-ops__get_graph_node_detail',
-    'mcp__sec-ops__get_graph_path_query',
-    'mcp__sec-ops__get_reachability_path_by_ip',
-    'mcp__sec-ops__get_graph_flow_host_pair_ports',
-    'mcp__sec-ops__get_reachability_cross_signal',
-    'mcp__sec-ops__get_graph_compliance_violations',
-    'mcp__sec-ops__get_graph_coverage',
-    'mcp__sec-ops__get_event_by_id',
-  ]),
-  threatAnalysis: Object.freeze([
-    'mcp__threat-compositions__get_correlate_incident',
-    'mcp__threat-compositions__prepare_threat_evidence',
-    'mcp__threat-compositions__submit_threat_judgement',
-    'mcp__threat-compositions__get_threat_judgement_report',
-  ]),
-  delegates: Object.freeze([
-    ...specialistTools,
-    'delegate_fault_analysis',
-    'delegate_response_planning',
-  ]),
-  deniedThreatWrites: Object.freeze(['ai-soc-correlate', 'threat-compositions'].flatMap(source => [
-    'create_incident_judgement_claim',
-    'update_incident_judgement_result',
-    'create_correlate_incident_judgement_fail',
-  ].map(operation => `mcp__${source}__${operation}`))),
-  denied: Object.freeze([
-    ...RAW_POLICY_MCP_TOOLS,
-    'mcp__troubleshooting__list_troubleshooting_playbooks',
-    'mcp__troubleshooting__start_diagnosis',
-    'mcp__troubleshooting__get_diagnosis_result',
-    'mcp__sec-ops__select_policy_configuration_candidate',
-    'mcp__sec-ops__decide_policy_configuration',
-  ]),
-})
-
-const DELEGATE_TOOLS = new Set(TOOL_ROUTES.delegates)
-const POLICY_RESPONSE_TOOLS = new Set(TOOL_ROUTES.policyResponse)
-const SCHEDULE_TOOLS = new Set(TOOL_ROUTES.schedule)
 const INSPECTION_TOOLS = new Set(TOOL_ROUTES.inspection)
-const TROUBLESHOOTING_TOOLS = new Set(TOOL_ROUTES.troubleshooting)
-const FAULT_TOOLS = new Set(TOOL_ROUTES.faultAnalysis)
-const WORKSPACE_TOOLS = new Set(TOOL_ROUTES.workspace.filter(tool => tool !== 'skill'))
-const ATTACHMENT_TOOLS = new Set(TOOL_ROUTES.attachment)
-const ROOT_VISIBLE_TOOLS = Object.freeze([
-  ...TOOL_ROUTES.resources,
-  ...TOOL_ROUTES.workspace,
-  ...TOOL_ROUTES.attachment,
-  ...TOOL_ROUTES.assetOnboarding,
-  ...TOOL_ROUTES.crossModuleEvidence,
-  ...TOOL_ROUTES.readonly,
-  ...TOOL_ROUTES.policyResponse,
-  ...TOOL_ROUTES.schedule,
-  ...TOOL_ROUTES.inspection,
-  ...TOOL_ROUTES.troubleshooting,
-  ...TOOL_ROUTES.threatAnalysis,
-  ...TOOL_ROUTES.delegates,
-])
-const CHILD_VISIBLE_TOOLS = Object.freeze([
-  ...TOOL_ROUTES.resources,
-  ...TOOL_ROUTES.faultAnalysis,
-])
-const NO_VISIBLE_TOOLS = Object.freeze([])
-const PERMANENTLY_DENIED = new Set([
-  'bash',
-  'pwsh',
-  'run_code',
-  'web_search',
-  'web_fetch',
-  'subagent',
-  'subagent_fork',
-  'send_message',
-  'interrupt_agent',
-  'list_agents',
-  'mcp__sec-ops__prepare_policy_configuration',
-  'mcp__sec-ops__get_policy_configuration_status',
-  'mcp__sec-ops__get_policy_configuration_result',
-  'mcp__policy-configuration__confirm_policy_configuration',
-  'mcp__policy-configuration__decide_policy_configuration',
-  'mcp__emergency-action__confirm_emergency_action',
-  'mcp__emergency-action__submit_emergency_action',
-  // 保留历史识别，不允许旧委派、本地执行器或 MCP 写接口绕过手工研判编排。
-  'delegate_threat_analysis',
-  'analyze_threat_incident',
-  ...TOOL_ROUTES.deniedThreatWrites,
-  ...TOOL_ROUTES.denied,
-])
-
-function isRecord(value) {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function exactKeys(value, keys) {
-  if (!isRecord(value)) return false
-  const actual = Object.keys(value).sort()
-  const expected = [...keys].sort()
-  return actual.length === expected.length && actual.every((key, index) => key === expected[index])
-}
-
-function nonEmptyString(value, maximum = Number.MAX_SAFE_INTEGER) {
-  return typeof value === 'string' && value.length > 0 && value.length <= maximum
-}
-
-function uniqueArray(value, maximum, validator) {
-  if (!Array.isArray(value) || value.length > maximum || !value.every(validator)) return false
-  return new Set(value.map(item => JSON.stringify(item))).size === value.length
-}
-
-function parameter(value) {
-  return exactKeys(value, ['name', 'value']) && nonEmptyString(value.name, 128)
-}
-
-export function validateResponsePlanInput(value) {
-  if (!exactKeys(value, [
-    'schema_version', 'request_id', 'incident_summary', 'confirmed_evidence', 'constraints', 'requested_output',
-  ])) return '响应规划输入的顶层字段不符合 response-plan-input/v1'
-  if (value.schema_version !== 'response-plan-input/v1'
-    || value.requested_output !== 'response-plan-output/v1'
-    || !nonEmptyString(value.request_id, 128)
-    || !nonEmptyString(value.incident_summary, 4000)) return '响应规划输入身份或摘要无效'
-  if (!uniqueArray(value.confirmed_evidence, 256, item => isRecord(item)
-    && Object.keys(item).every(key => ['evidence_ref', 'statement', 'source'].includes(key))
-    && Object.prototype.hasOwnProperty.call(item, 'evidence_ref')
-    && Object.prototype.hasOwnProperty.call(item, 'statement')
-    && nonEmptyString(item.evidence_ref, 256)
-    && nonEmptyString(item.statement, 2000)
-    && (item.source === undefined || item.source === null || nonEmptyString(item.source, 512)))) {
-    return '响应规划证据集合无效'
-  }
-  const constraints = value.constraints
-  if (!exactKeys(constraints, [
-    'mode', 'eligible_published_candidates', 'eligible_temporary_actions', 'success_criteria',
-  ])) return '响应规划约束字段无效'
-  if (!['published_semantic_selection', 'temporary_action_composition'].includes(constraints.mode)) {
-    return '响应规划模式无效'
-  }
-  if (!uniqueArray(constraints.eligible_published_candidates, 256, item => exactKeys(item, ['playbook_id', 'summary'])
-    && nonEmptyString(item.playbook_id, 256) && nonEmptyString(item.summary, 2000))) {
-    return '已发布候选集合无效'
-  }
-  if (!uniqueArray(constraints.eligible_temporary_actions, 256, item => exactKeys(item, ['action_key', 'target', 'parameters'])
-    && nonEmptyString(item.action_key, 256) && nonEmptyString(item.target, 512)
-    && uniqueArray(item.parameters, 256, parameter))) return '临时动作候选集合无效'
-  if (!uniqueArray(constraints.success_criteria, 256, item => nonEmptyString(item, 1000))) {
-    return '成功标准集合无效'
-  }
-  return undefined
-}
-
-function validatePlanStep(step, input) {
-  if (!exactKeys(step, ['action_key', 'target', 'parameters', 'reason'])
-    || !nonEmptyString(step.action_key, 256)
-    || !nonEmptyString(step.target, 512)
-    || !nonEmptyString(step.reason, 500)
-    || !uniqueArray(step.parameters, 256, parameter)) return false
-  return input.constraints.eligible_temporary_actions.some(candidate =>
-    candidate.action_key === step.action_key
-    && candidate.target === step.target
-    && JSON.stringify(candidate.parameters) === JSON.stringify(step.parameters))
-}
-
-export function validateResponsePlanOutput(value, input) {
-  if (!exactKeys(value, ['schema_version', 'request_id', 'plan', 'assumptions', 'risks', 'evidence_refs'])) {
-    return '响应规划输出的顶层字段不符合 response-plan-output/v1'
-  }
-  if (value.schema_version !== 'response-plan-output/v1' || value.request_id !== input.request_id) {
-    return '响应规划输出身份未与冻结输入绑定'
-  }
-  if (!uniqueArray(value.assumptions, 256, item => nonEmptyString(item, 1000))
-    || !uniqueArray(value.risks, 256, item => nonEmptyString(item, 1000))
-    || !uniqueArray(value.evidence_refs, 256, item => nonEmptyString(item, 256))) {
-    return '响应规划输出的假设、风险或证据引用无效'
-  }
-  const plan = value.plan
-  if (!exactKeys(plan, ['resolution', 'decision_reason', 'selected_playbook_id', 'steps'])
-    || !['published_reuse', 'temporary', 'needs_human_review'].includes(plan.resolution)
-    || !nonEmptyString(plan.decision_reason, 500)
-    || !Array.isArray(plan.steps)
-    || plan.steps.length > 256) return '响应规划 plan 无效'
-  if (plan.resolution === 'published_reuse') {
-    if (!nonEmptyString(plan.selected_playbook_id, 256) || plan.steps.length !== 0) {
-      return '复用已发布剧本时选择或步骤无效'
-    }
-    if (!input.constraints.eligible_published_candidates.some(candidate =>
-      candidate.playbook_id === plan.selected_playbook_id)) return '输出选择了冻结集合之外的剧本'
-  } else if (plan.resolution === 'temporary') {
-    if (plan.selected_playbook_id !== null || plan.steps.length < 1
-      || !plan.steps.every(step => validatePlanStep(step, input))) {
-      return '临时响应计划包含冻结候选集合之外的动作'
-    }
-  } else if (plan.selected_playbook_id !== null || plan.steps.length !== 0) {
-    return '人工复核输出不得携带剧本或动作'
-  }
-  return undefined
-}
-
-function textOutput(value) {
-  if (!isRecord(value) || value.kind !== 'foreground' || !Array.isArray(value.output)) return undefined
-  const blocks = value.output
-  if (!blocks.every(block => isRecord(block) && block.type === 'text' && typeof block.text === 'string')) return undefined
-  return blocks.map(block => block.text).join('')
-}
-
-function delegationDepth(agent) {
-  const value = agent?.session?.header?.delegationDepth
-  return Number.isSafeInteger(value) && value >= 0 ? value : 0
-}
-
-function depthOf(exec) {
-  return delegationDepth(exec?.agent)
-}
-
-export function visibleToolsForDepth(depth) {
-  if (depth === 0) return ROOT_VISIBLE_TOOLS
-  if (depth === 1) return CHILD_VISIBLE_TOOLS
-  return NO_VISIBLE_TOOLS
-}
-
-function pathArguments(args) {
-  if (!isRecord(args)) return []
-  return ['file_path', 'path', 'directory', 'cwd']
-    .map(key => args[key])
-    .filter(value => typeof value === 'string')
-}
-
-function outsideWorkspace(value, environment = process.env) {
-  return !isWorkspacePath(value, environment)
-}
-
-function sensitivePath(value, environment = process.env) {
-  const normalized = resolveWorkspacePath(value, environment).target
-  return normalized === '/var/lib/dsh'
-    || normalized.startsWith('/var/lib/dsh/')
-    || normalized === '/opt/dsh-managed'
-    || normalized.startsWith('/opt/dsh-managed/')
-    || normalized === '/opt/dsh-presets'
-    || normalized.startsWith('/opt/dsh-presets/')
-    || /(?:^|[/\\])\.env(?:$|[/\\.])/.test(value)
-}
-
-function responseInput(exec, environment) {
-  if (environment.DSH_SEC_OPS_RESPONSE_PLANNING_ENABLED !== 'true') {
-    return { error: '响应规划受信 Gate 未开启，默认拒绝' }
-  }
-  if (!isRecord(exec.arguments) || typeof exec.arguments.prompt !== 'string') {
-    return { error: '响应规划必须使用裸 JSON prompt' }
-  }
-  let input
-  try {
-    input = JSON.parse(exec.arguments.prompt)
-  } catch {
-    return { error: '响应规划 prompt 不是有效 JSON' }
-  }
-  const validation = validateResponsePlanInput(input)
-  if (validation !== undefined) return { error: validation }
-  const expected = environment.DSH_SEC_OPS_RESPONSE_INPUT_SHA256
-  if (!/^[0-9a-f]{64}$/i.test(expected ?? '')) return { error: '响应规划缺少受信输入摘要' }
-  const actual = createHash('sha256').update(exec.arguments.prompt, 'utf8').digest('hex')
-  if (actual.toLowerCase() !== expected.toLowerCase()) return { error: '响应规划输入摘要与受信绑定不一致' }
-  return { input }
-}
+export const visibleToolsForDepth = visibleRoleTools(TOOL_ROUTES)
 
 /** 两类故障回显校验：只读结论与文本，不触碰 Run/HTML/证据。 */
 const FAULT_KINDS = new Set(['business-access', 'device-offline'])
@@ -468,18 +104,6 @@ function hasNativeFaultReport(events, sessionId, runId) {
       && report?.session_id === sessionId && report.file_path === meta.file_path
       && report.bytes === meta.bytes && report.sha256 === meta.sha256
   })
-}
-
-// 原生上下文也记为 user/message；只有人工消息和原生日程是本轮业务请求。
-function currentTurn(agent, accepts = event => ['user', 'schedule'].includes(event.data?.source?.kind)) {
-  const events = agent?.session?.snapshotEvents?.() ?? []
-  const boundary = events.findLast(event => event.type === 'turn/start' || event.type === 'turn/end')
-  const user = events.findLast(event => event.type === 'user/message' && accepts(event))
-  if (boundary?.type === 'turn/start' && typeof user?.data?.id === 'string' && user.seq > boundary.seq) return { events, boundary, user }
-}
-
-function activeUserTurn(agent) {
-  return currentTurn(agent, event => event.data?.source?.kind === 'user')
 }
 
 function hasQueuedHuman(agent) {
@@ -643,10 +267,6 @@ function threatToolFailure(reply, step, impact) {
   if (/timed?\s*out|timeout|超时/iu.test(error)) return `${step}时，请求等待超时，未取得本环节回执。${impact}`
 }
 
-function userText(event) {
-  return event?.data?.content?.filter(part => part.type === 'text').map(part => part.text).join('\n') ?? ''
-}
-
 function shortBusinessSymptom(request) {
   return /^\s*(?:请\s*)?(?:帮我\s*)?(?:排查\s*)?(?:(?:刚才|最近[^，。\n]{1,12}?)[，,\s]*)?[\p{L}\p{N}·_-]{0,20}(?:业务(?:服务)?|服务)\s*(?:访问不通|不通|不可用|时好时坏|时通时断|间歇(?:异常|失败|不可用))(?!常)/u.test(request)
 }
@@ -683,184 +303,10 @@ const compositionGetter = (tool, operation) => tool === `mcp__inspection-composi
   || tool === `mcp__troubleshooting-compositions__${operation}`
 
 export function createSecurityOperationsGuard(options = {}) {
-  const environment = options.environment ?? process.env
-  const canonicalName = options.canonicalName ?? (name => name)
-  const trustedRuntime = options.trustedRuntime ?? (() => false)
-  const registeredMcp = options.registeredMcp ?? (() => false)
-  const writableWorkspace = canWriteWorkspace(environment)
-  const discoveryAdmission = options.discoveryAdmission ?? (() => false)
-  const denyManagedPolicyWrite = options.denyManagedPolicyWrite ?? (() => false)
-  const mode = environment.DSH_HARNESS_MODE === 'authoring' ? 'authoring' : 'verification'
-  const responseInputs = new WeakMap()
-  const beginTurn = () => {}
-
-  const decide = (exec) => {
-    const tool = canonicalName(exec?.name)
-    if (typeof tool !== 'string') return '缺少有效工具身份'
-    if (PERMANENTLY_DENIED.has(tool)) return '该能力在 business-agent-research 中永久禁用'
-    const agent = exec.agent
-    if (!isRecord(agent)) return '模型工具调用缺少 Agent 运行身份'
-    const depth = depthOf(exec)
-    if (depth > 0 && DELEGATE_TOOLS.has(tool)) return '子 Agent 不得再次委派'
-
-    if (!exec.parent && /^mcp__(?:inspection|troubleshooting)-compositions__get_composition_(?:run|artifact|details)$/u.test(tool)
-      && /^run-00000000-0000-[04]000-[08]000-000000000000$/iu.test(exec.arguments?.run_id ?? exec.arguments?.runId ?? '')) {
-      return '请使用本会话真实运行的标识，示例运行标识不能用于回查'
-    }
-
-    if (tool === 'mcp__soc-readonly__get_graph_path_query' || tool === 'mcp__sec-ops__get_graph_path_query') {
-      const turn = activeUserTurn(agent)
-      const request = userText(turn?.user)
-      const previous = turn?.events.findLast(event => event.seq < turn.boundary.seq && event.type === 'user/message'
-        && event.data?.source?.kind === 'user')
-      const continuation = /^(?:请)?\s*(?:继续(?:排查|排故|诊断|查)?|我先从哪里查|现在查到什么了)[。？?!！\s]*$/u.test(request)
-      const original = continuation ? userText(previous) : request
-      if (deviceOfflineRequest(original)) {
-        const { source, target } = offlinePathEndpoints(original)
-        if (!source || exec.arguments?.srcIp !== source) return '未核实路径查询的源端，请使用离线诊断中有证据的观察点'
-        if (!target || exec.arguments?.dstIp !== target) return '路径查询的目的端与所指设备不一致'
-      }
-    }
-
-    if (!exec.parent && compositionGetter(tool, 'get_composition_artifact')
-      && /^(?:report|chat|details)(?:\.(?:html|json))?$/iu.test(exec.arguments?.artifactId ?? '')) {
-      return '完整报告请用 export_security_report 交付同一 Run。核对具体事实时按真实节点分页读取明细'
-    }
-    if (tool === previewTool || tool === confirmTool || /^mcp__policy-response(?:-acceptance)?__|^mcp__troubleshooting-compositions__diagnose_/u.test(tool)) {
-      if (asksForRecoveryCandidates(userText(activeUserTurn(agent)?.user))) {
-        return '恢复候选需要同一异常连接的真实现状与时间证据。当前轮仅允许只读核对连接事实'
-      }
-    }
-    if (WORKSPACE_TOOLS.has(tool)) {
-      const paths = pathArguments(exec.arguments)
-      if (paths.some(path => sensitivePath(path, environment))) return '不得访问 DSH 数据、凭据或 managed/preset 平面'
-      if (paths.some(path => outsideWorkspace(path, environment))) return '文件能力仅限当前 Candidate workspace'
-      if (tool === 'write' || tool === 'edit') {
-        if (!writableWorkspace) return '当前运行工作区为只读，只有开发实例的受信项目工作区允许写入'
-        if (paths.length === 0) return '写操作缺少可验证的 workspace 路径'
-      }
-      return undefined
-    }
-
-    if (tool === 'show_ui' || tool === 'inspect_device_status') {
-      if (depth !== 0) return '业务HTML与设备状态面板仅由主 Agent 发起'
-      return undefined
-    }
-
-    if (tool === 'ask_user_question') {
-      if (depth !== 0) return '原生用户提问仅由主 Agent 发起'
-      return undefined
-    }
-
-    if (ATTACHMENT_TOOLS.has(tool)) {
-      if (depth !== 0) return '附件读取工具只允许主 Agent 调用'
-      // 只读事实提取；不切换业务域、不授予策略准备或执行权限。
-      return undefined
-    }
-
-    if (tool === 'skill') {
-      if (depth > 0) return '角色子 Agent 不得加载额外 Skill 扩大能力'
-      return undefined
-    }
-    if (tool === POLICY_COMPOSITION || /^mcp__.+__policy_change$/u.test(tool)) {
-      if (depth !== 0) return '策略变更由主 Agent 调用'
-      if (denyManagedPolicyWrite(exec)) return '此单条 ACL 须经本地草案确认，不允许直接调用组合、换入口或重放旧指纹。'
-    }
-    if (POLICY_RESPONSE_TOOLS.has(tool)) {
-      if (depth !== 0) return '策略、应急与目标查询由主 Agent 调用'
-      if (tool === confirmTool && exec.parent) return '仅允许主会话直接调用单条 ACL 确认'
-      return undefined
-    }
-    if (DELEGATE_TOOLS.has(tool)) {
-      if (depth !== 0) return '子 Agent 不得再次委派'
-      if (tool !== 'delegate_response_planning') {
-        return undefined
-      }
-      const result = responseInput(exec, environment)
-      if (result.error !== undefined) return result.error
-      responseInputs.set(exec, result.input)
-      return undefined
-    }
-    if (SCHEDULE_TOOLS.has(tool)) {
-      if (depth !== 0) return '自动化任务只允许主 Agent 调用'
-      if (tool === 'schedule_create' || tool === 'schedule_create_interval') {
-        const turn = activeUserTurn(agent)
-        if (tool === 'schedule_create_interval' && !turn) return '创建固定间隔任务需要当前轮的人工请求'
-        const request = userText(turn?.user)
-        const intent = inspectionIntent(request)
-        if (isOrdinaryRoutine(request)) return '本轮要求即时常规巡检，不能创建定时任务'
-        if (intent === 'results' || /巡检|业务互联/u.test(request) && intent === 'preview') {
-          return '本轮仅允许读取已有巡检结果、预览、咨询或取消，不能创建定时任务'
-        }
-      }
-      return undefined
-    }
-    if (TOOL_ROUTES.resources.includes(tool)) {
-      if (depth > 1) return '资源工具只允许当前主 Agent 或子 Agent 调用'
-      return undefined
-    }
-    if (INSPECTION_TOOLS.has(tool)) {
-      if (depth !== 0) return '巡检工具只能由主 Agent 调用'
-      if (tool.startsWith('mcp__inspection-compositions__inspection_')
-        && !trustedRuntime(exec, 'inspection')) return '巡检工具未通过运行插件校验，请核对当前实例的插件版本和加载状态'
-      return undefined
-    }
-    if (TROUBLESHOOTING_TOOLS.has(tool)) {
-      if (depth !== 0) return '故障只读组合及原结果查询只能由主 Agent 调用'
-      return undefined
-    }
-    if (TOOL_ROUTES.readonly.includes(tool)) {
-      if (depth !== 0) return '简单事实查询由主 Agent 直接办理'
-      return undefined
-    }
-    if (TOOL_ROUTES.assetOnboardingSoc.includes(tool)) {
-      if (tool === 'mcp__asset-management__discover_assets' && depth === 0 && discoveryAdmission(exec)) return undefined
-      return '资产管理分组接口只允许受信纳管流程使用，模型不能绕过清单和确认'
-    }
-    if (TOOL_ROUTES.assetOnboarding.includes(tool)) {
-      if (depth !== 0) return '资产纳管只允许主 Agent 调用'
-      return undefined
-    }
-    if (tool === responseTool) return depth === 0 && !exec.parent ? undefined : '事件处置准备仅由主会话直接办理'
-    if (tool === CROSS_MODULE_EVIDENCE || tool === TARGET_RESOLUTION) {
-      return depth === 0 ? undefined : '跨模块会话证据只允许主 Agent 读取'
-    }
-    if (FAULT_TOOLS.has(tool)) {
-      if (depth !== 1) return 'SOC 故障取证工具只能由故障分析子 Agent 调用'
-      return undefined
-    }
-    if (TOOL_ROUTES.threatAnalysis.includes(tool)) {
-      if (depth !== 0) return '威胁研判编排及原结果回查只允许主 Agent 调用'
-      if (!registeredMcp(exec, tool)) return '当前会话未注册所需的威胁研判编排工具'
-      return undefined
-    }
-
-    // 根会话普通MCP能力由真实绑定目录和DSH原生权限决定；不另维护新来源工具名名单。
-    // 上面的旧SOC禁止接口及专用子角色边界仍优先判定。
-    if (tool.startsWith('mcp__')) {
-      if (depth === 0 && registeredMcp(exec)) return undefined
-      return '未列入本角色真实注册目录，或不属于当前子角色的MCP工具被拒绝'
-    }
-    return '未列入 business-agent-research 显式工具集合的能力被拒绝'
-  }
-
-  const validateResponseResult = (exec, result) => {
-    if (exec.name !== 'delegate_response_planning' || result.isError) return undefined
-    const input = responseInputs.get(exec)
-    responseInputs.delete(exec)
-    if (input === undefined) return '响应规划结果缺少冻结输入绑定'
-    const text = textOutput(result.value)
-    if (text === undefined) return '响应规划必须以前台纯文本返回裸 JSON'
-    let output
-    try {
-      output = JSON.parse(text)
-    } catch {
-      return '响应规划输出不是裸 JSON object'
-    }
-    return validateResponsePlanOutput(output, input)
-  }
-
-  return { decide, validateResponseResult, beginTurn }
+  return createSecurityOperationsAccess({
+    agentId: 'business-agent-research', routes: TOOL_ROUTES, responseTool,
+    intent: { asksForRecoveryCandidates, deviceOfflineRequest, inspectionIntent, isOrdinaryRoutine, offlinePathEndpoints },
+  }, options)
 }
 
 export function apply(ctx, _config, dependencies = {}) {
@@ -902,102 +348,8 @@ export function apply(ctx, _config, dependencies = {}) {
       return turn ? evidenceReaders[domain](turn, agent, exec) : { state: 'disallowed' }
     },
   })
-  const known = [
-    ...Object.values(TOOL_ROUTES).flat(),
-    ...PERMANENTLY_DENIED,
-  ].filter(name => typeof name === 'string' && name.startsWith('mcp__'))
-  const sources = {}
-  for (const canonical of known) {
-    const split = canonical.indexOf('__', 5)
-    const sourceId = canonical.slice(5, split)
-    ;(sources[sourceId] ??= []).push(canonical.slice(split + 2))
-  }
-  const canonicalName = name => {
-    const canonical = canonicalToolName(ctx.mcpSessionManager, name, sources)
-    // 保留未知来源的原生名字，由下面的实际注册目录核对；旧别名仍先规范化。
-    return canonical === '__unbound_mcp_tool__' && typeof name === 'string' && name.startsWith('mcp__') ? name : canonical
-  }
-  const actualName = canonical => {
-    if (!canonical.startsWith('mcp__')) return canonical
-    const split = canonical.indexOf('__', 5)
-    return ctx.mcpSessionManager?.resolveTool?.(canonical.slice(5, split), canonical.slice(split + 2))
-  }
-  const guard = createSecurityOperationsGuard({ canonicalName,
-    registeredMcp: (exec, expected) => (!expected || actualName(expected) === exec.name)
-      && Boolean(ctx.tools.get(exec.name, exec.agent)),
-    discoveryAdmission: exec => ctx.get?.('assetDiscoveryAdmission')?.allows(exec) === true,
-    denyManagedPolicyWrite: exec => {
-      const admission = ctx.get?.('policyDispatchAdmission')
-      return admission ? admission.denies(exec) : exec.arguments?.stop === 'apply' && isRecord(exec.arguments.changes)
-    },
-    trustedRuntime: (exec, domain) => {
-    const tool = ctx.tools.get(exec.name, exec.agent)
-    return tool?.[Symbol.for(`security-operations.${domain}.runtime`)] === true
-  } })
-  const restrictions = new WeakMap()
-  const release = agent => { restrictions.get(agent)?.(); restrictions.delete(agent) }
-  const restrictionDeferred = (agent, creating = false) => {
-    // 子角色不等待根策略源；延续创建即隔离，depth > 1 也不借用 depth 1 名单。
-    if (creating && delegationDepth(agent) > 0) return false
-    // 缺少挂载状态/身份映射时，不在根创建阶段冻结可能尚未完成的目录。
-    // 保留原 pre-step 的兼容路径及逐调用门禁；此时不保证首请求已隐藏角色外工具。
-    if (creating && delegationDepth(agent) === 0 &&
-        (typeof ctx.mcpSessionManager?.resolveTool !== 'function' ||
-         typeof ctx.mcpSessionManager?.sourceStatus !== 'function')) {
-      ctx.logger?.warn?.('security guard deferred creation restriction: MCP mount APIs unavailable')
-      return true
-    }
-    return false
-  }
-  const restrictAgent = agent => {
-    release(agent)
-    const root = delegationDepth(agent) === 0
-    const selected = root
-      ? [...PERMANENTLY_DENIED, ...TOOL_ROUTES.assetOnboardingSoc, ...TOOL_ROUTES.faultAnalysis]
-      : visibleToolsForDepth(delegationDepth(agent))
-    const allowsProgramDiscovery = root && typeof ctx.get?.('assetDiscoveryAdmission')?.allows === 'function'
-    const tools = selected.filter(tool => !allowsProgramDiscovery || tool !== 'mcp__asset-management__discover_assets')
-      .map(actualName).filter(tool => tool && ctx.tools.get(tool, agent) !== undefined)
-    if (root && tools.length === 0) return
-    try {
-      // 主会话不以固定allow冻结新增绑定；仅保留已有禁用和子角色专属边界。
-      // 子角色仍按原职责集合收紧，生命周期继续归DSH原生SDK管理。
-      restrictions.set(agent, agent.ctx.tools.restrict(root ? { deny: tools } : { allow: tools }))
-    } catch (error) {
-      // 可见不等于可限制：global/祖先工具可收紧，自身层工具可能令整次 restrict 失败。
-      // 失败不能标记完成，后续 step 仍须重试；逐调用拒绝门禁保持独立生效。
-      ctx.logger?.warn?.(`security guard tool restriction unavailable: ${error?.message ?? error}`)
-      return
-    }
-  }
-  const activeSteps = new Map()
-  // 角色职责限制不依赖实例是否需要登录。
-  const retiredProviders = new Set(['threat-analysis-automation', 'threat-analysis-delivery'])
-  ctx.on('agent/created', ({ agent }) => {
-    if (retiredProviders.has(agent.model?.current()?.provider)) {
-      const native = route => route?.model && route.provider && !retiredProviders.has(route.provider)
-      const route = agent.session.snapshotEvents().findLast(event =>
-        event.type === 'request/header' && native(event.data?.header?.config))?.data.header.config
-        ?? (native(agent.options) ? agent.options : undefined)
-      if (route) agent.model.select(route)
-    }
-    if (!restrictionDeferred(agent, true)) restrictAgent(agent)
-  })
-  ctx.on('agent/pre-step', async ({ agent, messages, step, turn, signal }, next) => {
-    if (agent.session.id && delegationDepth(agent) === 0) activeSteps.set(agent.session.id, { agent, turn, step, signal })
-    release(agent)
-    if (step === 1) {
-      const user = messages.filter(message => message.source?.kind === 'user').at(-1)
-      const text = user?.content?.filter(item => item.type === 'text').map(item => item.text).join('') ?? ''
-      guard.beginTurn(agent, text)
-    }
-    // 创建期未就绪或 restrict 失败时继续异步挂载/失败重试；不把失败标为完成。
-    if (!restrictionDeferred(agent)) restrictAgent(agent)
-    return next()
-  })
-  ctx.on('agent/disposed', ({ agent }) => {
-    if (activeSteps.get(agent.session.id)?.agent === agent) activeSteps.delete(agent.session.id)
-  })
+  const { canonicalName, actualName, policy, guard, activeSteps } = bindSecurityOperationsSession(
+    ctx, TOOL_ROUTES, visibleToolsForDepth, createSecurityOperationsGuard, { policyCandidateInput, verifyPolicyFirewall })
   const threatTurns = new WeakMap()
   ctx.on('session/event', (session, event) => {
     if (event.type !== 'turn/end') return
@@ -1187,6 +539,7 @@ ${message}` : message)
       yield* next()
     })()
   })
+  ctx.on('tools/pre-execute', (exec, next) => policy.beforeExecute(exec, next))
   ctx.tools.guard((exec) => {
     const state = exec.agent && threatTurns.get(exec.agent.session)
     const turn = state?.allowed && currentTurn(exec.agent)
@@ -1388,7 +741,7 @@ ${message}` : message)
   ctx.tools.guard(exec => {
     if (exec.parent || delegationDepth(exec.agent) !== 0) return
     const tool = canonicalName(exec.name)
-    const role = tool === POLICY_COMPOSITION || tool === previewTool || tool === confirmTool ? 'policy_configuration'
+    const role = tool === POLICY_COMPOSITION ? 'policy_configuration'
       : tool === 'mcp__policy-response-acceptance__emergency_action' ? 'emergency_action'
       : tool === THREAT_SUBMIT && ['result_v2','repair_v2'].includes(decodeThreatOutcome(exec.arguments?.outcome)?.kind) ? 'threat_analysis'
       : readRole(tool) ? readRole(tool).replaceAll('-', '_')

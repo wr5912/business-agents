@@ -133,7 +133,8 @@ export function discoveryCompletion(facts: any, taskId: any) {
   const finding_conflicts = complete ? discoveryConflicts(facts) : []
   const contested = new Set(finding_conflicts.map(row => row.ip))
   const eligible = complete ? findings.filter(row => !contested.has(row.ip) && findingCanBeRegistered(row)) : []
-  return { eligible_findings: eligible, finding_conflicts, excluded_findings: findings.filter(row => !eligible.includes(row)),
+  const eligibleRows = new Set(eligible)
+  return { eligible_findings: eligible, finding_conflicts, excluded_findings: findings.filter(row => !eligibleRows.has(row)),
     candidate_selection_gap: findings.some(row => row?.adoptedAssetId) ? '已纳管记录的C(e)重登记条件尚未核实，不自动选取' : null,
     state, task_status: status ?? null, task_identity_verified: identity,
     completion_contract_verified: state !== 'unknown', counts,
@@ -1040,48 +1041,56 @@ function assertDiscoveryCandidates(source: any, candidates: any[]) {
   }
 }
 
+function workbookCoverage(selected: number, identified: number, unresolved: number): WorkbookCoverage {
+  return { selected_rows: selected, identified_address_rows: identified, unselected_address_rows: identified - selected,
+    unresolved_rows: unresolved, scope_complete: identified === selected && unresolved === 0 }
+}
+
+function assertWorkbookCandidates(source: any, candidates: any[], locations: Map<string, ImportRow> | undefined): WorkbookSelection {
+  const worksheet = workbookAddressRows(source.sheets)
+  const rows = candidates.map(asset => {
+    if (asset.findingId !== undefined) throw new Error('findingId需要真实的发现任务绑定')
+    const matches = worksheet.byIP.get(asset.ip) ?? []
+    if (!matches.length) throw new Error(`IP ${asset.ip}没有所选来源的实际设备记录；请核对工作表首个非空行的唯一设备 IP 列及该列原值`)
+    if (matches.length !== 1) {
+      const originalRows = matches.map(row => `「${row.sheet}」第${row.row}行`).join('、')
+      throw new Error(`IP ${asset.ip}在设备地址列重复：${originalRows}；请先核对并修正原表`)
+    }
+    return matches[0]
+  })
+  const importRows = locations && rows.map(({ ip, sheet, row }) => {
+    const location = locations.get(ip)
+    // 单工作簿允许按原表唯一地址列核实人工选行。
+    return location?.sheet === sheet && location.row === row ? location : { ip, sheet, row }
+  })
+  return { rows, importRows, coverage: workbookCoverage(rows.length, worksheet.identifiedRows, worksheet.unresolvedRows) }
+}
+
 function assertCandidateIdentities(source: any, candidates: any[]): WorkbookSelection | undefined {
-  const parsedTable = source.kind === 'workbook' && ['batch', 'markdown'].includes(source.import_format)
-  const locations = source.kind === 'workbook' && (parsedTable || Array.isArray(source.import_candidates)) ? importSourceRows(source) : undefined
-  if (parsedTable) {
-    const rows = candidates.map(asset => {
-      const row = locations?.get(asset.ip)
-      if (!row || asset.findingId !== undefined) throw new Error(`IP ${asset.ip}没有所选来源的实际设备记录`)
-      return row
-    })
-    const identified = locations!.size
-    const unresolved = Array.isArray(source.import_audit?.skipped_rows) ? source.import_audit.skipped_rows.length : 0
-    return { rows, importRows: rows, coverage: { selected_rows: rows.length, identified_address_rows: identified,
-      unselected_address_rows: identified - rows.length, unresolved_rows: unresolved, scope_complete: identified === rows.length && unresolved === 0 } }
+  if (source.kind === 'workbook') {
+    if (['batch', 'markdown'].includes(source.import_format)) {
+      const locations = importSourceRows(source)
+      const rows = candidates.map(asset => {
+        const row = locations.get(asset.ip)
+        if (!row || asset.findingId !== undefined) throw new Error(`IP ${asset.ip}没有所选来源的实际设备记录`)
+        return row
+      })
+      const skipped = Array.isArray(source.import_audit?.skipped_rows) ? source.import_audit.skipped_rows.length : 0
+      return { rows, importRows: rows, coverage: workbookCoverage(rows.length, locations.size, skipped) }
+    }
+    const locations = Array.isArray(source.import_candidates) ? importSourceRows(source) : undefined
+    if (!source.taskId) return assertWorkbookCandidates(source, candidates, locations)
   }
   if (source.taskId) {
     assertDiscoveryCandidates(source, candidates)
-    return undefined
+    return
   }
-  const worksheetIPs = source.kind === 'workbook' ? workbookAddressRows(source.sheets) : null
-  const workbookRows: WorkbookRow[] = []
-  const errorFor = (ip: string) => new Error(`IP ${ip}没有所选来源的实际设备记录，不允许用范围、文件名或元数据补造设备`)
   for (const asset of candidates) {
     if (asset.findingId !== undefined) throw new Error('findingId需要真实的发现任务绑定')
-    if (worksheetIPs) {
-      const rows = worksheetIPs.byIP.get(asset.ip) ?? []
-      if (!rows.length) throw new Error(`IP ${asset.ip}没有所选来源的实际设备记录；请核对工作表首个非空行的唯一设备 IP 列及该列原值`)
-      if (rows.length !== 1) throw new Error(`IP ${asset.ip}在设备地址列重复：${rows.map(row => `「${row.sheet}」第${row.row}行`).join('、')}；请先核对并修正原表`)
-      workbookRows.push(rows[0])
-      continue
+    if (source.facts?.ip !== asset.ip || singleDiscoveryConnectivity(source.facts) !== 'responded') {
+      throw new Error(`IP ${asset.ip}没有所选来源的实际设备记录，不允许用范围、文件名或元数据补造设备`)
     }
-    const facts = source.facts
-    if (facts?.ip !== asset.ip || singleDiscoveryConnectivity(facts) !== 'responded') throw errorFor(asset.ip)
   }
-  if (!worksheetIPs) return undefined
-  const remaining = worksheetIPs.identifiedRows - workbookRows.length
-  const importRows = locations ? workbookRows.map(({ ip, sheet, row }) => {
-    const location = locations.get(ip)
-    // 旧单文件以原表唯一设备地址列为准，标准字段未成功自动映射时仍可人工选行。
-    return location?.sheet === sheet && location.row === row ? location : { ip, sheet, row }
-  }) : undefined
-  return { rows: workbookRows, importRows, coverage: { selected_rows: workbookRows.length, identified_address_rows: worksheetIPs.identifiedRows,
-    unselected_address_rows: remaining, unresolved_rows: worksheetIPs.unresolvedRows, scope_complete: remaining === 0 && worksheetIPs.unresolvedRows === 0 } }
 }
 
 type PreviewResolution = { pending: Value[]; skipped: Value[]; conflicts: Value[]; unverified: Value[] }
@@ -1115,6 +1124,18 @@ function applyInventoryEvidence(asset: Value, baseline: any, resolution: Preview
   skipped.push({ ip: asset.ip, name: row.hostname, assetId: String(assetId), reason: 'SOC台账唯一匹配，名称和类型一致', lookup_verified: true })
 }
 
+function excludeManagedCandidate(asset: Value, finding: any, recorded: Set<string>, result: PreviewResolution) {
+  if (validAssetId(finding?.adoptedAssetId)) {
+    result.skipped.push({ ip: asset.ip, name: '', assetId: String(finding.adoptedAssetId), reason: 'SOC发现记录已标记纳管' })
+    return true
+  }
+  const reason = finding?.adoptedAssetId ? '发现记录的登记身份无法核实'
+    : recorded.has(asset.ip) ? '同一地址在已核实的范围台账中有登记记录' : undefined
+  if (!reason) return false
+  result.unverified.push({ ip: asset.ip, name: asset.hostname ?? '', reason })
+  return true
+}
+
 function resolvePreviewCandidates(source: any, candidates: any[], taskId: string | null, managed: Map<string, any> | undefined,
   discoveredManaged: ManagedDiscoveryRow[]) {
   const findings = findingsByAddress(source.facts)
@@ -1123,21 +1144,11 @@ function resolvePreviewCandidates(source: any, candidates: any[], taskId: string
   const selected = new Set(candidates.map(asset => asset.ip))
   const observedManaged = taskId ? discoveredManaged.filter(row => !selected.has(row.ip)) : []
   const result: PreviewResolution = { pending: [], skipped: [...observedManaged], conflicts: [...findingsWithConflict], unverified: [] }
-  const { skipped, unverified } = result
   const recorded = new Set(discoveredManaged.map(row => row.ip))
-  const defer = (asset: Value, reason: string) => unverified.push({ ip: asset.ip, name: asset.hostname ?? '', reason })
   for (const asset of candidates) {
     if (contested.has(asset.ip)) continue
     const finding = findings.get(asset.ip)?.find(row => sameSocId(row.findingId ?? row.id, asset.findingId))
-    if (validAssetId(finding?.adoptedAssetId)) {
-      skipped.push({ ip: asset.ip, name: '', assetId: String(finding.adoptedAssetId), reason: 'SOC发现记录已标记纳管' })
-      continue
-    }
-    if (finding?.adoptedAssetId) { defer(asset, '发现记录的登记身份无法核实'); continue }
-    if (recorded.has(asset.ip)) {
-      defer(asset, '同一地址在已核实的范围台账中有登记记录'); continue
-    }
-    applyInventoryEvidence(asset, managed?.get(asset.ip), result)
+    if (!excludeManagedCandidate(asset, finding, recorded, result)) applyInventoryEvidence(asset, managed?.get(asset.ip), result)
   }
   return { ...result, findings, candidateCount: new Set([...selected, ...observedManaged.map(row => row.ip), ...contested]).size }
 }

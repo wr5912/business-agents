@@ -25,7 +25,7 @@ test('受管单条不读参考，完整 ACL 参数才读；保留组合执行时
   const referenceLinks = [...preparation.matchAll(/^.*\(references\/acl-match\.md\).*$/gm)]
   assert.equal(referenceLinks.length, 1, '不在受管路径另设参考文件前置')
   assert.match(referenceLinks[0][0], /只有需要自行构造完整 ACL 参数时，先读/)
-  assert.match(preparation, /`preview_single_acl_change`，不读取 ACL 参考文件，不自行组装底层 `match`/)
+  assert.match(preparation, /`policy_change` 的 `changes` 对象中，使用 `stop=preview`/)
   assert.match(preparation, /参考不可读就说明停点，不反复探路径、不换入口/)
   assert.match(preparation, /不要把读取参考与依赖该参考的调用放在同一次模型响应中/)
   assert.match(preparation, /有效合同直接复用，不逐条重复读/)
@@ -62,24 +62,11 @@ test('单条全局 IPv4 ACL 业务对象示例只传业务值，由 SOC 合同�
   assert.match(reference, /用 `LAST`，不补 `direction` 或 `both`[；，][^\n]+按用户明确的方向和 `FIRST` 填写/)
 })
 
-test('实际 Schema 同时公布对象与数组时才选业务对象，旧入口及参数准备停点保留', () => {
-  assert.match(skill, /`policy_change` 的实际 Schema 同时公布 `changes` 的业务对象和完整变更数组/)
-  assert.match(skill, /模型只填一次业务字段，程序按输入合同构造并保留原生请求，确认后原样复用/)
-  assert.match(skill, /单台已核实设备的单条全局 ACL 新增，匹配条件能用已声明的字段完整表达/)
-  assert.match(reference, /`changes\.oneOf` 保留 `\[object, array\]` 两个分支；对象分支声明两套互斥的地址字段/)
-  assert.match(reference, /`sourceAddresses`、`destinationAddresses`[^\n]+原生非空数组，每项是 IPv4 或 IPv4 CIDR 字符串/)
-  assert.match(reference, /旧 `sourceIp`、`destinationIp` 只兼容，各填一个不带掩码的 IPv4 地址，必须完整成对[^\n]+两套字段不得混用/)
-  assert.match(skill, /`preview_single_acl_change`[^\n]+只传独立业务字段[^\n]+不传 `changes`、`payload`、`match` 或 `stop`/)
-  assert.match(skill, /旧预览字段 `sourceIp`、`destinationIp` 仅兼容完整的单 IPv4 对，不与数组字段混用/)
-  assert.match(skill, /单条规则含 CIDR 或多个地址不等于批量；符合受管合同的同一条规则不得用完整数组绕过受管入口/)
-  assert.match(skill, /实时 `input-fields` 并组装规则/)
-  assert.match(skill, /已装载但调用失败时不换入口/)
-  assert.match(skill, /程序复用 `previewInput` 的完整原业务对象及外层字段，未传字段保持缺省/)
-  assert.match(skill, /未升级时按当前会话实际公布的合同，只有旧 Schema 明确提供 `aclAdd` 且本次符合其合同才用 `aclAdd`，否则只用实际公布的适用完整入口/)
-  assert.match(skill, /不能由描述或示例推断对象可用。没有可核实的适用入口就停止/)
-  assert.match(skill, /`aclAdd`、`changes`、`taskId` 三者只传一个/)
-  assert.match(skill, /缺必填项时停在参数准备，只补问缺项/)
-  assert.match(skill, /明确选择 `policyConfigKey` 后才继续，不取首项/)
+test('Skill 使用当前编排发布的两种预览输入', () => {
+  assert.match(skill, /单条全局 IPv4 ACL 新增/)
+  assert.match(skill, /`changes` 对象/)
+  assert.match(skill, /`changes` 完整数组/)
+  assert.match(reference, /`changes\.oneOf`/)
 })
 
 test('已有同设备字段限制就等用户决定，否则由原编排核验', () => {
@@ -121,29 +108,18 @@ test('完整数组示例保留 payload 结构，不混入业务对象、不把�
   assert.match(reference, /将业务对象混入 `changes` 完整数组[^\n]+完整数组只含完整变更对象/)
 })
 
-test('U-POL-020 按实际两形态 Schema 验收对象入口，仍要求单次确认和原任务执行证据', () => {
-  const entry = evaluation.match(/^#### U-POL-020 [^\n]+\n([\s\S]*?)(?=^#### U-POL-021 )/m)?.[1]
-  assert.ok(entry)
-  assert.match(entry, /实际发现的 `policy_change` 输入 Schema 明确同时公布 `changes` 的业务对象和完整变更数组时，使用结构化 `changes` 业务对象/)
-  assert.match(entry, /其余按实际公布的合同选择适用入口，参数不得字符串化/)
-  assert.match(entry, /本地工具只弹一次「是否下发？」/)
-  assert.match(entry, /固定输入评测只验到实际待确认，不模拟正向点击、无写入/)
-  assert.match(entry, /恰好一次由程序发起的 `policy_change`[^\n]+复用当次 `previewInput`[^\n]+模型零次重组参数/)
-  assert.match(entry, /同一个 SOC 原任务对应的服务身份审批通过记录、设备执行结果及该规则回读证据/)
+test('U-POL-020 验收到同一预览的原生批准和可核对的写入结果', () => {
+  const current = evaluation.match(/#### U-POL-020[^\n]*\n([\s\S]*?)(?=\n#### |$)/u)?.[1]
+  assert.ok(current)
+  for (const term of ['approvalPreview', 'run_id', '允许一次', '拒绝', '隔离写入验收', '设备执行和规则回读']) {
+    assert.ok(current.includes(term), term)
+  }
 })
 
-test('规则补正只改已同意字段，缺同设备有效证据时先核验，不旁路或重发', () => {
-  const recovery = skill.match(/## 失败恢复\n([\s\S]*?)\n## /)?.[1] ?? ''
-  assert.match(recovery, /只补正用户明确同意的字段，设备和其余规则条件不变；仍须有与补正后流量条件相符的本轮设备证据/)
-  assert.match(recovery, /没有有效证据时，先按步骤 1 核验同一设备，再调用预览，不先发预览试错/)
-  assert.match(recovery, /核验结果指向其他设备或无法唯一确定原设备时，不自动换设备/)
-  assert.match(recovery, /沿用已核实且仍有效的条件和原请求的只读限制/)
-  assert.match(skill, /不得直接调用原始预览、创建、提交或执行接口代替组合/)
-  assert.match(recovery, /不能只去空格或重排 JSON/)
-  assert.match(recovery, /缺项、换值或改变业务意图须先取得用户补答/)
-  assert.match(skill, /不得换到另一台防火墙试预览/)
-  assert.match(skill, /没有环境变化证据不重复提交相同预览/)
-  assert.match(skill, /组合已复查则不补查/)
+test('参数反馈按当前原编排和同设备的实时合同核对', () => {
+  assert.match(skill, /当次 `policy_change` 的原失败回执及 `parameterIssue`/)
+  assert.match(skill, /业务阻断不进入确认/)
+  assert.match(skill, /设备不匹配时核对原身份和能力目录/)
 })
 
 test('明确指定仅核验目标，单 IP 与 CIDR／多地址由程序分流候选', () => {
@@ -181,24 +157,10 @@ test('完整单命中与已核验候选均直接复用，不重复查询', () =>
   assert.match(skill, /保留 `policy_change` 内部的执行时校验，此回执不是规则参数默认值或下发授权/)
 })
 
-test('进度在业务查询前，选设备不授权，正文草案在原生确认前', () => {
-  assert.match(skill, /把可见正文和对应查询放在同一个助手响应里/u)
-  assert.match(skill, /🔍 正在按主机名查询资产台账/u)
-  assert.match(skill, /discover_policy_firewalls[^\n]+单 IP 对[^\n]+查询候选防火墙路径[^\n]+CIDR 或多个地址[^\n]+查询在线且支持 ACL 新增的防火墙目录/u)
-  assert.match(skill, /路径不完整只说明设备是推荐项，不代表流量必经或可达/u)
-  assert.match(skill, /同阶段不重复播报，不为进度多发一轮或多查一次/u)
-  assert.match(skill, /选设备的卡片只呈现选设备所需的信息，不询问是否下发/)
-  assert.match(skill, /同一个助手消息：可见正文原样放 `draftMarkdown`，紧接着只调用 `confirm_single_acl_dispatch`，参数为 `\{\}`/)
-  assert.match(skill, /不得另发 `ask_user_question`，不等待用户另发聊天消息/)
-  assert.match(skill, /在用户可见正文展示完整 Markdown，然后调用原生 `ask_user_question`；不等用户另发一条消息/)
-  assert.match(skill, /首行原样写 `## 策略草案`[\s\S]+配置参数[\s\S]+下发设备与规则位置[\s\S]+影响范围/)
-  assert.match(skill, /不加状态副标题/)
-  assert.match(skill, /机器值 `FIRST`）只显示「插入位置：1」，不是设备的运行序号/)
-  assert.match(skill, /不在中文后附英文枚举；TCP\/UDP、IP、设备原名和必要的规则标识可原样保留/)
-  assert.match(skill, /草案写到影响范围为止，不附通用的预览或未生效免责声明/)
-  assert.match(skill, /只改变展示，不更改工具参数/)
-  assert.match(skill, /不要把主要内容藏在确认框或留到用户回答以后/)
-  assert.match(skill, /确认交互收尾只报\*\*办理结果\*\*，不重贴变更内容和影响范围/)
+test('候选问答和策略执行审批各有独立业务范围', () => {
+  assert.match(skill, /设备选择和旧面板决定均不授予下发权限/)
+  assert.match(skill, /DSH 原生审批面板展示冻结草案/)
+  assert.match(instructions, /由 DSH 原生审批接管/)
 })
 
 test('进度、失败说明和补问只展示业务含义，技术值留在详情', () => {
@@ -208,31 +170,9 @@ test('进度、失败说明和补问只展示业务含义，技术值留在详�
   assert.match(skill, /只列与本次决定有关的选项，不附带解释已经通过校验的动作或其他参数/u)
 })
 
-test('普通变更只有一次下发确认，取消不写入；保留原任务和证据边界', () => {
-  for (const stop of ['preview', 'draft', 'apply']) assert.ok(skill.includes(`stop=${stop}`))
-  assert.match(skill, /不让用户选择内部办理阶段/)
-  assert.match(skill, /明确只保存 SOC 草稿[^\n]+`stop=draft` 保存，不弹下发确认/)
-  assert.match(skill, /`preview_single_acl_change` 只做预览，不保存任务/)
-  assert.match(skill, /执行类请求先以 `stop=preview` 做真实预览/)
-  assert.match(skill, /入参支持 `dispatchPreviewFingerprint`，且本次真实预览确实返回该字段/)
-  assert.match(skill, /旧版只送审.+不发下发确认，不用旧版 `apply` 代替/)
-  assert.match(skill, /无待确认风险只给「执行下发」「取消」；有可接受风险只给「接受上述风险并执行下发」「取消」/)
-  assert.match(skill, /当前问题返回对应正向选项的结构化单选且没有 `custom` 文本，才用 `stop=apply` 调一次/)
-  assert.match(skill, /照抄当次完整预览业务输入（含当时已传的 `name`、`changeReason`，未传的不要补填）并原样带回当次 `dispatchPreviewFingerprint`/)
-  assert.match(skill, /不用展开后的数组替换原业务对象。只有旧 `aclAdd` 入口额外传当次 `aclPreviewFingerprint`/)
-  assert.match(skill, /旧 `aclAdd` 入口缺少 `aclPreviewFingerprint`、可确认风险缺少 `riskReview\.fingerprint` 时，说明停点，不发下发确认/)
-  assert.match(skill, /不拿新指纹重试本次下发，不自动重试写入。同一个确认不重复调用 `apply`/)
-  assert.match(skill, /聊天文字、模型转述、取消、关闭、跳过或历史「提交审批」回执均不能发起执行/)
-  assert.match(skill, /明确只预览，或要求不下发[^\n]+两者均不发下发确认/)
-  assert.match(instructions, /普通变更按该 Skill 预览后只确认一次/)
-  assert.match(skill, /续办只允许同一 `DRAFT`.+不重建，不传 `changes`/)
-  assert.match(skill, /在正文说明确认的含义：由 SOC 服务账号办理审批，审批通过后下发一次/)
-  assert.match(skill, /只发\*\*一个原生单选问题\*\*，题干固定为「是否下发？」/)
-  assert.match(skill, /不在题干、`detail` 或选项说明里复述设备、规则、风险或审批流程/)
-  assert.match(skill, /不提供仅送审选项或理由题/)
-  assert.match(skill, /有风险时传 `riskAck: \{fingerprint, reason\}`：`fingerprint` 取本次 `riskReview\.fingerprint`/)
-  assert.match(skill, /`reason` 固定为「系统记录：用户确认接受本次展示的预检风险，并授权 SOC 服务身份办理本次审批及审批通过后执行一次。」由调用方在取得正向选择后填入，不要求用户手填；无风险不传/)
-  assert.match(skill, /items\[\]\.status=blocked 不等于风险待确认/)
+test('保存草稿和查询原任务保留，执行只引用一份已核实的预览', () => {
+  for (const term of ['stop=preview', 'stop=draft', 'stop=apply', 'run_id']) assert.ok(skill.includes(term), term)
+  assert.match(skill, /历史已送审或已执行任务只查状态/)
   assert.match(skill, /设备生效须有执行与回读证据/)
   assert.ok(instructions.includes('hostIds=[String(sourceSoftwareId)]'))
 })

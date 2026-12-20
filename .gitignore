@@ -34,6 +34,43 @@ screenshots/
 # 语音唤醒制品按 SHA-256 从数据工作区制品库物化。
 /agents/*/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/sherpa-onnx-wasm-kws-main.data
 /agents/*/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/sherpa-onnx-wasm-kws-main.wasm
+# 业务插件发布包按 artifacts.json 和 SHA256SUMS 装配。
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-extract.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-xml.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/zip-reader.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/mcp-tool-identity.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/model-output-budget.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/policy-addresses.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/policy-candidate-runtime.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/policy-dispatch-approval.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/policy-dispatch-turn.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/response-plan-contract.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-access.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/runtime-require.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-incident-reader.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-roles.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-session.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-candidate-selection.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-result-delivery.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/workspace-boundary.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-extract.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-xml.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/zip-reader.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/mcp-tool-identity.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/model-output-budget.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/policy-addresses.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/policy-candidate-runtime.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/policy-dispatch-approval.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/policy-dispatch-turn.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/response-plan-contract.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-access.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/runtime-require.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-incident-reader.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-roles.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-session.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-candidate-selection.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-result-delivery.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/workspace-boundary.mjs
 
 # 测试运行时生成的临时 Harness
 /agents/zz-test-*/

@@ -1,5 +1,5 @@
 // dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts
-import { createHash as createHash3, randomUUID } from "node:crypto";
+import { createHash as createHash4, randomUUID } from "node:crypto";
 import { isIP as isIP3 } from "node:net";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -130,7 +130,11 @@ function readEntry(buffer, entry, limits) {
 }
 function indexEntries(entries) {
   const byName = /* @__PURE__ */ new Map();
-  for (const entry of entries) byName.set(entry.name.replace(/^\//, ""), entry);
+  for (const entry of entries) {
+    const name2 = entry.name.replace(/^\//, "");
+    if (byName.has(name2)) throw new ExtractError("invalid_input", "ZIP \u5B58\u5728\u91CD\u590D\u6761\u76EE\uFF0C\u65E0\u6CD5\u6838\u5B9E\u5DE5\u4F5C\u7C3F\u6765\u6E90");
+    byName.set(name2, entry);
+  }
   return byName;
 }
 function stripMarkup(text3) {
@@ -145,33 +149,44 @@ function columnToIndex(letters) {
   }
   return value - 1;
 }
-function parseWorkbook(buffer, byName, limits, issues) {
+function workbookRelationships(xml) {
+  const rels = /* @__PURE__ */ new Map();
+  const tags = [...xml.matchAll(/<Relationship\b[^>]*\/>/g)];
+  if (tags.length !== (xml.match(/<Relationship\b/g) ?? []).length) {
+    throw new ExtractError("UNSUPPORTED_XML", "\u5DE5\u4F5C\u7C3F\u5173\u7CFB\u8868\u793A\u4E0D\u53D7\u652F\u6301\u3002");
+  }
+  for (const [tag] of tags) {
+    const id2 = /\bId="([^"]+)"/.exec(tag)?.[1];
+    const target = /\bTarget="([^"]+)"/.exec(tag)?.[1];
+    if (!id2 || !target || /&/.test(id2 + target) || rels.has(id2) || /^[a-z][a-z\d+.-]*:/i.test(target) || /\bTargetMode\s*=\s*"External"/i.test(tag)) {
+      throw new ExtractError("INVALID_WORKBOOK", "\u5DE5\u4F5C\u7C3F\u5173\u7CFB\u542B\u91CD\u590D\u3001\u5916\u90E8\u6216\u65E0\u6548\u76EE\u6807\u3002");
+    }
+    rels.set(id2, target.replace(/^\//, ""));
+  }
+  return rels;
+}
+function sheetPath(target) {
+  if (!target) return "";
+  return target.startsWith("xl/") ? target : `xl/${target}`;
+}
+function parseWorkbook(buffer, byName, limits) {
   const workbookEntry = byName.get("xl/workbook.xml");
   if (!workbookEntry) throw new ExtractError("not_a_zip", "\u9644\u4EF6\u7F3A\u5C11 xl/workbook.xml\uFF0C\u4E0D\u662F xlsx \u5DE5\u4F5C\u7C3F");
   const workbookXml = readEntry(buffer, workbookEntry, limits).toString("utf8");
   const relsEntry = byName.get("xl/_rels/workbook.xml.rels");
-  const rels = /* @__PURE__ */ new Map();
-  if (relsEntry) {
-    const relsXml = readEntry(buffer, relsEntry, limits).toString("utf8");
-    for (const match of relsXml.matchAll(/<Relationship\b[^>]*\/>/g)) {
-      const id2 = /Id="([^"]*)"/.exec(match[0])?.[1];
-      const target = /Target="([^"]*)"/.exec(match[0])?.[1];
-      if (id2 && target) rels.set(id2, target.replace(/^\//, ""));
-    }
+  const relsXml = relsEntry ? readEntry(buffer, relsEntry, limits).toString("utf8") : "";
+  return parseWorkbookSheets(workbookXml, relsXml, limits.maxSheets);
+}
+function parseWorkbookSheets(workbookXml, relsXml, maxSheets) {
+  const rels = workbookRelationships(relsXml);
+  const tags = [...workbookXml.matchAll(/<sheet\b[^>]*\/>/g)];
+  if (!tags.length || tags.length > maxSheets || tags.length !== (workbookXml.match(/<sheet\b/g) ?? []).length) {
+    throw new ExtractError("SHEET_LIMIT_OR_STRUCTURE", "\u5DE5\u4F5C\u8868\u6570\u91CF\u6216\u8868\u793A\u4E0D\u7B26\u5408\u53D7\u63A7\u89E3\u6790\u8981\u6C42\u3002");
   }
-  const sheets = [];
-  for (const match of workbookXml.matchAll(/<sheet\b[^>]*\/>/g)) {
-    const tag = match[0];
-    const name2 = decodeEntities(/name="([^"]*)"/.exec(tag)?.[1] ?? "");
-    const relId = /r:id="([^"]*)"/.exec(tag)?.[1];
-    const target = rels.get(relId ?? "");
-    const path = target ? target.startsWith("xl/") ? target : `xl/${target}` : "";
-    sheets.push({ name: name2, path });
-    if (sheets.length > limits.maxSheets) {
-      throw new ExtractError("limits", `\u5DE5\u4F5C\u8868\u6570\u91CF\u8D85\u8FC7\u4E0A\u9650 ${limits.maxSheets}`);
-    }
-  }
-  return sheets;
+  return tags.map(([tag]) => ({
+    name: decodeEntities(/\bname="([^"]+)"/.exec(tag)?.[1] ?? ""),
+    path: sheetPath(rels.get(/\br:id="([^"]+)"/.exec(tag)?.[1]))
+  }));
 }
 function parseSharedStrings(buffer, byName, limits) {
   const entry = byName.get("xl/sharedStrings.xml");
@@ -191,66 +206,55 @@ function parseSharedStrings(buffer, byName, limits) {
 }
 
 // dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-extract.mjs
+function cellValue(type, body, sharedStrings, issue) {
+  if (type === "inlineStr") {
+    const inline = /<is>([\s\S]*?)<\/is>/.exec(body)?.[1] ?? "";
+    return decodeEntities([...inline.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((match) => match[1]).join(""));
+  }
+  const raw = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
+  if (raw === void 0) return null;
+  const text3 = decodeEntities(raw);
+  if (type === "b") return text3 === "1" ? "TRUE" : "FALSE";
+  if (type !== "s") return text3;
+  const index = Number.parseInt(text3, 10);
+  if (Number.isInteger(index) && index >= 0 && index < sharedStrings.length) return sharedStrings[index];
+  issue("shared_string_out_of_range", `\u7D22\u5F15 ${text3}`);
+  return null;
+}
+function readRowCells(xml, sharedStrings, limits, issue) {
+  const cells = [];
+  let lastIndex = -1;
+  for (const [, attrs, body = ""] of xml.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
+    const reference = /r="([A-Z]+)(\d+)"/.exec(attrs);
+    const index = reference ? columnToIndex(reference[1]) : lastIndex + 1;
+    if (index >= limits.maxCols) continue;
+    lastIndex = index;
+    const type = /t="([^"]*)"/.exec(attrs)?.[1] ?? "";
+    const value = cellValue(type, body, sharedStrings, issue);
+    if (/<f\b/.test(body)) issue("formula_present", reference?.[0] ?? "\u672A\u77E5\u5355\u5143\u683C");
+    if (type === "e") issue("cell_error_value", value ?? "");
+    if (value === null) continue;
+    if (value.length > limits.maxCellLength) issue("cell_truncated", reference?.[0] ?? "");
+    cells.push({ index, ref: reference ? reference[1] + reference[2] : void 0, value: value.slice(0, limits.maxCellLength) });
+  }
+  return cells;
+}
 function parseSheet(buffer, entry, sharedStrings, limits, issues, sheetName) {
   const xml = readEntry(buffer, entry, limits).toString("utf8");
   const rows = [];
-  let currentRow = null;
   let rowNumber = 0;
-  let truncated = false;
   const rowPattern = /<row\b([^>]*)>([\s\S]*?)<\/row>|<row\b([^>]*)\/>/g;
-  for (const rowMatch of xml.matchAll(rowPattern)) {
+  for (const [, opening, body = "", empty] of xml.matchAll(rowPattern)) {
     if (rows.length >= limits.maxRowsPerSheet) {
-      truncated = true;
-      break;
+      issues.push({ sheet: sheetName, kind: "rows_truncated", detail: `\u8D85\u8FC7 ${limits.maxRowsPerSheet} \u884C` });
+      return { rows, truncated: true };
     }
-    const attrs = rowMatch[1] ?? rowMatch[3] ?? "";
-    const body = rowMatch[2] ?? "";
-    const declared = Number.parseInt(/r="(\d+)"/.exec(attrs)?.[1] ?? "", 10);
+    const declared = Number.parseInt(/r="(\d+)"/.exec(opening ?? empty)?.[1] ?? "", 10);
     rowNumber = Number.isFinite(declared) ? declared : rowNumber + 1;
-    currentRow = { row: rowNumber, cells: [] };
-    let lastIndex = -1;
-    for (const cellMatch of body.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)) {
-      const cellAttrs = cellMatch[1] ?? "";
-      const cellBody = cellMatch[2] ?? "";
-      const ref = /r="([A-Z]+)(\d+)"/.exec(cellAttrs);
-      const colIndex = ref ? columnToIndex(ref[1]) : lastIndex + 1;
-      if (colIndex >= limits.maxCols) continue;
-      lastIndex = colIndex;
-      const type = /t="([^"]*)"/.exec(cellAttrs)?.[1] ?? "";
-      const hasFormula = /<f\b/.test(cellBody);
-      let value = null;
-      if (type === "inlineStr") {
-        const inline = /<is>([\s\S]*?)<\/is>/.exec(cellBody)?.[1] ?? "";
-        value = decodeEntities([...inline.matchAll(/<t[^>]*>([\s\S]*?)<\/t>/g)].map((m) => m[1]).join(""));
-      } else {
-        const raw = /<v>([\s\S]*?)<\/v>/.exec(cellBody)?.[1];
-        if (raw !== void 0) {
-          const text3 = decodeEntities(raw);
-          if (type === "s") {
-            const index = Number.parseInt(text3, 10);
-            value = Number.isInteger(index) && index >= 0 && index < sharedStrings.length ? sharedStrings[index] : null;
-            if (value === null) issues.push({ sheet: sheetName, row: rowNumber, kind: "shared_string_out_of_range", detail: `\u7D22\u5F15 ${text3}` });
-          } else if (type === "b") {
-            value = text3 === "1" ? "TRUE" : "FALSE";
-          } else {
-            value = text3;
-          }
-        }
-      }
-      if (hasFormula) issues.push({ sheet: sheetName, row: rowNumber, kind: "formula_present", detail: ref ? ref[0] : "\u672A\u77E5\u5355\u5143\u683C" });
-      if (type === "e") issues.push({ sheet: sheetName, row: rowNumber, kind: "cell_error_value", detail: value ?? "" });
-      if (value !== null) {
-        if (value.length > limits.maxCellLength) {
-          issues.push({ sheet: sheetName, row: rowNumber, kind: "cell_truncated", detail: ref ? ref[0] : "" });
-          value = value.slice(0, limits.maxCellLength);
-        }
-        currentRow.cells.push({ index: colIndex, ref: ref ? ref[1] + ref[2] : void 0, value });
-      }
-    }
-    if (currentRow.cells.length > 0) rows.push(currentRow);
+    const cells = readRowCells(body, sharedStrings, limits, (kind, detail) => issues.push({ sheet: sheetName, row: rowNumber, kind, detail }));
+    if (cells.length) rows.push({ row: rowNumber, cells });
   }
-  if (truncated) issues.push({ sheet: sheetName, kind: "rows_truncated", detail: `\u8D85\u8FC7 ${limits.maxRowsPerSheet} \u884C` });
-  return { rows, truncated };
+  return { rows, truncated: false };
 }
 function detectMacroAndLinks(entries, issues) {
   const macro = entries.some((entry) => /vbaProject/i.test(entry.name));
@@ -271,8 +275,7 @@ function extractWorkbook(buffer, options = {}) {
   const entries = readZipEntries(buffer, limits);
   const byName = indexEntries(entries);
   const features = detectMacroAndLinks(entries, issues);
-  const sheetDefs = parseWorkbook(buffer, byName, limits, issues);
-  if (sheetDefs.length === 0) throw new ExtractError("invalid_input", "\u5DE5\u4F5C\u7C3F\u6CA1\u6709\u5DE5\u4F5C\u8868");
+  const sheetDefs = parseWorkbook(buffer, byName, limits);
   const sharedStrings = parseSharedStrings(buffer, byName, limits);
   const sheets = [];
   for (const def of sheetDefs) {
@@ -564,28 +567,18 @@ function validateAssetWorkbookXml(archive, limits = ASSET_WORKBOOK_LIMITS) {
   requireXmlRoot(rels, "Relationships");
   requireXmlRoot(xmls.get("[Content_Types].xml"), "Types");
   if (xmls.has("xl/sharedStrings.xml")) requireXmlRoot(xmls.get("xl/sharedStrings.xml"), "sst");
-  const relationships = /* @__PURE__ */ new Map();
-  const relTags = [...rels.matchAll(/<Relationship\b[^>]*\/>/g)];
-  if (relTags.length !== (rels.match(/<Relationship\b/g) ?? []).length) fail("UNSUPPORTED_XML", "\u5DE5\u4F5C\u7C3F\u5173\u7CFB\u8868\u793A\u4E0D\u53D7\u652F\u6301\u3002");
-  for (const [tag] of relTags) {
-    const id2 = /\bId="([^"]+)"/.exec(tag)?.[1];
-    const target = /\bTarget="([^"]+)"/.exec(tag)?.[1];
-    if (!id2 || !target || /&/.test(id2 + target) || relationships.has(id2) || /^[a-z][a-z\d+.-]*:/i.test(target)) fail("INVALID_WORKBOOK", "\u5DE5\u4F5C\u7C3F\u5173\u7CFB\u542B\u91CD\u590D\u3001\u5916\u90E8\u6216\u65E0\u6548\u76EE\u6807\u3002");
-    relationships.set(id2, target.replace(/^\//, ""));
-  }
-  const defs = [...workbook.matchAll(/<sheet\b[^>]*\/>/g)];
-  if (defs.length === 0 || defs.length > LIMITS.maxSheets || defs.length !== (workbook.match(/<sheet\b/g) ?? []).length) {
-    fail("SHEET_LIMIT_OR_STRUCTURE", "\u5DE5\u4F5C\u8868\u6570\u91CF\u6216\u8868\u793A\u4E0D\u7B26\u5408\u53D7\u63A7\u89E3\u6790\u8981\u6C42\u3002");
+  let defs;
+  try {
+    defs = parseWorkbookSheets(workbook, rels, LIMITS.maxSheets);
+  } catch (error) {
+    if (error instanceof ExtractError) fail(error.code, error.message);
+    throw error;
   }
   const paths = /* @__PURE__ */ new Set();
   const names = /* @__PURE__ */ new Set();
-  return defs.map(([tag]) => {
-    const id2 = /\br:id="([^"]+)"/.exec(tag)?.[1];
-    const name2 = /\bname="([^"]+)"/.exec(tag)?.[1];
-    const target = relationships.get(id2);
-    const nameKey = name2 ? decodeEntities(name2).normalize("NFC").toLowerCase() : "";
-    if (!name2 || !target || names.has(nameKey)) fail("AMBIGUOUS_SHEETS", "\u5DE5\u4F5C\u7C3F\u542B\u65E0\u6548\u6216\u91CD\u590D\u5DE5\u4F5C\u8868\u540D\u79F0\u3001\u5F15\u7528\u3002");
-    const path = target.startsWith("xl/") ? target : `xl/${target}`;
+  return defs.map(({ name: name2, path }) => {
+    const nameKey = name2.normalize("NFC").toLowerCase();
+    if (!name2 || !path || names.has(nameKey)) fail("AMBIGUOUS_SHEETS", "\u5DE5\u4F5C\u7C3F\u542B\u65E0\u6548\u6216\u91CD\u590D\u5DE5\u4F5C\u8868\u540D\u79F0\u3001\u5F15\u7528\u3002");
     const key = canonicalZipPath(path);
     if (!/^xl\/worksheets\/[^/]+\.xml$/.test(path) || paths.has(key) || !xmls.has(path)) {
       fail("AMBIGUOUS_SHEETS", "\u5DE5\u4F5C\u8868\u5F15\u7528\u91CD\u590D\u3001\u8D8A\u754C\u3001\u4E0D\u53D7\u652F\u6301\u6216\u6570\u636E\u7F3A\u5931\u3002");
@@ -1169,10 +1162,11 @@ async function readAssetWorkbooks(ctx, exec, attachmentIds, options) {
 }
 
 // dsh-home/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs
-import { createHash as createHash2 } from "node:crypto";
+import { createHash as createHash3 } from "node:crypto";
 import { isIP as isIP2 } from "node:net";
 
 // dsh-home/profiles/web/harness-bundle/plugins/security-report-source.mjs
+import { createHash as createHash2 } from "node:crypto";
 var inspectionTools = new Map(["status", "baseline", "vulnerabilities", "reachability", "routine", "deep"].map((kind) => [`mcp__inspection-compositions__inspection_${kind}`, `inspection-${kind}`]));
 var troubleshootingTools = /* @__PURE__ */ new Map([
   ["mcp__troubleshooting-compositions__diagnose_business_access", "troubleshooting-business-access"],
@@ -1244,7 +1238,7 @@ function assetPreviewDigest(sessionId, preview) {
   if (Array.isArray(preview.import_rows)) detail.import_rows = preview.import_rows;
   if (object(preview.summary?.workbook_scope)) detail.workbook_scope = preview.summary.workbook_scope;
   if (Object.keys(detail).length) fields.push(detail);
-  return createHash2("sha256").update(JSON.stringify(fields)).digest("hex");
+  return createHash3("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 function ipIdentity(ip) {
   if (isIP2(ip) !== 6) return ip;
@@ -1592,7 +1586,7 @@ var SOC_ACTIONS = {
 var operations = Object.values(SOC_ACTIONS);
 var ASSET_LIST2 = "list_soc_asset";
 var ASSET_DETAIL = "get_soc_asset_by_asset_id";
-var hash = (value) => createHash3("sha256").update(JSON.stringify(value)).digest("hex");
+var hash = (value) => createHash4("sha256").update(JSON.stringify(value)).digest("hex");
 var jsonBytes = (value) => Buffer.byteLength(JSON.stringify(value), "utf8");
 var text2 = (value) => typeof value?.content === "string" ? value.content : (value?.content ?? []).filter((part) => part.type === "text").map((part) => part.text).join("");
 var object2 = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
@@ -1683,10 +1677,11 @@ function discoveryCompletion(facts, taskId) {
   const finding_conflicts = complete ? discoveryConflicts(facts) : [];
   const contested = new Set(finding_conflicts.map((row) => row.ip));
   const eligible = complete ? findings.filter((row) => !contested.has(row.ip) && findingCanBeRegistered(row)) : [];
+  const eligibleRows = new Set(eligible);
   return {
     eligible_findings: eligible,
     finding_conflicts,
-    excluded_findings: findings.filter((row) => !eligible.includes(row)),
+    excluded_findings: findings.filter((row) => !eligibleRows.has(row)),
     candidate_selection_gap: findings.some((row) => row?.adoptedAssetId) ? "\u5DF2\u7EB3\u7BA1\u8BB0\u5F55\u7684C(e)\u91CD\u767B\u8BB0\u6761\u4EF6\u5C1A\u672A\u6838\u5B9E\uFF0C\u4E0D\u81EA\u52A8\u9009\u53D6" : null,
     state,
     task_status: status ?? null,
@@ -2568,57 +2563,58 @@ function assertDiscoveryCandidates(source, candidates) {
     }
   }
 }
+function workbookCoverage(selected, identified, unresolved) {
+  return {
+    selected_rows: selected,
+    identified_address_rows: identified,
+    unselected_address_rows: identified - selected,
+    unresolved_rows: unresolved,
+    scope_complete: identified === selected && unresolved === 0
+  };
+}
+function assertWorkbookCandidates(source, candidates, locations) {
+  const worksheet = workbookAddressRows(source.sheets);
+  const rows = candidates.map((asset) => {
+    if (asset.findingId !== void 0) throw new Error("findingId\u9700\u8981\u771F\u5B9E\u7684\u53D1\u73B0\u4EFB\u52A1\u7ED1\u5B9A");
+    const matches = worksheet.byIP.get(asset.ip) ?? [];
+    if (!matches.length) throw new Error(`IP ${asset.ip}\u6CA1\u6709\u6240\u9009\u6765\u6E90\u7684\u5B9E\u9645\u8BBE\u5907\u8BB0\u5F55\uFF1B\u8BF7\u6838\u5BF9\u5DE5\u4F5C\u8868\u9996\u4E2A\u975E\u7A7A\u884C\u7684\u552F\u4E00\u8BBE\u5907 IP \u5217\u53CA\u8BE5\u5217\u539F\u503C`);
+    if (matches.length !== 1) {
+      const originalRows = matches.map((row) => `\u300C${row.sheet}\u300D\u7B2C${row.row}\u884C`).join("\u3001");
+      throw new Error(`IP ${asset.ip}\u5728\u8BBE\u5907\u5730\u5740\u5217\u91CD\u590D\uFF1A${originalRows}\uFF1B\u8BF7\u5148\u6838\u5BF9\u5E76\u4FEE\u6B63\u539F\u8868`);
+    }
+    return matches[0];
+  });
+  const importRows = locations && rows.map(({ ip, sheet, row }) => {
+    const location = locations.get(ip);
+    return location?.sheet === sheet && location.row === row ? location : { ip, sheet, row };
+  });
+  return { rows, importRows, coverage: workbookCoverage(rows.length, worksheet.identifiedRows, worksheet.unresolvedRows) };
+}
 function assertCandidateIdentities(source, candidates) {
-  const parsedTable = source.kind === "workbook" && ["batch", "markdown"].includes(source.import_format);
-  const locations = source.kind === "workbook" && (parsedTable || Array.isArray(source.import_candidates)) ? importSourceRows(source) : void 0;
-  if (parsedTable) {
-    const rows = candidates.map((asset) => {
-      const row = locations?.get(asset.ip);
-      if (!row || asset.findingId !== void 0) throw new Error(`IP ${asset.ip}\u6CA1\u6709\u6240\u9009\u6765\u6E90\u7684\u5B9E\u9645\u8BBE\u5907\u8BB0\u5F55`);
-      return row;
-    });
-    const identified = locations.size;
-    const unresolved = Array.isArray(source.import_audit?.skipped_rows) ? source.import_audit.skipped_rows.length : 0;
-    return { rows, importRows: rows, coverage: {
-      selected_rows: rows.length,
-      identified_address_rows: identified,
-      unselected_address_rows: identified - rows.length,
-      unresolved_rows: unresolved,
-      scope_complete: identified === rows.length && unresolved === 0
-    } };
+  if (source.kind === "workbook") {
+    if (["batch", "markdown"].includes(source.import_format)) {
+      const locations2 = importSourceRows(source);
+      const rows = candidates.map((asset) => {
+        const row = locations2.get(asset.ip);
+        if (!row || asset.findingId !== void 0) throw new Error(`IP ${asset.ip}\u6CA1\u6709\u6240\u9009\u6765\u6E90\u7684\u5B9E\u9645\u8BBE\u5907\u8BB0\u5F55`);
+        return row;
+      });
+      const skipped = Array.isArray(source.import_audit?.skipped_rows) ? source.import_audit.skipped_rows.length : 0;
+      return { rows, importRows: rows, coverage: workbookCoverage(rows.length, locations2.size, skipped) };
+    }
+    const locations = Array.isArray(source.import_candidates) ? importSourceRows(source) : void 0;
+    if (!source.taskId) return assertWorkbookCandidates(source, candidates, locations);
   }
   if (source.taskId) {
     assertDiscoveryCandidates(source, candidates);
-    return void 0;
+    return;
   }
-  const worksheetIPs = source.kind === "workbook" ? workbookAddressRows(source.sheets) : null;
-  const workbookRows = [];
-  const errorFor = (ip) => new Error(`IP ${ip}\u6CA1\u6709\u6240\u9009\u6765\u6E90\u7684\u5B9E\u9645\u8BBE\u5907\u8BB0\u5F55\uFF0C\u4E0D\u5141\u8BB8\u7528\u8303\u56F4\u3001\u6587\u4EF6\u540D\u6216\u5143\u6570\u636E\u8865\u9020\u8BBE\u5907`);
   for (const asset of candidates) {
     if (asset.findingId !== void 0) throw new Error("findingId\u9700\u8981\u771F\u5B9E\u7684\u53D1\u73B0\u4EFB\u52A1\u7ED1\u5B9A");
-    if (worksheetIPs) {
-      const rows = worksheetIPs.byIP.get(asset.ip) ?? [];
-      if (!rows.length) throw new Error(`IP ${asset.ip}\u6CA1\u6709\u6240\u9009\u6765\u6E90\u7684\u5B9E\u9645\u8BBE\u5907\u8BB0\u5F55\uFF1B\u8BF7\u6838\u5BF9\u5DE5\u4F5C\u8868\u9996\u4E2A\u975E\u7A7A\u884C\u7684\u552F\u4E00\u8BBE\u5907 IP \u5217\u53CA\u8BE5\u5217\u539F\u503C`);
-      if (rows.length !== 1) throw new Error(`IP ${asset.ip}\u5728\u8BBE\u5907\u5730\u5740\u5217\u91CD\u590D\uFF1A${rows.map((row) => `\u300C${row.sheet}\u300D\u7B2C${row.row}\u884C`).join("\u3001")}\uFF1B\u8BF7\u5148\u6838\u5BF9\u5E76\u4FEE\u6B63\u539F\u8868`);
-      workbookRows.push(rows[0]);
-      continue;
+    if (source.facts?.ip !== asset.ip || singleDiscoveryConnectivity(source.facts) !== "responded") {
+      throw new Error(`IP ${asset.ip}\u6CA1\u6709\u6240\u9009\u6765\u6E90\u7684\u5B9E\u9645\u8BBE\u5907\u8BB0\u5F55\uFF0C\u4E0D\u5141\u8BB8\u7528\u8303\u56F4\u3001\u6587\u4EF6\u540D\u6216\u5143\u6570\u636E\u8865\u9020\u8BBE\u5907`);
     }
-    const facts = source.facts;
-    if (facts?.ip !== asset.ip || singleDiscoveryConnectivity(facts) !== "responded") throw errorFor(asset.ip);
   }
-  if (!worksheetIPs) return void 0;
-  const remaining = worksheetIPs.identifiedRows - workbookRows.length;
-  const importRows = locations ? workbookRows.map(({ ip, sheet, row }) => {
-    const location = locations.get(ip);
-    return location?.sheet === sheet && location.row === row ? location : { ip, sheet, row };
-  }) : void 0;
-  return { rows: workbookRows, importRows, coverage: {
-    selected_rows: workbookRows.length,
-    identified_address_rows: worksheetIPs.identifiedRows,
-    unselected_address_rows: remaining,
-    unresolved_rows: worksheetIPs.unresolvedRows,
-    scope_complete: remaining === 0 && worksheetIPs.unresolvedRows === 0
-  } };
 }
 function applyInventoryEvidence(asset, baseline, resolution) {
   const { pending, skipped, conflicts, unverified } = resolution;
@@ -2657,6 +2653,16 @@ function applyInventoryEvidence(asset, baseline, resolution) {
   }
   skipped.push({ ip: asset.ip, name: row.hostname, assetId: String(assetId2), reason: "SOC\u53F0\u8D26\u552F\u4E00\u5339\u914D\uFF0C\u540D\u79F0\u548C\u7C7B\u578B\u4E00\u81F4", lookup_verified: true });
 }
+function excludeManagedCandidate(asset, finding, recorded, result) {
+  if (validAssetId(finding?.adoptedAssetId)) {
+    result.skipped.push({ ip: asset.ip, name: "", assetId: String(finding.adoptedAssetId), reason: "SOC\u53D1\u73B0\u8BB0\u5F55\u5DF2\u6807\u8BB0\u7EB3\u7BA1" });
+    return true;
+  }
+  const reason = finding?.adoptedAssetId ? "\u53D1\u73B0\u8BB0\u5F55\u7684\u767B\u8BB0\u8EAB\u4EFD\u65E0\u6CD5\u6838\u5B9E" : recorded.has(asset.ip) ? "\u540C\u4E00\u5730\u5740\u5728\u5DF2\u6838\u5B9E\u7684\u8303\u56F4\u53F0\u8D26\u4E2D\u6709\u767B\u8BB0\u8BB0\u5F55" : void 0;
+  if (!reason) return false;
+  result.unverified.push({ ip: asset.ip, name: asset.hostname ?? "", reason });
+  return true;
+}
 function resolvePreviewCandidates(source, candidates, taskId, managed, discoveredManaged) {
   const findings = findingsByAddress(source.facts);
   const findingsWithConflict = taskId ? discoveryConflicts(source.facts) : [];
@@ -2664,25 +2670,11 @@ function resolvePreviewCandidates(source, candidates, taskId, managed, discovere
   const selected = new Set(candidates.map((asset) => asset.ip));
   const observedManaged = taskId ? discoveredManaged.filter((row) => !selected.has(row.ip)) : [];
   const result = { pending: [], skipped: [...observedManaged], conflicts: [...findingsWithConflict], unverified: [] };
-  const { skipped, unverified } = result;
   const recorded = new Set(discoveredManaged.map((row) => row.ip));
-  const defer = (asset, reason) => unverified.push({ ip: asset.ip, name: asset.hostname ?? "", reason });
   for (const asset of candidates) {
     if (contested.has(asset.ip)) continue;
     const finding = findings.get(asset.ip)?.find((row) => sameSocId(row.findingId ?? row.id, asset.findingId));
-    if (validAssetId(finding?.adoptedAssetId)) {
-      skipped.push({ ip: asset.ip, name: "", assetId: String(finding.adoptedAssetId), reason: "SOC\u53D1\u73B0\u8BB0\u5F55\u5DF2\u6807\u8BB0\u7EB3\u7BA1" });
-      continue;
-    }
-    if (finding?.adoptedAssetId) {
-      defer(asset, "\u53D1\u73B0\u8BB0\u5F55\u7684\u767B\u8BB0\u8EAB\u4EFD\u65E0\u6CD5\u6838\u5B9E");
-      continue;
-    }
-    if (recorded.has(asset.ip)) {
-      defer(asset, "\u540C\u4E00\u5730\u5740\u5728\u5DF2\u6838\u5B9E\u7684\u8303\u56F4\u53F0\u8D26\u4E2D\u6709\u767B\u8BB0\u8BB0\u5F55");
-      continue;
-    }
-    applyInventoryEvidence(asset, managed?.get(asset.ip), result);
+    if (!excludeManagedCandidate(asset, finding, recorded, result)) applyInventoryEvidence(asset, managed?.get(asset.ip), result);
   }
   return { ...result, findings, candidateCount: (/* @__PURE__ */ new Set([...selected, ...observedManaged.map((row) => row.ip), ...contested])).size };
 }
@@ -2897,7 +2889,7 @@ async function readDiscoveryArtifact(runId, published, schema, read) {
   }
   const maximum = properties.limit.maximum;
   const limit = Number.isSafeInteger(maximum) && maximum >= 4 ? maximum : void 0;
-  const chunks = [], checksum = createHash3("sha256");
+  const chunks = [], checksum = createHash4("sha256");
   let offset = 0, advertisedSha256;
   while (offset < published.bytes) {
     const artifact = await read({ ...reference, offset, ...limit === void 0 ? {} : { limit } });

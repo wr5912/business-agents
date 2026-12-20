@@ -89,6 +89,73 @@ function checkSummary(kind, item) {
   return safeText(failureReason(item)) || s.message || statusText(s.status)
 }
 
+function observeRule(item, rules, addGap) {
+  const s = signal(item)
+  const asset = obj(item)
+  const facts = obj(obj(asset.facts).rule)
+  const ruleId = text(asset.ruleId ?? asset.rule_id ?? facts.id) || `connection:${rules.size + 1}`
+  const rule = rules.get(ruleId) ?? {
+    ruleId, name: safeText(text(asset.ruleName ?? facts.name)) || '未命名规则',
+    requirement: text(asset.ruleType ?? facts.ruleType) === 'FORBIDDEN' ? '应阻断'
+      : text(asset.ruleType) === 'REQUIRED' ? '应允许' : '规则要求待核实',
+    checks: [], status: 'normal', noMatch: true, abnormal: false, realGap: false,
+  }
+  const label = `${rule.name}（规则 ${ruleId}）`
+  const guidance = buildAdvice('reachability', item, label)
+  rule.checks.push(observation('reachability', asset, s, guidance))
+  rule.noMatch &&= NO_MATCH.has(s.reason) || s.status === 'not_applicable'
+  const gap = isRealGap('reachability', item)
+  if (s.status === 'abnormal') {
+    rule.abnormal = true
+    rule.status = 'abnormal'
+  } else if (gap) {
+    rule.realGap = true
+    if (rule.status !== 'abnormal') rule.status = 'unknown'
+  }
+  rules.set(ruleId, rule)
+  if (gap) addGap('规则', ruleId, label, s.message || s.reason || '规则读取或连接证据不完整', guidance.advice, guidance.verification)
+}
+
+function observation(kind, asset, outcome, guidance) {
+  return {
+    status: outcome.status, reason: outcome.reason, message: checkSummary(kind, asset),
+    evidence: asset, observedAt: text(asset.observed_at), advice: guidance.advice,
+    verification: guidance.verification, executionBoundary: guidance.executionBoundary, evidenceSummary: guidance.evidenceSummary,
+  }
+}
+
+function deviceGroup(kind, device, outcome, item) {
+  if (kind === 'status') {
+    device.online = outcome.online || 'unknown'
+    if (device.online === 'offline') return 'offline'
+    if (device.online !== 'online') return 'soc_unknown'
+  } else if (kind === 'baseline') {
+    device.baseline = outcome.reason === 'NO_TEMPLATE' || outcome.reason === 'NO_DATA' ? outcome.reason : outcome.status
+    if (outcome.reason === 'NO_TEMPLATE') return 'no_template'
+    if (outcome.reason === 'NO_DATA') return 'no_data'
+  } else if (kind === 'vulnerabilities') {
+    device.vulnerabilities += findingCount(item)
+    if (device.vulnerabilities > 0) return 'vulnerabilities'
+  }
+}
+
+const deviceGapReasons = {
+  status: 'SOC状态读取失败或未执行', baseline: '基线读取失败或结论缺失',
+  vulnerabilities: '漏洞数据读取失败或未执行',
+}
+
+function observeDevice(kind, item, device, addGroup, addGap) {
+  const asset = obj(item)
+  const s = signal(item)
+  const guidance = buildAdvice(kind, item, device.label)
+  device.checks.push({ kind, ...observation(kind, asset, s, guidance) })
+  const group = deviceGroup(kind, device, s, item)
+  if (group) addGroup(group, item, kind)
+  if (group === 'no_template' || group === 'no_data' || !isRealGap(kind, item)) return
+  const assetKey = asset.assetId ?? asset.asset_id ?? ipOf(item)
+  addGap('设备', assetKey, device.label, s.message || deviceGapReasons[kind] || '检查读取失败或结论缺失', guidance.advice, guidance.verification)
+}
+
 export function buildInspectionCard(result) {
   const raw = obj(result)
   const runId = text(raw.run_id ?? raw.runId)
@@ -125,39 +192,12 @@ export function buildInspectionCard(result) {
   for (const { kind: kindName, source } of sectionMap) {
     if (!Array.isArray(source.items)) { missingSections++; addGap('维度', kindName, '检查维度', '未返回检查明细数组'); continue }
     for (const item of source.items) {
-      const s = signal(item), asset = obj(item)
+      const asset = obj(item)
       if (kindName === 'reachability' || asset.ruleId != null || asset.rule_id != null) {
-        const rid = text(asset.ruleId ?? asset.rule_id ?? obj(obj(asset.facts).rule).id) || `connection:${rules.size + 1}`
-        const rule = rules.get(rid) ?? { ruleId: rid, name: safeText(text(asset.ruleName ?? obj(obj(asset.facts).rule).name)) || '未命名规则', requirement: text(asset.ruleType ?? obj(obj(asset.facts).rule).ruleType) === 'FORBIDDEN' ? '应阻断' : text(asset.ruleType) === 'REQUIRED' ? '应允许' : '规则要求待核实', checks: [], status: 'normal', noMatch: true, abnormal: false, realGap: false }
-        const guidance = buildAdvice('reachability', item, `${rule.name}（规则 ${rid}）`)
-        rule.checks.push({ status: s.status, reason: s.reason, message: checkSummary('reachability', item), evidence: obj(asset), observedAt: text(asset.observed_at), advice: guidance.advice, verification: guidance.verification, executionBoundary: guidance.executionBoundary, evidenceSummary: guidance.evidenceSummary })
-        if (NO_MATCH.has(s.reason) || s.status === 'not_applicable') {
-          rule.noMatch = rule.noMatch && (NO_MATCH.has(s.reason) || s.status === 'not_applicable')
-        } else rule.noMatch = false
-        if (s.status === 'abnormal') { rule.abnormal = true; rule.status = 'abnormal' }
-        else if (s.status === 'failed' || isRealGap('reachability', item)) { rule.realGap = true; if (rule.status !== 'abnormal') rule.status = 'unknown' }
-        rules.set(rid, rule)
-        if (isRealGap('reachability', item)) addGap('规则', rid, `${rule.name}（规则 ${rid}）`, s.message || s.reason || '规则读取或连接证据不完整', guidance.advice, guidance.verification)
-        continue
+        observeRule(item, rules, addGap)
+      } else {
+        observeDevice(kindName, item, ensureDevice(item), addGroup, addGap)
       }
-      const device = ensureDevice(item)
-      const guidance = buildAdvice(kindName, item, device.label)
-      device.checks.push({ kind: kindName, status: s.status, reason: s.reason, message: checkSummary(kindName, item), evidence: obj(asset), observedAt: text(asset.observed_at), advice: guidance.advice, verification: guidance.verification, executionBoundary: guidance.executionBoundary, evidenceSummary: guidance.evidenceSummary })
-      if (kindName === 'status') {
-        device.online = s.online || 'unknown'
-        if (device.online === 'offline') addGroup('offline', item, kindName)
-        else if (device.online !== 'online') addGroup('soc_unknown', item, kindName)
-        if (isRealGap('status', item)) addGap('设备', asset.assetId ?? asset.asset_id ?? ipOf(item) ?? nameOf(item), device.label, s.message || 'SOC状态读取失败或未执行', guidance.advice, guidance.verification)
-      } else if (kindName === 'baseline') {
-        device.baseline = s.reason === 'NO_TEMPLATE' ? 'NO_TEMPLATE' : s.reason === 'NO_DATA' ? 'NO_DATA' : s.status
-        if (s.reason === 'NO_TEMPLATE') addGroup('no_template', item, kindName)
-        else if (s.reason === 'NO_DATA') addGroup('no_data', item, kindName)
-        else if (isRealGap('baseline', item)) addGap('设备', asset.assetId ?? asset.asset_id ?? ipOf(item) ?? nameOf(item), device.label, s.message || '基线读取失败或结论缺失', guidance.advice, guidance.verification)
-      } else if (kindName === 'vulnerabilities') {
-        device.vulnerabilities += findingCount(item)
-        if (device.vulnerabilities > 0) addGroup('vulnerabilities', item, kindName)
-        if (isRealGap('vulnerabilities', item)) addGap('设备', asset.assetId ?? asset.asset_id ?? ipOf(item) ?? nameOf(item), device.label, s.message || '漏洞数据读取失败或未执行', guidance.advice, guidance.verification)
-      } else if (isRealGap(kindName, item)) addGap('设备', asset.assetId ?? asset.asset_id ?? ipOf(item) ?? nameOf(item), device.label, s.message || '检查读取失败或结论缺失', guidance.advice, guidance.verification)
     }
   }
 

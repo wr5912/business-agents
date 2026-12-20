@@ -48,7 +48,7 @@ function fixture({ path = paths([['asset:11']]), directory = template(body([mapp
       assert.fail(`unexpected read: ${group} / ${operation}`)
     },
   }
-  apply({ tools: { register(value) { assert.equal(tool, undefined); tool = value } }, mcpSessionManager: manager })
+  apply({ tools: { register(value) { assert.equal(tool, undefined); tool = value } }, mcpSessionManager: manager }, { catalogOnly: true })
   return { tool, calls, lists, exec, run: (args = query) => tool.execute(args, exec) }
 }
 

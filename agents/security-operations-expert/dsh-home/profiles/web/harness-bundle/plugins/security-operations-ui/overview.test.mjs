@@ -78,6 +78,35 @@ function createOverviewFixture(t) {
     ctx, start, close, invoke, read, readNotifications }
 }
 
+test('通知存储打开失败时关闭此前已打开的概览存储', async t => {
+  const { ctx, start, handlers } = createOverviewFixture(t)
+  const open = ctx.storageDomain.open
+  const closed = []
+  ctx.storageDomain.open = async spec => {
+    if (spec.name === 'security_operations_notifications') throw new Error('通知存储未就绪')
+    const domain = await open(spec)
+    return { ...domain, close: async () => { closed.push(spec.name); await domain.close() } }
+  }
+  await assert.rejects(start(), /通知存储未就绪/u)
+  assert.deepEqual(closed, ['security_operations_overview'])
+  assert.equal(handlers.size, 0)
+})
+
+test('后续路由注册失败时注销已注册路由和原生事件监听', async t => {
+  const { ctx, start, handlers } = createOverviewFixture(t)
+  const register = ctx.webServer.register
+  const registeredPaths = new Set()
+  ctx.webServer.register = options => {
+    if (options.path.endsWith('/overview')) throw new Error('概览路由注册失败')
+    const unregister = register(options)
+    registeredPaths.add(options.path)
+    return () => { unregister(); registeredPaths.delete(options.path) }
+  }
+  await assert.rejects(start(), /概览路由注册失败/u)
+  assert.equal(registeredPaths.size, 0)
+  assert.equal(handlers.size, 0)
+})
+
 test('概览按会话汇总活动并处理失败和注销', async (t) => {
   assert(inject.includes('mcpSessionManager'), '原生服务依赖必须声明，避免启动后查询不可用')
   const { records, activities, handlers, ctx, start, close, invoke, read } = createOverviewFixture(t)
