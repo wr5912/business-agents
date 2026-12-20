@@ -42,6 +42,16 @@
         "xlsx-xml.mjs",
         "zip-reader.mjs"
       ]
+    },
+    {
+      "checksums": "dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/security-report-card.SHA256SUMS",
+      "files": [
+        "advice.d.mts",
+        "advice.mjs",
+        "client.entry.js",
+        "client.js",
+        "model.mjs"
+      ]
     }
   ]
 }

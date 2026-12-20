@@ -45,6 +45,11 @@ screenshots/
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-extract.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-xml.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/zip-reader.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/advice.d.mts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/advice.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/client.entry.js
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/client.js
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/model.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/mcp-tool-identity.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/model-output-budget.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/policy-addresses.mjs
@@ -70,6 +75,11 @@ screenshots/
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-extract.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-xml.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/zip-reader.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/advice.d.mts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/advice.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/client.entry.js
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/client.js
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/model.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/mcp-tool-identity.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/model-output-budget.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/policy-addresses.mjs

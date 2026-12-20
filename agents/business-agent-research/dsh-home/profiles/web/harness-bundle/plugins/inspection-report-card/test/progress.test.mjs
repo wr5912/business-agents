@@ -2,23 +2,22 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFile } from 'node:fs/promises'
 import vm from 'node:vm'
-import * as model from '../model.mjs'
-import { safeEvidenceJson } from '../advice.mjs'
 import { apply } from '../../security-report-runtime.ts'
 
 // Only React's host rendering boundary is replaced; execute the real client
 // registration, payload parser and component with native-shaped tool blocks.
 async function components() {
   let registration
-  const entries = new Map(), effects = []
+  const entries = new Map(), effects = [], hooks = []
   const React = {
-    createElement: (type, props, ...children) => ({ type, props: props || {}, children }),
-    useMemo: fn => fn(), useState: value => [value, () => {}],
-    useRef: value => ({ current: value }), useEffect: fn => effects.push(fn),
+    createElement: (type, props, ...children) => typeof type === 'function' ? type(props || {}) : ({ type, props: props || {}, children }),
+    useMemo(fn) { hooks.push('memo'); return fn() },
+    useState(value) { hooks.push('state'); return [value, () => {}] },
+    useRef(value) { hooks.push('ref'); return { current: value } },
+    useEffect(fn) { hooks.push('effect'); effects.push(fn) },
   }
-  const source = await readFile(new URL('../client.entry.js', import.meta.url), 'utf8')
-  vm.runInNewContext(source.replace(/^import[^\n]*\n/gm, ''), {
-    ...model, safeEvidenceJson,
+  const bundle = await readFile(new URL('../client.js', import.meta.url), 'utf8')
+  vm.runInNewContext(bundle, {
     window: { __ModuleLoader__: { load: value => { registration = value } } },
     document: { getElementById: () => ({}), querySelectorAll: () => [], body: {} },
     MutationObserver: class { observe() {} disconnect() {} },
@@ -28,7 +27,7 @@ async function components() {
       inject: (_slot, fn) => fn(), register: (options, component) => { entries.set(options.key || options.id, component); return () => {} },
     },
   })
-  return { entries, effects }
+  return { entries, effects, hooks }
 }
 const nodes = tree => tree && typeof tree === 'object' ? [tree, ...(tree.children || []).flat(Infinity).flatMap(nodes)] : []
 const text = tree => typeof tree === 'string' ? tree : (tree?.props?.dangerouslySetInnerHTML?.__html || '').replace(/<[^>]*>/g, '') + (tree?.children || []).flat(Infinity).map(text).join('')
@@ -64,6 +63,18 @@ test('existing individual baseline tool reports retain their original detail vie
   const { entries } = await components()
   const tree = render(entries, 'inspection_baseline', 'completed')
   assert.ok(nodes(tree).some(node => node.props.className === 'dsh-inspection-card'))
+})
+
+test('单项巡检从执行中切换到结果时保持 React Hook 顺序', async () => {
+  const { entries, hooks } = await components()
+  const toolName = 'inspection_baseline'
+  const pending = entries.get(toolName)({ toolName, phase: 'call' })
+  assert.match(text(pending), /正在执行巡检/)
+  const pendingHooks = hooks.splice(0)
+  const completed = render(entries, toolName, 'completed')
+  assert.ok(nodes(completed).some(node => node.props['data-run-id'] === 'run-original'))
+  assert.ok(pendingHooks.length > 0)
+  assert.deepEqual(hooks, pendingHooks)
 })
 
 test('fault native-card delivery guidance avoids an additional introduction outside the report', () => {
