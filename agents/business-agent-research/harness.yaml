@@ -87,13 +87,21 @@ asset_builds:
       - path: dsh-home/profiles/web/harness-bundle/plugins/asset-workbook.d.mts
         sha256: c32d658aeb5d00f3dc0a2885b21da3f93973ae45ec9e1e53863008b5561c6ae8
       - path: dsh-home/profiles/web/harness-bundle/plugins/asset-workbook.mjs
-        sha256: b425914376da8ffd46bd994d2e6a369ba71ede9fb2e0c28619e778c89823981b
+        sha256: 028c3cfd4dd528755ac6ed7eb76e4b5abc432b410948fb0b1fa01a4bc9da1611
+      - path: dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/asset-delimited-table.mjs
+        sha256: 8c03f694afe70e6bffacad7c9f8315e88ac263aaea83d0ab102a9ad492054839
+      - path: dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/asset-import-rows.mjs
+        sha256: 32ef9628a4f72fee966d58c8e7672068d398dfad2efabffcebc47d0758836dda
+      - path: dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/workbook-contract.mjs
+        sha256: bcd63fc4877cf01bb023069031c3de85395eeedc6b6c1193d0ede6da5b1ccc1c
+      - path: dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-coverage.mjs
+        sha256: 9cc2a8531976ec4cccb872515da8b7c9d8bef24d93097dbb6bf68450854b88f7
       - path: dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-extract.mjs
         sha256: 4f7e4beb4ac3abc732fd9f6c841669daefce5fe8b16bc35f0f2fe913b9b1555b
       - path: dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-xml.mjs
         sha256: 4ff11ea532b0b37e1deb2b1cc3b49f165230a10ed4bb58c9e009fc4d0249561c
       - path: dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/zip-reader.mjs
-        sha256: 7d520612648206d520a53ec352faf23e2d149710cbf148127f3fb445395ddee9
+        sha256: 1de6f431f6390b6819c3643381d2387fa6386e2dc66457e78a8ed21ff52bf36b
       - path: dsh-home/profiles/web/harness-bundle/plugins/business-html.d.mts
         sha256: 9a63177666704154cc48c7f82a1050bbde13701706af6b7c404d60e436516a2a
       - path: dsh-home/profiles/web/harness-bundle/plugins/business-html.mjs
@@ -108,7 +116,7 @@ asset_builds:
         sha256: 9bb054ddb2232cf0155f8c8dacc3a366cf993cf7f2a9bf74b242a3448279d325
       - path: dsh-home/profiles/web/harness-bundle/plugins/security-report-source.mjs
         sha256: 1b94eeb70a8fc31179146183d7f99d8b151890615e5b4ea8d1f825574a86e257
-    source_sha256: 1fb687df5144aab86b03d437b90eb4f7b2a6dba9b1ca0123c3ff46ab3a75657f
+    source_sha256: f0252e2ab4401f376298de40cb94713a190c8473b81891072233a48190dc1f7c
     platform_sources:
       - path: packages/host/hep-context/contracts/dsh-runtime.ts
         sha256: 5ba86227e5e98cd7d7ed4cf120e2d0b2ccc599514d48f5b7746f24d78eaef57b
@@ -125,5 +133,5 @@ asset_builds:
       - node:zlib
       - node:fs
       - node:module
-    build_digest: 6c64eb5bb5050873f1d435501f9ca8d0c85da7a64c1d9ea3bb7589f266178161
-    esm_sha256: 940ea88859716ccf5950058a531d521daed7de7907c470c57bb2dca259e57e0e
+    build_digest: 3c02b2795260b5b46e3b4d3141eb7044a21d02884d892798a6403a1a9cc99bbc
+    esm_sha256: a4788c917c3fa823f78d2048abd918060d469895db31ec6e46deb70aed34dd62

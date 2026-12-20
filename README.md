@@ -43,4 +43,4 @@ python3 tools/check_agents.py
 
 `pnpm build` 构建安全运营报告插件，`pnpm check:build` 核对生成产物。
 
-安全运营与研究智能体共用 `@hep-business/security-operations-common@0.1.3`。各自的 `plugins/artifacts.json` 为共用运行模块和工作簿读取模块分别固定 SHA-256。托管与独立部署按摘要装载这些文件。在已有对应制品的开发工作区，执行 `hep deploy agent-artifacts --source business:<agent-id> --mode prepare` 准备本地测试需要的文件。
+安全运营与研究智能体共用 `@hep-business/security-operations-common@0.1.4`。各自的 `plugins/artifacts.json` 为共用运行模块和工作簿读取模块分别固定 SHA-256。托管与独立部署按摘要装载这些文件。在已有对应制品的开发工作区，执行 `hep deploy agent-artifacts --source business:<agent-id> --mode prepare` 准备本地测试需要的文件。

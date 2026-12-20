@@ -1,6 +1,6 @@
 // dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts
 import { createHash as createHash4, randomUUID } from "node:crypto";
-import { isIP as isIP3 } from "node:net";
+import { isIP as isIP4 } from "node:net";
 import { mkdir, readFile, rename, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
@@ -8,7 +8,6 @@ import { setTimeout as delay } from "node:timers/promises";
 // dsh-home/profiles/web/harness-bundle/plugins/asset-workbook.mjs
 import { createHash } from "node:crypto";
 import { execFile } from "node:child_process";
-import { isIP } from "node:net";
 import { fileURLToPath } from "node:url";
 
 // dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/zip-reader.mjs
@@ -62,16 +61,16 @@ function decodeEntities(text3) {
 function stripTags(text3) {
   return decodeEntities(text3.replace(/<[^>]*>/g, ""));
 }
-function readZipEntries(buffer, limits) {
-  if (buffer.length < 22) throw new ExtractError("not_a_zip", "\u9644\u4EF6\u4E0D\u662F\u6709\u6548\u7684 xlsx/zip \u6587\u4EF6");
-  let eocd = -1;
+function zipDirectoryEnd(buffer) {
   const stop = Math.max(0, buffer.length - 22 - 65535);
   for (let index = buffer.length - 22; index >= stop; index -= 1) {
-    if (buffer.readUInt32LE(index) === EOCD_SIG) {
-      eocd = index;
-      break;
-    }
+    if (buffer.readUInt32LE(index) === EOCD_SIG && index + 22 + buffer.readUInt16LE(index + 20) === buffer.length) return index;
   }
+  return -1;
+}
+function readZipEntries(buffer, limits) {
+  if (buffer.length < 22) throw new ExtractError("not_a_zip", "\u9644\u4EF6\u4E0D\u662F\u6709\u6548\u7684 xlsx/zip \u6587\u4EF6");
+  const eocd = zipDirectoryEnd(buffer);
   if (eocd < 0) throw new ExtractError("not_a_zip", "\u672A\u627E\u5230 zip \u7ED3\u5C3E\u8BB0\u5F55\uFF0C\u65E0\u6CD5\u89E3\u6790\u9644\u4EF6");
   const entryCount = buffer.readUInt16LE(eocd + 10);
   if (entryCount > limits.maxEntries) {
@@ -291,7 +290,7 @@ function extractWorkbook(buffer, options = {}) {
   return { sheets, issues, features };
 }
 
-// dsh-home/profiles/web/harness-bundle/plugins/asset-workbook.mjs
+// dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/workbook-contract.mjs
 var ASSET_WORKBOOK_LIMITS = Object.freeze({
   ...LIMITS,
   maxOutputRows: 200,
@@ -306,7 +305,6 @@ var ASSET_WORKBOOK_MANAGED_LIMITS = Object.freeze({
   maxImportCandidates: 4096,
   maxTotalInputBytes: 32 * 1024 * 1024
 });
-var ID_PATTERN = /^sha256:[0-9a-f]{64}$/;
 var record = (value) => value !== null && typeof value === "object" && !Array.isArray(value);
 var nonempty = (value) => typeof value === "string" && value.length > 0;
 var fail = (code, message) => {
@@ -320,274 +318,6 @@ var AssetWorkbookError = class extends Error {
     Object.assign(this, diagnostics);
   }
 };
-function requireAssetRootAgent(exec) {
-  const agent = exec?.agent;
-  const session = agent?.session;
-  const header = session?.header;
-  if (!record(agent) || !record(session) || !record(header) || !nonempty(agent.id) || !nonempty(session.id) || !nonempty(header.id) || agent.id !== session.id || header.id !== session.id || header.version !== 4 || !Number.isSafeInteger(header.createdAt) || header.createdAt < 0 || typeof header.isSeeded !== "boolean" || (header.delegationDepth ?? 0) !== 0 || header.delegationDepth !== void 0 && !Number.isSafeInteger(header.delegationDepth) || header.origin !== void 0 || typeof session.snapshotEvents !== "function") {
-    fail("ROOT_AGENT_REQUIRED", "\u9644\u4EF6\u53EA\u80FD\u7531\u8EAB\u4EFD\u5B8C\u6574\u4E14\u53EF\u6838\u5B9E\u7684\u5F53\u524D\u4E3B Agent \u8BFB\u53D6\u3002");
-  }
-  return agent;
-}
-function collectAssetFileAttachments(events) {
-  if (!Array.isArray(events)) fail("SESSION_UNREADABLE", "\u4E0D\u80FD\u6838\u5B9E\u5F53\u524D\u4F1A\u8BDD\u7684\u9644\u4EF6\u7ED1\u5B9A\u3002");
-  const found = /* @__PURE__ */ new Map();
-  for (const event of events) {
-    if (event?.type !== "user/message" || event.data?.source?.kind !== "user") continue;
-    const content = event.data?.content;
-    if (!Array.isArray(content)) continue;
-    for (const block of content) {
-      if (block?.type !== "file") continue;
-      const ref = block.attachment;
-      if (!record(ref) || typeof ref.attachmentId !== "string" || !ID_PATTERN.test(ref.attachmentId) || !nonempty(ref.name) || Buffer.byteLength(ref.name, "utf8") > 255 || /[/\\\u0000-\u001f\u007f<>:"|?*]/u.test(ref.name) || /[. ]$/u.test(ref.name) || ref.name === "." || ref.name === ".." || !Number.isSafeInteger(ref.bytes) || ref.bytes < 0) {
-        fail("INVALID_FILE_REFERENCE", "\u5F53\u524D\u4F1A\u8BDD\u542B\u65E0\u6548\u7684\u76F4\u63A5\u6587\u4EF6\u9644\u4EF6\u5F15\u7528\uFF0C\u4E0D\u80FD\u7EE7\u7EED\u8BFB\u53D6\u3002");
-      }
-      const prior = found.get(ref.attachmentId);
-      if (prior && (prior.name !== ref.name || prior.bytes !== ref.bytes)) {
-        fail("AMBIGUOUS_FILE_REFERENCE", "\u540C\u4E00\u9644\u4EF6\u6807\u8BC6\u5B58\u5728\u4E0D\u540C\u767B\u8BB0\u4FE1\u606F\uFF0C\u4E0D\u80FD\u786E\u5B9A\u8BFB\u53D6\u5BF9\u8C61\u3002");
-      }
-      found.set(ref.attachmentId, { attachmentId: ref.attachmentId, name: ref.name, bytes: ref.bytes });
-    }
-  }
-  return found;
-}
-function canonicalZipPath(name2) {
-  if (!nonempty(name2) || /[\\:\u0000-\u001f\u007f]/u.test(name2) || name2.startsWith("/")) {
-    fail("UNSAFE_ZIP_PATH", "\u9644\u4EF6\u5305\u542B\u975E\u6B63\u89C4\u6216\u4E0D\u5B89\u5168\u7684 ZIP \u8DEF\u5F84\u3002");
-  }
-  const leaf = name2.endsWith("/") ? name2.slice(0, -1) : name2;
-  if (!leaf || leaf.split("/").some((part) => !part || part === "." || part === "..")) {
-    fail("UNSAFE_ZIP_PATH", "\u9644\u4EF6\u5305\u542B\u76EE\u5F55\u7A7F\u8D8A\u6216\u975E\u6B63\u89C4 ZIP \u8DEF\u5F84\u3002");
-  }
-  return leaf.normalize("NFC").toLowerCase();
-}
-function requireExtraFields(buffer, start, length) {
-  const end = start + length;
-  let cursor = start;
-  while (cursor < end) {
-    if (cursor + 4 > end) fail("INVALID_ZIP", "ZIP \u6269\u5C55\u5B57\u6BB5\u635F\u574F\u3002");
-    const tag = buffer.readUInt16LE(cursor);
-    const size = buffer.readUInt16LE(cursor + 2);
-    if (tag === 1) fail("UNSUPPORTED_ZIP", "\u4E0D\u652F\u6301 ZIP64 \u5DE5\u4F5C\u7C3F\u3002");
-    cursor += 4 + size;
-    if (cursor > end) fail("INVALID_ZIP", "ZIP \u6269\u5C55\u5B57\u6BB5\u8D8A\u754C\u3002");
-  }
-}
-function validateAssetWorkbookZip(buffer) {
-  if (!Buffer.isBuffer(buffer) || buffer.length < 22) fail("INVALID_ZIP", "\u9644\u4EF6\u4E0D\u662F\u6709\u6548\u7684 xlsx \u5DE5\u4F5C\u7C3F\u3002");
-  if (buffer.length > LIMITS.maxBytes) fail("FILE_LIMIT", "\u9644\u4EF6\u8D85\u8FC7 5 MiB \u8BFB\u53D6\u4E0A\u9650\u3002");
-  let eocd = -1;
-  for (let at = buffer.length - 22; at >= Math.max(0, buffer.length - 22 - 65535); at--) {
-    if (buffer.readUInt32LE(at) === 101010256 && at + 22 + buffer.readUInt16LE(at + 20) === buffer.length) {
-      eocd = at;
-      break;
-    }
-  }
-  if (eocd < 0) fail("INVALID_ZIP", "ZIP \u7ED3\u5C3E\u8BB0\u5F55\u4E0D\u5B8C\u6574\u3002");
-  const count = buffer.readUInt16LE(eocd + 10);
-  const centralSize = buffer.readUInt32LE(eocd + 12);
-  const centralStart = buffer.readUInt32LE(eocd + 16);
-  if (buffer.readUInt16LE(eocd + 4) !== 0 || buffer.readUInt16LE(eocd + 6) !== 0 || buffer.readUInt16LE(eocd + 8) !== count || count === 0 || count > LIMITS.maxEntries || count === 65535 || centralSize === 4294967295 || centralStart === 4294967295 || centralStart + centralSize !== eocd) {
-    fail("ZIP_LIMIT_OR_STRUCTURE", "ZIP \u5206\u5377\u3001\u6761\u76EE\u6570\u91CF\u6216\u4E2D\u592E\u76EE\u5F55\u4E0D\u7B26\u5408\u53D7\u63A7\u5DE5\u4F5C\u7C3F\u8981\u6C42\u3002");
-  }
-  const entries = readZipEntries(buffer, LIMITS);
-  const names = /* @__PURE__ */ new Set();
-  const ranges = [];
-  let cursor = centralStart;
-  for (const entry of entries) {
-    if (cursor + 46 > eocd || buffer.readUInt32LE(cursor) !== 33639248) fail("INVALID_ZIP", "ZIP \u4E2D\u592E\u76EE\u5F55\u635F\u574F\u3002");
-    const flags = buffer.readUInt16LE(cursor + 8);
-    const crc = buffer.readUInt32LE(cursor + 16);
-    const nameLength = buffer.readUInt16LE(cursor + 28);
-    const extraLength = buffer.readUInt16LE(cursor + 30);
-    const commentLength = buffer.readUInt16LE(cursor + 32);
-    const next = cursor + 46 + nameLength + extraLength + commentLength;
-    if (next > eocd || buffer.readUInt16LE(cursor + 34) !== 0) fail("INVALID_ZIP", "ZIP \u6761\u76EE\u8D8A\u754C\u6216\u6765\u81EA\u5176\u4ED6\u5206\u5377\u3002");
-    const nameBytes = buffer.subarray(cursor + 46, cursor + 46 + nameLength);
-    if (!Buffer.from(entry.name, "utf8").equals(nameBytes)) fail("UNSUPPORTED_ZIP", "ZIP \u6587\u4EF6\u540D\u4E0D\u662F\u89C4\u8303 UTF-8\u3002");
-    const key = canonicalZipPath(entry.name);
-    if (names.has(key)) fail("DUPLICATE_ZIP_PATH", "ZIP \u5305\u542B\u91CD\u590D\u6216\u7B49\u4EF7\u8DEF\u5F84\uFF0C\u4E0D\u80FD\u786E\u5B9A\u552F\u4E00\u6570\u636E\u3002");
-    names.add(key);
-    if ((flags & ~2062) !== 0 || ![0, 8].includes(entry.method)) fail("UNSUPPORTED_ZIP", "ZIP \u542B\u52A0\u5BC6\u6216\u4E0D\u652F\u6301\u7684\u538B\u7F29\u7279\u6027\u3002");
-    if (entry.name.endsWith("/") && (entry.compressedSize !== 0 || entry.uncompressedSize !== 0)) {
-      fail("INVALID_ZIP", "ZIP \u76EE\u5F55\u6761\u76EE\u4E0D\u5E94\u643A\u5E26\u6570\u636E\u3002");
-    }
-    requireExtraFields(buffer, cursor + 46 + nameLength, extraLength);
-    const local = entry.localOffset;
-    if (local + 30 > centralStart || buffer.readUInt32LE(local) !== 67324752) fail("INVALID_ZIP", "ZIP \u672C\u5730\u5934\u635F\u574F\u3002");
-    const localNameLength = buffer.readUInt16LE(local + 26);
-    const localExtraLength = buffer.readUInt16LE(local + 28);
-    const dataStart = local + 30 + localNameLength + localExtraLength;
-    let end = dataStart + entry.compressedSize;
-    if (end > centralStart || buffer.readUInt16LE(local + 6) !== flags || buffer.readUInt16LE(local + 8) !== entry.method || !buffer.subarray(local + 30, local + 30 + localNameLength).equals(nameBytes)) {
-      fail("INVALID_ZIP", "ZIP \u672C\u5730\u5934\u4E0E\u4E2D\u592E\u76EE\u5F55\u4E0D\u4E00\u81F4\u6216\u6570\u636E\u8D8A\u754C\u3002");
-    }
-    requireExtraFields(buffer, local + 30 + localNameLength, localExtraLength);
-    const localValues = [buffer.readUInt32LE(local + 14), buffer.readUInt32LE(local + 18), buffer.readUInt32LE(local + 22)];
-    const declared = [crc, entry.compressedSize, entry.uncompressedSize];
-    if (localValues.some((value, index) => value !== declared[index] && (!(flags & 8) || value !== 0))) {
-      fail("INVALID_ZIP", "ZIP \u672C\u5730\u5927\u5C0F\u6216\u6821\u9A8C\u5B57\u6BB5\u4E0E\u4E2D\u592E\u76EE\u5F55\u4E0D\u4E00\u81F4\u3002");
-    }
-    if (flags & 8) {
-      if (end + 12 > centralStart) fail("INVALID_ZIP", "ZIP \u6570\u636E\u63CF\u8FF0\u7B26\u7F3A\u5931\u3002");
-      const descriptor = buffer.readUInt32LE(end) === 134695760 ? end + 4 : end;
-      if (descriptor + 12 > centralStart || declared.some((value, index) => buffer.readUInt32LE(descriptor + index * 4) !== value)) {
-        fail("INVALID_ZIP", "ZIP \u6570\u636E\u63CF\u8FF0\u7B26\u4E0E\u4E2D\u592E\u76EE\u5F55\u4E0D\u4E00\u81F4\u3002");
-      }
-      end = descriptor + 12;
-    }
-    ranges.push({ start: local, end });
-    cursor = next;
-  }
-  if (cursor !== eocd) fail("INVALID_ZIP", "ZIP \u4E2D\u592E\u76EE\u5F55\u957F\u5EA6\u4E0D\u4E00\u81F4\u3002");
-  ranges.sort((left, right) => left.start - right.start);
-  for (let index = 1; index < ranges.length; index++) {
-    if (ranges[index].start < ranges[index - 1].end) fail("OVERLAPPING_ZIP_ENTRIES", "ZIP \u6761\u76EE\u6570\u636E\u5B58\u5728\u91CD\u53E0\u6216\u91CD\u590D\u5F15\u7528\u3002");
-  }
-  const contents = /* @__PURE__ */ new Map();
-  let total = 0;
-  for (const entry of entries) {
-    const bytes = readEntry(buffer, entry, LIMITS);
-    if (bytes.length > LIMITS.maxEntryUncompressed || bytes.length !== entry.uncompressedSize) {
-      fail("ZIP_SIZE_MISMATCH", "ZIP \u5B9E\u9645\u5C55\u5F00\u5927\u5C0F\u4E0E\u58F0\u660E\u4E0D\u4E00\u81F4\u6216\u8D85\u8FC7\u5355\u6761 16 MiB \u4E0A\u9650\u3002");
-    }
-    total += bytes.length;
-    if (total > LIMITS.maxTotalUncompressed) fail("ZIP_TOTAL_LIMIT", "ZIP \u5B9E\u9645\u5C55\u5F00\u603B\u91CF\u8D85\u8FC7 32 MiB\u3002");
-    contents.set(entry.name, bytes);
-  }
-  return { entries, contents, total_uncompressed_bytes: total };
-}
-function checkedXml(bytes, theme) {
-  const xml = bytes.toString("utf8");
-  const unsupportedEntity = theme ? /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);)/u : /&(?!(?:amp|lt|gt|quot|apos|#\d+);)/u;
-  if (!Buffer.from(xml, "utf8").equals(bytes) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(xml) || /<!|\s[\w:.-]+\s*=\s*'/i.test(xml) || /<\?xml\b[^>]*encoding="(?!utf-8"|utf8")[^"]*"/i.test(xml) || unsupportedEntity.test(xml)) {
-    fail("UNSUPPORTED_XML", "\u5DE5\u4F5C\u7C3F\u542B\u5F53\u524D\u89E3\u6790\u5668\u4E0D\u652F\u6301\u7684 XML \u8868\u793A\uFF1B\u8BF7\u53E6\u5B58\u4E3A\u6807\u51C6 xlsx \u540E\u91CD\u8BD5\u3002");
-  }
-  for (const match of xml.matchAll(/&#(\d+|x([\da-fA-F]+));/g)) {
-    const point = match[2] === void 0 ? Number(match[1]) : Number.parseInt(match[2], 16);
-    if (!Number.isSafeInteger(point) || point > 1114111 || point >= 55296 && point <= 57343 || point < 32 && ![9, 10, 13].includes(point) || point === 65534 || point === 65535) {
-      fail("INVALID_XML", "\u5DE5\u4F5C\u7C3F\u542B\u65E0\u6548 XML \u5B57\u7B26\u5F15\u7528\u3002");
-    }
-  }
-  const stack = [];
-  const tokens = /<\?xml\b[^>]*\?>|<\/?[A-Za-z_][\w:.-]*(?:\s+[\w:.-]+\s*=\s*"[^"<]*")*\s*\/?>/g;
-  let cursor = 0;
-  let roots = 0;
-  for (const match of xml.matchAll(tokens)) {
-    const gap = xml.slice(cursor, match.index);
-    if (gap.includes("<") || !stack.length && gap.trim()) fail("INVALID_XML", "\u5DE5\u4F5C\u7C3F XML \u7ED3\u6784\u4E0D\u5B8C\u6574\u3002");
-    const tag = match[0];
-    if (tag.startsWith("<?")) {
-      if (roots || cursor !== 0) fail("INVALID_XML", "XML \u58F0\u660E\u4F4D\u7F6E\u65E0\u6548\u3002");
-    } else {
-      const name2 = /^<\/?([\w:.-]+)/.exec(tag)[1];
-      if (tag.startsWith("</")) {
-        if (!/^<\/[\w:.-]+\s*>$/.test(tag) || stack.pop() !== name2) fail("INVALID_XML", "XML \u6807\u7B7E\u4E0D\u5339\u914D\u3002");
-      } else {
-        if (stack.length === 0) roots++;
-        const attributes = [...tag.matchAll(/\s([\w:.-]+)\s*=/g)].map((item) => item[1]);
-        if (new Set(attributes).size !== attributes.length) fail("INVALID_XML", "XML \u5C5E\u6027\u91CD\u590D\u3002");
-        if (!tag.endsWith("/>")) stack.push(name2);
-        if (stack.length > 64) fail("XML_DEPTH_LIMIT", "XML \u5D4C\u5957\u6DF1\u5EA6\u8D85\u8FC7\u5B89\u5168\u4E0A\u9650\u3002");
-      }
-    }
-    cursor = match.index + tag.length;
-  }
-  if (stack.length || roots !== 1 || xml.slice(cursor).trim()) fail("INVALID_XML", "\u5DE5\u4F5C\u7C3F XML \u4E0D\u5B8C\u6574\u3002");
-  if (/<\/?[\w.-]+:(?:sheet|Relationship|row|c|si|t|v|is)\b/.test(xml) || /<(?:si|v|is)\s+/.test(xml) || /<si\/>/.test(xml) || /<(?:rPh|phoneticPr)\b/.test(xml)) {
-    fail("UNSUPPORTED_XML", "\u5DE5\u4F5C\u7C3F\u542B\u5F53\u524D\u89E3\u6790\u5668\u4E0D\u80FD\u5B8C\u6574\u4FDD\u7559\u7684\u8868\u683C\u8868\u793A\u3002");
-  }
-  return xml;
-}
-function requireXmlRoot(xml, name2) {
-  const content = xml.replace(/^\s*(?:<\?xml\b[^>]*\?>)?\s*/, "");
-  if (!new RegExp(`^<${name2}(?:\\s|>|/)`).test(content)) fail("INVALID_WORKBOOK", "\u5DE5\u4F5C\u7C3F XML \u6839\u5143\u7D20\u4E0E\u6587\u4EF6\u7528\u9014\u4E0D\u4E00\u81F4\u3002");
-}
-function worksheetCoverage(xml, maxRowsPerSheet) {
-  requireXmlRoot(xml, "worksheet");
-  const containers = [...xml.matchAll(/<sheetData\b[^>]*?(?:\/>|>([\s\S]*?)<\/sheetData>)/g)];
-  if (containers.length !== 1) fail("UNSUPPORTED_XML", "\u5DE5\u4F5C\u8868\u5FC5\u987B\u6709\u552F\u4E00\u53EF\u5B8C\u6574\u8BC6\u522B\u7684\u6570\u636E\u533A\u3002");
-  const data = containers[0][1] ?? "";
-  const rows = [...data.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)];
-  if (rows.length !== (xml.match(/<row\b/g) ?? []).length) fail("UNSUPPORTED_XML", "\u65E0\u6CD5\u5B8C\u6574\u8BC6\u522B\u6240\u6709\u5DE5\u4F5C\u8868\u884C\u3002");
-  if (rows.length > maxRowsPerSheet) fail("ROW_LIMIT", "\u5DE5\u4F5C\u8868\u8D85\u8FC7\u53D7\u63A7\u89E3\u6790\u884C\u6570\u3002");
-  const expected = [];
-  let previousRow = 0;
-  let allCells = 0;
-  for (const row of rows) {
-    const rowNumber = Number(/\br="([1-9]\d*)"/.exec(row[1])?.[1]);
-    if (!Number.isSafeInteger(rowNumber) || rowNumber <= previousRow || rowNumber > 1048576) {
-      fail("AMBIGUOUS_ROWS", "\u5DE5\u4F5C\u8868\u542B\u7F3A\u5931\u3001\u91CD\u590D\u6216\u4E71\u5E8F\u884C\u53F7\u3002");
-    }
-    previousRow = rowNumber;
-    const body = row[2] ?? "";
-    const cells = [...body.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)];
-    if (cells.length !== (body.match(/<c\b/g) ?? []).length) fail("UNSUPPORTED_XML", "\u65E0\u6CD5\u5B8C\u6574\u8BC6\u522B\u6240\u6709\u5355\u5143\u683C\u3002");
-    allCells += cells.length;
-    let previousColumn = -1;
-    let values = 0;
-    for (const cell2 of cells) {
-      const ref = /\br="([A-Z]+)([1-9]\d*)"/.exec(cell2[1]);
-      let column = 0;
-      for (const letter of ref?.[1] ?? "") column = column * 26 + letter.charCodeAt(0) - 64;
-      column--;
-      if (!ref || Number(ref[2]) !== rowNumber || column <= previousColumn || column >= LIMITS.maxCols) {
-        fail("COLUMN_LIMIT_OR_REFERENCE", "\u5DE5\u4F5C\u8868\u542B\u91CD\u590D\u3001\u65E0\u6548\u5355\u5143\u683C\u5F15\u7528\u6216\u8D85\u8FC7 64 \u5217\u3002");
-      }
-      previousColumn = column;
-      const type = /\bt="([^"]*)"/.exec(cell2[1])?.[1] ?? "";
-      const valueBody = cell2[2] ?? "";
-      const raw = /<v>([\s\S]*?)<\/v>/.exec(valueBody)?.[1];
-      if (!["", "n", "s", "str", "inlineStr", "b", "d"].includes(type) || type === "s" && (raw === void 0 || !/^\d+$/.test(raw)) || type === "b" && !["0", "1"].includes(raw)) {
-        fail("UNSUPPORTED_CELL", "\u5DE5\u4F5C\u8868\u542B\u65E0\u6548\u6216\u4E0D\u80FD\u5B8C\u6574\u4FDD\u7559\u7684\u5355\u5143\u683C\u7C7B\u578B\u3002");
-      }
-      if (type === "inlineStr" || raw !== void 0) values++;
-      else if (/<(?:t|is)\b/.test(valueBody)) fail("UNSUPPORTED_CELL", "\u5355\u5143\u683C\u8868\u793A\u4E0E\u58F0\u660E\u7C7B\u578B\u4E0D\u4E00\u81F4\u3002");
-    }
-    if (values > 0) expected.push({ row: rowNumber, cells: values });
-  }
-  if (allCells !== (xml.match(/<c\b/g) ?? []).length) fail("UNSUPPORTED_XML", "\u6570\u636E\u533A\u5916\u5B58\u5728\u4E0D\u80FD\u5B8C\u6574\u5F52\u5C5E\u5230\u884C\u7684\u5355\u5143\u683C\u3002");
-  return expected;
-}
-function validateAssetWorkbookXml(archive, limits = ASSET_WORKBOOK_LIMITS) {
-  const xmls = /* @__PURE__ */ new Map();
-  for (const [path, bytes] of archive.contents) {
-    if (/(?:vbaProject|vbaData|macrosheets|dialogsheets|activeX|embeddings)/i.test(path) || /^xl\/(?:externalLinks(?:\/|$)|queryTables\/|connections\.xml$)/i.test(path)) fail("ACTIVE_CONTENT", "\u542B\u5B8F\u3001\u5D4C\u5165\u5185\u5BB9\u6216\u5916\u90E8\u94FE\u63A5\u7684\u5DE5\u4F5C\u7C3F\u4E0D\u80FD\u7528\u4E8E\u5BFC\u5165\u3002");
-    if (!/\.(?:xml|rels)$/i.test(path)) continue;
-    const xml = checkedXml(bytes, /^xl\/theme\/[^/]+\.xml$/u.test(path));
-    if (/<(?:[\w.-]+:)?(?:f|formula1|formula2|calculatedColumnFormula|totalsRowFormula|definedName)(?:\s|>|\/)/i.test(xml) || /macroEnabled|vbaProject/i.test(xml) || /\bTargetMode\s*=\s*"External"/i.test(xml)) {
-      fail("ACTIVE_CONTENT", "\u5DE5\u4F5C\u7C3F\u5305\u542B\u516C\u5F0F\u3001\u5B8F\u6216\u5916\u94FE\uFF1B\u672A\u6267\u884C\u8FD9\u4E9B\u5185\u5BB9\uFF0C\u4E5F\u4E0D\u80FD\u8FDB\u5165\u5BFC\u5165\u3002");
-    }
-    xmls.set(path, xml);
-  }
-  const workbook = xmls.get("xl/workbook.xml");
-  const rels = xmls.get("xl/_rels/workbook.xml.rels");
-  if (!workbook || !rels || !xmls.has("[Content_Types].xml")) fail("INVALID_WORKBOOK", "\u5DE5\u4F5C\u7C3F\u7F3A\u5C11\u5FC5\u8981\u7684 xlsx \u5143\u6570\u636E\u3002");
-  requireXmlRoot(workbook, "workbook");
-  requireXmlRoot(rels, "Relationships");
-  requireXmlRoot(xmls.get("[Content_Types].xml"), "Types");
-  if (xmls.has("xl/sharedStrings.xml")) requireXmlRoot(xmls.get("xl/sharedStrings.xml"), "sst");
-  let defs;
-  try {
-    defs = parseWorkbookSheets(workbook, rels, LIMITS.maxSheets);
-  } catch (error) {
-    if (error instanceof ExtractError) fail(error.code, error.message);
-    throw error;
-  }
-  const paths = /* @__PURE__ */ new Set();
-  const names = /* @__PURE__ */ new Set();
-  return defs.map(({ name: name2, path }) => {
-    const nameKey = name2.normalize("NFC").toLowerCase();
-    if (!name2 || !path || names.has(nameKey)) fail("AMBIGUOUS_SHEETS", "\u5DE5\u4F5C\u7C3F\u542B\u65E0\u6548\u6216\u91CD\u590D\u5DE5\u4F5C\u8868\u540D\u79F0\u3001\u5F15\u7528\u3002");
-    const key = canonicalZipPath(path);
-    if (!/^xl\/worksheets\/[^/]+\.xml$/.test(path) || paths.has(key) || !xmls.has(path)) {
-      fail("AMBIGUOUS_SHEETS", "\u5DE5\u4F5C\u8868\u5F15\u7528\u91CD\u590D\u3001\u8D8A\u754C\u3001\u4E0D\u53D7\u652F\u6301\u6216\u6570\u636E\u7F3A\u5931\u3002");
-    }
-    names.add(nameKey);
-    paths.add(key);
-    return worksheetCoverage(xmls.get(path), limits.maxRowsPerSheet);
-  });
-}
 function requireManagedOutputBytes(value, limit) {
   let remaining = limit;
   const charge = (bytes) => {
@@ -618,6 +348,287 @@ function bounded(value, limits = ASSET_WORKBOOK_LIMITS) {
   }
   return value;
 }
+
+// dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-coverage.mjs
+function canonicalZipPath(name2) {
+  if (!nonempty(name2) || /[\\:\u0000-\u001f\u007f]/u.test(name2) || name2.startsWith("/")) {
+    fail("UNSAFE_ZIP_PATH", "\u9644\u4EF6\u5305\u542B\u975E\u6B63\u89C4\u6216\u4E0D\u5B89\u5168\u7684 ZIP \u8DEF\u5F84\u3002");
+  }
+  const leaf = name2.endsWith("/") ? name2.slice(0, -1) : name2;
+  if (!leaf || leaf.split("/").some((part) => !part || part === "." || part === "..")) {
+    fail("UNSAFE_ZIP_PATH", "\u9644\u4EF6\u5305\u542B\u76EE\u5F55\u7A7F\u8D8A\u6216\u975E\u6B63\u89C4 ZIP \u8DEF\u5F84\u3002");
+  }
+  return leaf.normalize("NFC").toLowerCase();
+}
+function requireExtraFields(buffer, start, length) {
+  const end = start + length;
+  let cursor = start;
+  while (cursor < end) {
+    if (cursor + 4 > end) fail("INVALID_ZIP", "ZIP \u6269\u5C55\u5B57\u6BB5\u635F\u574F\u3002");
+    const tag = buffer.readUInt16LE(cursor);
+    const size = buffer.readUInt16LE(cursor + 2);
+    if (tag === 1) fail("UNSUPPORTED_ZIP", "\u4E0D\u652F\u6301 ZIP64 \u5DE5\u4F5C\u7C3F\u3002");
+    cursor += 4 + size;
+    if (cursor > end) fail("INVALID_ZIP", "ZIP \u6269\u5C55\u5B57\u6BB5\u8D8A\u754C\u3002");
+  }
+}
+function checkedDirectory(buffer) {
+  if (!Buffer.isBuffer(buffer) || buffer.length < 22) fail("INVALID_ZIP", "\u9644\u4EF6\u4E0D\u662F\u6709\u6548\u7684 xlsx \u5DE5\u4F5C\u7C3F\u3002");
+  if (buffer.length > LIMITS.maxBytes) fail("FILE_LIMIT", "\u9644\u4EF6\u8D85\u8FC7 5 MiB \u8BFB\u53D6\u4E0A\u9650\u3002");
+  const eocd = zipDirectoryEnd(buffer);
+  if (eocd < 0) fail("INVALID_ZIP", "ZIP \u7ED3\u5C3E\u8BB0\u5F55\u4E0D\u5B8C\u6574\u3002");
+  const count = buffer.readUInt16LE(eocd + 10);
+  const centralSize = buffer.readUInt32LE(eocd + 12);
+  const centralStart = buffer.readUInt32LE(eocd + 16);
+  if (buffer.readUInt16LE(eocd + 4) !== 0 || buffer.readUInt16LE(eocd + 6) !== 0 || buffer.readUInt16LE(eocd + 8) !== count || count === 0 || count > LIMITS.maxEntries || count === 65535 || centralSize === 4294967295 || centralStart === 4294967295 || centralStart + centralSize !== eocd) {
+    fail("ZIP_LIMIT_OR_STRUCTURE", "ZIP \u5206\u5377\u3001\u6761\u76EE\u6570\u91CF\u6216\u4E2D\u592E\u76EE\u5F55\u4E0D\u7B26\u5408\u53D7\u63A7\u5DE5\u4F5C\u7C3F\u8981\u6C42\u3002");
+  }
+  return { start: centralStart, end: eocd };
+}
+function verifyDirectoryEntry(buffer, cursor, end, entry) {
+  if (cursor + 46 > end || buffer.readUInt32LE(cursor) !== 33639248) fail("INVALID_ZIP", "ZIP \u4E2D\u592E\u76EE\u5F55\u635F\u574F\u3002");
+  const flags = buffer.readUInt16LE(cursor + 8);
+  const crc = buffer.readUInt32LE(cursor + 16);
+  const nameLength = buffer.readUInt16LE(cursor + 28);
+  const extraLength = buffer.readUInt16LE(cursor + 30);
+  const commentLength = buffer.readUInt16LE(cursor + 32);
+  const next = cursor + 46 + nameLength + extraLength + commentLength;
+  if (next > end || buffer.readUInt16LE(cursor + 34) !== 0) fail("INVALID_ZIP", "ZIP \u6761\u76EE\u8D8A\u754C\u6216\u6765\u81EA\u5176\u4ED6\u5206\u5377\u3002");
+  const nameBytes = buffer.subarray(cursor + 46, cursor + 46 + nameLength);
+  if (!Buffer.from(entry.name, "utf8").equals(nameBytes)) fail("UNSUPPORTED_ZIP", "ZIP \u6587\u4EF6\u540D\u4E0D\u662F\u89C4\u8303 UTF-8\u3002");
+  if ((flags & ~2062) !== 0 || ![0, 8].includes(entry.method)) fail("UNSUPPORTED_ZIP", "ZIP \u542B\u52A0\u5BC6\u6216\u4E0D\u652F\u6301\u7684\u538B\u7F29\u7279\u6027\u3002");
+  if (entry.name.endsWith("/") && (entry.compressedSize !== 0 || entry.uncompressedSize !== 0)) {
+    fail("INVALID_ZIP", "ZIP \u76EE\u5F55\u6761\u76EE\u4E0D\u5E94\u643A\u5E26\u6570\u636E\u3002");
+  }
+  requireExtraFields(buffer, cursor + 46 + nameLength, extraLength);
+  return { next, flags, nameBytes, declared: [crc, entry.compressedSize, entry.uncompressedSize] };
+}
+function verifyDataDescriptor(buffer, end, limit, declared) {
+  if (end + 12 > limit) fail("INVALID_ZIP", "ZIP \u6570\u636E\u63CF\u8FF0\u7B26\u7F3A\u5931\u3002");
+  const descriptor = buffer.readUInt32LE(end) === 134695760 ? end + 4 : end;
+  if (descriptor + 12 > limit || declared.some((value, index) => buffer.readUInt32LE(descriptor + index * 4) !== value)) {
+    fail("INVALID_ZIP", "ZIP \u6570\u636E\u63CF\u8FF0\u7B26\u4E0E\u4E2D\u592E\u76EE\u5F55\u4E0D\u4E00\u81F4\u3002");
+  }
+  return descriptor + 12;
+}
+function verifyLocalRange(buffer, limit, entry, { flags, nameBytes, declared }) {
+  const local = entry.localOffset;
+  if (local + 30 > limit || buffer.readUInt32LE(local) !== 67324752) fail("INVALID_ZIP", "ZIP \u672C\u5730\u5934\u635F\u574F\u3002");
+  const localNameLength = buffer.readUInt16LE(local + 26);
+  const localExtraLength = buffer.readUInt16LE(local + 28);
+  const dataStart = local + 30 + localNameLength + localExtraLength;
+  const end = dataStart + entry.compressedSize;
+  if (end > limit || buffer.readUInt16LE(local + 6) !== flags || buffer.readUInt16LE(local + 8) !== entry.method || !buffer.subarray(local + 30, local + 30 + localNameLength).equals(nameBytes)) {
+    fail("INVALID_ZIP", "ZIP \u672C\u5730\u5934\u4E0E\u4E2D\u592E\u76EE\u5F55\u4E0D\u4E00\u81F4\u6216\u6570\u636E\u8D8A\u754C\u3002");
+  }
+  requireExtraFields(buffer, local + 30 + localNameLength, localExtraLength);
+  const values = [buffer.readUInt32LE(local + 14), buffer.readUInt32LE(local + 18), buffer.readUInt32LE(local + 22)];
+  if (values.some((value, index) => value !== declared[index] && (!(flags & 8) || value !== 0))) {
+    fail("INVALID_ZIP", "ZIP \u672C\u5730\u5927\u5C0F\u6216\u6821\u9A8C\u5B57\u6BB5\u4E0E\u4E2D\u592E\u76EE\u5F55\u4E0D\u4E00\u81F4\u3002");
+  }
+  return { start: local, end: flags & 8 ? verifyDataDescriptor(buffer, end, limit, declared) : end };
+}
+function validateAssetWorkbookZip(buffer) {
+  const { start, end } = checkedDirectory(buffer);
+  const entries = readZipEntries(buffer, LIMITS);
+  const names = /* @__PURE__ */ new Set();
+  const ranges = [];
+  let cursor = start;
+  for (const entry of entries) {
+    const attributes = verifyDirectoryEntry(buffer, cursor, end, entry);
+    const key = canonicalZipPath(entry.name);
+    if (names.has(key)) fail("DUPLICATE_ZIP_PATH", "ZIP \u5305\u542B\u91CD\u590D\u6216\u7B49\u4EF7\u8DEF\u5F84\uFF0C\u4E0D\u80FD\u786E\u5B9A\u552F\u4E00\u6570\u636E\u3002");
+    names.add(key);
+    ranges.push(verifyLocalRange(buffer, start, entry, attributes));
+    cursor = attributes.next;
+  }
+  if (cursor !== end) fail("INVALID_ZIP", "ZIP \u4E2D\u592E\u76EE\u5F55\u957F\u5EA6\u4E0D\u4E00\u81F4\u3002");
+  ranges.sort((left, right) => left.start - right.start);
+  for (let index = 1; index < ranges.length; index++) {
+    if (ranges[index].start < ranges[index - 1].end) fail("OVERLAPPING_ZIP_ENTRIES", "ZIP \u6761\u76EE\u6570\u636E\u5B58\u5728\u91CD\u53E0\u6216\u91CD\u590D\u5F15\u7528\u3002");
+  }
+  const contents = /* @__PURE__ */ new Map();
+  let total = 0;
+  for (const entry of entries) {
+    const bytes = readEntry(buffer, entry, LIMITS);
+    if (bytes.length > LIMITS.maxEntryUncompressed || bytes.length !== entry.uncompressedSize) {
+      fail("ZIP_SIZE_MISMATCH", "ZIP \u5B9E\u9645\u5C55\u5F00\u5927\u5C0F\u4E0E\u58F0\u660E\u4E0D\u4E00\u81F4\u6216\u8D85\u8FC7\u5355\u6761 16 MiB \u4E0A\u9650\u3002");
+    }
+    total += bytes.length;
+    if (total > LIMITS.maxTotalUncompressed) fail("ZIP_TOTAL_LIMIT", "ZIP \u5B9E\u9645\u5C55\u5F00\u603B\u91CF\u8D85\u8FC7 32 MiB\u3002");
+    contents.set(entry.name, bytes);
+  }
+  return { entries, contents, total_uncompressed_bytes: total };
+}
+function verifyXmlCharacters(xml) {
+  for (const match of xml.matchAll(/&#(\d+|x([\da-fA-F]+));/g)) {
+    const point = match[2] === void 0 ? Number(match[1]) : Number.parseInt(match[2], 16);
+    if (!Number.isSafeInteger(point) || point > 1114111 || point >= 55296 && point <= 57343 || point < 32 && ![9, 10, 13].includes(point) || point === 65534 || point === 65535) {
+      fail("INVALID_XML", "\u5DE5\u4F5C\u7C3F\u542B\u65E0\u6548 XML \u5B57\u7B26\u5F15\u7528\u3002");
+    }
+  }
+}
+function verifyXmlElement(tag, stack) {
+  const name2 = /^<\/?([\w:.-]+)/.exec(tag)[1];
+  if (tag.startsWith("</")) {
+    if (!/^<\/[\w:.-]+\s*>$/.test(tag) || stack.pop() !== name2) fail("INVALID_XML", "XML \u6807\u7B7E\u4E0D\u5339\u914D\u3002");
+    return 0;
+  }
+  const root = stack.length === 0 ? 1 : 0;
+  const attributes = [...tag.matchAll(/\s([\w:.-]+)\s*=/g)].map((item) => item[1]);
+  if (new Set(attributes).size !== attributes.length) fail("INVALID_XML", "XML \u5C5E\u6027\u91CD\u590D\u3002");
+  if (!tag.endsWith("/>")) stack.push(name2);
+  if (stack.length > 64) fail("XML_DEPTH_LIMIT", "XML \u5D4C\u5957\u6DF1\u5EA6\u8D85\u8FC7\u5B89\u5168\u4E0A\u9650\u3002");
+  return root;
+}
+function verifyXmlStructure(xml) {
+  const stack = [];
+  const tokens = /<\?xml\b[^>]*\?>|<\/?[A-Za-z_][\w:.-]*(?:\s+[\w:.-]+\s*=\s*"[^"<]*")*\s*\/?>/g;
+  let cursor = 0;
+  let roots = 0;
+  for (const match of xml.matchAll(tokens)) {
+    const gap = xml.slice(cursor, match.index);
+    if (gap.includes("<") || !stack.length && gap.trim()) fail("INVALID_XML", "\u5DE5\u4F5C\u7C3F XML \u7ED3\u6784\u4E0D\u5B8C\u6574\u3002");
+    const tag = match[0];
+    if (tag.startsWith("<?")) {
+      if (roots || cursor !== 0) fail("INVALID_XML", "XML \u58F0\u660E\u4F4D\u7F6E\u65E0\u6548\u3002");
+    } else {
+      roots += verifyXmlElement(tag, stack);
+    }
+    cursor = match.index + tag.length;
+  }
+  if (stack.length || roots !== 1 || xml.slice(cursor).trim()) fail("INVALID_XML", "\u5DE5\u4F5C\u7C3F XML \u4E0D\u5B8C\u6574\u3002");
+}
+function checkedXml(bytes, theme) {
+  const xml = bytes.toString("utf8");
+  const unsupportedEntity = theme ? /&(?!(?:amp|lt|gt|quot|apos|#\d+|#x[\da-fA-F]+);)/u : /&(?!(?:amp|lt|gt|quot|apos|#\d+);)/u;
+  if (!Buffer.from(xml, "utf8").equals(bytes) || /[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(xml) || /<!|\s[\w:.-]+\s*=\s*'/i.test(xml) || /<\?xml\b[^>]*encoding="(?!utf-8"|utf8")[^"]*"/i.test(xml) || unsupportedEntity.test(xml)) {
+    fail("UNSUPPORTED_XML", "\u5DE5\u4F5C\u7C3F\u542B\u5F53\u524D\u89E3\u6790\u5668\u4E0D\u652F\u6301\u7684 XML \u8868\u793A\uFF1B\u8BF7\u53E6\u5B58\u4E3A\u6807\u51C6 xlsx \u540E\u91CD\u8BD5\u3002");
+  }
+  verifyXmlCharacters(xml);
+  verifyXmlStructure(xml);
+  if (/<\/?[\w.-]+:(?:sheet|Relationship|row|c|si|t|v|is)\b/.test(xml) || /<(?:si|v|is)\s+/.test(xml) || /<si\/>/.test(xml) || /<(?:rPh|phoneticPr)\b/.test(xml)) {
+    fail("UNSUPPORTED_XML", "\u5DE5\u4F5C\u7C3F\u542B\u5F53\u524D\u89E3\u6790\u5668\u4E0D\u80FD\u5B8C\u6574\u4FDD\u7559\u7684\u8868\u683C\u8868\u793A\u3002");
+  }
+  return xml;
+}
+function requireXmlRoot(xml, name2) {
+  const content = xml.replace(/^\s*(?:<\?xml\b[^>]*\?>)?\s*/, "");
+  if (!new RegExp(`^<${name2}(?:\\s|>|/)`).test(content)) fail("INVALID_WORKBOOK", "\u5DE5\u4F5C\u7C3F XML \u6839\u5143\u7D20\u4E0E\u6587\u4EF6\u7528\u9014\u4E0D\u4E00\u81F4\u3002");
+}
+function cellHasValue(attrs, body) {
+  const type = /\bt="([^"]*)"/.exec(attrs)?.[1] ?? "";
+  const raw = /<v>([\s\S]*?)<\/v>/.exec(body)?.[1];
+  if (!["", "n", "s", "str", "inlineStr", "b", "d"].includes(type) || type === "s" && (raw === void 0 || !/^\d+$/.test(raw)) || type === "b" && !["0", "1"].includes(raw)) {
+    fail("UNSUPPORTED_CELL", "\u5DE5\u4F5C\u8868\u542B\u65E0\u6548\u6216\u4E0D\u80FD\u5B8C\u6574\u4FDD\u7559\u7684\u5355\u5143\u683C\u7C7B\u578B\u3002");
+  }
+  if (type === "inlineStr" || raw !== void 0) return true;
+  if (/<(?:t|is)\b/.test(body)) fail("UNSUPPORTED_CELL", "\u5355\u5143\u683C\u8868\u793A\u4E0E\u58F0\u660E\u7C7B\u578B\u4E0D\u4E00\u81F4\u3002");
+  return false;
+}
+function rowCoverage(body, rowNumber) {
+  const cells = [...body.matchAll(/<c\b([^>]*?)(?:\/>|>([\s\S]*?)<\/c>)/g)];
+  if (cells.length !== (body.match(/<c\b/g) ?? []).length) fail("UNSUPPORTED_XML", "\u65E0\u6CD5\u5B8C\u6574\u8BC6\u522B\u6240\u6709\u5355\u5143\u683C\u3002");
+  let previousColumn = -1;
+  let values = 0;
+  for (const [, attrs, value = ""] of cells) {
+    const reference = /\br="([A-Z]+)([1-9]\d*)"/.exec(attrs);
+    const column = columnToIndex(reference?.[1] ?? "");
+    if (!reference || Number(reference[2]) !== rowNumber || column <= previousColumn || column >= LIMITS.maxCols) {
+      fail("COLUMN_LIMIT_OR_REFERENCE", "\u5DE5\u4F5C\u8868\u542B\u91CD\u590D\u3001\u65E0\u6548\u5355\u5143\u683C\u5F15\u7528\u6216\u8D85\u8FC7 64 \u5217\u3002");
+    }
+    previousColumn = column;
+    if (cellHasValue(attrs, value)) values++;
+  }
+  return { count: cells.length, values };
+}
+function worksheetCoverage(xml, maxRowsPerSheet) {
+  requireXmlRoot(xml, "worksheet");
+  const containers = [...xml.matchAll(/<sheetData\b[^>]*?(?:\/>|>([\s\S]*?)<\/sheetData>)/g)];
+  if (containers.length !== 1) fail("UNSUPPORTED_XML", "\u5DE5\u4F5C\u8868\u5FC5\u987B\u6709\u552F\u4E00\u53EF\u5B8C\u6574\u8BC6\u522B\u7684\u6570\u636E\u533A\u3002");
+  const data = containers[0][1] ?? "";
+  const rows = [...data.matchAll(/<row\b([^>]*?)(?:\/>|>([\s\S]*?)<\/row>)/g)];
+  if (rows.length !== (xml.match(/<row\b/g) ?? []).length) fail("UNSUPPORTED_XML", "\u65E0\u6CD5\u5B8C\u6574\u8BC6\u522B\u6240\u6709\u5DE5\u4F5C\u8868\u884C\u3002");
+  if (rows.length > maxRowsPerSheet) fail("ROW_LIMIT", "\u5DE5\u4F5C\u8868\u8D85\u8FC7\u53D7\u63A7\u89E3\u6790\u884C\u6570\u3002");
+  const expected = [];
+  let previousRow = 0;
+  let allCells = 0;
+  for (const [, attrs, body = ""] of rows) {
+    const rowNumber = Number(/\br="([1-9]\d*)"/.exec(attrs)?.[1]);
+    if (!Number.isSafeInteger(rowNumber) || rowNumber <= previousRow || rowNumber > 1048576) {
+      fail("AMBIGUOUS_ROWS", "\u5DE5\u4F5C\u8868\u542B\u7F3A\u5931\u3001\u91CD\u590D\u6216\u4E71\u5E8F\u884C\u53F7\u3002");
+    }
+    previousRow = rowNumber;
+    const { count, values } = rowCoverage(body, rowNumber);
+    allCells += count;
+    if (values > 0) expected.push({ row: rowNumber, cells: values });
+  }
+  if (allCells !== (xml.match(/<c\b/g) ?? []).length) fail("UNSUPPORTED_XML", "\u6570\u636E\u533A\u5916\u5B58\u5728\u4E0D\u80FD\u5B8C\u6574\u5F52\u5C5E\u5230\u884C\u7684\u5355\u5143\u683C\u3002");
+  return expected;
+}
+function checkedParts(archive) {
+  const xmls = /* @__PURE__ */ new Map();
+  for (const [path, bytes] of archive.contents) {
+    if (/(?:vbaProject|vbaData|macrosheets|dialogsheets|activeX|embeddings)/i.test(path) || /^xl\/(?:externalLinks(?:\/|$)|queryTables\/|connections\.xml$)/i.test(path)) fail("ACTIVE_CONTENT", "\u542B\u5B8F\u3001\u5D4C\u5165\u5185\u5BB9\u6216\u5916\u90E8\u94FE\u63A5\u7684\u5DE5\u4F5C\u7C3F\u4E0D\u80FD\u7528\u4E8E\u5BFC\u5165\u3002");
+    if (!/\.(?:xml|rels)$/i.test(path)) continue;
+    const xml = checkedXml(bytes, /^xl\/theme\/[^/]+\.xml$/u.test(path));
+    if (/<(?:[\w.-]+:)?(?:f|formula1|formula2|calculatedColumnFormula|totalsRowFormula|definedName)(?:\s|>|\/)/i.test(xml) || /macroEnabled|vbaProject/i.test(xml) || /\bTargetMode\s*=\s*"External"/i.test(xml)) {
+      fail("ACTIVE_CONTENT", "\u5DE5\u4F5C\u7C3F\u5305\u542B\u516C\u5F0F\u3001\u5B8F\u6216\u5916\u94FE\uFF1B\u672A\u6267\u884C\u8FD9\u4E9B\u5185\u5BB9\uFF0C\u4E5F\u4E0D\u80FD\u8FDB\u5165\u5BFC\u5165\u3002");
+    }
+    xmls.set(path, xml);
+  }
+  return xmls;
+}
+function validateAssetWorkbookXml(archive, limits = ASSET_WORKBOOK_LIMITS) {
+  const xmls = checkedParts(archive);
+  const workbook = xmls.get("xl/workbook.xml");
+  const rels = xmls.get("xl/_rels/workbook.xml.rels");
+  if (!workbook || !rels || !xmls.has("[Content_Types].xml")) fail("INVALID_WORKBOOK", "\u5DE5\u4F5C\u7C3F\u7F3A\u5C11\u5FC5\u8981\u7684 xlsx \u5143\u6570\u636E\u3002");
+  requireXmlRoot(workbook, "workbook");
+  requireXmlRoot(rels, "Relationships");
+  requireXmlRoot(xmls.get("[Content_Types].xml"), "Types");
+  if (xmls.has("xl/sharedStrings.xml")) requireXmlRoot(xmls.get("xl/sharedStrings.xml"), "sst");
+  let defs;
+  try {
+    defs = parseWorkbookSheets(workbook, rels, LIMITS.maxSheets);
+  } catch (error) {
+    if (error instanceof ExtractError) fail(error.code, error.message);
+    throw error;
+  }
+  const paths = /* @__PURE__ */ new Set();
+  const names = /* @__PURE__ */ new Set();
+  return defs.map(({ name: name2, path }) => {
+    const nameKey = name2.normalize("NFC").toLowerCase();
+    if (!name2 || !path || names.has(nameKey)) fail("AMBIGUOUS_SHEETS", "\u5DE5\u4F5C\u7C3F\u542B\u65E0\u6548\u6216\u91CD\u590D\u5DE5\u4F5C\u8868\u540D\u79F0\u3001\u5F15\u7528\u3002");
+    const key = canonicalZipPath(path);
+    if (!/^xl\/worksheets\/[^/]+\.xml$/.test(path) || paths.has(key) || !xmls.has(path)) {
+      fail("AMBIGUOUS_SHEETS", "\u5DE5\u4F5C\u8868\u5F15\u7528\u91CD\u590D\u3001\u8D8A\u754C\u3001\u4E0D\u53D7\u652F\u6301\u6216\u6570\u636E\u7F3A\u5931\u3002");
+    }
+    names.add(nameKey);
+    paths.add(key);
+    return worksheetCoverage(xmls.get(path), limits.maxRowsPerSheet);
+  });
+}
+function validateAssetWorkbookOutput(extracted, expectedRows, limits = ASSET_WORKBOOK_LIMITS) {
+  if (!record(extracted) || !Array.isArray(extracted.sheets) || !Array.isArray(extracted.issues) || extracted.issues.length || extracted.features?.macro || extracted.features?.externalLinks || !extracted.features?.contentTypePresent || extracted.sheets.length !== expectedRows.length) {
+    fail("INCOMPLETE_WORKBOOK", "\u5DE5\u4F5C\u7C3F\u5B58\u5728\u516C\u5F0F\u3001\u5916\u94FE\u3001\u9519\u8BEF\u3001\u622A\u65AD\u6216\u4E0D\u80FD\u5B8C\u6574\u89E3\u6790\u7684\u5185\u5BB9\uFF0C\u7981\u6B62\u90E8\u5206\u5BFC\u5165\u3002");
+  }
+  let rowCount = 0;
+  for (const [index, sheet] of extracted.sheets.entries()) {
+    const expected = expectedRows[index];
+    if (sheet.truncated || !Array.isArray(sheet.rows) || sheet.rows.length !== expected.length || sheet.rows.some((row, at) => row.row !== expected[at].row || row.cells.length !== expected[at].cells)) {
+      fail("INCOMPLETE_WORKBOOK", "\u5DE5\u4F5C\u8868\u89E3\u6790\u8986\u76D6\u4E0D\u5B8C\u6574\uFF0C\u4E0D\u80FD\u90E8\u5206\u5BFC\u5165\u3002");
+    }
+    rowCount += sheet.rows.length;
+  }
+  if (rowCount === 0) fail("EMPTY_WORKBOOK", "\u5DE5\u4F5C\u7C3F\u6CA1\u6709\u53EF\u63D0\u53D6\u7684\u8868\u5934\u6216\u6570\u636E\u884C\u3002");
+  if (rowCount > limits.maxOutputRows) fail("OUTPUT_ROW_LIMIT", `\u6240\u6709\u5DE5\u4F5C\u8868\u5408\u8BA1\u8D85\u8FC7 ${limits.maxOutputRows} \u884C\uFF08\u542B\u8868\u5934\uFF09\uFF0C\u8BF7\u62C6\u5206\u6587\u4EF6\uFF1B\u4E0D\u80FD\u90E8\u5206\u5BFC\u5165\u3002`);
+  bounded({ sheets: extracted.sheets }, limits);
+  return rowCount;
+}
+
+// dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/asset-import-rows.mjs
+import { isIP } from "node:net";
 var ASSET_HEADERS = {
   ip: [
     "ip",
@@ -650,15 +661,19 @@ var IMPORT_TEXT_LIMITS = {
   deployForm: { limit: 64, label: "\u90E8\u7F72\u5F62\u6001" }
 };
 var assetField = (label) => Object.entries(ASSET_HEADERS).find(([, names]) => names.includes(String(label).normalize("NFKC").trim().toLowerCase().replace(/[\s_-]/gu, "")))?.[0];
-function assetColumns(sheet, header, source = {}, choices = [], rows = []) {
-  const ipHeaders = header.cells.filter((cell2) => assetField(cell2.value) === "ip");
+function columnsWithIpValues(rows) {
   const ipValues = /* @__PURE__ */ new Set();
-  if (!ipHeaders.length) {
-    for (const row of rows) for (const cell2 of row.cells) {
+  for (const row of rows) {
+    for (const cell2 of row.cells) {
       if (isIP(String(cell2.value ?? "").trim()) === 4) ipValues.add(cell2.index);
     }
   }
-  const possible = ipHeaders.length ? ipHeaders : header.cells.filter((cell2) => ipValues.has(cell2.index) && String(cell2.value).trim() && !assetField(cell2.value));
+  return ipValues;
+}
+function selectedIpLocation(sheet, header, source, choices, rows) {
+  const ipHeaders = header.cells.filter((cell2) => assetField(cell2.value) === "ip");
+  const ipValues = ipHeaders.length ? void 0 : columnsWithIpValues(rows);
+  const possible = ipValues ? header.cells.filter((cell2) => ipValues.has(cell2.index) && String(cell2.value).trim() && !assetField(cell2.value)) : ipHeaders;
   const locations = possible.map((cell2) => ({ ...source, sheet, row: header.row, column: cell2.index + 1, label: String(cell2.value) }));
   const selected = locations.find((location) => choices.some((choice) => ["attachment_id", "filename", "sheet", "row", "column", "label"].every((key) => location[key] === choice[key])));
   if (locations.length && !selected && ipHeaders.length !== 1) {
@@ -670,6 +685,10 @@ function assetColumns(sheet, header, source = {}, choices = [], rows = []) {
       { ip_header_choices: locations }
     );
   }
+  return selected;
+}
+function assetColumns(sheet, header, source = {}, choices = [], rows = []) {
+  const selected = selectedIpLocation(sheet, header, source, choices, rows);
   const fields = /* @__PURE__ */ new Map();
   for (const cell2 of header.cells) {
     const field = selected?.column === cell2.index + 1 ? "ip" : assetField(cell2.value);
@@ -683,6 +702,17 @@ function assetColumns(sheet, header, source = {}, choices = [], rows = []) {
     lastColumn: Math.max(...header.cells.map((cell2) => cell2.index))
   };
 }
+function fieldValue(field, value, at) {
+  if (field === "modelId" || field === "hostAssetId") {
+    const id2 = Number(value);
+    if (!/^[1-9]\d*$/u.test(value) || !Number.isSafeInteger(id2)) fail("INVALID_ASSET_FIELD", at + "\u7684\u6807\u8BC6\u5FC5\u987B\u662F\u53EF\u7CBE\u786E\u8BFB\u53D6\u7684\u6B63\u6574\u6570\u3002");
+    return id2;
+  }
+  return field === "assetType" && Object.hasOwn(importTypes, value) ? importTypes[value] : value;
+}
+function hasRowData(row) {
+  return row.cells.some((cell2) => String(cell2.value ?? "").trim());
+}
 function assetCandidate(sheet, row, { fields, lastColumn }, rectangular = false) {
   const at = sheet + "\u7B2C" + row.row + "\u884C";
   if (rectangular && row.cells.length !== lastColumn + 1) fail("COLUMN_COUNT", at + "\u7684\u5217\u6570\u4E0E\u8868\u5934\u4E0D\u4E00\u81F4\u3002");
@@ -691,19 +721,26 @@ function assetCandidate(sheet, row, { fields, lastColumn }, rectangular = false)
     const field = fields.get(cell2.index), value = String(cell2.value ?? "").trim();
     if (cell2.index > lastColumn) fail("COLUMN_COUNT", at + "\u6709\u8D85\u51FA\u8868\u5934\u7684\u5217\u3002");
     if (!field || !value) continue;
-    if (field === "modelId" || field === "hostAssetId") {
-      if (!/^[1-9]\d*$/u.test(value) || !Number.isSafeInteger(Number(value))) fail("INVALID_ASSET_FIELD", at + "\u7684\u6807\u8BC6\u5FC5\u987B\u662F\u53EF\u7CBE\u786E\u8BFB\u53D6\u7684\u6B63\u6574\u6570\u3002");
-      candidate[field] = Number(value);
-    } else {
-      candidate[field] = field === "assetType" && Object.hasOwn(importTypes, value) ? importTypes[value] : value;
-    }
+    candidate[field] = fieldValue(field, value, at);
   }
-  if (!row.cells.some((cell2) => String(cell2.value ?? "").trim())) return void 0;
+  if (!hasRowData(row)) return void 0;
   if (isIP(candidate.ip ?? "") !== 4) fail("INVALID_ASSET_IP", at + "\u9700\u8981\u6709\u6548\u4E14\u660E\u786E\u7684 IPv4 \u5730\u5740\u3002");
   return candidate;
 }
+function appendUniqueAssets(sheet, rows, columns, locations, result) {
+  for (const row of rows) {
+    const at = sheet + "\u7B2C" + row.row + "\u884C";
+    const candidate = assetCandidate(sheet, row, columns);
+    if (!candidate) continue;
+    if (locations.has(candidate.ip)) fail("DUPLICATE_ASSET_IP", at + "\u7684 IP \u4E0E" + locations.get(candidate.ip) + "\u91CD\u590D\uFF0C\u8BF7\u5148\u6838\u5BF9\u3002");
+    locations.set(candidate.ip, at);
+    result.import_candidates.push(candidate);
+    result.import_rows.push({ sheet, row: row.row });
+  }
+}
 function mapImportSheets(sheets, strict = true, source) {
-  const import_candidates = [], import_rows = [], locations = /* @__PURE__ */ new Map();
+  const result = { import_candidates: [], import_rows: [] };
+  const locations = /* @__PURE__ */ new Map();
   for (const sheet of sheets) {
     const [header, ...rows] = sheet.rows;
     if (!header) continue;
@@ -712,19 +749,100 @@ function mapImportSheets(sheets, strict = true, source) {
       if (!strict) return {};
       fail("UNKNOWN_HEADER", sheet.name + "\u7B2C" + header.row + "\u884C\u9700\u8981\u6709\u660E\u786E\u7684 IP \u8868\u5934\u3002");
     }
-    for (const row of rows) {
-      const at = sheet.name + "\u7B2C" + row.row + "\u884C";
-      const candidate = assetCandidate(sheet.name, row, columns);
-      if (!candidate) continue;
-      if (locations.has(candidate.ip)) fail("DUPLICATE_ASSET_IP", at + "\u7684 IP \u4E0E" + locations.get(candidate.ip) + "\u91CD\u590D\uFF0C\u8BF7\u5148\u6838\u5BF9\u3002");
-      locations.set(candidate.ip, at);
-      import_candidates.push(candidate);
-      import_rows.push({ sheet: sheet.name, row: row.row });
+    appendUniqueAssets(sheet.name, rows, columns, locations, result);
+  }
+  if (!result.import_candidates.length && strict) fail("EMPTY_WORKBOOK", "\u6E05\u5355\u53EA\u6709\u8868\u5934\u6216\u7A7A\u884C\uFF0C\u6CA1\u6709\u53EF\u786E\u8BA4\u7684\u8D44\u4EA7\u3002");
+  return result.import_candidates.length ? result : {};
+}
+function wantsQuarantine(options) {
+  if (options !== void 0 && (!record(options) || options.skipInvalidRows !== void 0 && typeof options.skipInvalidRows !== "boolean")) {
+    fail("INVALID_IMPORT_OPTIONS", "\u8DF3\u8FC7\u72EC\u7ACB\u9519\u8BEF\u884C\u5FC5\u987B\u4F7F\u7528\u660E\u786E\u7684\u5E03\u5C14\u9009\u9879\u3002");
+  }
+  return options?.skipInvalidRows === true && Object.hasOwn(options, "skipInvalidRows");
+}
+function importIpChoices(options) {
+  const choices = options?.ipColumns ?? (options?.ipColumn ? [options.ipColumn] : []);
+  if (!Array.isArray(choices) || choices.some((choice) => !record(choice) || !Number.isSafeInteger(choice.column) || choice.column < 1 || !Number.isSafeInteger(choice.row) || choice.row < 1 || ![choice.filename, choice.sheet, choice.label].every(nonempty))) {
+    fail("INVALID_IMPORT_OPTIONS", "\u5730\u5740\u5217\u9009\u62E9\u5FC5\u987B\u5BF9\u5E94\u539F\u8868\u7684\u6587\u4EF6\u3001\u5DE5\u4F5C\u8868\u3001\u884C\u53F7\u548C\u5217\u53F7\u3002");
+  }
+  return choices;
+}
+function parseRowIp(sheet, row, ipColumn) {
+  const rawIP = String(row.cells.find((cell2) => cell2.index === ipColumn)?.value ?? "").trim();
+  if (isIP(rawIP) === 4) return rawIP;
+  const labels = row.cells.map((cell2) => assetField(cell2.value)).filter(Boolean);
+  if (assetField(rawIP) === "ip" || labels.includes("ip") && new Set(labels).size > 1) {
+    fail("AMBIGUOUS_HEADER", sheet + "\u7B2C" + row.row + "\u884C\u542B\u53E6\u4E00\u4E2A\u53EF\u80FD\u7684\u8D44\u4EA7\u8868\u5934\uFF0C\u65E0\u6CD5\u6838\u5B9E\u5355\u4E00\u5217\u6620\u5C04\u3002");
+  }
+}
+function validateTextFields(candidate, { sheet, row }) {
+  for (const [field, { limit, label }] of Object.entries(IMPORT_TEXT_LIMITS)) {
+    const value = candidate[field];
+    if (value && (value.length > limit || /[\u0000-\u001f]/u.test(value))) {
+      fail("INVALID_ASSET_FIELD", sheet + "\u7B2C" + row + "\u884C\u7684" + label + "\u957F\u5EA6\u8D85\u9650\u6216\u542B\u63A7\u5236\u5B57\u7B26\u3002");
     }
   }
-  if (!import_candidates.length && strict) fail("EMPTY_WORKBOOK", "\u6E05\u5355\u53EA\u6709\u8868\u5934\u6216\u7A7A\u884C\uFF0C\u6CA1\u6709\u53EF\u786E\u8BA4\u7684\u8D44\u4EA7\u3002");
-  return import_candidates.length ? { import_candidates, import_rows } : {};
 }
+function collectImportRow(row, location, columns, rectangular, rowsByIp, rowErrors) {
+  const ip = parseRowIp(location.sheet, row, columns.ipColumn);
+  let candidate;
+  try {
+    const values = assetCandidate(location.sheet, row, columns, rectangular);
+    validateTextFields(values, location);
+    candidate = values;
+  } catch (error) {
+    if (!(error instanceof AssetWorkbookError)) throw error;
+    rowErrors.push({ ...location, code: error.code, error: error.message });
+  }
+  if (!ip) return;
+  if (!rowsByIp.has(ip)) rowsByIp.set(ip, []);
+  rowsByIp.get(ip).push({ candidate, location });
+}
+function collectAssetImportRows(parsed, source, rowsByIp, rowErrors, choices) {
+  let hasData = false;
+  for (const sheet of parsed.sheets) {
+    const [header, ...rows] = sheet.rows;
+    if (!header) continue;
+    const columns = assetColumns(sheet.name, header, source, choices, rows);
+    if (columns.ipColumn === void 0) fail("UNKNOWN_HEADER", sheet.name + "\u7B2C" + header.row + "\u884C\u9700\u8981\u6709\u660E\u786E\u7684 IP \u8868\u5934\u3002");
+    for (const row of rows) {
+      if (!hasRowData(row)) continue;
+      hasData = true;
+      const location = { ...source, sheet: sheet.name, row: row.row };
+      collectImportRow(row, location, columns, parsed.import_format === "csv", rowsByIp, rowErrors);
+    }
+  }
+  if (!hasData) fail("EMPTY_WORKBOOK", "\u6E05\u5355\u53EA\u6709\u8868\u5934\u6216\u7A7A\u884C\uFF0C\u6CA1\u6709\u53EF\u786E\u8BA4\u7684\u8D44\u4EA7\u3002");
+}
+function mergeAssetImportRows(rowsByIp) {
+  const importCandidates = [], importRows = [], duplicateRows = [], conflicts = [];
+  const fields = Object.keys(ASSET_HEADERS);
+  for (const [ip, entries] of rowsByIp) {
+    const [{ candidate, location }] = entries;
+    if (entries.length > 1) {
+      const locations = entries.map((entry) => entry.location);
+      if (!candidate || entries.some((entry) => !entry.candidate || fields.some((field) => entry.candidate[field] !== candidate[field]))) {
+        conflicts.push({ ip, locations });
+        continue;
+      }
+      duplicateRows.push({ ip, locations });
+    }
+    if (candidate) {
+      importCandidates.push(candidate);
+      importRows.push(location);
+    }
+  }
+  return { importCandidates, importRows, duplicateRows, conflicts };
+}
+function rejectedAssetImportRows({ importCandidates, conflicts }, rowErrors, skipInvalidRows) {
+  const diagnostics = { row_errors: rowErrors };
+  if (conflicts.length) return new AssetWorkbookError("CONFLICTING_ASSET_IP", "\u540C\u4E00 IP \u5728\u6240\u9009\u6E05\u5355\u4E2D\u7684\u8D44\u4EA7\u5B57\u6BB5\u6709\u51B2\u7A81\uFF0C\u8BF7\u6838\u5BF9\u539F\u6765\u6E90\u3002", { ...diagnostics, conflicts });
+  if (rowErrors.length && !skipInvalidRows) return new AssetWorkbookError("INVALID_ASSET_ROWS", "\u6240\u9009\u6E05\u5355\u542B\u9519\u8BEF\u884C\uFF0C\u8BF7\u4FEE\u6B63\u6765\u6E90\uFF0C\u6216\u660E\u786E\u9009\u62E9\u8DF3\u8FC7\u8FD9\u4E9B\u72EC\u7ACB\u9519\u8BEF\u884C\u3002", diagnostics);
+  if (!importCandidates.length) return new AssetWorkbookError("EMPTY_WORKBOOK", "\u6240\u9009\u6E05\u5355\u6CA1\u6709\u53EF\u786E\u8BA4\u7684\u8D44\u4EA7\u3002", diagnostics);
+}
+
+// dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/asset-delimited-table.mjs
+import { isIP as isIP2 } from "node:net";
 function textSheet(name2, records2, validateWidth = true, limits = ASSET_WORKBOOK_LIMITS) {
   if (!records2.length) fail("EMPTY_WORKBOOK", "\u6E05\u5355\u6CA1\u6709\u8868\u5934\u6216\u6570\u636E\u3002");
   if (records2.length > limits.maxOutputRows) fail("OUTPUT_ROW_LIMIT", `\u6E05\u5355\u8D85\u8FC7 ${limits.maxOutputRows} \u884C\uFF08\u542B\u8868\u5934\uFF09\uFF0C\u8BF7\u62C6\u5206\u540E\u5BFC\u5165\u3002`);
@@ -737,7 +855,7 @@ function textSheet(name2, records2, validateWidth = true, limits = ASSET_WORKBOO
   });
   return { sheets: [{ name: name2, rows }], row_count: rows.length };
 }
-function parseAssetCsv(buffer, validateWidth, limits) {
+function decodeCsv(buffer) {
   let input;
   try {
     input = new TextDecoder("utf-8", { fatal: true }).decode(buffer);
@@ -745,55 +863,156 @@ function parseAssetCsv(buffer, validateWidth, limits) {
     fail("UNSUPPORTED_ENCODING", "CSV \u9700\u8981\u6709\u6548\u7684 UTF-8 \u7F16\u7801\uFF0C\u53EF\u4F7F\u7528\u5E26 BOM \u7684\u6587\u4EF6\u3002");
   }
   if (/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/u.test(input)) fail("INVALID_CSV", "CSV \u5305\u542B\u4E0D\u80FD\u4F5C\u4E3A\u6E05\u5355\u8BFB\u53D6\u7684\u63A7\u5236\u5B57\u7B26\u3002");
-  input = input.replace(/\r\n?/gu, "\n");
+  return input.replace(/\r\n?/gu, "\n");
+}
+function readQuotedField(input, start, row) {
+  let value = "", lineBreaks = 0;
+  for (let index = start + 1; index < input.length; index++) {
+    const char = input[index];
+    if (char === '"') {
+      if (input[index + 1] !== '"') return { value, lineBreaks, end: index + 1 };
+      index++;
+    }
+    if (char === "\n") lineBreaks++;
+    value += char;
+  }
+  fail("INVALID_CSV", "CSV\u7B2C" + row + "\u884C\u6709\u672A\u95ED\u5408\u5F15\u53F7\u3002");
+}
+function readCsvField(input, start, row) {
+  if (input[start] === '"') return readQuotedField(input, start, row);
+  let end = start;
+  while (end < input.length && input[end] !== "," && input[end] !== "\n") {
+    if (input[end] === '"') fail("INVALID_CSV", "CSV\u7B2C" + row + "\u884C\u7684\u5F15\u53F7\u4E0D\u5339\u914D\u3002");
+    end++;
+  }
+  return { value: input.slice(start, end), lineBreaks: 0, end };
+}
+function parseAssetCsv(buffer, validateWidth, limits) {
+  const input = decodeCsv(buffer);
   const records2 = [];
-  let values = [], field = "", line = 1, row = 1, quoted = false, closed = false;
-  const pushField = () => {
+  let values = [], line = 1, row = 1;
+  for (let start = 0; start <= input.length; ) {
+    const { value, lineBreaks, end } = readCsvField(input, start, row);
+    const separator = input[end];
+    if (separator !== void 0 && separator !== "," && separator !== "\n") {
+      fail("INVALID_CSV", "CSV\u7B2C" + row + "\u884C\u7684\u5F15\u53F7\u4E0D\u5339\u914D\u3002");
+    }
     if (values.length >= LIMITS.maxCols) fail("OUTPUT_COL_LIMIT", "CSV\u7B2C" + row + "\u884C\u7684\u5217\u6570\u8D85\u8FC7\u8BFB\u53D6\u4E0A\u9650\u3002");
-    if (field.length > LIMITS.maxCellLength) fail("CELL_LIMIT", "CSV\u7B2C" + row + "\u884C\u6709\u5355\u5143\u683C\u8D85\u8FC7\u8BFB\u53D6\u4E0A\u9650\u3002");
-    values.push(field);
-    field = "";
-    closed = false;
-  };
-  const pushRecord = () => {
-    pushField();
+    if (value.length > LIMITS.maxCellLength) fail("CELL_LIMIT", "CSV\u7B2C" + row + "\u884C\u6709\u5355\u5143\u683C\u8D85\u8FC7\u8BFB\u53D6\u4E0A\u9650\u3002");
+    values.push(value);
+    line += lineBreaks;
+    start = end + 1;
+    if (separator === ",") continue;
     if (values.length > 1 || values[0].trim()) records2.push({ row, values });
     if (records2.length > limits.maxOutputRows) fail("OUTPUT_ROW_LIMIT", `CSV \u8D85\u8FC7 ${limits.maxOutputRows} \u884C\uFF08\u542B\u8868\u5934\uFF09\uFF0C\u8BF7\u62C6\u5206\u3002`);
     values = [];
-  };
-  for (let index = 0; index < input.length; index++) {
-    const char = input[index];
-    if (quoted) {
-      if (char === '"' && input[index + 1] === '"') {
-        field += '"';
-        index++;
-        continue;
-      }
-      if (char === '"') {
-        closed = true;
-        quoted = false;
-        continue;
-      }
-      if (char === "\n") line++;
-      field += char;
-      continue;
-    }
-    if (char === ",") {
-      pushField();
-      continue;
-    }
-    if (char === "\n") {
-      pushRecord();
-      row = ++line;
-      continue;
-    }
-    if (closed || char === '"' && field) fail("INVALID_CSV", "CSV\u7B2C" + row + "\u884C\u7684\u5F15\u53F7\u4E0D\u5339\u914D\u3002");
-    if (char === '"') quoted = true;
-    else field += char;
+    row = ++line;
   }
-  if (quoted) fail("INVALID_CSV", "CSV\u7B2C" + row + "\u884C\u6709\u672A\u95ED\u5408\u5F15\u53F7\u3002");
-  pushRecord();
   return textSheet("CSV", records2, validateWidth, limits);
+}
+function assetMarkdownCells(line) {
+  const value = line.trim();
+  const cells = [""];
+  for (let index = 0; index < value.length; index++) {
+    const char = value[index];
+    if (char === "\\" && ["\\", "|"].includes(value[index + 1])) {
+      cells[cells.length - 1] += value[++index];
+    } else if (char === "|") cells.push("");
+    else cells[cells.length - 1] += char;
+  }
+  if (value.startsWith("|")) cells.shift();
+  if (cells.length > 1 && cells.at(-1) === "") cells.pop();
+  return cells.map((cell2) => cell2.trim());
+}
+function assetMarkdownTableIndex(input) {
+  const lines = input.replace(/\r\n?/gu, "\n").split("\n");
+  return lines.findIndex((line, index) => line.includes("|") && lines[index + 1]?.includes("|") && assetMarkdownCells(lines[index + 1]).every((value) => /^:?-{3,}:?$/u.test(value)));
+}
+function markdownTable(input) {
+  if (typeof input !== "string" || Buffer.byteLength(input, "utf8") > ASSET_WORKBOOK_LIMITS.maxOutputBytes)
+    fail("OUTPUT_LIMIT", "Markdown \u8D44\u4EA7\u8868\u8D85\u8FC7\u8BFB\u53D6\u4E0A\u9650\u3002");
+  const lines = input.replace(/\r\n?/gu, "\n").split("\n");
+  const index = assetMarkdownTableIndex(input);
+  if (index < 0) fail("INVALID_MARKDOWN_TABLE", "\u8BF7\u63D0\u4F9B\u5E26\u8868\u5934\u548C\u5206\u9694\u884C\u7684 Markdown \u8D44\u4EA7\u8868\u3002");
+  const header = assetMarkdownCells(lines[index]);
+  if (header.length !== assetMarkdownCells(lines[index + 1]).length) fail("COLUMN_COUNT", "Markdown\u7B2C" + (index + 2) + "\u884C\u7684\u5206\u9694\u5217\u4E0E\u8868\u5934\u4E0D\u4E00\u81F4\u3002");
+  const records2 = [{ row: index + 1, values: header }];
+  let end = index + 2;
+  for (; end < lines.length && lines[end].trim(); end++) {
+    if (/^\s*[\x60~]{3,}/u.test(lines[end])) break;
+    if (!lines[end].includes("|")) fail("COLUMN_COUNT", "Markdown\u7B2C" + (end + 1) + "\u884C\u7F3A\u5C11\u8868\u683C\u5206\u9694\u3002");
+    records2.push({ row: end + 1, values: assetMarkdownCells(lines[end]) });
+  }
+  if (assetMarkdownTableIndex(lines.slice(index + 2).join("\n")) >= 0) fail("MULTIPLE_MARKDOWN_TABLES", "\u6D88\u606F\u5185\u6709\u591A\u5F20 Markdown \u8868\u683C\uFF0C\u8BF7\u5355\u72EC\u63D0\u4F9B\u8981\u7EB3\u7BA1\u7684\u8868\u3002");
+  return { records: records2, header, headerRow: index + 1, end, lines };
+}
+function requireContinuousTable({ header, headerRow, end, lines }, choices, source) {
+  const choice = choices.find((item) => item.filename === source.filename && item.sheet === "Markdown" && item.row === headerRow);
+  const ipColumn = choice ? choice.column - 1 : header.findIndex((label) => assetField(label) === "ip");
+  const detached = lines.slice(end).findIndex((line) => line.includes("|") && (line.trimStart().startsWith("|") || isIP2(assetMarkdownCells(line)[ipColumn] ?? "") === 4));
+  if (detached >= 0) fail("AMBIGUOUS_MARKDOWN_ROWS", "Markdown\u7B2C" + (end + detached + 1) + "\u884C\u7591\u4F3C\u8D44\u4EA7\u8868\u6570\u636E\uFF0C\u8BF7\u5C06\u8D44\u4EA7\u884C\u8FDE\u7EED\u653E\u5728\u540C\u4E00\u5F20\u8868\u5185\u3002");
+}
+function parseAssetMarkdown(input, options) {
+  const skipInvalidRows = wantsQuarantine(options);
+  const table = markdownTable(input);
+  const choices = importIpChoices(options);
+  const source = { filename: "Markdown" };
+  requireContinuousTable(table, choices, source);
+  const parsed = textSheet("Markdown", table.records);
+  const rowErrors = [], rowsByIp = /* @__PURE__ */ new Map();
+  collectAssetImportRows(parsed, source, rowsByIp, rowErrors, choices);
+  const merged = mergeAssetImportRows(rowsByIp);
+  const { importCandidates, importRows, conflicts, duplicateRows } = merged;
+  if (!skipInvalidRows) {
+    if (rowErrors.length) throw new AssetWorkbookError(rowErrors[0].code, rowErrors[0].error, { row_errors: rowErrors });
+    const repeated = (conflicts[0] ?? duplicateRows[0])?.locations;
+    if (repeated) throw new AssetWorkbookError("DUPLICATE_ASSET_IP", "Markdown\u7B2C" + repeated[1].row + "\u884C\u7684 IP \u4E0E\u7B2C" + repeated[0].row + "\u884C\u91CD\u590D\uFF0C\u8BF7\u5148\u6838\u5BF9\u3002", { conflicts });
+    return bounded({ ...parsed, import_candidates: importCandidates, import_rows: importRows.map(({ sheet, row }) => ({ sheet, row })) });
+  }
+  const rejection = rejectedAssetImportRows(merged, rowErrors, skipInvalidRows);
+  if (rejection) throw rejection;
+  return bounded({
+    ...parsed,
+    import_candidates: importCandidates,
+    import_rows: importRows,
+    import_audit: { skip_invalid_rows: skipInvalidRows, skipped_rows: rowErrors, duplicate_rows: duplicateRows }
+  });
+}
+
+// dsh-home/profiles/web/harness-bundle/plugins/asset-workbook.mjs
+var ID_PATTERN = /^sha256:[0-9a-f]{64}$/;
+function requireAssetRootAgent(exec) {
+  const agent = exec?.agent;
+  const session = agent?.session;
+  const header = session?.header;
+  if (!record(agent) || !record(session) || !record(header) || !nonempty(agent.id) || !nonempty(session.id) || !nonempty(header.id) || agent.id !== session.id || header.id !== session.id || header.version !== 4 || !Number.isSafeInteger(header.createdAt) || header.createdAt < 0 || typeof header.isSeeded !== "boolean" || (header.delegationDepth ?? 0) !== 0 || header.delegationDepth !== void 0 && !Number.isSafeInteger(header.delegationDepth) || header.origin !== void 0 || typeof session.snapshotEvents !== "function") {
+    fail("ROOT_AGENT_REQUIRED", "\u9644\u4EF6\u53EA\u80FD\u7531\u8EAB\u4EFD\u5B8C\u6574\u4E14\u53EF\u6838\u5B9E\u7684\u5F53\u524D\u4E3B Agent \u8BFB\u53D6\u3002");
+  }
+  return agent;
+}
+function registerFileAttachment(found, ref) {
+  if (!record(ref) || typeof ref.attachmentId !== "string" || !ID_PATTERN.test(ref.attachmentId) || !nonempty(ref.name) || Buffer.byteLength(ref.name, "utf8") > 255 || /[/\\\u0000-\u001f\u007f<>:"|?*]/u.test(ref.name) || /[. ]$/u.test(ref.name) || !Number.isSafeInteger(ref.bytes) || ref.bytes < 0) {
+    fail("INVALID_FILE_REFERENCE", "\u5F53\u524D\u4F1A\u8BDD\u542B\u65E0\u6548\u7684\u76F4\u63A5\u6587\u4EF6\u9644\u4EF6\u5F15\u7528\uFF0C\u4E0D\u80FD\u7EE7\u7EED\u8BFB\u53D6\u3002");
+  }
+  const { attachmentId, name: name2, bytes } = ref;
+  const prior = found.get(attachmentId);
+  if (prior && (prior.name !== name2 || prior.bytes !== bytes)) {
+    fail("AMBIGUOUS_FILE_REFERENCE", "\u540C\u4E00\u9644\u4EF6\u6807\u8BC6\u5B58\u5728\u4E0D\u540C\u767B\u8BB0\u4FE1\u606F\uFF0C\u4E0D\u80FD\u786E\u5B9A\u8BFB\u53D6\u5BF9\u8C61\u3002");
+  }
+  found.set(attachmentId, { attachmentId, name: name2, bytes });
+}
+function collectAssetFileAttachments(events) {
+  if (!Array.isArray(events)) fail("SESSION_UNREADABLE", "\u4E0D\u80FD\u6838\u5B9E\u5F53\u524D\u4F1A\u8BDD\u7684\u9644\u4EF6\u7ED1\u5B9A\u3002");
+  const found = /* @__PURE__ */ new Map();
+  for (const event of events) {
+    if (event?.type !== "user/message" || event.data?.source?.kind !== "user") continue;
+    const content = event.data?.content;
+    if (!Array.isArray(content)) continue;
+    for (const block of content) {
+      if (block?.type === "file") registerFileAttachment(found, block.attachment);
+    }
+  }
+  return found;
 }
 var LEGACY_SIGNATURE = Buffer.from("d0cf11e0a1b11ae1", "hex");
 var ZIP_SIGNATURE = Buffer.from("504b0304", "hex");
@@ -825,84 +1044,6 @@ async function parseLegacyAssetWorkbook(buffer, signal, limits) {
     fail("INVALID_LEGACY_WORKBOOK", "XLS \u5DE5\u4F5C\u7C3F\u89E3\u6790\u672A\u901A\u8FC7\uFF0C\u53EF\u80FD\u5305\u542B\u516C\u5F0F\u3001\u5916\u94FE\u3001\u52A0\u5BC6\u3001\u635F\u574F\u6216\u8D85\u8FC7\u8BFB\u53D6\u4E0A\u9650\u3002\u8BF7\u6838\u5BF9\u5E76\u63D0\u4F9B\u53EF\u8BFB\u6E05\u5355\u3002");
   }
   return parsed;
-}
-function assetMarkdownCells(line) {
-  const value = line.trim();
-  const cells = [""];
-  for (let index = 0; index < value.length; index++) {
-    const char = value[index];
-    if (char === "\\" && ["\\", "|"].includes(value[index + 1])) {
-      cells[cells.length - 1] += value[++index];
-    } else if (char === "|") cells.push("");
-    else cells[cells.length - 1] += char;
-  }
-  if (value.startsWith("|")) cells.shift();
-  if (cells.length > 1 && cells.at(-1) === "") cells.pop();
-  return cells.map((cell2) => cell2.trim());
-}
-function assetMarkdownTableIndex(input) {
-  const lines = input.replace(/\r\n?/gu, "\n").split("\n");
-  return lines.findIndex((line, index) => line.includes("|") && lines[index + 1]?.includes("|") && assetMarkdownCells(lines[index + 1]).every((value) => /^:?-{3,}:?$/u.test(value)));
-}
-function parseAssetMarkdown(input, options) {
-  const skipInvalidRows = wantsQuarantine(options);
-  if (typeof input !== "string" || Buffer.byteLength(input, "utf8") > ASSET_WORKBOOK_LIMITS.maxOutputBytes)
-    fail("OUTPUT_LIMIT", "Markdown \u8D44\u4EA7\u8868\u8D85\u8FC7\u8BFB\u53D6\u4E0A\u9650\u3002");
-  const lines = input.replace(/\r\n?/gu, "\n").split("\n");
-  const index = assetMarkdownTableIndex(input);
-  if (index < 0) fail("INVALID_MARKDOWN_TABLE", "\u8BF7\u63D0\u4F9B\u5E26\u8868\u5934\u548C\u5206\u9694\u884C\u7684 Markdown \u8D44\u4EA7\u8868\u3002");
-  const header = assetMarkdownCells(lines[index]);
-  if (header.length !== assetMarkdownCells(lines[index + 1]).length) fail("COLUMN_COUNT", "Markdown\u7B2C" + (index + 2) + "\u884C\u7684\u5206\u9694\u5217\u4E0E\u8868\u5934\u4E0D\u4E00\u81F4\u3002");
-  const records2 = [{ row: index + 1, values: header }];
-  let end = index + 2;
-  for (; end < lines.length && lines[end].trim(); end++) {
-    if (/^\s*[\x60~]{3,}/u.test(lines[end])) break;
-    if (!lines[end].includes("|")) fail("COLUMN_COUNT", "Markdown\u7B2C" + (end + 1) + "\u884C\u7F3A\u5C11\u8868\u683C\u5206\u9694\u3002");
-    records2.push({ row: end + 1, values: assetMarkdownCells(lines[end]) });
-  }
-  if (assetMarkdownTableIndex(lines.slice(index + 2).join("\n")) >= 0) fail("MULTIPLE_MARKDOWN_TABLES", "\u6D88\u606F\u5185\u6709\u591A\u5F20 Markdown \u8868\u683C\uFF0C\u8BF7\u5355\u72EC\u63D0\u4F9B\u8981\u7EB3\u7BA1\u7684\u8868\u3002");
-  const choices = importIpChoices(options);
-  const source = { filename: "Markdown" };
-  const choice = choices.find((item) => item.filename === source.filename && item.sheet === "Markdown" && item.row === index + 1);
-  const ipColumn = choice ? choice.column - 1 : header.findIndex((label) => assetField(label) === "ip");
-  const detached = lines.slice(end).findIndex((line) => line.includes("|") && (line.trimStart().startsWith("|") || isIP(assetMarkdownCells(line)[ipColumn] ?? "") === 4));
-  if (detached >= 0) fail("AMBIGUOUS_MARKDOWN_ROWS", "Markdown\u7B2C" + (end + detached + 1) + "\u884C\u7591\u4F3C\u8D44\u4EA7\u8868\u6570\u636E\uFF0C\u8BF7\u5C06\u8D44\u4EA7\u884C\u8FDE\u7EED\u653E\u5728\u540C\u4E00\u5F20\u8868\u5185\u3002");
-  const parsed = textSheet("Markdown", records2);
-  const rowErrors = [], rowsByIp = /* @__PURE__ */ new Map();
-  collectAssetImportRows(parsed, source, rowsByIp, rowErrors, choices);
-  const merged = mergeAssetImportRows(rowsByIp);
-  const { importCandidates, importRows, conflicts, duplicateRows } = merged;
-  if (!skipInvalidRows) {
-    if (rowErrors.length) throw new AssetWorkbookError(rowErrors[0].code, rowErrors[0].error, { row_errors: rowErrors });
-    const repeated = (conflicts[0] ?? duplicateRows[0])?.locations;
-    if (repeated) throw new AssetWorkbookError("DUPLICATE_ASSET_IP", "Markdown\u7B2C" + repeated[1].row + "\u884C\u7684 IP \u4E0E\u7B2C" + repeated[0].row + "\u884C\u91CD\u590D\uFF0C\u8BF7\u5148\u6838\u5BF9\u3002", { conflicts });
-    return bounded({ ...parsed, import_candidates: importCandidates, import_rows: importRows.map(({ sheet, row }) => ({ sheet, row })) });
-  }
-  const rejection = rejectedAssetImportRows(merged, rowErrors, skipInvalidRows);
-  if (rejection) throw rejection;
-  return bounded({
-    ...parsed,
-    import_candidates: importCandidates,
-    import_rows: importRows,
-    import_audit: { skip_invalid_rows: skipInvalidRows, skipped_rows: rowErrors, duplicate_rows: duplicateRows }
-  });
-}
-function validateAssetWorkbookOutput(extracted, expectedRows, limits = ASSET_WORKBOOK_LIMITS) {
-  if (!record(extracted) || !Array.isArray(extracted.sheets) || !Array.isArray(extracted.issues) || extracted.issues.length || extracted.features?.macro || extracted.features?.externalLinks || !extracted.features?.contentTypePresent || extracted.sheets.length !== expectedRows.length) {
-    fail("INCOMPLETE_WORKBOOK", "\u5DE5\u4F5C\u7C3F\u5B58\u5728\u516C\u5F0F\u3001\u5916\u94FE\u3001\u9519\u8BEF\u3001\u622A\u65AD\u6216\u4E0D\u80FD\u5B8C\u6574\u89E3\u6790\u7684\u5185\u5BB9\uFF0C\u7981\u6B62\u90E8\u5206\u5BFC\u5165\u3002");
-  }
-  let rowCount = 0;
-  for (const [index, sheet] of extracted.sheets.entries()) {
-    const expected = expectedRows[index];
-    if (sheet.truncated || !Array.isArray(sheet.rows) || sheet.rows.length !== expected.length || sheet.rows.some((row, at) => row.row !== expected[at].row || row.cells.length !== expected[at].cells)) {
-      fail("INCOMPLETE_WORKBOOK", "\u5DE5\u4F5C\u8868\u89E3\u6790\u8986\u76D6\u4E0D\u5B8C\u6574\uFF0C\u4E0D\u80FD\u90E8\u5206\u5BFC\u5165\u3002");
-    }
-    rowCount += sheet.rows.length;
-  }
-  if (rowCount === 0) fail("EMPTY_WORKBOOK", "\u5DE5\u4F5C\u7C3F\u6CA1\u6709\u53EF\u63D0\u53D6\u7684\u8868\u5934\u6216\u6570\u636E\u884C\u3002");
-  if (rowCount > limits.maxOutputRows) fail("OUTPUT_ROW_LIMIT", `\u6240\u6709\u5DE5\u4F5C\u8868\u5408\u8BA1\u8D85\u8FC7 ${limits.maxOutputRows} \u884C\uFF08\u542B\u8868\u5934\uFF09\uFF0C\u8BF7\u62C6\u5206\u6587\u4EF6\uFF1B\u4E0D\u80FD\u90E8\u5206\u5BFC\u5165\u3002`);
-  bounded({ sheets: extracted.sheets }, limits);
-  return rowCount;
 }
 async function verifiedBytes(attachments, ref, signal) {
   if (!attachments || typeof attachments.readFileStream !== "function") fail("ATTACHMENTS_UNAVAILABLE", "\u5F53\u524D\u8FD0\u884C\u65F6\u6CA1\u6709\u53EF\u7528\u7684\u539F\u751F\u9644\u4EF6\u8BFB\u53D6\u670D\u52A1\u3002");
@@ -1022,107 +1163,55 @@ async function readAssetWorkbook(ctx, exec, attachmentId) {
     return workbookFailure(error);
   }
 }
-function wantsQuarantine(options) {
-  if (options !== void 0 && (!record(options) || options.skipInvalidRows !== void 0 && typeof options.skipInvalidRows !== "boolean")) {
-    fail("INVALID_IMPORT_OPTIONS", "\u8DF3\u8FC7\u72EC\u7ACB\u9519\u8BEF\u884C\u5FC5\u987B\u4F7F\u7528\u660E\u786E\u7684\u5E03\u5C14\u9009\u9879\u3002");
+function selectBatch(found, attachmentIds, options) {
+  if (!Array.isArray(attachmentIds) || !attachmentIds.length) fail("INVALID_ATTACHMENT_IDS", "\u8BF7\u660E\u786E\u9009\u62E9\u8981\u5408\u5E76\u7684\u672C\u4F1A\u8BDD\u9644\u4EF6\u3002");
+  const skipInvalidRows = wantsQuarantine(options);
+  const choices = importIpChoices(options);
+  if (options?.managedLargeImport !== void 0 && options.managedLargeImport !== true) {
+    fail("INVALID_IMPORT_OPTIONS", "\u53D7\u63A7\u5185\u90E8\u8BFB\u53D6\u5FC5\u987B\u4F7F\u7528\u660E\u786E\u7684\u4E1A\u52A1\u9009\u9879\u3002");
   }
-  return options?.skipInvalidRows === true && Object.hasOwn(options, "skipInvalidRows");
-}
-function importIpChoices(options) {
-  const choices = options?.ipColumns ?? (options?.ipColumn ? [options.ipColumn] : []);
-  if (!Array.isArray(choices) || choices.some((choice) => !record(choice) || !Number.isSafeInteger(choice.column) || choice.column < 1 || !Number.isSafeInteger(choice.row) || choice.row < 1 || ![choice.filename, choice.sheet, choice.label].every(nonempty))) {
-    fail("INVALID_IMPORT_OPTIONS", "\u5730\u5740\u5217\u9009\u62E9\u5FC5\u987B\u5BF9\u5E94\u539F\u8868\u7684\u6587\u4EF6\u3001\u5DE5\u4F5C\u8868\u3001\u884C\u53F7\u548C\u5217\u53F7\u3002");
+  const managed = options?.managedLargeImport === true && Object.hasOwn(options, "managedLargeImport");
+  const limits = managed ? ASSET_WORKBOOK_MANAGED_LIMITS : ASSET_WORKBOOK_LIMITS;
+  const ids = [...new Set(attachmentIds)];
+  if (ids.length > ASSET_WORKBOOK_LIMITS.maxOutputRows) {
+    if (managed) fail("IMPORT_ATTACHMENT_LIMIT", "\u6240\u9009\u9644\u4EF6\u6570\u91CF\u8D85\u8FC7 200 \u4E2A\uFF0C\u8BF7\u5206\u7EC4\u8BFB\u53D6\u3002");
+    fail("OUTPUT_ROW_LIMIT", "\u6240\u9009\u9644\u4EF6\u7684\u603B\u884C\u6570\uFF08\u542B\u8868\u5934\uFF09\u8D85\u8FC7 200 \u884C\uFF0C\u8BF7\u62C6\u5206\u3002");
   }
-  return choices;
-}
-function collectAssetImportRows(parsed, source, rowsByIp, rowErrors, choices) {
-  let hasData = false;
-  for (const sheet of parsed.sheets) {
-    const [header, ...rows] = sheet.rows;
-    if (!header) continue;
-    const columns = assetColumns(sheet.name, header, source, choices, rows);
-    if (columns.ipColumn === void 0) fail("UNKNOWN_HEADER", sheet.name + "\u7B2C" + header.row + "\u884C\u9700\u8981\u6709\u660E\u786E\u7684 IP \u8868\u5934\u3002");
-    for (const row of rows) {
-      if (!row.cells.some((cell2) => String(cell2.value ?? "").trim())) continue;
-      hasData = true;
-      const location = { ...source, sheet: sheet.name, row: row.row };
-      const rawIP = String(row.cells.find((cell2) => cell2.index === columns.ipColumn)?.value ?? "").trim();
-      const ip = isIP(rawIP) === 4 ? rawIP : void 0;
-      if (!ip) {
-        const labels = row.cells.map((cell2) => assetField(cell2.value)).filter(Boolean);
-        if (assetField(rawIP) === "ip" || labels.includes("ip") && new Set(labels).size > 1) {
-          fail("AMBIGUOUS_HEADER", sheet.name + "\u7B2C" + row.row + "\u884C\u542B\u53E6\u4E00\u4E2A\u53EF\u80FD\u7684\u8D44\u4EA7\u8868\u5934\uFF0C\u65E0\u6CD5\u6838\u5B9E\u5355\u4E00\u5217\u6620\u5C04\u3002");
-        }
-      }
-      let candidate;
-      try {
-        const values = assetCandidate(sheet.name, row, columns, parsed.import_format === "csv");
-        for (const [field, { limit, label }] of Object.entries(IMPORT_TEXT_LIMITS)) {
-          const value = values[field];
-          if (value && (value.length > limit || /[\u0000-\u001f]/u.test(value))) {
-            fail("INVALID_ASSET_FIELD", sheet.name + "\u7B2C" + row.row + "\u884C\u7684" + label + "\u957F\u5EA6\u8D85\u9650\u6216\u542B\u63A7\u5236\u5B57\u7B26\u3002");
-          }
-        }
-        candidate = values;
-      } catch (error) {
-        if (!(error instanceof AssetWorkbookError)) throw error;
-        rowErrors.push({ ...location, code: error.code, error: error.message });
-      }
-      if (!ip) continue;
-      if (!rowsByIp.has(ip)) rowsByIp.set(ip, []);
-      rowsByIp.get(ip).push({ candidate, location });
-    }
+  const selected = new Map(ids.map((id2) => [id2, findAssetAttachment(found, id2)]));
+  if (managed && [...selected.values()].reduce((bytes, ref) => bytes + ref.bytes, 0) > limits.maxTotalInputBytes) {
+    fail("IMPORT_INPUT_LIMIT", "\u6240\u9009\u9644\u4EF6\u5408\u8BA1\u8D85\u8FC7 32 MiB \u8BFB\u53D6\u4E0A\u9650\uFF0C\u8BF7\u62C6\u5206\u3002");
   }
-  if (!hasData) fail("EMPTY_WORKBOOK", "\u6E05\u5355\u53EA\u6709\u8868\u5934\u6216\u7A7A\u884C\uFF0C\u6CA1\u6709\u53EF\u786E\u8BA4\u7684\u8D44\u4EA7\u3002");
+  return { ids: ids.sort(), selected, limits, choices, skipInvalidRows };
 }
-function mergeAssetImportRows(rowsByIp) {
-  const importCandidates = [], importRows = [], duplicateRows = [], conflicts = [];
-  const fields = Object.keys(ASSET_HEADERS);
-  for (const [ip, entries] of rowsByIp) {
-    const [{ candidate, location }] = entries;
-    if (entries.length > 1) {
-      const locations = entries.map((entry) => entry.location);
-      if (!candidate || entries.some((entry) => !entry.candidate || fields.some((field) => entry.candidate[field] !== candidate[field]))) {
-        conflicts.push({ ip, locations });
-        continue;
-      }
-      duplicateRows.push({ ip, locations });
-    }
-    if (candidate) {
-      importCandidates.push(candidate);
-      importRows.push(location);
-    }
+function batchWorkbookResult(batch, { attachments, rowCount, rowsByIp, rowErrors }) {
+  const { ids, limits, skipInvalidRows } = batch;
+  const sourceId = "sha256:" + createHash("sha256").update(JSON.stringify(["asset-import-batch-v1", ids])).digest("hex");
+  const evidence = { source_id: sourceId, attachments };
+  const merged = mergeAssetImportRows(rowsByIp);
+  const rejection = rejectedAssetImportRows(merged, rowErrors, skipInvalidRows);
+  if (rejection) return bounded(workbookFailure(rejection, evidence), limits);
+  const { importCandidates, importRows, duplicateRows } = merged;
+  if (limits === ASSET_WORKBOOK_MANAGED_LIMITS && importCandidates.length > limits.maxImportCandidates) {
+    fail("IMPORT_CANDIDATE_LIMIT", `\u6240\u9009\u6E05\u5355\u5408\u5E76\u540E\u8D85\u8FC7 ${limits.maxImportCandidates} \u53F0\u8BBE\u5907\uFF0C\u8BF7\u62C6\u5206\u3002`);
   }
-  return { importCandidates, importRows, duplicateRows, conflicts };
-}
-function rejectedAssetImportRows({ importCandidates, conflicts }, rowErrors, skipInvalidRows) {
-  const diagnostics = { row_errors: rowErrors };
-  if (conflicts.length) return new AssetWorkbookError("CONFLICTING_ASSET_IP", "\u540C\u4E00 IP \u5728\u6240\u9009\u6E05\u5355\u4E2D\u7684\u8D44\u4EA7\u5B57\u6BB5\u6709\u51B2\u7A81\uFF0C\u8BF7\u6838\u5BF9\u539F\u6765\u6E90\u3002", { ...diagnostics, conflicts });
-  if (rowErrors.length && !skipInvalidRows) return new AssetWorkbookError("INVALID_ASSET_ROWS", "\u6240\u9009\u6E05\u5355\u542B\u9519\u8BEF\u884C\uFF0C\u8BF7\u4FEE\u6B63\u6765\u6E90\uFF0C\u6216\u660E\u786E\u9009\u62E9\u8DF3\u8FC7\u8FD9\u4E9B\u72EC\u7ACB\u9519\u8BEF\u884C\u3002", diagnostics);
-  if (!importCandidates.length) return new AssetWorkbookError("EMPTY_WORKBOOK", "\u6240\u9009\u6E05\u5355\u6CA1\u6709\u53EF\u786E\u8BA4\u7684\u8D44\u4EA7\u3002", diagnostics);
+  return bounded({
+    kind: "workbook",
+    complete: true,
+    import_authorized: false,
+    requires_confirmation: true,
+    import_format: "batch",
+    ...evidence,
+    row_count: rowCount,
+    import_candidates: importCandidates,
+    import_rows: importRows,
+    import_audit: { skip_invalid_rows: skipInvalidRows, skipped_rows: rowErrors, duplicate_rows: duplicateRows }
+  }, limits);
 }
 async function readAssetWorkbooks(ctx, exec, attachmentIds, options) {
   let activeRef;
   try {
-    const found = sessionAssetAttachments(exec);
-    if (!Array.isArray(attachmentIds) || !attachmentIds.length) fail("INVALID_ATTACHMENT_IDS", "\u8BF7\u660E\u786E\u9009\u62E9\u8981\u5408\u5E76\u7684\u672C\u4F1A\u8BDD\u9644\u4EF6\u3002");
-    const skipInvalidRows = wantsQuarantine(options);
-    const choices = importIpChoices(options);
-    if (options?.managedLargeImport !== void 0 && options.managedLargeImport !== true) {
-      fail("INVALID_IMPORT_OPTIONS", "\u53D7\u63A7\u5185\u90E8\u8BFB\u53D6\u5FC5\u987B\u4F7F\u7528\u660E\u786E\u7684\u4E1A\u52A1\u9009\u9879\u3002");
-    }
-    const managed = options?.managedLargeImport === true && Object.hasOwn(options, "managedLargeImport");
-    const limits = managed ? ASSET_WORKBOOK_MANAGED_LIMITS : ASSET_WORKBOOK_LIMITS;
-    const ids = [...new Set(attachmentIds)];
-    if (ids.length > ASSET_WORKBOOK_LIMITS.maxOutputRows) {
-      if (managed) fail("IMPORT_ATTACHMENT_LIMIT", "\u6240\u9009\u9644\u4EF6\u6570\u91CF\u8D85\u8FC7 200 \u4E2A\uFF0C\u8BF7\u5206\u7EC4\u8BFB\u53D6\u3002");
-      fail("OUTPUT_ROW_LIMIT", "\u6240\u9009\u9644\u4EF6\u7684\u603B\u884C\u6570\uFF08\u542B\u8868\u5934\uFF09\u8D85\u8FC7 200 \u884C\uFF0C\u8BF7\u62C6\u5206\u3002");
-    }
-    const selected = new Map(ids.map((id2) => [id2, findAssetAttachment(found, id2)]));
-    if (managed && [...selected.values()].reduce((bytes, ref) => bytes + ref.bytes, 0) > limits.maxTotalInputBytes) {
-      fail("IMPORT_INPUT_LIMIT", "\u6240\u9009\u9644\u4EF6\u5408\u8BA1\u8D85\u8FC7 32 MiB \u8BFB\u53D6\u4E0A\u9650\uFF0C\u8BF7\u62C6\u5206\u3002");
-    }
-    ids.sort();
+    const batch = selectBatch(sessionAssetAttachments(exec), attachmentIds, options);
+    const { ids, selected, limits, choices } = batch;
     const attachments = [], rowErrors = [], rowsByIp = /* @__PURE__ */ new Map();
     let rowCount = 0;
     for (const id2 of ids) {
@@ -1135,27 +1224,7 @@ async function readAssetWorkbooks(ctx, exec, attachmentIds, options) {
       attachments.push(attachmentDescriptor(ref));
     }
     activeRef = void 0;
-    const sourceId = "sha256:" + createHash("sha256").update(JSON.stringify(["asset-import-batch-v1", ids])).digest("hex");
-    const evidence = { source_id: sourceId, attachments };
-    const merged = mergeAssetImportRows(rowsByIp);
-    const rejection = rejectedAssetImportRows(merged, rowErrors, skipInvalidRows);
-    if (rejection) return bounded(workbookFailure(rejection, evidence), limits);
-    const { importCandidates, importRows, duplicateRows } = merged;
-    if (managed && importCandidates.length > limits.maxImportCandidates) {
-      fail("IMPORT_CANDIDATE_LIMIT", `\u6240\u9009\u6E05\u5355\u5408\u5E76\u540E\u8D85\u8FC7 ${limits.maxImportCandidates} \u53F0\u8BBE\u5907\uFF0C\u8BF7\u62C6\u5206\u3002`);
-    }
-    return bounded({
-      kind: "workbook",
-      complete: true,
-      import_authorized: false,
-      requires_confirmation: true,
-      import_format: "batch",
-      ...evidence,
-      row_count: rowCount,
-      import_candidates: importCandidates,
-      import_rows: importRows,
-      import_audit: { skip_invalid_rows: skipInvalidRows, skipped_rows: rowErrors, duplicate_rows: duplicateRows }
-    }, limits);
+    return batchWorkbookResult(batch, { attachments, rowCount, rowsByIp, rowErrors });
   } catch (error) {
     return workbookFailure(error, activeRef && { attachment_id: activeRef.attachmentId, filename: activeRef.name });
   }
@@ -1163,7 +1232,7 @@ async function readAssetWorkbooks(ctx, exec, attachmentIds, options) {
 
 // dsh-home/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs
 import { createHash as createHash3 } from "node:crypto";
-import { isIP as isIP2 } from "node:net";
+import { isIP as isIP3 } from "node:net";
 
 // dsh-home/profiles/web/harness-bundle/plugins/security-report-source.mjs
 import { createHash as createHash2 } from "node:crypto";
@@ -1211,7 +1280,7 @@ var id = (value) => typeof value === "string" && /^[\w:./-]{1,256}$/u.test(value
 var assetId = (value) => typeof value === "number" && Number.isSafeInteger(value) && value > 0 || typeof value === "string" && /^[1-9][0-9]{0,19}$/u.test(value);
 var time = (value) => typeof value === "string" && /T.+(?:Z|[+-]\d{2}:\d{2})$/iu.test(value) && Number.isFinite(Date.parse(value));
 var denied = /取消|停止|撤销|只(?:想|要)?(?:了解|咨询|看已有|解释)|仅(?:咨询|预览)|(?:不要|暂不|先别|不用|无需|不|别)\s*(?:实际)?\s*(?:排查|排故|诊断|启动|执行|纳管)|(?:怎么|如何)(?:排查|排故|诊断)/u;
-var ipv4s = (request) => [...new Set((request.match(/(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])/gu) ?? []).filter((ip) => isIP2(ip) === 4))];
+var ipv4s = (request) => [...new Set((request.match(/(?<![\d.])\d{1,3}(?:\.\d{1,3}){3}(?![\d.])/gu) ?? []).filter((ip) => isIP3(ip) === 4))];
 var detailsTool = "get_composition_details";
 var correlate = "ai-soc-correlate";
 var incidentOperation = "get_correlate_incident_by_incident_id";
@@ -1241,13 +1310,13 @@ function assetPreviewDigest(sessionId, preview) {
   return createHash3("sha256").update(JSON.stringify(fields)).digest("hex");
 }
 function ipIdentity(ip) {
-  if (isIP2(ip) !== 6) return ip;
+  if (isIP3(ip) !== 6) return ip;
   const scope = ip.indexOf("%");
   const address = scope < 0 ? ip : ip.slice(0, scope);
   return new URL(`http://[${address}]`).hostname.slice(1, -1) + (scope < 0 ? "" : ip.slice(scope));
 }
 function requestedIps(request) {
-  const ipv6 = [...request.matchAll(/(?:(?:[\da-f]{1,4}:)+|::)[\da-f.:]*(?:%[a-z0-9_.-]+)?/giu)].map((match) => ({ index: match.index, ip: match[0].replace(/\.$/u, "") })).filter(({ ip }) => isIP2(ip) === 6);
+  const ipv6 = [...request.matchAll(/(?:(?:[\da-f]{1,4}:)+|::)[\da-f.:]*(?:%[a-z0-9_.-]+)?/giu)].map((match) => ({ index: match.index, ip: match[0].replace(/\.$/u, "") })).filter(({ ip }) => isIP3(ip) === 6);
   const withoutV6 = ipv6.reduceRight((text3, { index, ip }) => text3.slice(0, index) + " " + text3.slice(index + ip.length), request);
   return [...new Set([...ipv4s(withoutV6), ...ipv6.map(({ ip }) => ip)].map(ipIdentity))];
 }
@@ -1346,7 +1415,7 @@ function requestsInventoryLookup(request) {
 function verifiedThreatTarget(own, user, incidentId) {
   const evidence = threatTargetAttempt(own, user);
   const value = evidence?.value, source = value?.incident_ref;
-  if (value?.state !== "target" || !id(evidence.callId) || !object(value.scope) || Object.keys(value.scope).length || !time(source?.observed_at) || isIP2(typeof value.ip === "string" ? value.ip : "") !== 4 || source.incident_id !== incidentId || source.source_id !== correlate || source.operation !== incidentOperation || !digestPattern.test(source.target_digest ?? "")) return;
+  if (value?.state !== "target" || !id(evidence.callId) || !object(value.scope) || Object.keys(value.scope).length || !time(source?.observed_at) || isIP3(typeof value.ip === "string" ? value.ip : "") !== 4 || source.incident_id !== incidentId || source.source_id !== correlate || source.operation !== incidentOperation || !digestPattern.test(source.target_digest ?? "")) return;
   return { ip: value.ip, seq: evidence.receipt.seq, reference: { ...source, evidence_call_id: evidence.callId } };
 }
 function threatTargetAttempt(own, user) {
@@ -1379,7 +1448,7 @@ function threatInventoryPlan(events, resolveTool) {
 }
 function inventoryGap(record2, scope) {
   const { args, value } = record2;
-  if (isIP2(args.ip ?? "") !== 4 || args.pageNum !== 1 || !["200", "0"].includes(String(value?.code))) return;
+  if (isIP3(args.ip ?? "") !== 4 || args.pageNum !== 1 || !["200", "0"].includes(String(value?.code))) return;
   const result = value.data ?? value;
   const observed_at = observTime(record2);
   if (!observed_at || result.total !== 0 || !Array.isArray(result.rows) || result.rows.length) return;
@@ -1400,7 +1469,7 @@ function faultInventoryMatches(events, resolveTool) {
     if (names.get(record2.call.data.name) !== start) continue;
     const run = record2.value?.ok === true && record2.value.result;
     const target = record2.args.asset;
-    if (!id(run?.run_id) || run.composition_id !== "troubleshooting-device-offline" || run.workflow !== void 0 && run.workflow !== run.composition_id || isIP2(target?.ip ?? "") !== 4 || run.scope?.requested?.asset?.ip !== target.ip || run.scope.requested.asset.assetId !== target.assetId) continue;
+    if (!id(run?.run_id) || run.composition_id !== "troubleshooting-device-offline" || run.workflow !== void 0 && run.workflow !== run.composition_id || isIP3(target?.ip ?? "") !== 4 || run.scope?.requested?.asset?.ip !== target.ip || run.scope.requested.asset.assetId !== target.assetId) continue;
     runs.set(run.run_id, runs.has(run.run_id) ? void 0 : { run, target, seq: record2.call.seq });
   }
   const lookups = [];
@@ -1451,7 +1520,7 @@ function inventoryGapHandoff(events, resolveTool) {
   const lookups = incidents.length ? [] : faultInventoryMatches(prior, resolveTool);
   const latestByTarget = /* @__PURE__ */ new Map();
   for (const record2 of records(own, (name2) => names.get(name2) === ASSET_LIST)) {
-    if (isIP2(record2.args.ip ?? "") !== 4) continue;
+    if (isIP3(record2.args.ip ?? "") !== 4) continue;
     const scope = inventoryScope(record2.args);
     if (threat) {
       if (record2.call.seq <= threat.seq || record2.args.ip !== threat.ip || Object.keys(scope).length) continue;
@@ -1658,7 +1727,7 @@ function discoveryConflicts(facts) {
   });
 }
 function receiptFindingsMatch(findings, ids, taskId) {
-  return ids.every(validSocId) && new Set(ids.map(String)).size === ids.length && findings.every((row) => isIP3(row?.ip) === 4 && (row.taskId === void 0 || sameTaskId(row.taskId, taskId)));
+  return ids.every(validSocId) && new Set(ids.map(String)).size === ids.length && findings.every((row) => isIP4(row?.ip) === 4 && (row.taskId === void 0 || sameTaskId(row.taskId, taskId)));
 }
 function findingCanBeRegistered(row) {
   return row.identifyStatus === "done" && row.alive === 1 && row.reachable !== false && !row.adoptedAssetId && !row.identityConflict && !row.conflict && (row.id === void 0 || row.findingId === void 0 || String(row.id) === String(row.findingId));
@@ -1779,7 +1848,7 @@ function mainIdentity(exec) {
 }
 var IPV4_TEXT = String.raw`\d{1,3}(?:\.\d{1,3}){3}`;
 var RANGE_TOKEN = String.raw`(?<![\w.:/\-])${IPV4_TEXT}(?:-${IPV4_TEXT}|/\d{1,2})?(?![\w.:/\-])`;
-var canonicalIpv4 = (value) => isIP3(value) === 4 && value.split(".").every((part) => String(Number(part)) === part);
+var canonicalIpv4 = (value) => isIP4(value) === 4 && value.split(".").every((part) => String(Number(part)) === part);
 function normalizeRangeText(raw) {
   return raw.replace(
     new RegExp(String.raw`(?<![\w.:/\-])(${IPV4_TEXT})\s*(?:到|至|-)\s*(${IPV4_TEXT})(?![\w.:/\-])`, "gu"),
@@ -1902,7 +1971,7 @@ function normalizeAssets(rows, limit = MAX_ASSETS) {
   const seen = /* @__PURE__ */ new Set();
   return rows.map((row, index) => {
     if (!object2(row) || Object.keys(row).some((key) => !allowed.has(key))) throw new Error(`\u7B2C${index + 1}\u6761\u542B\u4E0D\u652F\u6301\u5B57\u6BB5\uFF1B\u8F6F\u4EF6\u8D44\u4EA7\u4E0D\u80FD\u5192\u7528\u8BBE\u5907\u65B0\u589E\u5165\u53E3`);
-    if (isIP3(row.ip) !== 4 || row.ip.split(".").some((part) => String(Number(part)) !== part)) throw new Error(`\u7B2C${index + 1}\u6761\u7F3A\u5C11\u89C4\u8303IPv4\uFF0CExcel\u5BFC\u5165\u4E0D\u5C06\u8303\u56F4\u5C55\u5F00\u4E3A\u8BBE\u5907`);
+    if (isIP4(row.ip) !== 4 || row.ip.split(".").some((part) => String(Number(part)) !== part)) throw new Error(`\u7B2C${index + 1}\u6761\u7F3A\u5C11\u89C4\u8303IPv4\uFF0CExcel\u5BFC\u5165\u4E0D\u5C06\u8303\u56F4\u5C55\u5F00\u4E3A\u8BBE\u5907`);
     if (seen.has(row.ip)) throw new Error(`IP ${row.ip}\u91CD\u590D\uFF0C\u8BF7\u5148\u5408\u5E76\u6216\u6F84\u6E05\u51B2\u7A81\u5B57\u6BB5`);
     seen.add(row.ip);
     const value = { ip: row.ip };
@@ -2001,7 +2070,7 @@ function derivedReceipt(value) {
 async function priorRejection(directory, previous) {
   const findingId = previous?.result?.findingId ?? previous?.findingId;
   const ip = previous?.ip ?? previous?.result?.ip;
-  if (!previous?.preview_digest || !validSocId(findingId) || isIP3(ip) !== 4) return null;
+  if (!previous?.preview_digest || !validSocId(findingId) || isIP4(ip) !== 4) return null;
   let journal;
   try {
     journal = JSON.parse(await readFile(join(directory, `${previous.preview_digest}.json`), "utf8"));
@@ -2956,7 +3025,7 @@ function nativeDiscoveryEvidence(value, run) {
   if (artifact.completion?.complete !== true || artifact.completion.status !== "completed") {
     return discoveryFailure(artifact);
   }
-  if (artifact.taskId === void 0 && artifact.previewTaskId === void 0 && isIP3(run.ranges) === 4 && !run.excluded_ranges) {
+  if (artifact.taskId === void 0 && artifact.previewTaskId === void 0 && isIP4(run.ranges) === 4 && !run.excluded_ranges) {
     if (facts.ip !== run.ranges || !object2(facts.connectivity) || !Object.keys(facts.connectivity).length || !object2(facts.identification) || !Object.keys(facts.identification).length) throw Error("\u5355IP\u53D1\u73B0\u4EA7\u7269\u7F3A\u5C11\u540C\u4E00\u8BBE\u5907\u7684\u8FDE\u901A\u53CA\u8BC6\u522B\u8BC1\u636E");
     return { kind: "discovery", facts, state: "completed", evidence_complete: true, taskId: null };
   }
@@ -3651,7 +3720,7 @@ function scopedInventoryFollowUp(identity) {
     const preview = options[0];
     const summary = previewClosure(preview);
     if (preview.blocked || preview.summary?.conflicts !== 0 || !Array.isArray(preview.assets) || !preview.assets.length) return { text: summary };
-    const ips = preview.assets.map((asset) => asset.ip).filter((ip) => typeof ip === "string" && isIP3(ip) === 4);
+    const ips = preview.assets.map((asset) => asset.ip).filter((ip) => typeof ip === "string" && isIP4(ip) === 4);
     if (ips.length !== preview.summary?.pending) return { text: summary + "\u5B8C\u6574\u5730\u5740\u4EE5\u539F\u6E05\u5355\u4E3A\u51C6\u3002" };
     return { text: summary + "\n\n\u672C\u6279\u5F85\u7EB3\u7BA1\u8BBE\u5907 " + ips.join("\u3001") + "\u3002" };
   }

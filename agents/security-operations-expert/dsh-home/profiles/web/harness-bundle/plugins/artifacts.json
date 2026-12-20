@@ -11,6 +11,7 @@
     {
       "checksums": "dsh-home/profiles/web/harness-bundle/plugins/security-operations-common.SHA256SUMS",
       "files": [
+        "asset-workbook.mjs",
         "mcp-tool-identity.mjs",
         "model-output-budget.mjs",
         "policy-addresses.mjs",
@@ -31,6 +32,12 @@
     {
       "checksums": "dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/security-workbooks.SHA256SUMS",
       "files": [
+        "asset-delimited-table.mjs",
+        "asset-import-rows.mjs",
+        "asset-xls.py",
+        "workbook-contract.mjs",
+        "xlrd-2.0.2-py2.py3-none-any.whl",
+        "xlsx-coverage.mjs",
         "xlsx-extract.mjs",
         "xlsx-xml.mjs",
         "zip-reader.mjs"
