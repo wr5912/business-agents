@@ -10,9 +10,8 @@ import { specialistTools, consult } from './research-specialists.mjs'
 import { randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { bindSecurityOperationsSession } from './security-operations-session.mjs'
-import { guardEchoViolations as echoViolations, structuredSummary as structuredEchoSummary } from './inspection-report-card/advice.mjs'
 import { activeUserTurn, createSecurityOperationsAccess, currentTurn, delegationDepth, isRecord, userText,
-  visibleRoleTools } from './security-operations-access.mjs'
+  nativeMessageText as textOf, visibleRoleTools } from './security-operations-access.mjs'
 export { validateResponsePlanInput, validateResponsePlanOutput } from './response-plan-contract.mjs'
 import { inspectionIntent, isOrdinaryRoutine } from './inspection-preparation-runtime.mjs'
 import { assetOnboardingBackground, businessAccessRequest, deviceOfflineRequest, offlinePathEndpoints, inspectionOfflineHandoff, inventoryGapHandoff, readThreatInventoryTarget, THREAT_INVENTORY_TARGET } from './cross-module-evidence.mjs'
@@ -29,6 +28,15 @@ import { defaultPendingThreatQuery, isDefiniteThreatOrdinalRequest, pendingThrea
 import { closeThreatBatch, namedThreatDeliveryOrder, threatBatchDelivery, threatDeliveryLedger,
   threatDeliveryRow, threatDeliveryText } from './threat-result-delivery.mjs'
 
+import { shortBusinessSymptom, asksForRecoveryCandidates, relativeFaultWindow, registerFaultEchoGuard } from './fault-evidence-guard.mjs'
+import { hasQueuedHuman, ORDERED_THREAT_REQUEST, THREAT_SUBMIT, THREAT_QUERY,
+  UNBOUND_THREAT_SELECTION, THREAT_PREPARE, THREAT_ARTIFACT, THREAT_CONTRACT,
+  THREAT_SUBMIT_INPUT_INVALID, specifiedThreatIncident, decodeThreatOutcome, submitInputRejected,
+  authorizeScheduledThreatSubmission, threatBlocked, threatSubmissionBlock, toolPayload,
+  threatToolFailure } from './threat-admission.mjs'
+export { faultEchoContext, echoViolations, structuredEchoSummary } from './fault-evidence-guard.mjs'
+export { isAuthorizedScheduledThreatSubmission } from './threat-admission.mjs'
+
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager', 'llm', 'subagents']
 export const standaloneProjection = 'native-v1'
@@ -39,265 +47,6 @@ export const TOOL_ROUTES = securityOperationsRoutes([CROSS_MODULE_EVIDENCE, TARG
 
 const INSPECTION_TOOLS = new Set(TOOL_ROUTES.inspection)
 export const visibleToolsForDepth = visibleRoleTools(TOOL_ROUTES)
-
-/** 两类故障回显校验：只读结论与文本，不触碰 Run/HTML/证据。 */
-const FAULT_KINDS = new Set(['business-access', 'device-offline'])
-const statusLabels = { CONFIRMED: '已确认', SUPPORTED: '得到支持', REFUTED: '被反驳', UNKNOWN: '未知', CONFLICT: '证据冲突', INSUFFICIENT_CAPABILITY: '能力不足' }
-
-function deepFindConclusion(value, depth = 0) {
-  if (!value || typeof value !== 'object' || depth > 12) return undefined
-  if (value.unified_conclusion && typeof value.unified_conclusion === 'object') return value.unified_conclusion
-  for (const entry of Object.values(value)) {
-    const found = deepFindConclusion(entry, depth + 1)
-    if (found) return found
-  }
-  return undefined
-}
-
-function textOf(message) {
-  const content = message?.content
-  if (typeof content === 'string') return content
-  if (!Array.isArray(content)) return ''
-  return content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('')
-}
-
-/** 取最近一次两类故障组合结果的统一结论与本轮最后一条助手文本。 */
-export function faultEchoContext(events) {
-  let conclusion, assistant = ''
-  for (const event of events ?? []) {
-    if (event?.type === 'tool/result') {
-      const text = textOf(event.data?.message)
-      if (text.includes('unified_conclusion')) {
-        try {
-          const found = deepFindConclusion(JSON.parse(text))
-          if (found && FAULT_KINDS.has(found.kind)) conclusion = found
-        } catch { /* 非 JSON 回执不参与校验 */ }
-      }
-    }
-    if (event?.type === 'assistant/message') {
-      const text = textOf(event.data?.message)
-      if (text.trim()) assistant = text
-    }
-  }
-  return { conclusion, assistant }
-}
-
-export { echoViolations, structuredEchoSummary }
-
-function hasNativeFaultReport(events, sessionId, runId) {
-  if (!sessionId || !runId) return false
-  const boundary = events.findLast(event => event.type === 'user/message' && event.data?.source?.kind === 'user')?.seq ?? 0
-  const calls = new Map(events.filter(event => event.type === 'tool/call' && event.seq > boundary
-    && event.data?.name === 'export_security_report').map(event => [event.data.callId, event]))
-  return events.some(event => {
-    const message = event.data?.message, call = calls.get(message?.source?.callId), meta = event.data?.meta
-    if (event.type !== 'tool/result' || !call || event.seq <= call.seq || message?.role !== 'tool'
-      || message.source.kind !== 'tool' || message.toolCallId !== call.data.callId
-      || message.isError === true || event.data.isError === true || event.data.error) return false
-    const report = meta?.resources?.report
-    return meta?.schema_version === 'security-report/v1' && meta.kind === 'fault' && meta.session_id === sessionId
-      && meta.source?.run_id === runId && meta.status === 'static' && typeof meta.html === 'string' && meta.html.length > 0
-      && meta.presentation?.schema === 'fault-chat/v1' && meta.presentation.renderer === 'dsh-ui-html'
-      && meta.presentation.readonly === true && meta.presentation.run_id === runId
-      && typeof meta.file_path === 'string' && meta.file_path.startsWith('/')
-      && Number.isSafeInteger(meta.bytes) && meta.bytes > 0 && /^[a-f0-9]{64}$/i.test(meta.sha256 ?? '')
-      && report?.session_id === sessionId && report.file_path === meta.file_path
-      && report.bytes === meta.bytes && report.sha256 === meta.sha256
-  })
-}
-
-function hasQueuedHuman(agent) {
-  return [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])].some(item => item?.source?.kind === 'user')
-}
-
-const ORDERED_THREAT_REQUEST = '按待研判队列顺序办理一件威胁事件'
-const THREAT_SUBMIT = 'mcp__threat-compositions__submit_threat_judgement'
-const THREAT_QUERY = 'mcp__threat-compositions__get_correlate_incident'
-const UNBOUND_THREAT_SELECTION = '没有可核对的已展示待研判顺序，本轮未认领。请直接提供事件编号，或单独发送「待研判事件有哪些」重新查询，再按新列表选择。'
-const THREAT_PREPARE = 'mcp__threat-compositions__prepare_threat_evidence'
-const THREAT_ARTIFACT = 'mcp__threat-compositions__get_composition_artifact'
-const THREAT_CONTRACT = '/var/lib/dsh/skills/threat-analysis/references/tool-contract.md'
-const THREAT_OUTCOME_FORMAT = 'THREAT_OUTCOME_FORMAT'
-const THREAT_SUBMIT_INPUT_INVALID = 'THREAT_SUBMIT_INPUT_INVALID'
-const authorizedScheduledSubmissions = new WeakMap()
-
-function specifiedThreatIncident(text) {
-  return /^(?:请\s*)?研判(?:(?:以下)?(?:威胁)?事件)?\s*[:：]?\s*(INC-\d{8}-\d{6})[。.!！]?$/u.exec(text.trim())?.[1]
-}
-
-function decodeThreatOutcome(value) {
-  if (typeof value !== 'string') return value
-  try { return JSON.parse(value) } catch { /* 保留现有对象校验。 */ }
-  // 仅修复两类已观察到的完整 result_v2 边界：末尾多一个 }，或规则建议对象完整但根对象少一个 }。
-  // 不补业务字段、不搜索 JSON 片段，也不尝试修复截断的字段值。仍走原有准入与编排校验。
-  if (value.length > 16_384) return value
-  const trimmed = value.replace(/[ \t\r\n]+$/u, '')
-  const missingRoot = trimmed.endsWith(']}')
-  const candidate = missingRoot ? `${trimmed}}` : trimmed.endsWith('}}') ? trimmed.slice(0, -1) : undefined
-  if (candidate === undefined) return value
-  try {
-    const parsed = JSON.parse(candidate)
-    if (isRecord(parsed) && parsed.kind === 'result_v2' && isRecord(parsed.decision)
-      && (!missingRoot || Object.keys(parsed).at(-1) === 'suggestions' && isRecord(parsed.suggestions)
-        && Object.keys(parsed.suggestions).at(-1) === 'items' && Array.isArray(parsed.suggestions.items))) return parsed
-  } catch { /* 仍不是完整单对象，按原无效参数拒绝。 */ }
-  return value
-}
-
-function submitInputRejected(receipt) {
-  return [THREAT_OUTCOME_FORMAT, THREAT_SUBMIT_INPUT_INVALID].includes(receipt?.error?.code ?? receipt?.error?.info?.code)
-}
-
-export function isAuthorizedScheduledThreatSubmission(exec, messageId) {
-  return typeof messageId === 'string' && authorizedScheduledSubmissions.get(exec) === messageId
-}
-
-function threatBlocked(message, code = 'THREAT_SUBMISSION_BLOCKED') {
-  return { isError: true, error: { message, info: { code } },
-    content: [{ type: 'text', text: message }] }
-}
-
-function threatReferenceProblem(outcome) {
-  const fields = outcome.kind === 'result_v2' ? outcome.decision
-    : outcome.kind === 'repair_v2' ? outcome.patch?.decision ?? outcome.patch : undefined
-  if (!isRecord(fields)) return
-  const facts = Array.isArray(fields.facts) ? fields.facts.map(fact => fact?.ref) : []
-  const path = Array.isArray(fields.path) ? fields.path.flatMap(node => Array.isArray(node?.refs) ? node.refs : []) : []
-  const chain = Array.isArray(fields.chain_support_refs) ? fields.chain_support_refs : []
-  const count = new Set([...facts, ...path, ...chain].filter(ref => typeof ref === 'string')).size
-  if (count > 8) return `facts、path、chain_support_refs 去重合计引用了 ${count} 个证据编号，最多 8 个`
-}
-
-function threatSubmissionInputBlock(outcome, hasPrior) {
-  if (!isRecord(outcome)) return hasPrior
-    ? threatBlocked('本轮提交参数仍无效，请停止提交，按事件编号说明当前进度。')
-    : threatBlocked('outcome 必须是 JSON 对象，尚未启动提交编排。请重新构造调用：outcome 为对象，decision 也为对象。沿用同案取证和已有判断，只带必填判断、支撑结论的证据编号及必要的不确定性；省略其余可选字段。请勿重发原字符串，只纠正一次。', THREAT_OUTCOME_FORMAT)
-  const problem = outcome.kind === 'result_v2' && !isRecord(outcome.decision)
-    ? 'outcome.decision 必须是 JSON 对象'
-    : outcome.kind === 'repair_v2' && (!isRecord(outcome.patch)
-      || Object.hasOwn(outcome.patch, 'decision') && !isRecord(outcome.patch.decision))
-      ? 'outcome.patch 和其中的 decision 必须是 JSON 对象' : threatReferenceProblem(outcome)
-  if (problem) return hasPrior
-    ? threatBlocked(`${problem}。这次未启动提交编排；请停止本案提交，保留原取证。`)
-    : threatBlocked(`${problem}。尚未启动提交编排。请沿用原取证、保留支撑结论的证据，只纠正一次。`, THREAT_SUBMIT_INPUT_INVALID)
-}
-
-function threatRepairReferenceBlock(call, field, changed) {
-  const raw = call?.data.arguments
-  const previous = decodeThreatOutcome((typeof raw === 'string' ? JSON.parse(raw) : raw)?.outcome)
-  if (previous?.kind !== 'result_v2' || !isRecord(previous.decision)) return
-  const decision = field === 'decision' ? changed : { ...previous.decision, [field]: changed }
-  const problem = threatReferenceProblem({ kind: 'result_v2', decision })
-  if (problem) return threatBlocked(`${problem}。本次未启动修正编排，请停止本案提交，保留原取证。`)
-}
-
-function threatSubmissionBlock(exec, canonicalName, turn) {
-  const { run_id: run, outcome } = exec.arguments ?? {}
-  if (typeof run !== 'string' || !run) {
-    return threatBlocked('缺少本案取证回执，尚未启动提交。请停止本轮提交，按事件编号说明当前进度。')
-  }
-  const current = turn.events.find(event => event.type === 'tool/call' && event.data.callId === exec.callId)
-  const past = turn.events.filter(event => event.seq > turn.user.seq && (!current || event.seq < current.seq))
-  const prior = past.filter(event => {
-    if (event.type !== 'tool/call' || canonicalName(event.data.name) !== THREAT_SUBMIT) return false
-    try {
-      const args = event.data.arguments
-      return (typeof args === 'string' ? JSON.parse(args) : args)?.run_id === run
-    } catch { return false }
-  })
-  const receiptOf = call => call && past.find(event => event.type === 'tool/result' && event.seq > call.seq
-    && event.data.message?.role === 'tool' && event.data.message.source?.kind === 'tool'
-    && event.data.message.source.callId === call.data.callId && event.data.message.toolCallId === call.data.callId)?.data
-  const inputBlock = threatSubmissionInputBlock(outcome, prior.length > 0)
-  if (inputBlock) return inputBlock
-  // 只有首个调用的原生回执明确表示编排未启动，才允许纠正一次。
-  const first = receiptOf(prior[0])
-  const attempts = first?.message?.isError === true && submitInputRejected(first)
-    ? prior.slice(1) : prior
-  if (!attempts.length && outcome.kind !== 'repair_v2') return
-  if (attempts.length > 1) return threatBlocked('本轮已尝试提交及修正。请停止提交，按事件编号说明当前进度。')
-  const receipt = receiptOf(attempts[0])?.message
-  if (receipt?.role === 'tool' && !receipt.isError) {
-    try {
-      const value = JSON.parse(textOf(receipt))
-      const result = value.result
-      if (value.ok === true && result?.status === 'validation_failed' && result.prepare_run_id === run
-        && typeof result.run_id === 'string' && typeof result.repair_field === 'string') {
-        const field = result.repair_field
-        const patch = outcome.patch
-        if (outcome.kind === 'repair_v2' && result.run_id === outcome.failed_run_id && isRecord(patch)
-          && Object.keys(patch).length === 1 && Object.hasOwn(patch, field)) {
-          return threatRepairReferenceBlock(attempts[0], field, patch[field])
-        }
-        if (outcome.kind === 'result_v2') {
-          const source = ['decision', 'suggestions'].includes(field) ? outcome : outcome.decision
-          const changed = isRecord(source) && Object.hasOwn(source, field) ? source[field] : undefined
-          if (changed !== undefined) {
-            const refusal = threatRepairReferenceBlock(attempts[0], field, changed)
-            if (refusal) return refusal
-            // 编排从原回执恢复其他字段，整份重发只取本轮明确允许修正的字段。
-            exec.arguments = { ...exec.arguments, outcome: {
-              kind: 'repair_v2', failed_run_id: result.run_id, patch: { [field]: changed },
-            } }
-            return
-          }
-        }
-      }
-    } catch { /* 只有明确的校验回执才可修正。 */ }
-  }
-  return threatBlocked('修正须匹配本轮同案校验回执及允许字段。请停止提交，按事件编号说明当前进度。')
-}
-
-function toolPayload(reply) {
-  if (!reply || reply.isError || reply.error) return
-  const value = isRecord(reply.value) ? reply.value : reply
-  const structured = value.structuredContent
-  if (isRecord(structured) && !Array.isArray(structured.contents)) return structured
-  try {
-    return JSON.parse((value.content ?? reply.content)?.filter(block => block.type === 'text').map(block => block.text).join(''))
-  } catch { return }
-}
-
-function threatToolFailure(reply, step, impact) {
-  if (!reply?.isError) return
-  const error = reply.error?.message ?? reply.content?.find(block => block.type === 'text')?.text ?? ''
-  if (/Connection terminated due to connection timeout|timeout exceeded when trying to connect/u.test(error)) {
-    return `${step}时，平台数据库连接超时，未取得本环节回执。${impact}`
-  }
-  if (/timed?\s*out|timeout|超时/iu.test(error)) return `${step}时，请求等待超时，未取得本环节回执。${impact}`
-}
-
-function shortBusinessSymptom(request) {
-  return /^\s*(?:请\s*)?(?:帮我\s*)?(?:排查\s*)?(?:(?:刚才|最近[^，。\n]{1,12}?)[，,\s]*)?[\p{L}\p{N}·_-]{0,20}(?:业务(?:服务)?|服务)\s*(?:访问不通|不通|不可用|时好时坏|时通时断|间歇(?:异常|失败|不可用))(?!常)/u.test(request)
-}
-
-function asksForRecoveryCandidates(request) {
-  return /列|找|查询|查看|筛选/u.test(request) && /(?:访问|连接)(?:异常|失败|不通)/u.test(request)
-    && /恢复/u.test(request) && /候选|选择|让我选|先不要修改|仅只读/u.test(request)
-}
-
-function relativeFaultWindow(event) {
-  const digits = '零一二三四五六七八九'
-  const digit = value => value === '两' ? 2 : digits.indexOf(value)
-  const duration = value => {
-    if (value === '半') return 0.5
-    if (/^\d/u.test(value)) return Number(value)
-    if (!value.includes('十')) return digit(value)
-    const [tens, units] = value.split('十')
-    return (tens ? digit(tens) : 1) * 10 + (units ? digit(units) : 0)
-  }
-  const intervals = [...userText(event).matchAll(/(?:最近|过去|近)\s*(\d+(?:\.\d+)?|[一二两三四五六七八九]?十[一二三四五六七八九]?|[零一二两三四五六七八九半])\s*(?:个?\s*)?(小时|分钟|天)/gu)]
-    .map(([, value, unit]) => duration(value) * { 分钟: 60, 小时: 3600, 天: 86400 }[unit] * 1000)
-  if (!intervals.length) return
-  const [length] = intervals
-  const to = event.time
-  const from = to - length
-  if (intervals.some(value => value !== length) || !Number.isSafeInteger(length) || length <= 0
-    || !Number.isSafeInteger(to) || !Number.isFinite(new Date(to).getTime()) || !Number.isFinite(new Date(from).getTime())) {
-    throw new Error('无法从当前用户消息确认唯一历史时间窗口，请明确查询时段')
-  }
-  return { from: new Date(from).toISOString(), to: new Date(to).toISOString() }
-}
 
 const compositionGetter = (tool, operation) => tool === `mcp__inspection-compositions__${operation}`
   || tool === `mcp__troubleshooting-compositions__${operation}`
@@ -648,7 +397,7 @@ ${message}` : message)
         return threatBlocked(`事件 ${incident}：${refusal.error.message} 请单独说明本案进度，不把其他案件一起标为失败。`,
           refusal.error.info.code)
       }
-      if (!direct) authorizedScheduledSubmissions.set(exec, turn.user.data.id)
+      if (!direct) authorizeScheduledThreatSubmission(exec, turn.user.data.id)
       const reply = await next()
       if (single) state.stopReason = threatToolFailure(reply, '提交研判', `请按事件编号 ${state.incidentId} 核对 SOC 记录。`)
       const value = toolPayload(reply)
@@ -906,25 +655,7 @@ ${message}` : message)
     return handoff.state === 'confirmed' && isRecord(result)
       ? { ...result, meta: { ...result.meta, cross_module_evidence: handoff.candidate } } : result
   })
-  // 两类故障回显：本轮结束前校验，违规时注入结构化摘要要求更正；不拦截工具、不改 Run/HTML/证据。
-  const echoChecked = new WeakMap()
-  ctx.on('agent/turn-stopping', async ({ agent, turn }) => {
-    const checked = echoChecked.get(agent) ?? new Set()
-    if (checked.has(turn)) return
-    let events = []
-    try { events = agent.session?.snapshotEvents?.() ?? [] } catch { return }
-    const { conclusion, assistant } = faultEchoContext(events)
-    if (!conclusion || !assistant) return
-    if (hasNativeFaultReport(events, agent.id, conclusion.runId)) return
-    const violations = echoViolations(conclusion, assistant)
-    if (!violations.length) return
-    checked.add(turn)
-    echoChecked.set(agent, checked)
-    try {
-      agent.steer({ id: randomUUID(), role: 'user', source: { kind: 'fault-echo-guard', form: 'correction' },
-        content: [{ type: 'text', text: `上一条回显与本次故障结论不一致（${violations.join('、')}）。请仅按以下结构化摘要原样复述，不新增、不改写事实、不重新取证：\n${structuredEchoSummary(conclusion)}` }] })
-    } catch { /* 会话不可写入时保持原回显，不阻断 */ }
-  })
+  registerFaultEchoGuard(ctx)
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const reason = guard.validateResponseResult(exec, result)
     if (reason === undefined) return next()

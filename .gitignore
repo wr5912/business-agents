@@ -45,6 +45,7 @@ screenshots/
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-extract.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-xml.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/zip-reader.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/fault-evidence-guard.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/advice.d.mts
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/advice.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/client.entry.js
@@ -68,6 +69,7 @@ screenshots/
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/index.js
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/notification-actions.ts
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/notification-feed.ts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-admission.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-candidate-selection.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-incident-reader.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-result-delivery.mjs
@@ -82,6 +84,7 @@ screenshots/
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-extract.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/xlsx-xml.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/zip-reader.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/fault-evidence-guard.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/advice.d.mts
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/advice.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/client.entry.js
@@ -105,6 +108,7 @@ screenshots/
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/index.js
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/notification-actions.ts
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/notification-feed.ts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-admission.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-candidate-selection.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-incident-reader.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-result-delivery.mjs
