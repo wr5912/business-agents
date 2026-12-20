@@ -14,6 +14,7 @@
         "asset-workbook.mjs",
         "mcp-tool-identity.mjs",
         "model-output-budget.mjs",
+        "notification-subscriber.mjs",
         "policy-addresses.mjs",
         "policy-candidate-runtime.mjs",
         "policy-dispatch-approval.mjs",
@@ -23,6 +24,7 @@
         "security-operations-access.mjs",
         "security-operations-roles.mjs",
         "security-operations-session.mjs",
+        "security-operations-ui.mjs",
         "threat-candidate-selection.mjs",
         "threat-incident-reader.mjs",
         "threat-result-delivery.mjs",
@@ -51,6 +53,16 @@
         "client.entry.js",
         "client.js",
         "model.mjs"
+      ]
+    },
+    {
+      "checksums": "dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/security-operations-ui.SHA256SUMS",
+      "files": [
+        "delegation.ts",
+        "incident-state.mjs",
+        "index.js",
+        "notification-actions.ts",
+        "notification-feed.ts"
       ]
     }
   ]
