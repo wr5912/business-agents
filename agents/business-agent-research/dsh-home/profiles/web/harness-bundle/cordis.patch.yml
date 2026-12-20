@@ -86,7 +86,9 @@
         plugins:
           - id: security-operations-harness
             name: cordis:include
-            isolate: { assetDiscoveryAdmission: true }
+            isolate:
+              assetDiscoveryAdmission: true
+              policyDispatchAdmission: true
             config:
               path: /var/lib/dsh/profiles/web/harness-bundle/presets/business-agent-research/agent.cordis.yml
 
