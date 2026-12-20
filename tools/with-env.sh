@@ -13,11 +13,23 @@ esac
 if declare -F hep_command_storage >/dev/null; then
   hep_command_storage "$hep_env_root"
 else
-  for storage in "$hep_env_root/.tmp" "$hep_env_root/.hep" "$hep_env_root/.hep/cache"; do
-    [[ ! -L "$storage" ]] || { echo "业务仓存储位置须为实体目录：$storage" >&2; exit 2; }
-    (umask 077; mkdir -p -- "$storage")
-  done
-  TMPDIR="$(mktemp -d "$hep_env_root/.tmp/business.XXXXXX")"
-  export TMPDIR XDG_CACHE_HOME="$hep_env_root/.hep/cache" PYTHONDONTWRITEBYTECODE=1
+  # 单仓工具继承调用方已分配的暂存。业务资产仓只保存 Harness 和研发文件。
+  if [[ "${TMPDIR:-}" != /* || ! -d "$TMPDIR" || -L "$TMPDIR" ]]; then
+    echo '业务工具需要调用方提供实体 .tmp 暂存目录（TMPDIR）' >&2
+    exit 2
+  fi
+  physical_tmp="$(CDPATH= cd -- "$TMPDIR" && pwd -P)"
+  case "$physical_tmp" in
+    "$hep_env_root"|"$hep_env_root/"*) echo '业务资产仓禁止保存命令暂存' >&2; exit 2 ;;
+    */.tmp/*) ;;
+    *) echo '业务工具的 TMPDIR 须位于已分配的 .tmp 下' >&2; exit 2 ;;
+  esac
+  if [[ "$TMPDIR" != "$physical_tmp" ]]; then
+    echo '业务工具的 TMPDIR 须使用实体路径' >&2
+    exit 2
+  fi
+  export TMPDIR TMP="$TMPDIR" TEMP="$TMPDIR" PYTHONDONTWRITEBYTECODE=1
+  export XDG_CACHE_HOME="$TMPDIR/xdg-cache" npm_config_cache="$TMPDIR/npm-cache"
+  export PYTEST_ADDOPTS="${PYTEST_ADDOPTS:-} -o cache_dir=\"$TMPDIR/pytest\""
 fi
 exec "$@"
