@@ -3326,7 +3326,7 @@ export function VoiceOverlay({ bus }: OverlayProps): React.ReactElement {
         pointerEvents: 'auto',
         touchAction: 'manipulation',
         cursor: 'default',
-        // 批 H 任务 2：背景与文字走 dsw-alias 主题变量（与 settings-form.tsx:32 / :35 一致），
+        // 背景与文字沿用 DSH 的主题变量。
         // 浅色主题下不再硬编码深色，a11y 与可读性同步提升。
         background: 'var(--dsw-alias-bg-layer-3)',
         backdropFilter: 'blur(14px)',

@@ -2,7 +2,7 @@
  * yieldMs 端到端 wiring 补测（批 7N 重做 3/5，glm-5.3 对抗性审查 + 批 F I1 + 批 G M4）。
  * 运行：node test/yield-ms-wiring.test.mjs
  *
- * 目的：验证 yieldMs 字段从 settings-form 改动 → host /config 响应 →
+ * 目的：验证 yieldMs 字段经 host /config 响应 →
  * client.tsx fetchConfig 白名单透传 → onBackchannel 闭包内
  * bus.setBackchannelHold(Date.now() + cfg.yieldMs) 真实使用新值（不是硬编码 1500）。
  *
@@ -134,11 +134,6 @@ export const fixtureRecorder = {
 }
 `,
 )
-const settingsFormStub = join(tmp, 'settings-form-stub.mjs')
-writeFileSync(
-  settingsFormStub,
-  `export const VoiceSettingsCard = () => null`,
-)
 const stringsStub = join(tmp, 'strings-stub.mjs')
 writeFileSync(
   stringsStub,
@@ -182,7 +177,6 @@ await build({
           '\\./aec\\.ts$': aecStub,
           '\\./resample\\.ts$': resampleStub,
           '\\./fixture-recorder\\.ts$': fixtureStub,
-          '\\./settings-form\\.tsx$': settingsFormStub,
           '\\./strings\\.ts$': stringsStub,
         }
         b.onResolve({ filter: /\.\.?\/(asr|aec|resample|fixture-recorder|strings)\.ts$/ }, (args) => {
@@ -190,9 +184,6 @@ await build({
             const re = new RegExp(pat)
             if (re.test(args.path)) return { path: target }
           }
-        })
-        b.onResolve({ filter: /\.\.?\/(settings-form)\.tsx$/ }, (args) => {
-          return { path: settingsFormStub }
         })
       },
     },

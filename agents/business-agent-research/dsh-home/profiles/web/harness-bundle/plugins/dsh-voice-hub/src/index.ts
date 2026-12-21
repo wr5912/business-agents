@@ -425,7 +425,7 @@ export const Config: z<Config> = z.object({
   // 调用形态（sv({}) → {field:{}}），而 0.1.5-rc.3 起的设置分层会调用插件 Config 做
   // merge，{} 透过 mergeLayers 污染并触发 ValidationError（2026-09-23 实测）。
   // 0.1.7 功能读取走 config 直接读，不依赖 volatile（仅官方 UI 自动投影受影响，
-  // 本插件自带 settings-form 设置面板 + /voice-mode/config，不受影响）。
+  // 语音服务设置由 /voice-mode/service-config 保存）。
   autoSend: z.boolean().default(false),
   autoResume: z.boolean().default(false),
   mode: z.union([z.const('toggle'), z.const('hold')]).default('toggle'),

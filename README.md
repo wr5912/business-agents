@@ -48,3 +48,4 @@ python3 tools/check_agents.py
 安全运营与研究智能体共用 `@hep-business/security-operations-common@0.1.8`。各自的 `plugins/artifacts.json` 为共用运行模块、工作簿读取模块、巡检报告卡、工作台与语音控件分别固定 SHA-256。托管与独立部署按摘要装载这些文件。在已有对应制品的开发工作区，执行 `hep deploy agent-artifacts --source business:<agent-id> --mode prepare` 准备本地测试需要的文件。
 
 两套智能体的回声消除、音频采集与重采样、播报切句来自 `@hep-business/voice-processing@0.1.0`。`voice-processing.SHA256SUMS` 固定同一份包内文件，音频算法的单元测试在该包维护。
+语音服务设置、唤醒词解析和语音界面文案由 `@hep-business/voice-settings@0.1.0` 维护，两套 Harness 使用相同的 `voice-settings.SHA256SUMS`。

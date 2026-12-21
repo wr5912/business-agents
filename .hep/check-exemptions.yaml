@@ -406,39 +406,6 @@
     max-depth:
     - d2b2a3e926efa1ee882740823d872b15ffbbb31f865f5581c83d20247fb069cc
 - id: C-REV-01
-  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-settings.tsx
-  reason: 业务仓合并前的既有资产，本轮实测重复块 2 项、函数长度 1 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。
-  expires: 2026-12-20
-  findings:
-    duplicate-blocks:
-    - 930819aa248565138214b1867d4bae0e5a383a7f5f2c33b088f27f60e5e3a9df
-    max-lines-per-function:
-    - 3b9655f98a3e4109815cfd58ef8d5b9fb14af8cb8183b34ee1285d0d27efdd35
-- id: C-REV-01
-  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/settings-form.tsx
-  reason: 业务仓合并前的既有资产，本轮实测重复块 2 项、嵌套深度 1 项、文件长度 1 项、函数长度 5 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。
-  expires: 2026-12-20
-  findings:
-    duplicate-blocks:
-    - 9b568d74c094743bbd7a9340717813df74cfa68659cfabac6de5373d57729b76
-    - e02bc245de8917fd38596a79e49469b2538881d04196b8d867105fa1f34df125
-    - e146e631f7ce619eb13e673d7918e2b03025fc682fc336c42b0eec5f39db5473
-    - ffea105577c8f7ceda649f8ea9e2346ac90294ae587ff0c03e0c6419c64a329b
-    max-lines-per-function:
-    - 208c0451b75d90bf63acb472241cecbc477faaf5d1c0a84db27c78c165c89978
-    - 5fb467759e6646f0116064d809acf08a673f5b418f46f8ecda7176fdd39f9a21
-    - 6495eb0055e016af1b3af243d41c72b4b1b866ee911c2496e38b7d65c9fc2fc4
-    - 887662b8e4918b7f8826c2d10f054bf00d98b8b72c2f2d73f233418776d9d53c
-    - b23e4088016300a605d1a99a54f6554cdf7f46f69e0a6664b1c21da7a43919c4
-    sonarjs/cognitive-complexity:
-    - 70bcb46350e439e7f0da1736f6714c8f625098ed00e0b2c67d058d4534ebdb37
-    - b6353f2b92863bd6ad455d8a3332598a15842cac4cc3278fbfd036004f3cb353
-    - cee2aa06a37642e1f0c138d1460fc299137dc92be0ae135f63e2f88bd0d31bf9
-    max-depth:
-    - 109fec8bdc2dbee294e9a4dcbb95b5d9d0177fff0ea9354d753af7efe9506c67
-    max-lines:
-    - 22a547de9dd35ced93878a55e5c02e0a29bc189752a83a22cea20258c3c30f01
-- id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-local.ts
   reason: 业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 3 项、函数长度 2 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。
   expires: 2026-12-20
@@ -1319,38 +1286,6 @@
     max-depth:
     - ceece30fa5c8d01e3d89b73d284f4cc6238d1b5882643eac1c33a508c7945188
 - id: C-REV-01
-  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-settings.tsx
-  reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、duplicate-blocks 2 项。
-  expires: 2026-12-25
-  findings:
-    duplicate-blocks:
-    - 5173729107fe9ed3ae1e503b03e7acd8d68c75c5d6482b6d8c9118421225b220
-    - c8e18387b78f85d3e7eeac8ee351d3d28a0ed52900cd11a62720fce078a123f6
-    max-lines-per-function:
-    - faba5cb9b948a760bcde371ed84fcd8391e34fb5d5155a1619b248b1d3c50591
-- id: C-REV-01
-  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/settings-form.tsx
-  reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、max-lines 1 项、max-lines-per-function 5 项、sonarjs/cognitive-complexity 3 项、duplicate-blocks 2 项。
-  expires: 2026-12-25
-  findings:
-    duplicate-blocks:
-    - 445626b9a7b8c08fee3b32190435955ce3f4d352175efdf847c201c63abc5a39
-    - c60667f67561bbc74936e3c4b1a87f747ef0d011e0900ecfcd85ae5f4721e985
-    max-lines-per-function:
-    - 01c7815f49f25c5bcadfbaae6b3a3d65de16ecf9394302c0006b30045589d256
-    - 19586fa09007f24274ab5519f46857aadf8e755260baf0e1e9ad90271fa1876f
-    - 335219bdc40c7ce8beb342739eb1fffb96da6938946d8f6f6aa3ec8203af13e6
-    - 4ef89ea78924f75410c896305bcaff8928abe6e6cc1717906bfdc43c69f8471a
-    - be0c7f03084a3515a1523fa52dc1a4669b46f889c26ad51b34f652e046d4693b
-    sonarjs/cognitive-complexity:
-    - 3c0876e1296df60e9be172379f8dc841b1ed4b8d40e1672fa0a897f2c2966729
-    - 3e5eb4416410758946c4737181fc6aaa5dceab897ffef08c6d787dc3303b2f07
-    - 86cd16ae7e8116e17c4d610e6ba254d57aa7ef3e3ef049013139aef6b73ba74e
-    max-depth:
-    - 07fbfd7ff27eb8307baecad1dd167fe86e1ab8af87c4b778bf0fe489d8e27dd9
-    max-lines:
-    - f1023ca26f2165df5987bd0ee52766f37c0073f832da2a758020f9f335506cb2
-- id: C-REV-01
   path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/speech-control.tsx
   reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、duplicate-blocks 2 项。
   expires: 2026-12-25
@@ -1369,13 +1304,6 @@
     - 58ce3375fc7a3331532b66dd9dbb25d54f49bff0a4670042def9e0e37d67e11f
     sonarjs/cognitive-complexity:
     - 576fe9e405150585270d9359d029579b8086205a2b17b465f3a8b90aa222a08f
-- id: C-REV-01
-  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/strings.ts
-  reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。
-  expires: 2026-12-25
-  findings:
-    duplicate-blocks:
-    - ceec823057d978559adcc623f02e32785bf7418ecf8bb90fe611d348494f146f
 - id: C-REV-01
   path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-button.tsx
   reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 1 项、duplicate-blocks 1 项。
@@ -1462,13 +1390,6 @@
   findings:
     duplicate-blocks:
     - 5a7845e401efe61f4459957f787dae2ba75036c74602c48bb2fbf2bbe581f3c0
-- id: C-REV-01
-  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/wakeword.ts
-  reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。
-  expires: 2026-12-25
-  findings:
-    duplicate-blocks:
-    - d2465e43c66dbf6059760e7ed14976dce892a3ee08948bedb8cd19c004575f7e
 - id: C-REV-01
   path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/emergency-action-contract/parameters.mjs
   reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。

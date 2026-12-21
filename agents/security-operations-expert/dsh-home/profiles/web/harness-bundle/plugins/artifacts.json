@@ -91,6 +91,16 @@
         "bench-echo-gate.mjs",
         "verify.mjs"
       ]
+    },
+    {
+      "checksums": "dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/voice-settings.SHA256SUMS",
+      "files": [
+        "service-settings-runtime.d.mts",
+        "service-settings-runtime.mjs",
+        "strings.ts",
+        "voice-settings-contract.ts",
+        "wakeword.ts"
+      ]
     }
   ]
 }

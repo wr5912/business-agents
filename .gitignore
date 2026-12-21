@@ -148,3 +148,15 @@ screenshots/
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/verify.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/bench-echo-gate.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/verify.mjs
+
+# 语音设置与交互资源由锁定的插件制品投影。
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-settings-runtime.d.mts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-settings-runtime.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/strings.ts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/voice-settings-contract.ts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/wakeword.ts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-settings-runtime.d.mts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-settings-runtime.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/strings.ts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/voice-settings-contract.ts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/wakeword.ts

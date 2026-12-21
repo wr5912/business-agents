@@ -5,20 +5,10 @@ import { homedir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { DEFAULT_SEND_COMMANDS, normalizeSendCommand } from './send-command.ts'
 import { splitWakeWords } from './wakeword.ts'
-import { SUMMARY_DEFAULTS, type SummarySettings } from './speech-summary.ts'
+import { SUMMARY_DEFAULTS } from './speech-summary.ts'
+import type { ServiceConfig } from './voice-settings-contract.ts'
 
-/** 模型地址的用户配置。文件是设置页面的唯一持久化来源，插件 Config 只给初始默认值。 */
-export interface ServiceConfig extends SummarySettings {
-  asrStreamUrl: string
-  asrBatchUrl: string
-  asrModel: string
-  ttsStreamUrl: string
-  ttsCancelUrl: string
-  wakeWord: string
-  alwaysListen: boolean
-  sendCommands: string[]
-  approvalVoice: boolean
-}
+export type { ServiceConfig } from './voice-settings-contract.ts'
 
 export function serviceConfigPath(): string {
   return join(process.env.DSH_HOME || join(homedir(), '.dsh'), 'voice-mode', 'service-config.json')

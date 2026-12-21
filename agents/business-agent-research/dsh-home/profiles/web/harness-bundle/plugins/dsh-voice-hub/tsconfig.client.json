@@ -22,7 +22,7 @@
   },
   "include": [
     "src/client.tsx",
-    "src/settings-form.tsx",
+    "src/service-settings.tsx",
     "src/asr.ts",
     "src/aec.ts",
     "src/audio-worklet.ts"

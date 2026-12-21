@@ -6,7 +6,7 @@
 # 用法：bash scripts/typecheck-dual.sh [版本线...]
 #   默认检查 0.1.1-rc.2 0.1.5-rc.1（支持区间两端；中间线如 0.1.2-rc.1 可显式传入）
 #
-# 原理：client.tsx/settings-form.tsx 不 import dsh-client 类型（走 ctx 运行时服务），
+# 原理：client.tsx/service-settings.tsx 不 import dsh-client 类型（走 ctx 运行时服务），
 # 仅 host 侧 index.ts 依赖 5 个类型包（cordis + dsh-host-webserver/llm/settings/system-prompt）。
 # 本脚本临时把 devDependencies 切到目标版本线，跑 tsc，最后恢复。
 set -euo pipefail

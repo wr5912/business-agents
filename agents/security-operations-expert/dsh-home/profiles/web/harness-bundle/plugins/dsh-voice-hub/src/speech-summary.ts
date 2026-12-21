@@ -1,13 +1,10 @@
 import type { GenerateOptions, StreamChunk, LlmResolvedModelInfo } from '@deepseek-ai/dsh-llm'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { SpeechSummaryEvent } from './voice-remote.ts'
+import type { SummarySettings } from './voice-settings-contract.ts'
 
 export const DEFAULT_SUMMARY_PROMPT = '将下面的助手正文改写为约 {length} 字的中文口语播报。只说核心结论或当前进展，保留否定、风险和未完成状态，不添加原文没有的事实。不要 Markdown、代码、链接、开场白或解释，只输出播报文字。'
-export interface SummarySettings {
-  summaryLength: number
-  summaryPrompt: string
-  summaryModel: { provider: string; model: string } | null
-}
+export type { SummarySettings } from './voice-settings-contract.ts'
 export const SUMMARY_DEFAULTS: SummarySettings = {
   summaryLength: 30,
   summaryPrompt: DEFAULT_SUMMARY_PROMPT,
