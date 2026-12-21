@@ -136,3 +136,15 @@ screenshots/
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/speech-control-runtime.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-button-runtime.d.mts
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-button-runtime.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/aec.ts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/audio-worklet.ts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/resample.ts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/segmenter.ts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/aec.ts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/audio-worklet.ts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/resample.ts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/segmenter.ts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/bench-echo-gate.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/verify.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/bench-echo-gate.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/verify.mjs

@@ -269,16 +269,6 @@
     - aee8934516db741efd51a5e80cddc4faf168a0c2c128bc93aec21efafbe4d6fb
     - ece54b1e2b3689c26cec0860e593b20ee6a254a8dd098a8cd3763b983fe386cf
 - id: C-REV-01
-  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/aec.ts
-  reason: 业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 1 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。
-  expires: 2026-12-20
-  findings:
-    sonarjs/cognitive-complexity:
-    - b7219ce92f95a620bc8782746bf8bb0c4e8732476740a5dca4a92d1fd7240c9a
-    - f751b143c45b3b56b21a96569d46493c6175df3d89a545354c3def001a00cb70
-    max-depth:
-    - 057dfd3b3c5bf9231e62be900642e0f78418f124e4f3e053e5b22ab30d501124
-- id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr-host.ts
   reason: 业务仓合并前的既有资产，本轮实测重复块 1 项、嵌套深度 4 项、函数长度 3 项、认知复杂度 2 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。
   expires: 2026-12-20
@@ -1105,18 +1095,6 @@
     duplicate-blocks:
     - 9a06312fbfa28c8fa54baf4111542390c3875d587259129a15d52457ba117f96
 - id: C-REV-01
-  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/aec.ts
-  reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。
-  expires: 2026-12-25
-  findings:
-    duplicate-blocks:
-    - 456416e2bfcd2c8677843251ba8bb3b7cb325a31c24d5bcf0a1a39a03df59251
-    sonarjs/cognitive-complexity:
-    - ba84d73394ab616538762dae3aa03a423bd7f9386f9cdfbcf594d78807d68292
-    - f5b04ee740d3e3168eb7344ecaef5cba102591cf570c9c255b59b58589fb3f18
-    max-depth:
-    - 3884946ebb53912778a0affbd54fd093ed24d8ea43483fc0ac290318bf20620c
-- id: C-REV-01
   path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr-host.ts
   reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 4 项、max-lines-per-function 3 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。
   expires: 2026-12-25
@@ -1170,13 +1148,6 @@
     - c44320bfe6b59b3e9b593c6461f1f3e83bd2fdffd4f4fa924b55b8cc601fd196
     max-lines:
     - 70508572a7e9a303745ac7828a36358cf9c74847cdd4f969b1f5a5282569de16
-- id: C-REV-01
-  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/audio-worklet.ts
-  reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。
-  expires: 2026-12-25
-  findings:
-    duplicate-blocks:
-    - a44a44784398df51a432840b58491cc6edd04061c37ef9cb26e0fb6e224fb55c
 - id: C-REV-01
   path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/background.ts
   reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。
@@ -1306,26 +1277,12 @@
     sonarjs/cognitive-complexity:
     - 5b1af34f82a2afcfc822752526ce009fa6ac27d7eb119eaf84ba65ef0d56ff26
 - id: C-REV-01
-  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/resample.ts
-  reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。
-  expires: 2026-12-25
-  findings:
-    duplicate-blocks:
-    - 4ee53ee650fdb863d94f9bc7b621b68ba71004e2186d01f1fed593c70cad60b2
-- id: C-REV-01
   path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/security.ts
   reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。
   expires: 2026-12-25
   findings:
     duplicate-blocks:
     - db712534d92fd98f71a9b49c6bd1caa8fdf5ea71431aaa50c6014d4f45076d92
-- id: C-REV-01
-  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/segmenter.ts
-  reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。
-  expires: 2026-12-25
-  findings:
-    duplicate-blocks:
-    - 945b12b40d50ef9a4dd8ff09bc46b8f721939d29afe97d7a7257d7fc4d17fd8a
 - id: C-REV-01
   path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/send-command.ts
   reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。

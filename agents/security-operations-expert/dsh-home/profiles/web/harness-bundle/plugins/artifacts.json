@@ -75,6 +75,22 @@
         "talk-button-runtime.d.mts",
         "talk-button-runtime.mjs"
       ]
+    },
+    {
+      "checksums": "dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/voice-processing.SHA256SUMS",
+      "files": [
+        "aec.ts",
+        "audio-worklet.ts",
+        "resample.ts",
+        "segmenter.ts"
+      ]
+    },
+    {
+      "checksums": "dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/voice-processing.SHA256SUMS",
+      "files": [
+        "bench-echo-gate.mjs",
+        "verify.mjs"
+      ]
     }
   ]
 }
