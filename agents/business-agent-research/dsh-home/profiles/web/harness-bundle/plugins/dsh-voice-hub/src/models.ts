@@ -9,9 +9,12 @@
  *  - 校验失败（篡改/损坏）跨全部上游重试后仍然失败时，fail-loud 上报。
  */
 import { createHash } from 'node:crypto'
-import { createWriteStream } from 'node:fs'
+import { createReadStream, createWriteStream } from 'node:fs'
 import { mkdir, rename, stat, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import type { ModelFileSpec, ModelTreeFileSpec, ModelTreeSpec } from './model-catalog.ts'
+
+export type { ModelFileSpec } from './model-catalog.ts'
 
 /** 官方模型源（默认）。 */
 export const HOST_PRIMARY = 'https://huggingface.co'
@@ -21,19 +24,16 @@ export const HOST_FALLBACK = 'https://hf-mirror.com'
 /** 默认允许的模型下载域名（严格白名单）。 */
 export const ALLOWED_MODEL_HOSTNAMES = ['huggingface.co', 'hf.co', 'hf-mirror.com'] as const
 
-export interface ModelFileSpec {
-  /** 仓库内相对文件名（可含子目录）。 */
-  file: string
-  /** 官方内容 SHA256（LFS oid / 文本内容哈希）。 */
-  sha256: string
-}
+type VerifiedAsset = ModelFileSpec | ModelTreeFileSpec
 
 export interface EnsureModelOptions {
   /** 模型仓库（org/repo）。 */
   repo: string
   /** 仓库本地目录（cacheDir/repo）。 */
   repoDir: string
-  spec: ModelFileSpec
+  spec: VerifiedAsset
+  /** 锁定提交，普通模型保留按内容摘要验证的默认下载入口。 */
+  revision?: string
   /** 设置/配置指定的模型源（'' = 默认源）。 */
   primaryHost: string
   /** 是否允许白名单之外的模型源（默认关）。 */
@@ -82,17 +82,29 @@ export function redirectHostAllowed(finalUrl: string, allowCustomHost: boolean):
   }
 }
 
-/** 流式计算文件 SHA256。 */
-export async function sha256OfFile(path: string): Promise<string> {
-  const hash = createHash('sha256')
-  const { createReadStream } = await import('node:fs')
-  await new Promise<void>((resolve, reject) => {
-    const stream = createReadStream(path)
-    stream.on('data', (c) => { hash.update(c) })
-    stream.on('error', reject)
-    stream.on('end', () => resolve())
-  })
+async function fileDigest(path: string, algorithm: 'sha1' | 'sha256', prefix?: string): Promise<string> {
+  const hash = createHash(algorithm)
+  if (prefix) hash.update(prefix)
+  for await (const chunk of createReadStream(path)) hash.update(chunk)
   return hash.digest('hex')
+}
+
+export function sha256OfFile(path: string): Promise<string> {
+  return fileDigest(path, 'sha256')
+}
+
+async function matchesModelFile(path: string, spec: VerifiedAsset): Promise<boolean> {
+  try {
+    const metadata = await stat(path)
+    if (!metadata.isFile() || ('size' in spec && metadata.size !== spec.size)) return false
+    if ('gitBlobSha1' in spec && spec.gitBlobSha1) {
+      // Git 对象摘要包含 blob 头，按模型仓库的文件对象核对非 LFS 语音表文件。
+      return (await fileDigest(path, 'sha1', 'blob ' + spec.size + '\0')) === spec.gitBlobSha1
+    }
+    return (await sha256OfFile(path)) === spec.sha256
+  } catch {
+    return false
+  }
 }
 
 /** 下载单个模型文件（带校验与上游回退）。 */
@@ -103,8 +115,7 @@ export async function ensureModelFile(opts: EnsureModelOptions): Promise<boolean
 
   // 1) 已有文件：校验哈希；不匹配 → 删除重下（篡改/损坏自愈）。
   if ((await stat(localPath).catch(() => null))?.isFile()) {
-    const ok = (await sha256OfFile(localPath).catch(() => '')) === spec.sha256
-    if (ok) return true
+    if (await matchesModelFile(localPath, spec)) return true
     await unlink(localPath).catch(() => undefined)
   }
 
@@ -132,7 +143,8 @@ export async function ensureModelFile(opts: EnsureModelOptions): Promise<boolean
 async function downloadVerified(opts: {
   repo: string
   repoDir: string
-  spec: ModelFileSpec
+  spec: VerifiedAsset
+  revision?: string
   host: string
   allowCustomHost: boolean
   partPath: string
@@ -140,7 +152,8 @@ async function downloadVerified(opts: {
   broadcast: (event: string, payload: unknown) => void
 }): Promise<boolean> {
   const { repo, spec, host, allowCustomHost, partPath, localPath, broadcast } = opts
-  const url = `${host}/${repo}/resolve/main/${spec.file}`
+  const file = spec.file.split('/').map(encodeURIComponent).join('/')
+  const url = `${host}/${repo}/resolve/${opts.revision ?? 'main'}/${file}`
   const partSt = await stat(partPath).catch(() => null)
   const resumeFrom = partSt?.isFile() ? partSt.size : 0
   const headers: Record<string, string> = { 'user-agent': 'dsh-voice-hub' }
@@ -151,7 +164,7 @@ async function downloadVerified(opts: {
   if (!redirectHostAllowed(res.url, allowCustomHost)) return false
   if (res.status === 416) {
     // Range 不可满足 = 已完整：直接校验后改名。
-    if ((await sha256OfFile(partPath).catch(() => '')) === spec.sha256) {
+    if (await matchesModelFile(partPath, spec)) {
       await rename(partPath, localPath)
       return true
     }
@@ -195,8 +208,7 @@ async function downloadVerified(opts: {
     })()
   })
   // 完整性校验：不匹配即弃（换下一个上游）。
-  const actual = await sha256OfFile(partPath).catch(() => '')
-  if (actual !== spec.sha256) {
+  if (!(await matchesModelFile(partPath, spec))) {
     await unlink(partPath).catch(() => undefined)
     return false
   }
@@ -204,102 +216,19 @@ async function downloadVerified(opts: {
   return true
 }
 
-/**
- * 确保某仓库子目录内的全部文件存在（如 Kokoro 的 espeak-ng-data：按目录分发的 ~355 个
- * 语音表文件，无独立 SHA 清单）。与 ensureModelFile 不同：树文件靠「下载成功 + size>0」
- * 判定，不逐一校验 SHA（均为官方仓库的非权重资产；权重类仍走 ensureModelFile 强校验）。
- * 任一文件在所有上游失败时返回 false（上层可退避重试）。
- */
-export async function ensureModelTree(opts: {
-  repo: string
-  repoDir: string
-  subdir: string
-  primaryHost: string
-  allowCustomHost: boolean
-  broadcast: (event: string, payload: unknown) => void
-}): Promise<boolean> {
-  const { repo, repoDir, subdir, primaryHost, allowCustomHost, broadcast } = opts
-  const hosts = [...new Set([primaryHost, HOST_PRIMARY, HOST_FALLBACK].filter(Boolean))]
-  // 取其父目录（子目录文件写入正确层）。
-  const subRoot = join(repoDir, subdir)
-  await mkdir(subRoot, { recursive: true }).catch(() => undefined)
-
-  let tree: string[] = []
-  for (const host of hosts) {
-    try {
-      const res = await fetch(host + '/api/models/' + repo + '?blobs=true', { headers: { 'user-agent': 'dsh-voice-hub' } })
-      if (res.ok) {
-        const j = (await res.json()) as { siblings?: Array<{ rfilename?: string }> }
-        tree = (j.siblings ?? []).map((s) => s.rfilename ?? '').filter((f) => f.startsWith(subdir + '/') && f.length > 0)
-        if (tree.length > 0) break
-      }
-    } catch {
-      // 尝试下一个 host
+/** 使用锁定的语音表清单校验缓存，只下载缺失或不匹配的文件。 */
+export async function ensureModelTree(opts: Omit<EnsureModelOptions, 'spec' | 'revision'> & ModelTreeSpec): Promise<boolean> {
+  const { files, subdir, revision, ...model } = opts
+  const localName = (file: string) => file.startsWith(subdir + '/') &&
+    file.split('/').every(part => part !== '' && part !== '.' && part !== '..' && !/[\\\0\r\n]/.test(part))
+  if (!/^[a-f0-9]{40}$/.test(revision) || files.length === 0 || !files.every(spec => localName(spec.file))) return false
+  let next = 0
+  let complete = 0
+  const worker = async () => {
+    for (let index = next++; index < files.length; index = next++) {
+      if (await ensureModelFile({ ...model, revision, spec: files[index] })) complete++
     }
   }
-  if (tree.length === 0) return false
-
-  let allOk = true
-  let done = 0
-  const queue = [...tree]
-  const worker = async (): Promise<void> => {
-    for (;;) {
-      const rel = queue.shift()
-      if (rel === undefined) return
-      const localPath = join(repoDir, rel)
-      const partPath = localPath + '.part'
-      if ((await stat(localPath).catch(() => null))?.isFile() && (await stat(localPath)).size > 0) {
-        done++
-        continue
-      }
-      await mkdir(join(repoDir, rel.slice(0, rel.lastIndexOf('/'))), { recursive: true }).catch(() => undefined)
-      let ok = false
-      for (const host of hosts) {
-        try {
-          const url = host + '/' + repo + '/resolve/main/' + encodeURIComponent(rel)
-          const res = await fetch(url, { headers: { 'user-agent': 'dsh-voice-hub' }, redirect: 'follow' })
-          if (!redirectHostAllowed(res.url, allowCustomHost)) continue
-          if (res.status !== 200) continue
-          const sink = createWriteStream(partPath)
-          const reader = res.body?.getReader()
-          if (!reader) continue
-          let size = 0
-          await new Promise<void>((resolve, reject) => {
-            sink.on('error', reject)
-            sink.on('finish', resolve)
-            void (async () => {
-              try {
-                for (;;) {
-                  const r = await reader.read()
-                  if (r.done) break
-                  size += r.value.byteLength
-                  if (!sink.write(r.value)) await new Promise<void>((r2) => sink.once('drain', r2))
-                }
-                sink.end()
-              } catch (e) {
-                sink.destroy(e as Error)
-                reject(e as Error)
-              }
-            })()
-          })
-          if (size > 0) {
-            await rename(partPath, localPath)
-            ok = true
-            break
-          }
-        } catch {
-          // 下一个 host
-        }
-      }
-      if (ok) {
-        done++
-        broadcast('asr-progress', { file: rel, percent: Math.round((done / tree.length) * 100) })
-      } else {
-        allOk = false
-      }
-    }
-  }
-  // 限并发：表文件小而多，8 路足够。
-  await Promise.all(Array.from({ length: 8 }, () => worker()))
-  return allOk
+  await Promise.all(Array.from({ length: Math.min(8, files.length) }, worker))
+  return complete === files.length
 }

@@ -77,6 +77,14 @@
       ]
     },
     {
+      "checksums": "dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/voice-model-assets.SHA256SUMS",
+      "files": [
+        "kokoro-espeak-tree.json",
+        "model-catalog.ts",
+        "model-prefetch-runtime.ts"
+      ]
+    },
+    {
       "checksums": "dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/voice-processing.SHA256SUMS",
       "files": [
         "aec.ts",

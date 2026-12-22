@@ -174,6 +174,15 @@ async function stageHost(staging) {
     logLevel: 'info',
   })
 
+  await stageBundle(staging, {
+    entryPoints: ['src/model-prefetch.ts'],
+    outfile: 'lib/model-prefetch.mjs',
+    bundle: true,
+    format: 'esm',
+    platform: 'node',
+    logLevel: 'info',
+  })
+
   // --- 本地 TTS 合成子进程（child_process.fork，CJS 以获得 IPC 通道）---
   await stageBundle(staging, {
     entryPoints: ['src/tts-vits-worker.ts'],

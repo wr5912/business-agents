@@ -47,30 +47,20 @@ const { createOnlineRecognizer, createVad } = sherpa_onnx as unknown as {
   createVad(config: Record<string, unknown>): SherpaVad
 }
 
-import { ensureModelFile, validateModelHost, HOST_PRIMARY, type ModelFileSpec } from './models.ts'
+import { ensureModelFile, validateModelHost, HOST_PRIMARY } from './models.ts'
+import { VOICE_MODELS } from './model-catalog.ts'
 
 /** 模型仓库与文件清单（SHA256 固定，供应链校验）。 */
-export const MODEL_REPO = 'csukuangfj/sherpa-onnx-streaming-zipformer-zh-int8-2025-06-30'
-const MODEL_FILES: ModelFileSpec[] = [
-  { file: 'encoder.int8.onnx', sha256: '5ac51e27981bb4dab01bb9be4958453ba50c3b61c063ddda0eab23fd3671aa4f' },
-  { file: 'decoder.onnx', sha256: '06522ad63cec0fdf6809f4e1db9bb4f7d710c34582e3b35db62ac60eccafac7e' },
-  { file: 'joiner.int8.onnx', sha256: 'b34584dc6f561089e1d747fedebb3765f2caa72c927ef54d7ca55e5ae40a814b' },
-  { file: 'tokens.txt', sha256: '6193c7ea1c96d0d9a1e9652789b40d13a8a913b434a5451e93158f5a09fd6652' },
-]
+export const MODEL_REPO = VOICE_MODELS.zipformer.repo
+const MODEL_FILES = VOICE_MODELS.zipformer.files
 
 /** P2-1 Silero VAD 模型：官方 sherpa 文档下载源（csukuangfj/vad，~2MB）。 */
-export const VAD_REPO = 'csukuangfj/vad'
-const VAD_FILES: ModelFileSpec[] = [
-  { file: 'silero_vad.onnx', sha256: 'a35ebf52fd3ce5f1469b2a36158dba761bc47b973ea3382b3186ca15b1f5af28' },
-]
+export const VAD_REPO = VOICE_MODELS.vad.repo
+const VAD_FILES = VOICE_MODELS.vad.files
 
 /** P4-1 SenseVoice 定稿模型（int8 ~228MB，带标点 + ITN；模型总体积 160+228=388MB ≤500MB 约束）。 */
-export const SENSE_REPO = 'csukuangfj/sherpa-onnx-sense-voice-zh-en-ja-ko-yue-2024-07-17'
-// 修复：SenseVoice 词表 tokens.txt 必须一并下载（缺则 createOfflineRecognizer 报 length 错误，定稿永远降级 zipformer）。
-const SENSE_FILES: ModelFileSpec[] = [
-  { file: 'model.int8.onnx', sha256: 'c71f0ce00bec95b07744e116345e33d8cbbe08cef896382cf907bf4b51a2cd51' },
-  { file: 'tokens.txt', sha256: 'f449eb28dc567533d7fa59be34e2abca8784f771850c78a47fb731a31429a1dc' },
-]
+export const SENSE_REPO = VOICE_MODELS.senseVoice.repo
+const SENSE_FILES = VOICE_MODELS.senseVoice.files
 
 export interface AsrRuntimeOptions {
   cacheDir: string
@@ -254,7 +244,10 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
         // 逐文件 ensure：已存在则校验 SHA256（篡改/损坏自愈重下），缺失则懒下载。
         // 不能只查存在性就跳过——否则损坏模型绕过校验被 recognizer 加载后崩溃。
         for (const f of MODEL_FILES) {
-          if (!(await ensureModelFile({ repo: MODEL_REPO, repoDir, spec: f, primaryHost: normalizedModelHost(), allowCustomHost, broadcast: localBroadcast }))) {
+          if (!(await ensureModelFile({
+            repo: MODEL_REPO, repoDir, spec: f, revision: VOICE_MODELS.zipformer.revision,
+            primaryHost: normalizedModelHost(), allowCustomHost, broadcast: localBroadcast,
+          }))) {
             asrFailAt = Date.now() + 60000
             broadcast('asr-error', { file: f.file })
             return false
@@ -301,7 +294,10 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     if (!vadLoading) {
       vadLoading = (async () => {
         for (const f of VAD_FILES) {
-          if (!(await ensureModelFile({ repo: VAD_REPO, repoDir: vadDir, spec: f, primaryHost: normalizedModelHost(), allowCustomHost, broadcast: localBroadcast }))) {
+          if (!(await ensureModelFile({
+            repo: VAD_REPO, repoDir: vadDir, spec: f, revision: VOICE_MODELS.vad.revision,
+            primaryHost: normalizedModelHost(), allowCustomHost, broadcast: localBroadcast,
+          }))) {
             vadFailAt = Date.now() + 60000
             return null
           }
@@ -369,7 +365,10 @@ export function createAsrRuntime(options: AsrRuntimeOptions): AsrRuntime {
     if (!senseLoading) {
       senseLoading = (async () => {
         for (const f of SENSE_FILES) {
-          if (!(await ensureModelFile({ repo: SENSE_REPO, repoDir: senseDir, spec: f, primaryHost: normalizedModelHost(), allowCustomHost, broadcast: localBroadcast }))) {
+          if (!(await ensureModelFile({
+            repo: SENSE_REPO, repoDir: senseDir, spec: f, revision: VOICE_MODELS.senseVoice.revision,
+            primaryHost: normalizedModelHost(), allowCustomHost, broadcast: localBroadcast,
+          }))) {
             senseFailAt = Date.now() + 60000
             return null
           }

@@ -17,29 +17,22 @@ import { fork, type ChildProcess } from 'node:child_process'
 import { fileURLToPath } from 'node:url'
 import { join } from 'node:path'
 import { statSync } from 'node:fs'
-import { ensureModelFile, ensureModelTree, type ModelFileSpec } from './models.ts'
+import { ensureModelFile, ensureModelTree } from './models.ts'
+import { VOICE_MODELS, type ModelFileSpec, type ModelTreeSpec } from './model-catalog.ts'
 import type { TtsEngine, TtsEngineStatus, TtsFileStatus } from './tts-queue.ts'
 import { parseEmotionTags } from './emotion.ts'
 import { encodePcm16Wave } from './pcm.ts'
 
-export const TTS_MODEL_REPO = 'csukuangfj/sherpa-onnx-vits-zh-ll'
-export const KOKORO_MODEL_DIR_INT8 = 'csukuangfj/kokoro-int8-multi-lang-v1_1'
-export const KOKORO_MODEL_DIR_FP32 = 'csukuangfj/kokoro-multi-lang-v1_1'
+export const TTS_MODEL_REPO = VOICE_MODELS.vits.repo
+export const KOKORO_MODEL_DIR_INT8 = VOICE_MODELS.kokoroInt8.repo
+export const KOKORO_MODEL_DIR_FP32 = VOICE_MODELS.kokoroFp32.repo
 /** Kokoro 模型精度：int8（默认，CPU/低带宽友好）/ fp32（音质更好，GPU/大内存）。 */
 export type KokoroModel = 'int8' | 'fp32'
 /** 按精度取模型目录（int8 与 fp32 是不同缓存目录，可同时保留、切换无需重下）。 */
 export const kokoroModelDir = (m: KokoroModel): string => (m === 'fp32' ? KOKORO_MODEL_DIR_FP32 : KOKORO_MODEL_DIR_INT8)
 
 /** VITS 官方 SHA256（HF LFS 指针/内容哈希，固定）。 */
-const TTS_MODEL_FILES: ModelFileSpec[] = [
-  { file: 'model.onnx', sha256: '6c349bdd73dc928234dd7bc86929748bba32cd5264d32d915bf7b7aa0595965b' },
-  { file: 'lexicon.txt', sha256: 'b3a82f16b286c424953dea3686039e7ab465fa8e15d87ef8abd0ec69175beb21' },
-  { file: 'tokens.txt', sha256: '34b035b9aeb070df6188b022f29c00e0e142c7ade9f25611ced65db5e9cc8402' },
-  { file: 'G_multisperaker_latest.json', sha256: 'f31e4bf23827c3528fdf090fd7b6fb8e63333709b80670d40fa864f1fa9fadf3' },
-  { file: 'date.fst', sha256: 'eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718' },
-  { file: 'phone.fst', sha256: '1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7' },
-  { file: 'number.fst', sha256: '743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd' },
-]
+
 
 /** 说话人表（vits-zh-ll；性别按实测听感：顾念/冰娇为男声、傅斯遇为女声）。 */
 export const VITS_SPEAKERS: ReadonlyArray<{ name: string; sid: number; label: string }> = [
@@ -158,7 +151,9 @@ interface WorkerResponse {
 
 interface EngineSpec {
   /** 需要校验存在的文件（repo 内相对路径 + sha256；缺失时尝试从模型源下载）。 */
-  files: ModelFileSpec[]
+  files: readonly ModelFileSpec[]
+  revision: string
+  tree?: ModelTreeSpec
   /** Worker init 的 paths（绝对路径）。 */
   workerPaths: (dir: string) => Record<string, string>
   /** 默认音色名。 */
@@ -168,7 +163,8 @@ interface EngineSpec {
 }
 
 const VITS_SPEC: EngineSpec = {
-  files: TTS_MODEL_FILES,
+  files: VOICE_MODELS.vits.files,
+  revision: VOICE_MODELS.vits.revision,
   workerPaths: (dir) => ({
     model: join(dir, 'model.onnx'),
     lexicon: join(dir, 'lexicon.txt'),
@@ -180,23 +176,6 @@ const VITS_SPEC: EngineSpec = {
   defaultVoice: 'suyingxue',
   toSid: voiceToSid,
 }
-
-/**
- * Kokoro 校验清单。int8（默认）与 fp32 共用同一套 103 音色 voices.bin + 词典 + FST + espeak-ng-data
- * （字节一致，两 repo 实测 voices.bin SHA256 相同），唯一区别是主模型文件：
- *   - int8：model.int8.onnx（~109MB，CPU/低带宽友好，默认）
- *   - fp32：model.onnx（~311MB，音质更好，GPU/大内存）
- */
-const KOKORO_SHARED_FILES: ModelFileSpec[] = [
-  { file: 'voices.bin', sha256: 'e64a5a581d8c2a350d848f51c3121657cd83aa07ed6109172177345874a7244c' },
-  { file: 'tokens.txt', sha256: '931ab2df2400cd65d580a22402024c2347ced8ae9ea300e545144b1aacc48e14' },
-  { file: 'lexicon-us-en.txt', sha256: '7daaab53a181be9885b853a8582bf1838186317e5dadacbcef9c426d6fa0da14' },
-  { file: 'lexicon-zh.txt', sha256: '11111d8cd695fba2ace1367a1d0a708b586e6ef5c1f9be91da5d7eef129b651c' },
-  { file: 'espeak-ng-data/phontab', sha256: '886f3fa402cb0ba73d483aa8ad000af47a6b7cc06293c75a97913fba68a530f6' },
-  { file: 'date-zh.fst', sha256: 'eb8aa079ae3cb81d8f4404992f39d61a0cb990947512b5b8d1e54d1f6980e718' },
-  { file: 'number-zh.fst', sha256: '743f402181fcfebf76cc2f0546b71fa26476e626fbe4e460fb7b4c3a7a8bd5bd' },
-  { file: 'phone-zh.fst', sha256: '1ac2b6fa56b1442320c4de7db08353bab8963a2b57f365eebcdd3a2d3562f8d7' },
-]
 
 const kokoroWorkerPaths = (dir: string, modelFile: string): Record<string, string> => ({
   model: join(dir, modelFile),
@@ -212,15 +191,27 @@ const kokoroWorkerPaths = (dir: string, modelFile: string): Record<string, strin
 
 /** 按精度构造 Kokoro 校验清单（主模型文件 + 各自 SHA256；支持文件共用）。 */
 export function kokoroSpec(model: KokoroModel): EngineSpec {
-  const main: ModelFileSpec =
-    model === 'fp32'
-      ? { file: 'model.onnx', sha256: 'acc4adc175b9d9986106cd20060329673ad5a2e12ef3c557d2d3745b694f8b38' }
-      : { file: 'model.int8.onnx', sha256: 'bda15858163726a492d02a9a727bc263551b86ac77f90812c4b30ff41d380e26' }
+  const assets = model === 'fp32' ? VOICE_MODELS.kokoroFp32 : VOICE_MODELS.kokoroInt8
   return {
-    files: [main, ...KOKORO_SHARED_FILES],
-    workerPaths: (dir) => kokoroWorkerPaths(dir, main.file),
+    files: assets.files,
+    revision: assets.revision,
+    tree: assets.tree,
+    workerPaths: (dir) => kokoroWorkerPaths(dir, assets.files[0].file),
     defaultVoice: 'zf_xiaobei',
     toSid: kokoroVoiceToSid,
+  }
+}
+
+function cachedFileStatus(repoDir: string, input: { file: string; size?: number }): TtsFileStatus {
+  try {
+    const data = statSync(join(repoDir, input.file))
+    return {
+      name: input.file,
+      exists: data.isFile() && (input.size === undefined || data.size === input.size),
+      size: data.size,
+    }
+  } catch {
+    return { name: input.file, exists: false, size: 0 }
   }
 }
 
@@ -306,24 +297,23 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
               repo: repoName,
               repoDir,
               spec: f,
+              revision: spec.revision,
               primaryHost: modelHost(),
               allowCustomHost,
               broadcast: trackedBroadcast,
             })
             if (!ok) throw new Error('local TTS model download/verify failed: ' + f.file)
           }
-          // 1b) Kokoro：espeak-ng-data 是按目录分发的 ~355 个语音表文件，spec 只列
-          //     phontab 作哨兵；必须整树补全，否则 worker 报 "phonindex does not exist"。
-          if (options.kind === 'kokoro') {
+          if (spec.tree) {
             const treeOk = await ensureModelTree({
+              ...spec.tree,
               repo: repoName,
               repoDir,
-              subdir: 'espeak-ng-data',
               primaryHost: modelHost(),
               allowCustomHost,
               broadcast: trackedBroadcast,
             })
-            if (!treeOk) throw new Error('local TTS model download failed: espeak-ng-data')
+            if (!treeOk) throw new Error('local TTS model download failed: ' + spec.tree.subdir)
           }
           // 2) 子进程：加载模型并合成（同步 CPU 在子进程内，不阻塞主线程；
           //    kokoro 走原生 addon（稳定无 Abort），vits 走 WASM（子进程主线程实测稳定）。
@@ -394,21 +384,13 @@ export function createSherpaLocalEngine(options: LocalEngineOptions): TtsEngine 
       }
     },
     status(): TtsEngineStatus {
-      // 本地引擎：按 spec 清单统计当前模型文件现状（存在/字节），用于设置面板展示。
-      // local.ready = 全部必需模型文件已就绪（缓存完整）；引擎 ready = 子进程已 init。
-      const files = spec.files.map((f: ModelFileSpec): TtsFileStatus => {
-        const p = join(repoDir, f.file)
-        let exists = false
-        let size = 0
-        try {
-          const st = statSync(p)
-          exists = st.isFile()
-          size = st.size
-        } catch {
-          // 文件不存在：exists=false
-        }
-        return { name: f.file, exists, size }
-      })
+      // 面板核对必需输入的存在和大小，初始化时再完整校验内容。
+      const files = spec.files.map(file => cachedFileStatus(repoDir, file))
+      if (spec.tree) {
+        const exists = spec.tree.files.every(file => cachedFileStatus(repoDir, file).exists)
+        const size = exists ? spec.tree.files.reduce((bytes, file) => bytes + file.size, 0) : 0
+        files.push({ name: spec.tree.subdir, exists, size })
+      }
       return {
         engine: options.kind,
         ready: childInit === true,
