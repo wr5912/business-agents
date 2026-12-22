@@ -140,6 +140,7 @@ screenshots/
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/audio-worklet.ts
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/audio-frame.ts
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/audio-receiver.ts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/microphone.ts
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/pcm.ts
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/playback.ts
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/resample.ts
@@ -148,6 +149,7 @@ screenshots/
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/audio-worklet.ts
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/audio-frame.ts
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/audio-receiver.ts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/microphone.ts
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/pcm.ts
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/playback.ts
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/resample.ts

@@ -16,13 +16,12 @@
  */
 
 import { background } from './background.ts'
-import { resampleLinear } from './resample.ts'
+import { MicrophoneCapture, VOICE_SAMPLE_RATE as SAMPLE_RATE } from './microphone.ts'
 import { matchWakeWord, stripWakePrefix } from './wakeword.ts'
 import { fixtureRecorder } from './fixture-recorder.ts'
 
 // AudioWorklet 源码字符串（build.mjs 经 esbuild define 注入）：运行时转 Blob URL 供 addModule。
 declare const __AUDIO_WORKLET__: string
-let workletBlobUrl: string | null = null
 
 export type AsrState = 'idle' | 'listening' | 'wake' | 'speech' | 'transcribing' | 'loading-model'
 
@@ -156,7 +155,6 @@ export interface AsrEngine {
   readonly onTelemetry: (fn: (e: TelemetryEvent) => void) => () => void
 }
 
-const SAMPLE_RATE = 16000
 /** 识别门（VAD 开段阈值，低门槛——安静语音也要分段）。 */
 const SPEECH_RMS = 0.015
 /** RMS 映射满格波形的电平。 */
@@ -170,16 +168,13 @@ const PARTIAL_INTERVAL_MS = 100
 /** partial 预览下限/上限（流式模型代价低，上限放宽）。 */
 const PARTIAL_MIN_S = 0.4
 const PARTIAL_MAX_S = 30
-/** ScriptProcessor 缓冲必须为 2 的幂（已知坑）。 */
-const BUFFER_SIZE = 1024
 
 export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine {
   /** 归一化后的唤醒词（空 = 关）。 */
   const wakeWord = (config.wakeWord ?? '').trim().toLowerCase().replace(/[\s\u3000]+/g, '')
   /** 唤醒词门仅在 toggle 模式生效（hold 模式按住即说，无需唤醒词门，避免状态条误显「说唤醒词」）。 */
   const wakeEnabled = wakeWord !== '' && config.mode !== 'hold'
-  /** 批 7O（ADR-0006）：运行时打断方式。detect 模式下经第一级探测（echoCancellation）在
-   *  startRecorder 内落为 'auto'/'manual'；auto/manual 显式取值保持原样。 */
+  /** detect 根据当前音轨的 echoCancellation 状态选择自动或手动打断。 */
   let runtimeBargeInMode: 'auto' | 'manual' | 'detect' = config.bargeInMode ?? 'auto'
   let state: AsrState = 'idle'
   const stateListeners = new Set<(s: AsrState) => void>()
@@ -205,20 +200,6 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
       }
     }
   }
-
-  // --- 录音器 ---
-  let audioCtx: AudioContext | null = null
-  let stream: MediaStream | null = null
-  let processor: ScriptProcessorNode | null = null
-  let workletNode: AudioWorkletNode | null = null
-  let active = false
-  /** 麦克风取消请求（Fix8 修正：授权返回时若已被 stop 抢占则释放，防止无人能停的常开泄漏）。 */
-  let stopRequested = false
-  /** 启动序号（防授权窗口内快速 start→stop→start 双路开麦：旧启动因序号落后而放弃）。 */
-  let startSeq = 0
-  let inFlush = false
-  /** AudioContext 实际采样率（可能 ≠ 16k，用于重采样守卫）。 */
-  let ctxRate: number = SAMPLE_RATE
 
   // --- 分段状态 ---
   let speechActive = false
@@ -319,10 +300,67 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
   /** P1-4：从段内 from 样本起切片（增量上传；不做全量 concat）。 */
   const sliceSince = (from: number): Float32Array => sliceChunks(segment, from)
 
-  /**
-   * partial 轮询：P1-4 只 POST 上次末帧后的新增 PCM（host 按 offset 只喂增量），
-   * 预览字幕。202 = 模型下载中；重试。失败静默（预览非结果）。
-   */
+  const postSegment = (final: boolean, from: number, epoch: number, samples: Float32Array) =>
+    fetch(asrUrl(final, from, epoch), {
+      method: 'POST',
+      headers: { 'content-type': 'application/octet-stream' },
+      body: samples.buffer as ArrayBuffer,
+      signal: final ? AbortSignal.timeout(10000) : undefined,
+    })
+
+  const waitForModel = async (response: Response, current: () => boolean, resend: () => Promise<Response>) => {
+    if (response.status !== 202 || !current()) return response
+    setState('loading-model')
+    await new Promise(resolve => setTimeout(resolve, 5000))
+    if (!current()) return response
+    return resend().catch(() => new Response(null, { status: 503 }))
+  }
+
+  const recoverSession = async (response: Response, current: () => boolean, resend: () => Promise<Response>) => {
+    if (response.status !== 403 || !current() || !config.onSessionExpired) return response
+    const recovered = await config.onSessionExpired()
+    return recovered && current() ? resend().catch(() => response) : response
+  }
+
+  const applyWakeTranscript = (text: string, endpoint: boolean) => {
+    emit(partialListeners, text)
+    if (!capture.active) return
+    if (matchWakeWord(text, wakeWord)) {
+      // 保留和唤醒词连说的命令首段，定稿时再剥掉唤醒词。待机期的尾随静音延续到正式分段。
+      wakeConsumed = true
+      speechActive = true
+      silenceMs = wakeSilenceMs
+      setState('listening')
+    } else if (endpoint && config.hasPendingDraft?.() && speechMs >= MIN_SPEECH_MS) {
+      // 已有草稿时先定稿短句，完整确认词由客户端判断。
+      finalizeSegment()
+    }
+  }
+
+  type PartialTranscript = { text?: string; endpoint?: boolean; isSpeech?: boolean }
+
+  const applyPartialTranscript = (out: PartialTranscript, uploadedUntil: number, current: () => boolean) => {
+    if (state === 'wake' && wakeEnabled) {
+      uploadedSamples = Math.max(uploadedSamples, uploadedUntil)
+      applyWakeTranscript(out.text ?? '', Boolean(out.endpoint))
+      return
+    }
+    if (out.isSpeech !== undefined) config.onIsSpeech?.(out.isSpeech)
+    if (!current()) return
+    if (state === 'loading-model') setState('speech')
+
+    uploadedSamples = Math.max(uploadedSamples, uploadedUntil)
+    const text = out.text ?? ''
+    emit(partialListeners, wakeConsumed ? stripWakePrefix(text, wakeWord) : text)
+    if (!current()) return
+    if (config.backchannelYield !== false && speechActive && config.isPlaying?.() && matchBackchannel(text)) {
+      config.onBackchannel?.()
+    }
+    // 服务端提示端点后定稿。按压模式等用户松手，客户端静音计时提供回退。
+    if (out.endpoint && current() && speechActive && !holdActive) finalizeSegment()
+  }
+
+  /** 临时转写只发送宿主尚未消费的 PCM。 */
   const requestPartial = async (): Promise<void> => {
     if (partialInFlight || segment.length === 0) return
     // reset 门（issue #10 问题 3）：等在途 host 清场先落地再上行——hardBreak 会并发
@@ -330,7 +368,7 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
     // 把已喂样本抹掉而客户端水位已推进，后续增量对空流只发尾部（段丢头根因）。
     await resetGate
     // 等待期间段可能已被清（静音弃段/打断弃段）：重查守卫。
-    if (partialInFlight || segment.length === 0) return
+    if (!capture.active || partialInFlight || segment.length === 0) return
     const total = segment.reduce((n, c) => n + c.length, 0)
     const seconds = total / SAMPLE_RATE
     if (seconds < PARTIAL_MIN_S || seconds > PARTIAL_MAX_S) return
@@ -339,104 +377,21 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
     if (total - from <= 0) return
     const samples = sliceSince(from)
     const epoch = segmentEpoch
+    const current = () => epoch === segmentEpoch && capture.active
+    const send = () => postSegment(false, from, epoch, samples)
     partialInFlight = true
     try {
-      let res = await fetch(asrUrl(false, from, epoch), {
-        method: 'POST',
-        headers: { 'content-type': 'application/octet-stream' },
-        body: samples.buffer as ArrayBuffer,
+      const warmed = await waitForModel(await send(), current, send)
+      const res = await recoverSession(warmed, current, () => {
+        // 宿主恢复会重置流，从首帧重新发送本段。
+        uploadedSamples = 0
+        return postSegment(false, 0, epoch, sliceSince(0))
       })
-      if (res.status === 202) {
-        // 模型下载中：5s 后重试同一载荷（Q16 重试提示在状态条展示）
-        setState('loading-model')
-        await new Promise(resolve => setTimeout(resolve, 5000))
-        if (epoch !== segmentEpoch) return
-        try {
-          res = await fetch(asrUrl(false, from, epoch), {
-            method: 'POST',
-            headers: { 'content-type': 'application/octet-stream' },
-            body: samples.buffer as ArrayBuffer,
-          })
-        } catch {
-          res = new Response(null, { status: 503 })
-        }
-      }
-      // 403 会话过期：host 端活跃会话已变更（如被抢占/让出），尝试恢复后重试一次。
-      if (res.status === 403 && config.onSessionExpired) {
-        const recovered = await config.onSessionExpired()
-        if (recovered && epoch === segmentEpoch) {
-          // I2 修复：re-enter 已 asr.reset 清空 host 流（fed=0），旧增量水位作废——
-          // 从 0 全量重发本段（段仍在本地内存），否则 host 只收到尾巴、定稿缺前半句。
-          uploadedSamples = 0
-          try {
-            res = await fetch(asrUrl(false, 0, epoch), {
-              method: 'POST',
-              headers: { 'content-type': 'application/octet-stream' },
-              body: sliceSince(0).buffer as ArrayBuffer,
-            })
-          } catch {
-            // 重试失败：静默（下轮 partial 自动覆盖）
-          }
-        }
-      }
-      if (epoch !== segmentEpoch) return
+      if (!current()) return
       if (!res.ok) return
-      const out = (await res.json()) as { text?: string; endpoint?: boolean; isSpeech?: boolean }
-      if (epoch !== segmentEpoch) return
-      // 唤醒词门：wake 待机态下 partial 只用于匹配，命中 → 转入聆听（**不丢段**）。
-      if (state === 'wake' && wakeEnabled) {
-        uploadedSamples = Math.max(uploadedSamples, from + samples.length)
-        // 待机态也显示实时转写（issue #10 问题 2）：用户看见「它听到了什么」，唤醒
-        // 成败可自查；命中瞬间本条 partial 同时充当「已听到唤醒词」的确认反馈。
-        emit(partialListeners, out.text ?? '')
-        if (matchWakeWord(out.text ?? '', wakeWord)) {
-          // 真机实证（2026-09-18）：**不得清段/清 host 流**。用户常把命令与唤醒词连说
-          // （「你好小李你给我说100个字的中文」），命中时命令前半句已在同一段里；
-          // 整段丢弃会把它一起吃掉、只剩尾部几个字（「完全无法使用」根因）。
-          // 改为保留音频继续识别，由定稿时的 stripWakePrefix 从文本头部剥掉唤醒词。
-          wakeConsumed = true
-          // 待机段本身就是真实用户语音：置位 speechActive，让正常路径的静音/端点判据接管。
-          // 否则「唤醒词直到用户停口后才被识别」时尾随静音落进 prePad 分支 → 永不定稿
-          // → 命令悬挂到下一句才发出（真机台架 LAG=3000ms 实证 0 条定稿）。
-          speechActive = true
-          // 待机期已积累的尾随静音计入 silenceMs：命令在命中前就说完时，端点不必再从 0
-          // 等满一个 silenceMs（最多省一个静音窗才把命令发出去）。
-          silenceMs = wakeSilenceMs
-          if (active) setState('listening')
-        } else if (out.endpoint && active && config.hasPendingDraft?.() && speechMs >= MIN_SPEECH_MS) {
-          // 已有草稿时，待唤醒短句可能是独立的「确认发送」。先定稿，
-          // 再由客户端严格匹配完整命令；partial 不能直接触发发送。
-          finalizeSegment()
-        }
-        return
-      }
-      // 打断根治：服务端 Silero VAD 帧级检测结果下行，客户端据此驱动打断
-      // （替代 RMS 能量快路径）；仅非 final 响应携带，undefined 表示本次无 VAD 信息。
-      if (out.isSpeech !== undefined) config.onIsSpeech?.(out.isSpeech)
-      if (state === 'loading-model') setState('speech')
-      // P1-4：上传成功后才推进已传水位（失败/重试不推进，下一拍补传）。
-      uploadedSamples = Math.max(uploadedSamples, from + samples.length)
-      // 唤醒后（wakeConsumed）实时字幕同样剥掉词头：字幕与「实际会发出的内容」保持一致
-      // （待机期的字幕不剥——那正是「它听到了什么」的诊断反馈）。
-      emit(partialListeners, wakeConsumed ? stripWakePrefix(out.text ?? '', wakeWord) : (out.text ?? ''))
-      // 批 5 / ADR-0008 Phase 1：backchannel 软让位。I2 保护：仅在「朗读期 + 已开口」下才判——
-      //   朗读期（config.isPlaying()）= TTS 在播；speechActive = 本地检测已开口（避免用户自言自语被误让位）。
-      //   partial 文本归一化后整段匹配词表，命中 → 触发 onBackchannel（client 侧 skipAudio + 1.5s hold 丢帧）。
-      //   I3 保护：分支结构不动，只加 if，不动 emit / endpoint / finalizeSegment 等任何现有逻辑。
-      // 批 F：backchannelYield=false 时不调 matchBackchannel（CPU 浪费修复；
-      // matchBackchannel 含归一化 + Set 查找，partial 100ms 节拍下 1% CPU/朗读期）
-      if (
-        config.backchannelYield !== false &&  // 默认 true（I10 豁免）；显式 false 时跳过
-        speechActive &&
-        (config.isPlaying?.() ?? false) &&
-        matchBackchannel(out.text ?? '')
-      ) {
-        config.onBackchannel?.()
-      }
-      // P2-1：host Silero VAD 端点提示（静音 ≥0.5s 判句完成）→ 立即定稿。
-      // 客户端静音计时（silenceMs）保留为 VAD 模型缺失/超时兜底。
-      // I3：hold 按住期间不判端点（松手才发，防思考停顿被拆句）。
-      if (out.endpoint && active && speechActive && !holdActive) finalizeSegment()
+      const out = (await res.json()) as PartialTranscript
+      if (!current()) return
+      applyPartialTranscript(out, from + samples.length, current)
     } catch {
       // 预览失败静默（Q16：识别重试由定时轮询自然覆盖）
     } finally {
@@ -594,72 +549,40 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
     segmentMs = 0
     prePad = []
     setState('transcribing')
+    const current = () => segmentEpoch === epochSnapshot + 1 && capture.active
     const restoreState = (): void => {
-      if (segmentEpoch === epochSnapshot + 1) setState(active ? (speechActive || holdActive ? 'speech' : (wakeEnabled ? 'wake' : 'listening')) : 'idle')
+      if (current()) setState(speechActive || holdActive ? 'speech' : (wakeEnabled ? 'wake' : 'listening'))
     }
     void background('定稿语音片段', async () => {
+      if (!current()) return
       emitTelemetry('submitted') // P1-5：定稿上传发起
       // 有界重试：host 已幂等（重复 final 返回缓存文本），瞬时失败（网络异常/5xx/非 JSON）
       // 重试最多 3 次；期间段被弃（世代变化）即停止。根治「单次瞬时失败丢整句」。
       const MAX_FINAL_ATTEMPTS = 3
       for (let attempt = 0; attempt < MAX_FINAL_ATTEMPTS; attempt++) {
-        if (attempt > 0) {
-          if (segmentEpoch !== epochSnapshot + 1) return // 段已弃，停止重试
-          await new Promise((r) => setTimeout(r, 500 * attempt))
-        }
-        // 首次用增量尾巴（正常路径）；重试改用全量：host 按 seg.fed 去重幂等，且覆盖
-        // 「403 恢复已 reset host 流，但恢复后的全量重发又失败」→ 尾巴重试会缺前半句。
-        const useFull = attempt > 0
-        const off = useFull ? 0 : from
-        const body = useFull ? (sliceChunks(recoverySegment, 0).buffer as ArrayBuffer) : (samples.buffer as ArrayBuffer)
-        let res: Response
+        if (!current()) return
+        if (attempt > 0) await new Promise(resolve => setTimeout(resolve, 500 * attempt))
+        if (!current()) return
+
+        // 第一次发送末尾增量，重试从首帧发送。宿主按已消费的样本水位去重。
+        const fromStart = () => postSegment(true, 0, epochSnapshot, sliceChunks(recoverySegment, 0))
+        const send = attempt === 0 ? () => postSegment(true, from, epochSnapshot, samples) : fromStart
+        let response: Response
         try {
-          res = await fetch(asrUrl(true, off, epochSnapshot), { signal: AbortSignal.timeout(10000),
-            method: 'POST',
-            headers: { 'content-type': 'application/octet-stream' },
-            body,
-          })
+          response = await send()
         } catch {
           restoreState()
-          if (attempt === MAX_FINAL_ATTEMPTS - 1) console.warn('[dsh-voice-hub] finalize fetch 异常（重试耗尽）')
+          if (current() && attempt === MAX_FINAL_ATTEMPTS - 1) console.warn('[dsh-voice-hub] finalize fetch 异常（重试耗尽）')
           continue
         }
-        if (res.status === 202) {
-          setState('loading-model')
-          await new Promise(resolve => setTimeout(resolve, 5000))
-          if (segmentEpoch !== epochSnapshot + 1) return
-          try {
-            res = await fetch(asrUrl(true, off, epochSnapshot), { signal: AbortSignal.timeout(10000),
-              method: 'POST',
-              headers: { 'content-type': 'application/octet-stream' },
-              body,
-            })
-          } catch {
-            res = new Response(null, { status: 503 })
-          }
-        }
-        // 5s 重试后模型仍加载（202 持久）：外层继续重试（有界 3 次），而非 return 静默丢句。
-        if (res.status === 202) {
+        const warmed = await waitForModel(response, current, send)
+        if (!current()) return
+        if (warmed.status === 202) {
           if (attempt === MAX_FINAL_ATTEMPTS - 1) console.warn('[dsh-voice-hub] finalize 模型加载超时（重试耗尽）')
           continue
         }
-        // 403 会话过期：host 端活跃会话已变更（如被抢占/让出），尝试恢复后重试一次。
-        if (res.status === 403 && config.onSessionExpired) {
-          const recovered = await config.onSessionExpired()
-          if (recovered && segmentEpoch === epochSnapshot + 1) {
-            // I2 修复：re-enter 已 asr.reset 清空 host 流，从 0 全量重发（恢复段引用），
-            // 否则 host 只收到尾巴、定稿缺前半句（确定性丢首段）。
-            try {
-              res = await fetch(asrUrl(true, 0, epochSnapshot), { signal: AbortSignal.timeout(10000),
-                method: 'POST',
-                headers: { 'content-type': 'application/octet-stream' },
-                body: sliceChunks(recoverySegment, 0).buffer as ArrayBuffer,
-              })
-            } catch {
-              // 重试失败：静默（本循环下一轮重试）
-            }
-          }
-        }
+        const res = await recoverSession(warmed, current, fromStart)
+        if (!current()) return
         // 段已被清（stop/新段）时世代变化，结果作废。
         restoreState()
         if (!res.ok) {
@@ -674,16 +597,14 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
           if (attempt === MAX_FINAL_ATTEMPTS - 1) console.warn('[dsh-voice-hub] finalize 响应非 JSON（重试耗尽）')
           continue
         }
-        // 校验本段世代（快照+1）：仅当定稿期间又推进（新段/打断/stop）时作废；
-        // 历史 bug：比较快照本身（snap!==now）必然不等 → 定稿恒被丢弃 → onSegment 永不触发。
-        if (segmentEpoch !== epochSnapshot + 1) return
+        if (!current()) return
         // 唤醒词头剥离（content-preserving）：连说场景下词头仍在段首，剥掉后再进草稿；
         // 找不到唤醒词时 stripWakePrefix 原样返回——宁可不剥也不丢命令内容。
         const rawText = out.text ?? ''
         const finalText = consumedWake ? stripWakePrefix(rawText, wakeWord) : rawText
         if (finalText) {
           emit(transcriptListeners, finalText, meta)
-        } else if (consumedWake && active && !speechActive && !holdActive) {
+        } else if (consumedWake && capture.active && !speechActive && !holdActive) {
           // D5：本段只说了唤醒词（剥完为空）→ **不关命令窗口**，保持聆听等用户补命令。
           // 「唤醒词…停顿（> silenceMs）…命令」是高频交互；若回待机态，后面的命令会被当
           // 待机音频丢弃（真机台架实证 0 条定稿）。restoreState 刚置的 'wake' 在此覆盖。
@@ -692,9 +613,9 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
         return
       }
       // 3 次重试耗尽仍失败：触发 onError → 状态条「识别失败，请重试」（防静默丢句）。
-      if (segmentEpoch === epochSnapshot + 1) emitError('recognitionFail')
+      if (current()) emitError('recognitionFail')
     }, () => {
-      if (segmentEpoch !== epochSnapshot + 1) return
+      if (!current()) return
       restoreState()
       emitError('recognitionFail')
     })
@@ -707,16 +628,8 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
    *  音节间隙掉回回声水平被误拒；峰值保持住「刚才确实有语音」的证据。 */
   let echoPeak = 0
 
-  const handleAudio = (raw: Float32Array): void => {
-    if (!active || inFlush) return
-    // 手动打断只在播放期间挡住未经按压的音频；否则 detect 探测到浏览器 AEC 不可用时，
-    // 会把普通持续聆听一并关闭，表现为按钮已激活、波形和文字却始终不动。
-    const playingNow = config.isPlaying?.() ?? false
-    if (runtimeBargeInMode === 'manual' && playingNow && !holdActive) return
-    // 跨平台守卫：Safari 等浏览器会忽略 AudioContext({sampleRate}) 选项，
-    // 实际按 44.1k/48k 输出。非 16k 时先线性重采样，保证 host zipformer2
-    // 始终收到 16k PCM（避免识别错乱）。
-    let data = ctxRate !== SAMPLE_RATE ? resampleLinear(raw, ctxRate, SAMPLE_RATE) : raw
+  const analyseFrame = (raw: Float32Array, playingNow: boolean) => {
+    let data = raw
     // fixture 录制（ADR-0004，默认关闭）：留住 AEC 前的 mic 与参考窗，供离线重放。
     const recMicPre = data
     let recRef: Float32Array | null = null
@@ -749,7 +662,7 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
     // 避免塌到 0（实测 floor=0.0000 自打断的根因，是 min-tracking + 非播放清空的回归）。
     // 双讲（用户说话，残差突增）时冻结地板，防用户语音抬升地板。
     const gateRatio = Math.pow(10, (config.echoGateDb ?? 6) / 20)
-    // 墙钟归一化（帧长随 ctxRate 21ms@48k / 64ms@16k 波动）：以 64ms 为基准帧，把峰值
+    // 墙钟归一化（帧长随采集回退路径和设备采样率波动）：以 64ms 为基准帧，把峰值
     // 衰减与地板 alpha 折算到本帧时长，跨浏览器口径一致（Safari 48k 不再衰减过快）。
     const peakDecay = Math.pow(0.9, durationMs / 64)
     const floorAlpha = 1 - Math.pow(0.98, durationMs / 64)
@@ -781,239 +694,154 @@ export function createAsrEngine(config: AsrConfig, sessionId: string): AsrEngine
         playingTail: playingNow,
       })
     }
-    // hold 模式打断走显式手势（按住），不走 VAD 检测通道；toggle 模式保留检测通道。
-    if (playingNow && !holdActive && config.mode !== 'hold') detectChunks.push(data)
-
-    if (holdActive) {
-      // hold：按压区间全部保留（绕过 VAD 门控与静音切句），仅段长上限兜底。
-      if (!speechActive) {
-        speechActive = true
-        if (state !== 'speech') setState('speech')
-      }
-      segmentMs += durationMs
-      silenceMs = 0
-      segment.push(data)
-      if (segmentMs > MAX_SEGMENT_MS) finalizeSegment()
-    } else if (config.mode === 'hold') {
-      // hold 模式且未按住：不持续聆听（不建段、不 auto-send），底部 ticker 照跑（无数据自然跳过）。
-    } else if (state === 'wake') {
-      // wake 待机段：音频组装与正常聆听路径**同构**（prePad 补起始音 + 开口后连续帧含
-      // 尾随静音），但不置 speechActive、不 finalize——唤醒词匹配在 partial 响应上做。
-      // 三条真机实证不变量（唤醒词「几乎无法触发」的两个流程根因，见 test/wake-flow）：
-      // 1) 朗读期不入段并清残留（自聊防护，对齐下方 rms>SPEECH_RMS 分支的 isPlaying 守卫）：
-      //    否则 TTS 回声进待机段，朗读结束后第一次 partial 把「AI 的话 + 唤醒词」整段上传，
-      //    host 累计文本以 AI 的话开头 → 唤醒词头部锚定（startsWith/lead 窗口）永远失配。
-      // 2) 开口后静音帧照常入段上传：流式解码器要尾随音频才 flush 得出尾字；只发超门限帧
-      //    会让用户一停口就没有新帧、不再发 partial，文本停在半截（4 字唤醒词只剩 2 字 →
-      //    编辑距离 2 → 失配）。
-      // 3) 起始音补齐（prePad）：唤醒词首字常是弱起音，直接上门限会被切掉。
-      if (config.isPlaying?.()) {
-        if (segment.length > 0) clearWakeSegment()
-        prePad = [] // 朗读期不积累起始音环（防朗读前残留帧混进下一次唤醒）
-      } else if (rms > SPEECH_RMS) {
-        if (segment.length === 0) {
-          for (const p of prePad) segment.push(p) // 起始音补齐（对齐正常路径）
-        }
-        prePad = []
-        segmentMs += durationMs
-        speechMs += durationMs // 待机段同样是纯语音：计入时长，命中定稿时过 MIN_SPEECH_MS
-        segment.push(data)
-        wakeSilenceMs = 0
-        // 上限兜底：滚窗重置（防无唤醒词时无界累积）。
-        if (segmentMs > MAX_SEGMENT_MS) clearWakeSegment()
-      } else if (segment.length > 0) {
-        // 已开口：尾随静音照常入段上传（保音频连续 + 让 host flush 尾字）。
-        // 停满一个断句静音即清窗重开（下一句从段首起算），兼自愈任何 host 流丢头。
-        segmentMs += durationMs
-        segment.push(data)
-        wakeSilenceMs += durationMs
-        if (wakeSilenceMs >= config.silenceMs) {
-          if (config.hasPendingDraft?.() && speechMs >= MIN_SPEECH_MS) finalizeSegment()
-          else clearWakeSegment()
-        }
-      } else {
-        // 尚未开口：维护 prePad 环（只留最近 PRE_PAD_MS）。
-        prePad.push(data)
-        trimPrePad()
-      }
-    } else if (rms > SPEECH_RMS) {
-      // 根治自聊：AI 朗读期间 VAD 入段丢弃（回声经 AEC 残留仍超 threshold 会被误识为语音）。
-      // 此分支已天然排除 hold（前 if(holdActive)），故无需再判——hold 是明确意图。
-      if (config.isPlaying?.()) {
-        // 播放已开始：若播放前开着的段仍在（用户边说 AI 边开播），立即强制收口——
-        // 段内全是播放前真人声（播放期语音帧不进段）；释放 speechActive 后本帧起
-        // 检测通道接管打断，防「陈旧 speechActive 饿死检测通道」致整段回复无法打断。
-        if (speechActive) finalizeSegment(true)
-        // 此处**不得 return**（历史 bug，真机实测定位）：return 会连带跳过函数末尾的
-        // 轮询块，于是「播放中且 rms 超门限」的帧一律不发检测请求——而这正是用户开口
-        // 打断的那些帧。用户说得越响越连续，检测通道发得越少，请求只在音节间隙漏出去。
-        // 实测：6s 打断窗口内本应发 47 次，实际只发 10 次，确认耗时被拉到 753~951ms。
-        // 本帧不入段（自聊防护，语义不变），但轮询照常。
-      } else {
-        if (!speechActive) {
-          speechActive = true
-          // 打断根治：新一轮人声开始，清残留检测帧（上一播放窗口未发送的尾部已无意义）；
-          // 代际递增作废跨边界在途响应（防 detectSent 水位毒化）。
-          detectChunks = []
-          detectSent = 0
-          detectGeneration++
-          // P1-5：新一轮语音开始，复位「说完」标记（下一轮 chain 重新起算）。
-          utteranceEndAt = null
-          setState('speech')
-          for (const p of prePad) segment.push(p)
-          prePad = []
-        }
-        speechMs += durationMs
-        segmentMs += durationMs
-        silenceMs = 0
-        segment.push(data)
-        if (segmentMs > MAX_SEGMENT_MS) finalizeSegment()
-      }
-    } else if (speechActive) {
-      // P1-5：说完最后一个字 = 语音→静音过渡的首帧（每段只报一次）。
-      if (utteranceEndAt === null) {
-        utteranceEndAt = Date.now()
-        emitTelemetry('utterance-end')
-      }
-      segmentMs += durationMs
-      silenceMs += durationMs
-      segment.push(data)
-      if (silenceMs > config.silenceMs) {
-        if (speechMs >= MIN_SPEECH_MS) {
-          finalizeSegment()
-        } else {
-          // P1-3：语音不足 250ms（短促噪声/误触）：放弃本段，不发送。
-          segmentEpoch++ // I4：作废在途 partial 响应（防其推进 uploadedSamples 水位错乱）
-          segment = []
-          speechActive = false
-          speechMs = 0
-          silenceMs = 0
-          segmentMs = 0
-          prePad = []
-          utteranceEndAt = null
-          uploadedSamples = 0 // P1-4：弃段后 host 流重新起算
-          void background('复位语音识别流', () => resetHostStream())
-          setState('listening')
-        }
-      }
-    } else {
-      prePad.push(data)
-      trimPrePad()
-    }
-
-    // partial / 检测通道轮询：墙钟节拍（名义 100ms；条件不满足时不清节拍，
-    // 条件转为满足的下一帧立即补发，语义与原「帧时长累加」一致）。
-    const nowMs = Date.now()
-    if (nowMs - lastPollAt >= PARTIAL_INTERVAL_MS) {
-      // A 档修复：只有「真的发出去了」才推进节拍。
-      // 此前无论请求是否被在途标志挡下都推进 lastPollAt——一次超过 128ms 的往返会连着
-      // 吃掉后续整拍，把观测栅格量化到 RTT 向上取整的 128ms 倍数（实测停顿 449/758ms）。
-      // 改后：在途期间不推进，请求一回来，下一帧（≤64ms）立即补发。
-      if (playingNow && !speechActive && !holdActive) {
-        // 打断根治：朗读中优先检测通道。
-        if (!detectInFlight) {
-          lastPollAt = nowMs
-          void background('探测语音活动', requestDetect)
-        }
-      } else if (speechActive || holdActive || state === 'wake') {
-        if (!partialInFlight) {
-          lastPollAt = nowMs
-          void background('刷新临时字幕', requestPartial)
-        }
-      }
-    }
+    return { data, rms, durationMs }
   }
 
+  const rememberPrePad = (data: Float32Array) => {
+    prePad.push(data)
+    trimPrePad()
+  }
 
+  const consumePrePad = () => {
+    for (const frame of prePad) segment.push(frame)
+    prePad = []
+  }
 
-const startRecorder = async (): Promise<void> => {
-    // 捕获本启动序号：getUserMedia 异步授权返回期间若发生 stop→start（或再次 start），
-    // startSeq 被推进，据此放弃本启动。此前用模块级 curStartSeq 比较——新 start() 会覆盖
-    // curStartSeq，旧启动返回时 curStartSeq===startSeq 恒真、守卫失效（对抗审查 Blocker）。
-    const mySeq = startSeq
-    stream = config.microphone?.getAudioTracks().some((track) => track.readyState === 'live')
-      ? config.microphone
-      : await navigator.mediaDevices.getUserMedia({
-      audio: {
-        channelCount: 1,
-        echoCancellation: true,
-        // 与 talk-sdk demo 的采集链一致。弱音量真机语音若不经浏览器增益处理，
-        // 可能始终低于本地开段门槛，唤醒词连 ASR 请求都发不出去。
-        noiseSuppression: true,
-        autoGainControl: true,
-      },
-    })
-    // Fix8 修正：授权返回时若已被 stop() 抢占（stopRequested）或已被更新的启动取代
-    // （序号落后 → 双路开麦防呆）则立即释放麦克风。注意不能用 active 判断——
-    // 它在函数末尾才置 true。
-    if (stopRequested || mySeq !== startSeq) {
-      stream.getTracks().forEach((t) => t.stop())
-      stream = null
+  const captureHeldFrame = (data: Float32Array, durationMs: number) => {
+    if (!speechActive) {
+      speechActive = true
+      if (state !== 'speech') setState('speech')
+    }
+    segmentMs += durationMs
+    silenceMs = 0
+    segment.push(data)
+    if (segmentMs > MAX_SEGMENT_MS) finalizeSegment()
+  }
+
+  const captureWakeFrame = (data: Float32Array, rms: number, durationMs: number) => {
+    // 待机时保留语音首段和尾随静音。唤醒词由临时转写匹配，朗读音频只进入检测通道。
+    if (config.isPlaying?.()) {
+      if (segment.length > 0) clearWakeSegment()
+      prePad = []
       return
     }
-    // A1：验证浏览器原生 AEC 是否真正生效。约束在首次 getUserMedia 建立处理链时生效，
-    // track.getSettings() 是唯一可见信号；false 时外放回声几乎必然漏进 → 自打断。
-    const aecOn = stream.getAudioTracks()[0]?.getSettings().echoCancellation === true
-    if (!aecOn) {
-      console.warn('[dsh-voice-hub] 浏览器原生 echoCancellation 未生效（外放可能自打断），建议用耳机或「手动打断」')
+    if (rms > SPEECH_RMS) {
+      if (segment.length === 0) consumePrePad()
+      else prePad = []
+      segmentMs += durationMs
+      speechMs += durationMs
+      segment.push(data)
+      wakeSilenceMs = 0
+      if (segmentMs > MAX_SEGMENT_MS) clearWakeSegment()
+      return
     }
-    // 批 7O（ADR-0006）第一级自动探测：detect 模式根据原生 AEC 实际状态落运行时打断方式。
-    //   false → manual（不自打断，配合状态条提示）；true → auto。auto/manual 显式取值不探测。
-    if (config.bargeInMode === 'detect') {
-      runtimeBargeInMode = aecOn ? 'auto' : 'manual'
+    if (segment.length === 0) {
+      rememberPrePad(data)
+      return
     }
-    config.onAecState?.(aecOn)
-    const AC: typeof AudioContext =
-      window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-    audioCtx = new AC({ sampleRate: SAMPLE_RATE })
-    // iOS Safari：非手势栈创建的上下文初始为 suspended，不恢复则 onaudioprocess
-    // 永不触发（进入语音模式后静默无反应）——在 getUserMedia 手势栈内尝试恢复。
-    try {
-      await audioCtx.resume?.()
-    } catch {
-      // 恢复失败不阻塞（部分场景仍可用；状态条会提示收音异常）
-    }
-    // 浏览器可能忽略 sampleRate 选项（Safari 等）：记录真实采样率供重采样。
-    ctxRate = audioCtx.sampleRate
-    const source = audioCtx.createMediaStreamSource(stream)
-    // 优先 AudioWorklet（专用音频线程，摆脱 ScriptProcessor 主线程卡顿/glitch）；
-    // 不支持或 addModule 失败时回退 ScriptProcessor（跨浏览器兜底，行为与旧版一致）。
-    if (audioCtx.audioWorklet) {
-      try {
-        if (!workletBlobUrl) {
-          workletBlobUrl = URL.createObjectURL(new Blob([__AUDIO_WORKLET__], { type: 'text/javascript' }))
-        }
-        await audioCtx.audioWorklet.addModule(workletBlobUrl)
-        workletNode = new AudioWorkletNode(audioCtx, 'voice-capture', { numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1] })
-        workletNode.port.onmessage = (e: MessageEvent<Float32Array>) => {
-          handleAudio(e.data)
-        }
-        source.connect(workletNode)
-        workletNode.connect(audioCtx.destination) // 保持图活跃；worklet 不写输出 = 静音，无反馈
-        ctxRate = SAMPLE_RATE // worklet 已重采样到 16k，handleAudio 跳过重采样
-        active = true
-        return
-      } catch {
-        try {
-          workletNode?.disconnect()
-        } catch {
-          // ignore
-        }
-        workletNode = null
-      }
-    }
-    processor = audioCtx.createScriptProcessor(BUFFER_SIZE, 1, 1)
-    processor.onaudioprocess = (e) => {
-      handleAudio(new Float32Array(e.inputBuffer.getChannelData(0)))
-    }
-    source.connect(processor)
-    processor.connect(audioCtx.destination)
-    active = true
+    segmentMs += durationMs
+    segment.push(data)
+    wakeSilenceMs += durationMs
+    if (wakeSilenceMs < config.silenceMs) return
+    if (config.hasPendingDraft?.() && speechMs >= MIN_SPEECH_MS) finalizeSegment()
+    else clearWakeSegment()
   }
 
-  const stopRecorder = async (): Promise<void> => {
-    // 根治 403：active 已在 stop() 中置 false，此处不再检查（否则清理逻辑被跳过）。
-    inFlush = true
+  const captureSpeechFrame = (data: Float32Array, durationMs: number) => {
+    if (config.isPlaying?.()) {
+      // 播放期帧不进 ASR 段。播放前积累的人声可收口，检测通道随后继续发请求。
+      if (speechActive) finalizeSegment(true)
+      return
+    }
+    if (!speechActive) {
+      speechActive = true
+      detectChunks = []
+      detectSent = 0
+      detectGeneration++
+      utteranceEndAt = null
+      setState('speech')
+      consumePrePad()
+    }
+    speechMs += durationMs
+    segmentMs += durationMs
+    silenceMs = 0
+    segment.push(data)
+    if (segmentMs > MAX_SEGMENT_MS) finalizeSegment()
+  }
+
+  const captureTrailingSilence = (data: Float32Array, durationMs: number) => {
+    if (utteranceEndAt === null) {
+      utteranceEndAt = Date.now()
+      emitTelemetry('utterance-end')
+    }
+    segmentMs += durationMs
+    silenceMs += durationMs
+    segment.push(data)
+    if (silenceMs <= config.silenceMs) return
+    if (speechMs >= MIN_SPEECH_MS) {
+      finalizeSegment()
+      return
+    }
+    // 短促噪声丢弃，作废在途临时转写并重置宿主的流式识别状态。
+    segmentEpoch++
+    segment = []
+    speechActive = false
+    speechMs = 0
+    silenceMs = 0
+    segmentMs = 0
+    prePad = []
+    utteranceEndAt = null
+    uploadedSamples = 0
+    void background('复位语音识别流', () => resetHostStream())
+    setState('listening')
+  }
+
+  const pollRecognition = (playingNow: boolean) => {
+    const nowMs = Date.now()
+    if (nowMs - lastPollAt < PARTIAL_INTERVAL_MS) return
+    // 轮询请求实际发出时才推进节拍。在途请求返回后，下一帧即可继续。
+    if (playingNow && !speechActive && !holdActive) {
+      if (detectInFlight) return
+      lastPollAt = nowMs
+      void background('探测语音活动', requestDetect)
+      return
+    }
+    if (partialInFlight || !(speechActive || holdActive || state === 'wake')) return
+    lastPollAt = nowMs
+    void background('刷新临时字幕', requestPartial)
+  }
+
+  const handleAudio = (raw: Float32Array): void => {
+    const playingNow = config.isPlaying?.() ?? false
+    // 手动打断时，播放期间只接收明确按压输入，空闲时正常聆听。
+    if (runtimeBargeInMode === 'manual' && playingNow && !holdActive) return
+    const { data, rms, durationMs } = analyseFrame(raw, playingNow)
+    if (!capture.active) return
+    if (playingNow && !holdActive && config.mode !== 'hold') detectChunks.push(data)
+
+    if (holdActive) captureHeldFrame(data, durationMs)
+    else if (config.mode !== 'hold') {
+      if (state === 'wake') captureWakeFrame(data, rms, durationMs)
+      else if (rms > SPEECH_RMS) captureSpeechFrame(data, durationMs)
+      else if (speechActive) captureTrailingSilence(data, durationMs)
+      else rememberPrePad(data)
+    }
+    pollRecognition(playingNow)
+  }
+
+  const capture = new MicrophoneCapture({
+    workletSource: __AUDIO_WORKLET__,
+    onFrame: handleAudio,
+    onEchoCancellation(aecOn) {
+      if (!aecOn) {
+        console.warn('[dsh-voice-hub] 浏览器原生 echoCancellation 未生效（外放可能自打断），建议用耳机或「手动打断」')
+      }
+      if (config.bargeInMode === 'detect') runtimeBargeInMode = aecOn ? 'auto' : 'manual'
+      config.onAecState?.(aecOn)
+    },
+  })
+
+  const resetRecording = () => {
     segmentEpoch++ // 迟到的请求结果全部作废
     forcePending = false
     holdActive = false
@@ -1030,32 +858,6 @@ const startRecorder = async (): Promise<void> => {
     detectSent = 0
     detectGeneration++
     utteranceEndAt = null // P1-5：会话结束清除说完标记
-    try {
-      processor?.disconnect()
-    } catch {
-      // ignore
-    }
-    processor = null
-    try {
-      workletNode?.disconnect()
-    } catch {
-      // ignore
-    }
-    workletNode = null
-    try {
-      stream?.getTracks().forEach((t) => t.stop())
-    } catch {
-      // ignore
-    }
-    stream = null
-    try {
-      await audioCtx?.close()
-    } catch {
-      // ignore
-    }
-    audioCtx = null
-    ctxRate = SAMPLE_RATE
-    inFlush = false
   }
 
   return {
@@ -1077,9 +879,7 @@ const startRecorder = async (): Promise<void> => {
       return { floorRms: echoFloorRms, residualRms: latestResidualRms, peakRms: echoPeak }
     },
     async start() {
-      if (active) return
-      stopRequested = false // Fix8：新一次启动清除取消标记
-      startSeq++ // 防双路开麦：推进启动序号（startRecorder 入口捕获 mySeq，返回时按差序放弃旧启动）
+      if (capture.requested) return capture.start()
       segmentEpoch++
       lastPollAt = 0
       holdActive = false
@@ -1087,26 +887,20 @@ const startRecorder = async (): Promise<void> => {
       detectSent = 0
       detectGeneration++
       // 配置了唤醒词（且非 hold 模式）→ 先进 wake 待机态；否则直接聆听。
+      const started = capture.start(config.microphone)
       setState(wakeEnabled ? 'wake' : 'listening')
       try {
-        await startRecorder()
+        await started
       } catch (error) {
-        setState('idle')
+        if (!capture.requested) setState('idle')
         throw error
       }
     },
     async stop() {
-      // Fix8：即使 active=false（授权挂起中被抢占）也要标记取消，让授权返回后释放。
-      stopRequested = true
-      // 根治 403：stop 立即置 active=false，阻止 handleAudio 在 stopRecorder 异步完成前继续发请求。
-      const wasActive = active
-      active = false
-      if (!wasActive) {
-        setState('idle')
-        return
-      }
-      await stopRecorder()
+      const closed = capture.stop()
+      resetRecording()
       setState('idle')
+      await closed
     },
     forceSend() {
       // 至少 250ms 语音才强制发送（≥250ms 防误触，Q5）；标记 force 供 autoSend=false 兜底
@@ -1118,7 +912,7 @@ const startRecorder = async (): Promise<void> => {
       }
     },
     beginHeld() {
-      if (!active || holdActive) return
+      if (!capture.active || holdActive) return
       holdActive = true
       // 不在此置 forcePending：hold 期间 30s 滚段定稿应只累积（松手才发），
       // force 统一由 endHeld 松手时置位，避免按住 >30s 被提前发送。
@@ -1158,11 +952,11 @@ const startRecorder = async (): Promise<void> => {
       lastPollAt = 0
       // Fix：等待 host 流重置完成后再恢复状态（防新段使用旧流）
       return resetHostStream().then(() => {
-        if (active) setState(wakeEnabled ? 'wake' : 'listening')
+        if (capture.active) setState(wakeEnabled ? 'wake' : 'listening')
       })
     },
     endHeld(cancel = false) {
-      if (!active || !holdActive) return
+      if (!capture.active || !holdActive) return
       holdActive = false
       if (cancel) {
         // 放弃本段（滑出取消 / Escape / blur 兜底）

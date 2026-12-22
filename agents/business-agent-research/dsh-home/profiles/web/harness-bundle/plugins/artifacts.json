@@ -83,6 +83,7 @@
         "audio-frame.ts",
         "audio-receiver.ts",
         "audio-worklet.ts",
+        "microphone.ts",
         "pcm.ts",
         "playback.ts",
         "resample.ts",

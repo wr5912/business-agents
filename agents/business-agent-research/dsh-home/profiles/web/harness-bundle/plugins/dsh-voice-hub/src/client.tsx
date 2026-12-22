@@ -1894,6 +1894,7 @@ export function MicButton({
         return
       }
       await engine.start()
+      if (engineRef.current !== engine) return
       if (!mountedRef.current) {
         engineRef.current = null
         await engine.stop()
