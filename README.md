@@ -18,7 +18,9 @@
 
 托管与独立智能体使用同一套 DSH 原生 MCP 发现、调用、资源与重连机制。Harness 文件声明服务 ID、分组和工具选择。托管实例从平台登记取得连接参数及凭据，并经平台 MCP 出口访问宿主回环服务。独立实例使用目标环境的本地配置。分组 Token 由平台生成，保存分组后可获取连接配置。
 
-平台宿主从独立的 `harness-engineering-platform-data` 读取 MCP 分组、组合登记和对应的草稿源码或当前发布制品。管理页面和获授权的管理助手通过平台接口按编排 ID 查阅，业务实例通过 MCP 服务调用已发布工具。接管后的 MCP 服务登记与凭据、实例登记与 Run 记录由 PostgreSQL 保存。MCP 框架、LFX 和执行器由程序仓维护，配置与开发方法由 `platform-manager-dsh-home` 维护。
+MCP 分组、组合登记和资产由独立的 `harness-engineering-platform-data` 保存。每个编排只保留当前发布或已保存的草稿，平台宿主按登记读取当前冻结制品或草稿源码。管理页面和获授权的管理助手通过平台接口按编排 ID 查阅状态和源码。业务实例通过 MCP 服务调用已发布工具。
+
+接管后的 MCP 服务登记与凭据、实例登记与 Run 记录由 PostgreSQL 保存。MCP 框架、LFX 和执行器由程序仓维护，配置与开发方法由 `platform-manager-dsh-home` 维护。
 
 托管 Web 实例在 `/var/lib/dsh` 装载原生 HOME。Git 管理的身份、Skill 和 Bundle 以只读方式装载，实例的配置与会话仍写入专用 HOME。任务文件保存在独立的 `/work/project`，重启时保留。验证模式在 `/work/task` 使用只读输入。
 
