@@ -77,3 +77,51 @@ def test_standalone_commit_and_staged_hook_paths(tmp_path):
     current = manual("1.0.5")
     assert current.returncode == 0
     assert current.stdout.splitlines() == ["--root", str(repo), "--id", "C-SSOT-06"]
+
+
+def test_staged_assets_use_only_the_allocated_work_directory(tmp_path):
+    repo = tmp_path / "business"
+    repo.mkdir()
+    env = {**os.environ, "HEP_PYTHON": sys.executable, "HEP_CHECK_HOME": str(tmp_path / "missing-checker")}
+
+    def git(*args, checked=True):
+        return subprocess.run(["git", "-C", str(repo), *args], check=checked, text=True, capture_output=True, env=env)
+
+    git("init", "-q")
+    git("config", "user.name", "Fixture")
+    git("config", "user.email", "fixture@example.invalid")
+    git("config", "commit.gpgSign", "false")
+    shutil.copytree(SOURCE / ".hep/hooks", repo / ".hep/hooks", symlinks=True)
+    shutil.copyfile(SOURCE / ".hep/checks.json", repo / ".hep/checks.json")
+    (repo / "tools").mkdir()
+    shutil.copyfile(SOURCE / "tools/hep_check.py", repo / "tools/hep_check.py")
+    (repo / "tools/check_agents.py").write_text(
+        "import os, sys\n"
+        "from pathlib import Path\n"
+        "snapshot = Path(sys.argv[2])\n"
+        "assert snapshot.parent == Path(os.environ['TMPDIR'])\n"
+        "assert Path.cwd() == Path(sys.argv[4])\n"
+        "assert (snapshot / 'agents/sample.md').read_text() == 'staged'\n"
+    )
+    git("add", ".")
+    git("-c", "core.hooksPath=/dev/null", "commit", "-qm", "fixture")
+    git("config", "core.hooksPath", ".hep/hooks")
+    (repo / "agents").mkdir()
+    asset = repo / "agents/sample.md"
+    asset.write_text("staged")
+    git("add", "agents/sample.md")
+    asset.write_text("working copy")
+
+    args = ["commit", "-m", "检查业务资产暂存", "-m", "验证仓外暂存只读取 Git 索引。"]
+    env["TMPDIR"] = str(repo)
+    rejected = git(*args, checked=False)
+    assert rejected.returncode != 0
+    assert "业务仓外已分配的实体 .tmp 子目录" in rejected.stderr
+    assert not (repo / ".tmp").exists()
+
+    allocation = tmp_path / ".tmp" / "command"
+    allocation.mkdir(parents=True)
+    env["TMPDIR"] = str(allocation)
+    git(*args)
+    assert list(allocation.iterdir()) == []
+    assert not (repo / ".tmp").exists()

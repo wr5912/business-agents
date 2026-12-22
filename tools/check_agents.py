@@ -4,11 +4,13 @@
 import argparse
 from functools import cache
 import json
+import os
 from pathlib import Path
 import re
 import sys
 
 import yaml
+from hep_check import snapshot_parent
 from native_profile import restore_staged_artifacts, verify_native_wiring
 
 
@@ -312,8 +314,11 @@ def main():
     try:
         root = args.root.resolve(strict=True)
         source = args.artifact_source.resolve(strict=True) if args.artifact_source is not None else None
-        if source is not None and (root.parent != source / ".tmp" or not root.name.startswith("hep-business-index-")):
-            raise ValueError("制品只可投影到本业务仓的 Git 暂存快照")
+        if source is not None:
+            temporary = snapshot_parent(source, os.environ.get("TMPDIR", ""))
+            if (source != Path.cwd().resolve() or root != Path(__file__).resolve().parents[1]
+                    or root.parent != temporary or not root.name.startswith("hep-business-index-")):
+                raise ValueError("制品只可投影到本业务仓的 Git 暂存快照")
         report = validate(root, active_only=args.active_only, artifact_source=source)
     except (OSError, ValueError, yaml.YAMLError) as exc:
         report = {"valid": False, "errors": [str(exc)]}

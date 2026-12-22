@@ -32,7 +32,7 @@
 
 业务插件使用 DSH `0.3.0-rc.1`。业务构建、资产检查与测试统一使用 Node.js `^24.22.3 || >=26.13.1`、Python 3.10+。所有命令通过 `tools/hep-env.sh` 生效 `HEP_NODE`、`HEP_PYTHON`、`HEP_PNPM` 及对应 `HARNESS_*` 变量；直接执行命令时使用 `tools/with-env.sh <命令> ...`，不要依赖当前 Shell 的裸解释器。运行 `tools/with-env.sh python3 tools/check_agents.py` 检查资产结构，`tools/with-env.sh python3 -m pytest -q tools` 测试检查工具，`tools/with-env.sh pnpm install --frozen-lockfile && tools/with-env.sh pnpm build && tools/with-env.sh pnpm test` 构建并测试业务插件。位于五仓工作区时，环境入口自动使用程序仓的统一环境。
 
-工作区内的业务研发命令使用平台分配的数据仓暂存。单仓检出时，命令继承调用方已分配的 `.tmp/` 子目录，由 `TMPDIR` 提供其实体路径。
+集成工作区内的业务研发命令和提交检查使用平台分配的数据仓暂存。单仓检出时，命令和业务资产的提交检查通过 `TMPDIR` 继承调用方分配的仓外 `.tmp/` 实体子目录。
 
 资产检查在本仓直接读取 [资产合同](contract/CHANGELOG.md)。独立检出使用 Python 3.10+，从已有的离线 wheel 目录安装检查依赖，再执行 `python3 tools/check_agents.py`。
 

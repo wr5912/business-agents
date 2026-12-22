@@ -84,32 +84,55 @@ def release(root):
     return None
 
 
-def workspace_checker(root):
+def workspace_program(root):
     if root.parent.name != "manager-workspace" or root.name != "business-agents":
         return None
     workspace = root.parent.parent
     if not (workspace / ".hep/sources.json").is_file():
         return None
-    runner = workspace / "harness-engineering-platform/scripts/check/runner.mts"
+    return workspace / "harness-engineering-platform"
+
+
+def workspace_checker(root):
+    program = workspace_program(root)
+    if program is None:
+        return None
+    runner = program / "scripts/check/runner.mts"
     if not runner.is_file():
-        raise ValueError("五仓工作区缺少程序仓检查入口")
+        raise ValueError("集成工作区缺少程序仓检查入口")
     return [os.environ.get("HEP_NODE") or "node", str(runner)]
+
+
+def snapshot_parent(root, configured):
+    parent = Path(configured)
+    if (not parent.is_absolute() or parent.resolve() != parent or not parent.is_dir()
+            or ".tmp" not in parent.parent.parts or parent.is_relative_to(root)):
+        raise ValueError("业务资产检查的 TMPDIR 须为业务仓外已分配的实体 .tmp 子目录")
+    return parent
+
+
+def allocate_snapshot_parent(root):
+    program = workspace_program(root)
+    if program is None:
+        return snapshot_parent(root, os.environ.get("TMPDIR", ""))
+    allocator = program / "packages/tooling/hep-deploy/layout/allocate-command-temporary.mts"
+    path = subprocess.check_output([os.environ.get("HEP_NODE") or "node", str(allocator),
+                                    str(program.parent), str(root), str(os.getpid())], text=True).strip()
+    return snapshot_parent(root, path)
 
 
 def check_assets(root):
     changed = set(os.fsdecode(item) for item in git(root, "diff", "--cached", "--name-only", "-z", "--").split(b"\0") if item)
     if not any(path.startswith(("agents/", "contract/")) or path in {
-            "manifest.yaml", "release-manifest.yaml", "tools/check_agents.py", "tools/native_profile.py",
+            "manifest.yaml", "release-manifest.yaml", "tools/check_agents.py", "tools/native_profile.py", LOCAL_ENTRY,
     } for path in changed):
         return 0
-    temporary = root / ".tmp"
-    temporary.mkdir(mode=0o700, exist_ok=True)
-    if temporary.resolve() != temporary or not temporary.is_dir():
-        raise ValueError("业务仓 .tmp 须为实体目录")
+    temporary = allocate_snapshot_parent(root)
+    environment = {**os.environ, "TMPDIR": str(temporary), "TMP": str(temporary), "TEMP": str(temporary)}
     with tempfile.TemporaryDirectory(prefix="hep-business-index-", dir=temporary) as snapshot:
         git(root, "checkout-index", "--all", "--prefix=" + snapshot + "/")
         return subprocess.call([sys.executable, str(Path(snapshot) / "tools/check_agents.py"),
-                                "--root", snapshot, "--artifact-source", str(root)])
+                                "--root", snapshot, "--artifact-source", str(root)], cwd=root, env=environment)
 
 
 def deferred_checks(root, command, arguments):
