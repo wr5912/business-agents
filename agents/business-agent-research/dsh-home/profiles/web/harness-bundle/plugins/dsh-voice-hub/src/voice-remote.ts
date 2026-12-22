@@ -1,5 +1,6 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { Remote, TypertRemoteService } from '@deepseek-ai/dsh-typert-protocol'
+import type { TtsChunkFrame as AudioFrame } from './audio-frame.ts'
 
 /** 主模型完成一次正文后，供语音消费者使用的独立摘要。 */
 export interface SpeechSummaryEvent {
@@ -19,24 +20,7 @@ export interface SpeechSummaryEvent {
   firstTextMs?: number
 }
 
-/** 音频帧由两端共享；PCM 在 final 之前即可起播，其他格式保持整句解码。 */
-export interface TtsChunkFrame {
-  sessionId: string
-  sentenceId: number
-  chunkId: number
-  final: boolean
-  text?: string
-  audio: string
-  mime?: string
-  sourceMessageId?: string
-  epoch?: number
-  encoding?: 'pcm-s16le'
-  sampleRate?: number
-  failed?: boolean
-  queueWaitMs?: number
-  firstAudioMs?: number
-  targetTabId?: string | null
-}
+export type TtsChunkFrame = AudioFrame
 
 export type VoiceStatusData = Record<string, string | number | boolean | null>
 export type VoiceEvent = SpeechSummaryEvent | {

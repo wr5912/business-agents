@@ -106,12 +106,13 @@ function stageRemote(staging) {
   writeFileSync(join(protocol, 'tsconfig.json'), JSON.stringify({ include: ['types/**/*.d.ts'] }))
   symlinkSync(join(process.cwd(), 'node_modules'), join(workspace, 'node_modules'), 'dir')
   mkdirSync(join(project, 'src'), { recursive: true })
-  copyFileSync('src/voice-remote.ts', join(project, 'src/voice-remote.ts'))
+  const remoteInputs = ['src/voice-remote.ts', 'src/audio-frame.ts']
+  for (const input of remoteInputs) copyFileSync(input, join(project, input))
   const manifest = { ...packageManifest, exports: { './voice-remote': packageManifest.exports['./voice-remote'] } }
   writeFileSync(join(project, 'package.json'), JSON.stringify(manifest))
   symlinkSync(join(process.cwd(), 'node_modules'), join(project, 'node_modules'), 'dir')
   const config = JSON.parse(readFileSync('tsconfig.json', 'utf8'))
-  config.include = ['src/voice-remote.ts']
+  config.include = remoteInputs
   config.compilerOptions.paths = { '@deepseek-ai/dsh-typert-protocol': [join(protocol, 'types/index.d.ts')] }
   writeFileSync(join(project, 'tsconfig.json'), JSON.stringify(config))
   writeFileSync(join(workspace, 'tsconfig.host.json'), JSON.stringify({ compilerOptions: config.compilerOptions, references: [{ path: './packages/voice' }, { path: './packages/protocol' }] }))

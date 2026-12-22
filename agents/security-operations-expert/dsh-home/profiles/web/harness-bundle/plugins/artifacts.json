@@ -80,7 +80,10 @@
       "checksums": "dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/voice-processing.SHA256SUMS",
       "files": [
         "aec.ts",
+        "audio-frame.ts",
+        "audio-receiver.ts",
         "audio-worklet.ts",
+        "pcm.ts",
         "playback.ts",
         "resample.ts",
         "segmenter.ts"

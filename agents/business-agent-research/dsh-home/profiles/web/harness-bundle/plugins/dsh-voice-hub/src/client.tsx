@@ -14,6 +14,7 @@ import { createAsrEngine, type AsrEngine, type AsrState, type EchoRefSource } fr
 import { NlmsAec, estimateBulkDelay } from './aec.ts'
 import { resampleLinear } from './resample.ts'
 import { AudioPlayback } from './playback.ts'
+import { AudioFrameReceiver } from './audio-receiver.ts'
 import { fixtureRecorder } from './fixture-recorder.ts'
 import { t, type TKey } from './strings.ts'
 import { DEFAULT_SEND_COMMANDS, matchesSendCommand } from './send-command.ts'
@@ -42,7 +43,7 @@ const REPLY_SPEECH_ERROR = '朗读这条回复失败：'
 const INT_CONFIRM_FRAMES: Record<0 | 1 | 2, number> = { 0: 3, 1: 2, 2: 1 }
 import { VoiceServiceSettingsPage } from './service-settings.tsx'
 import { TYPERT_REMOTE } from '../lib/typert.remote-client.js'
-import type { VoiceEvent, TtsChunkFrame } from './voice-remote.ts'
+import type { VoiceEvent, VoiceStatusData, TtsChunkFrame } from './voice-remote.ts'
 
 export const inject = ['slots', 'sessions', 'remote']
 
@@ -448,7 +449,6 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
   const summaryReceivedAt = new Map<string, number>()
   let talkSessionId: string | null = null
   const talkMessages = new Set<string>()
-  const minimumEpoch = new Map<string, number>()
   const listeners = new Set<(b: { active: string | null; ui: VoiceUiState }) => void>()
   const audioListeners = new Set<(frame: TtsChunkFrame) => void>()
   let manualSynthesisDone = false
@@ -655,6 +655,31 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     },
   })
 
+  const receiver = new AudioFrameReceiver(engine, {
+    beforeFrame(frame) {
+      // 让位在完整句边界解除，窗口内保留静音。
+      if (backchannelHoldUntil && Date.now() < backchannelHoldUntil) {
+        if (frame.final) backchannelHoldUntil = 0
+        return false
+      }
+      stampTelemetry('first-tts-chunk')
+      if (frame.chunkId === 0) debugLog('summary-first-audio-chunk', { sourceMessageId: frame.sourceMessageId,
+        queueWaitMs: frame.queueWaitMs, firstAudioMs: frame.firstAudioMs })
+      return true
+    },
+    queued(frame) {
+      if (ui.manualReadSessionId !== frame.sessionId) return
+      manualAudioSeen = true
+      manualPlaybackEnded = false
+    },
+    dropped(frame, received) {
+      debugLog('tts-drop-sentence', { sessionId: frame.sessionId, sentenceId: frame.sentenceId, got: frame.chunkId, have: received })
+    },
+  })
+
+  const isPlaybackSession = (sessionId: string) => sessionId === activeSessionId || sessionId === ui.readSessionId
+    || sessionId === ui.visibleSessionId || sessionId === ui.manualReadSessionId
+
   const notify = (): void => {
     for (const fn of listeners) {
       try {
@@ -674,6 +699,165 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     notify()
   }
 
+  const statusHandlers: Record<string, (payload: VoiceStatusData) => void> = {
+    'mode'(payload) {
+      const data = payload as { active?: string | null; ownerTabId?: string | null }
+      const active = data.active ?? null
+      const ownerTabId = data.ownerTabId ?? null
+      // B1 修复：activeSessionId 语义 = 「本 tab 正在跑的语音会话」（owner），只在本地
+      // enter/exit 设置，绝不从全局 mode 广播「收养」——否则多 tab 每个 tab 都把
+      // activeSessionId 同步成同一值，同一句 TTS 在 N 个 tab 叠加播放、字幕浮层重复。
+      // 此处仅做「被抢占」检测：我是 owner 且（全局 active 已切走 或 owner tab 已换成
+      // 别的 tab）→ 让出。ownerTabId 判定补上「同会话双 tab」场景（对抗审查 I1：
+      // active 不变时旧 owner 无法从 active 字段感知被接管，会双播 + 双麦克风）。
+      const preempted =
+        active !== activeSessionId || (ownerTabId !== null && activeSessionId !== null && ownerTabId !== TAB_ID)
+      if (activeSessionId !== null && preempted) {
+        const prev = activeSessionId
+        activeSessionId = null
+        // 模式被让出/抢占：本地播放立即静音（Q2 之停 TTS）。
+        // 双重奏根治：无条件 doSkipAudio(prev)——停播 + 清拼帧缓冲（防 prev 未 final
+        // 的缓冲句与新会话同序号句混帧）+ 对 prev 设拒绝线（activeSessionId 已切走）。
+        if (ui.turn !== 'idle') ui.turn = 'idle' // P2-4：让出复位回合状态
+        if (ui.manualReadSessionId !== prev) doSkipAudio(prev)
+        // P1-5：跨会话让出/抢占时清空未完成的埋点链。
+        resetTelemetry()
+        notify()
+      }
+    },
+    'audio'(payload) {
+      const audioFrame = payload as unknown as TtsChunkFrame
+      audioFrame.sessionId = audioFrame.sessionId ?? ''
+      for (const fn of audioListeners) {
+        try {
+          fn(audioFrame)
+        } catch {
+          // ignore
+        }
+      }
+    },
+    'read-mode'(payload) {
+      const data = payload as { sessionId?: string | null; tabId?: string | null }
+      const next = data.tabId === TAB_ID ? data.sessionId ?? null : null
+      if (ui.readSessionId && ui.readSessionId !== next && activeSessionId !== ui.readSessionId && ui.manualReadSessionId !== ui.readSessionId) doSkipAudio(ui.readSessionId)
+      ui.readSessionId = next
+      notify()
+    },
+    'read-once-start'(payload) {
+      const p = payload as { sessionId: string; messageId: string; tabId: string }
+      if (p.tabId !== TAB_ID) return
+      doSkipAudio(p.sessionId)
+      ui.manualReadSessionId = p.sessionId
+      ui.manualReadMessageId = p.messageId
+      backchannelHoldUntil = 0
+      manualSynthesisDone = false
+      manualAudioSeen = false
+      manualPlaybackEnded = false
+      notify()
+    },
+    'read-once-complete'(payload) {
+      const p = payload as { sessionId: string; messageId: string; tabId: string }
+      if (p.tabId !== TAB_ID || ui.manualReadSessionId !== p.sessionId || ui.manualReadMessageId !== p.messageId) return
+      manualSynthesisDone = true
+      if (!manualAudioSeen || manualPlaybackEnded) clearManualRead()
+    },
+    'read-once-stop'(payload) {
+      const p = payload as { sessionId: string; messageId: string; tabId: string }
+      if (p.tabId !== TAB_ID || ui.manualReadSessionId !== p.sessionId || ui.manualReadMessageId !== p.messageId) return
+      doSkipAudio(p.sessionId)
+      clearManualRead()
+    },
+    'turn'(payload) {
+      const ev = payload as { sessionId?: string; state?: VoiceUiState['turn'] }
+      if (ev.sessionId === activeSessionId && ev.state) {
+        ui.turn = ev.state
+        notify()
+      }
+    },
+    'latency'(payload) {
+      const ev = payload as { sessionId?: string; stage?: string }
+      if (ev.sessionId === activeSessionId || ev.sessionId === ui.readSessionId) {
+        if (ev.stage === 'summary-source') debugLog('summary-source', payload)
+        else if (TELEMETRY_VIEW.some(item => item.stage === ev.stage)) stampTelemetry(ev.stage as TelemetryStage)
+      }
+    },
+    'asr-progress'(payload) {
+      const p = payload as { file?: string; percent?: number }
+      ui.model = { file: p.file ?? '', percent: p.percent ?? 0 }
+      notify()
+    },
+    'asr-ready'() {
+      if (ui.model) {
+        ui.model = null
+        notify()
+      }
+    },
+    'asr-error'(payload) {
+      const p = payload as { file?: string }
+      ui.error = t('modelDownloadFail').replace('{file}', p.file ?? '')
+      ui.model = null
+      notify()
+    },
+    'asr-service-warning'(payload) {
+      const data = payload as { message?: string }
+      ui.error = '实时识别服务暂不可用，停顿后将使用批量转写。'
+      debugLog('asr-service-warning', { detail: data.message ?? '' })
+      notify()
+    },
+    'asr-service-restored'() {
+      if (ui.error?.startsWith('实时识别服务暂不可用') || ui.error?.startsWith('语音识别服务不可用')) {
+        ui.error = null
+        notify()
+      }
+    },
+    'asr-service-error'(payload) {
+      const data = payload as { message?: string }
+      ui.error = '语音识别服务不可用，请检查流式与批量识别地址后重试。草稿已保留。'
+      debugLog('asr-service-error', { detail: data.message ?? '' })
+      notify()
+    },
+    'tts-skip'(payload) {
+      const p = payload as { sessionId?: string; text?: string }
+      if (p.sessionId !== activeSessionId && p.sessionId !== ui.readSessionId && p.sessionId !== ui.visibleSessionId) return
+      ui.ttsNotice = t('ttsSkipNotice')
+      notify()
+      debugLog('tts-skip', { text: (p.text ?? '').slice(0, 40) })
+    },
+    'tts-error'(payload) {
+      const p = payload as { sessionId?: string }
+      if (p.sessionId === activeSessionId || p.sessionId === ui.readSessionId || p.sessionId === ui.visibleSessionId) {
+        // 批 H 任务 1：TTS 失败时除状态条 ttsNotice 持续提示，再弹一次 3s error toast
+        // （与 idleTimeoutQuit 共用模式：3 秒后清，且仅清与本提示相同的 error，避免冲掉用户输入
+        // 中或别的并发错误）。ttsNotice 保留直到下次成功播音。
+        const failMsg = t('ttsNoticeFail')
+        ui.ttsNotice = failMsg
+        ui.error = failMsg
+        notify()
+        setTimeout(() => {
+          if (ui.error === failMsg) {
+            ui.error = null
+            notify()
+          }
+        }, 3000)
+      }
+    },
+    'tool'(payload) {
+      const p = payload as { sessionId?: string }
+      if (p.sessionId === activeSessionId && ui.boot.toolBeep === true) playToolBeep()
+    },
+    'summary-error'(payload) {
+      const data = payload as { sessionId: string; targetTabId: string; reason?: string }
+      if (data.targetTabId === TAB_ID && (data.sessionId === activeSessionId || data.sessionId === ui.readSessionId)) {
+        ui.ttsNotice = data.reason?.includes('超时') ? '摘要生成或排队超时，本次播报已跳过。' : '摘要生成失败，本次播报已跳过。'
+        notify()
+      }
+    },
+    'speech-reset'(payload) {
+      const data = payload as { sessionId: string; epoch?: number }
+      if (receiver.resetSession(data.sessionId, data.epoch) && isPlaybackSession(data.sessionId)) clearPlaybackReference()
+    },
+  }
+
   const handleVoiceEvent = (frame: VoiceEvent): void => {
     if (frame.type === 'speech-summary') {
       if (frame.sessionId === talkSessionId || talkMessages.has(frame.sourceMessageId)) return
@@ -687,258 +871,16 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
       notify()
       return
     }
-    switch (frame.event) {
-      case 'mode': {
-      try {
-        const data = frame.data as { active?: string | null; ownerTabId?: string | null }
-        const active = data.active ?? null
-        const ownerTabId = data.ownerTabId ?? null
-        // B1 修复：activeSessionId 语义 = 「本 tab 正在跑的语音会话」（owner），只在本地
-        // enter/exit 设置，绝不从全局 mode 广播「收养」——否则多 tab 每个 tab 都把
-        // activeSessionId 同步成同一值，同一句 TTS 在 N 个 tab 叠加播放、字幕浮层重复。
-        // 此处仅做「被抢占」检测：我是 owner 且（全局 active 已切走 或 owner tab 已换成
-        // 别的 tab）→ 让出。ownerTabId 判定补上「同会话双 tab」场景（对抗审查 I1：
-        // active 不变时旧 owner 无法从 active 字段感知被接管，会双播 + 双麦克风）。
-        const preempted =
-          active !== activeSessionId || (ownerTabId !== null && activeSessionId !== null && ownerTabId !== TAB_ID)
-        if (activeSessionId !== null && preempted) {
-          const prev = activeSessionId
-          activeSessionId = null
-          // 模式被让出/抢占：本地播放立即静音（Q2 之停 TTS）。
-          // 双重奏根治：无条件 doSkipAudio(prev)——停播 + 清拼帧缓冲（防 prev 未 final
-          // 的缓冲句与新会话同序号句混帧）+ 对 prev 设拒绝线（activeSessionId 已切走）。
-          if (ui.turn !== 'idle') ui.turn = 'idle' // P2-4：让出复位回合状态
-          if (ui.manualReadSessionId !== prev) doSkipAudio(prev)
-          // P1-5：跨会话让出/抢占时清空未完成的埋点链。
-          resetTelemetry()
-          notify()
-        }
-      } catch {
-        // ignore malformed frame
-      }
-
-        break
-      }
-      case 'audio': {
-      try {
-        const audioFrame = frame.data as unknown as TtsChunkFrame
-        audioFrame.sessionId = audioFrame.sessionId ?? ''
-        for (const fn of audioListeners) {
-          try {
-            fn(audioFrame)
-          } catch {
-            // ignore
-          }
-        }
-      } catch {
-        // ignore malformed frame
-      }
-
-        break
-      }
-      case 'read-mode': {
-      try {
-        const data = frame.data as { sessionId?: string | null; tabId?: string | null }
-        const next = data.tabId === TAB_ID ? data.sessionId ?? null : null
-        if (ui.readSessionId && ui.readSessionId !== next && activeSessionId !== ui.readSessionId && ui.manualReadSessionId !== ui.readSessionId) doSkipAudio(ui.readSessionId)
-        ui.readSessionId = next
-        notify()
-      } catch { /* malformed event */ }
-
-        break
-      }
-      case 'read-once-start': {
-      try {
-        const p = frame.data as { sessionId: string; messageId: string; tabId: string }
-        if (p.tabId !== TAB_ID) return
-        doSkipAudio(p.sessionId)
-        ui.manualReadSessionId = p.sessionId
-        ui.manualReadMessageId = p.messageId
-        backchannelHoldUntil = 0
-        manualSynthesisDone = false
-        manualAudioSeen = false
-        manualPlaybackEnded = false
-        notify()
-      } catch { /* malformed event */ }
-
-        break
-      }
-      case 'read-once-complete': {
-      try {
-        const p = frame.data as { sessionId: string; messageId: string; tabId: string }
-        if (p.tabId !== TAB_ID || ui.manualReadSessionId !== p.sessionId || ui.manualReadMessageId !== p.messageId) return
-        manualSynthesisDone = true
-        if (!manualAudioSeen || manualPlaybackEnded) clearManualRead()
-      } catch { /* malformed event */ }
-
-        break
-      }
-      case 'read-once-stop': {
-      try {
-        const p = frame.data as { sessionId: string; messageId: string; tabId: string }
-        if (p.tabId !== TAB_ID || ui.manualReadSessionId !== p.sessionId || ui.manualReadMessageId !== p.messageId) return
-        doSkipAudio(p.sessionId)
-        clearManualRead()
-      } catch { /* malformed event */ }
-
-        break
-      }
-      case 'turn': {
-      try {
-        const ev = frame.data as { sessionId?: string; state?: VoiceUiState['turn'] }
-        if (ev.sessionId === activeSessionId && ev.state) {
-          ui.turn = ev.state
-          notify()
-        }
-      } catch {
-        // ignore malformed frame
-      }
-
-        break
-      }
-      case 'latency': {
-      try {
-        const ev = frame.data as { sessionId?: string; stage?: string }
-        if (ev.sessionId === activeSessionId || ev.sessionId === ui.readSessionId) {
-          if (ev.stage === 'summary-source') debugLog('summary-source', frame.data)
-          else if (TELEMETRY_VIEW.some(item => item.stage === ev.stage)) stampTelemetry(ev.stage as TelemetryStage)
-        }
-      } catch {
-        // ignore malformed frame
-      }
-
-        break
-      }
-      case 'asr-progress': {
-      try {
-        const p = frame.data as { file?: string; percent?: number }
-        ui.model = { file: p.file ?? '', percent: p.percent ?? 0 }
-        notify()
-      } catch {
-        // ignore malformed frame
-      }
-
-        break
-      }
-      case 'asr-ready': {
-      if (ui.model) {
-        ui.model = null
-        notify()
-      }
-
-        break
-      }
-      case 'asr-error': {
-      try {
-        const p = frame.data as { file?: string }
-        ui.error = t('modelDownloadFail').replace('{file}', p.file ?? '')
-        ui.model = null
-        notify()
-      } catch {
-        // ignore malformed frame
-      }
-
-        break
-      }
-      case 'asr-service-warning': {
-      try {
-        const data = frame.data as { message?: string }
-        ui.error = '实时识别服务暂不可用，停顿后将使用批量转写。'
-        debugLog('asr-service-warning', { detail: data.message ?? '' })
-        notify()
-      } catch { /* malformed event */ }
-
-        break
-      }
-      case 'asr-service-restored': {
-      if (ui.error?.startsWith('实时识别服务暂不可用') || ui.error?.startsWith('语音识别服务不可用')) {
-        ui.error = null
-        notify()
-      }
-
-        break
-      }
-      case 'asr-service-error': {
-      try {
-        const data = frame.data as { message?: string }
-        ui.error = '语音识别服务不可用，请检查流式与批量识别地址后重试。草稿已保留。'
-        debugLog('asr-service-error', { detail: data.message ?? '' })
-        notify()
-      } catch { /* malformed event */ }
-
-        break
-      }
-      case 'tts-skip': {
-      try {
-        const p = frame.data as { sessionId?: string; text?: string }
-        if (p.sessionId !== activeSessionId && p.sessionId !== ui.readSessionId && p.sessionId !== ui.visibleSessionId) return
-        ui.ttsNotice = t('ttsSkipNotice')
-        notify()
-        debugLog('tts-skip', { text: (p.text ?? '').slice(0, 40) })
-      } catch {
-        // ignore malformed frame
-      }
-
-        break
-      }
-      case 'tts-error': {
-      try {
-        const p = frame.data as { sessionId?: string }
-        if (p.sessionId === activeSessionId || p.sessionId === ui.readSessionId || p.sessionId === ui.visibleSessionId) {
-          // 批 H 任务 1：TTS 失败时除状态条 ttsNotice 持续提示，再弹一次 3s error toast
-          // （与 idleTimeoutQuit 共用模式：3 秒后清，且仅清与本提示相同的 error，避免冲掉用户输入
-          // 中或别的并发错误）。ttsNotice 保留直到下次成功播音。
-          const failMsg = t('ttsNoticeFail')
-          ui.ttsNotice = failMsg
-          ui.error = failMsg
-          notify()
-          setTimeout(() => {
-            if (ui.error === failMsg) {
-              ui.error = null
-              notify()
-            }
-          }, 3000)
-        }
-      } catch {
-        // ignore malformed frame
-      }
-
-        break
-      }
-      case 'tool': {
-      try {
-        const p = frame.data as { sessionId?: string }
-        if (p.sessionId === activeSessionId && ui.boot.toolBeep === true) playToolBeep()
-      } catch {
-        // ignore malformed frame
-      }
-
-        break
-      }
-      case 'summary-error': {
-        const data = frame.data as { sessionId: string; targetTabId: string; reason?: string }
-        if (data.targetTabId === TAB_ID && (data.sessionId === activeSessionId || data.sessionId === ui.readSessionId)) {
-          ui.ttsNotice = data.reason?.includes('超时') ? '摘要生成或排队超时，本次播报已跳过。' : '摘要生成失败，本次播报已跳过。'
-          notify()
-        }
-        break
-      }
-      case 'speech-reset': {
-        const data = frame.data as { sessionId: string; epoch?: number }
-        if (data.epoch !== undefined) minimumEpoch.set(data.sessionId, data.epoch)
-        if (data.sessionId === activeSessionId || data.sessionId === ui.readSessionId || data.sessionId === ui.manualReadSessionId || data.sessionId === ui.visibleSessionId) doSkipAudio(data.sessionId)
-        break
-      }
-    }
+    if (!Object.hasOwn(statusHandlers, frame.event)) return
+    try { statusHandlers[frame.event]?.(frame.data) } catch { /* 无效状态不应中断后续语音事件。 */ }
   }
   queueMicrotask(() => {
     const stream = ctx.remote.$stream({
       name: 'voice summary and audio',
       open: (signal: AbortSignal) => {
-        rejectSeqUpTo.clear()
-        lastFinalSeq.clear()
-        minimumEpoch.clear()
-        frameBuffers.clear()
+        receiver.clear()
+        engine.skip()
+        clearPlaybackReference()
         return ctx.remote.voiceMode.follow(TAB_ID, signal)
       },
       ended: () => new Error('语音事件流已结束'),
@@ -953,98 +895,26 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
       for await (const frame of stream) { handleVoiceEvent(frame.value); frame.accept() }
     })().catch((error) => { console.error('[dsh-voice] 语音订阅失败：', error); ui.ttsNotice = '语音连接不可用，请重新启用插件。'; notify() })
   })
-  // 每会话独立校验分块；PCM 即收即播，MP3/WAV 保持整句解码。
-  const rejectSeqUpTo = new Map<string, number>()
-  const lastFinalSeq = new Map<string, number>()
-  const frameBuffers = new Map<string, { sentenceId: number; epoch?: number; chunks: Uint8Array[]; bytes: number; count: number; pcm: boolean }>()
-  audioListeners.add((frame) => {
+  audioListeners.add(frame => {
+    if (frame.targetTabId !== TAB_ID || !isPlaybackSession(frame.sessionId)) return
     const manual = ui.manualReadSessionId === frame.sessionId && ui.manualReadMessageId === frame.sourceMessageId
     if (!manual && (frame.sessionId === talkSessionId || (frame.sourceMessageId && talkMessages.has(frame.sourceMessageId)))) return
-    if (frame.targetTabId !== TAB_ID || (frame.sessionId !== activeSessionId && frame.sessionId !== ui.readSessionId && frame.sessionId !== ui.visibleSessionId && frame.sessionId !== ui.manualReadSessionId)) return
-    if (frame.epoch !== undefined) {
-      const minimum = minimumEpoch.get(frame.sessionId) ?? -1
-      if (frame.epoch < minimum) return
-      if (frame.epoch > minimum) {
-        minimumEpoch.set(frame.sessionId, frame.epoch)
-        rejectSeqUpTo.delete(frame.sessionId)
-        lastFinalSeq.delete(frame.sessionId)
-        frameBuffers.delete(frame.sessionId)
-      }
-    }
-    const rejectLine = rejectSeqUpTo.get(frame.sessionId)
-    if (rejectLine !== undefined && frame.sentenceId <= rejectLine) return
-    // 让位按完整句边界解除，不能按任意两个 PCM 网络分块解除。
-    if (backchannelHoldUntil && Date.now() < backchannelHoldUntil) {
-      if (frame.final) backchannelHoldUntil = 0
-      return
-    }
-    stampTelemetry('first-tts-chunk')
-    if (frame.chunkId === 0) debugLog('summary-first-audio-chunk', { sourceMessageId: frame.sourceMessageId,
-      queueWaitMs: frame.queueWaitMs, firstAudioMs: frame.firstAudioMs })
-    let buffer = frameBuffers.get(frame.sessionId)
-    if (!buffer || buffer.sentenceId !== frame.sentenceId || buffer.epoch !== frame.epoch) {
-      buffer = { sentenceId: frame.sentenceId, epoch: frame.epoch, chunks: [], bytes: 0, count: 0, pcm: false }
-      frameBuffers.set(frame.sessionId, buffer)
-    }
-    const drop = (): void => {
-      engine.finish(frame.sessionId, frame.sentenceId, true)
-      frameBuffers.delete(frame.sessionId)
-      rejectSeqUpTo.set(frame.sessionId, Math.max(rejectSeqUpTo.get(frame.sessionId) ?? -1, frame.sentenceId))
-      debugLog('tts-drop-sentence', { sessionId: frame.sessionId, sentenceId: frame.sentenceId, got: frame.chunkId, have: buffer!.count })
-    }
-    if (frame.failed || frame.chunkId !== buffer.count) { drop(); return }
-    if (frame.final) {
-      frameBuffers.delete(frame.sessionId)
-      lastFinalSeq.set(frame.sessionId, frame.sentenceId)
-      if (buffer.pcm) { engine.finish(frame.sessionId, frame.sentenceId); return }
-      const audio = new Uint8Array(buffer.bytes)
-      let offset = 0
-      for (const chunk of buffer.chunks) { audio.set(chunk, offset); offset += chunk.length }
-      const isMp3 = audio[0] === 0xff
-      const isWav = audio.length >= 4 && audio[0] === 0x52 && audio[1] === 0x49 && audio[2] === 0x46 && audio[3] === 0x46
-      if (!isMp3 && !isWav) return
-      if (ui.manualReadSessionId === frame.sessionId) { manualAudioSeen = true; manualPlaybackEnded = false }
-      engine.push({ sessionId: frame.sessionId, seq: frame.sentenceId, text: frame.text ?? '', audio, mime: frame.mime,
-        sourceMessageId: frame.sourceMessageId })
-      return
-    }
-    let bytes: Uint8Array<ArrayBuffer>
-    try {
-      const bin = atob(frame.audio)
-      bytes = Uint8Array.from(bin, value => value.charCodeAt(0))
-    } catch { drop(); return }
-    const pcm = frame.encoding === 'pcm-s16le'
-    if (buffer.count && buffer.pcm !== pcm) { drop(); return }
-    if (pcm) {
-      if (frame.sampleRate !== 24000 || !bytes.length || bytes.length % 2) { drop(); return }
-      buffer.pcm = true
-      if (ui.manualReadSessionId === frame.sessionId) { manualAudioSeen = true; manualPlaybackEnded = false }
-      engine.push({ sessionId: frame.sessionId, seq: frame.sentenceId, text: frame.text ?? '', audio: bytes,
-        encoding: frame.encoding, sampleRate: frame.sampleRate, sourceMessageId: frame.sourceMessageId })
-    } else {
-      buffer.chunks.push(bytes)
-      buffer.bytes += bytes.length
-    }
-    buffer.count++
+    receiver.receive(frame)
   })
 
-  /** 双重奏根治：停播 + 记拒绝线（skip 时在途/已入队句的最大 sentenceId，其后 ≤ 线帧丢弃）。
-   *  sidArg：模式让出/抢占时传被让出会话 id（此时 activeSessionId 已切到新会话）。 */
-  const doSkipAudio = (sidArg?: string | null): void => {
-    const sid = sidArg ?? activeSessionId
-    if (sid) {
-      rejectSeqUpTo.set(sid, Math.max(lastFinalSeq.get(sid) ?? -1, frameBuffers.get(sid)?.sentenceId ?? -1))
-    }
-    if (sid) frameBuffers.delete(sid)
+  const clearPlaybackReference = () => {
     summaryReceivedAt.clear()
-    // P3-2：打断即播放停——回声参考归零（防旧回合参考污染）。
     refActive = false
     refChunks.length = 0
     refTotal = 0
-    engine.skip()
-    // skip 是硬停（stop/pause 立即静音），无自然播完的残响——清除 ECHO_TAIL 宽限起点，
-    // 否则 skip 后 400ms 内开口的 VAD 入段会被 isPlaying 误拦（丢首 400ms 语音）。
     playingEndAt = 0
+  }
+
+  const doSkipAudio = (sidArg?: string | null): void => {
+    const sid = sidArg ?? activeSessionId
+    if (sid) receiver.discardPending(sid)
+    engine.skip()
+    clearPlaybackReference()
   }
 
   return {
