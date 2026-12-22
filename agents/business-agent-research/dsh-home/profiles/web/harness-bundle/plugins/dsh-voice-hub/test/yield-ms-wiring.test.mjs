@@ -326,7 +326,7 @@ t('createAsrRuntime 返回对象含 markStale / warmup / modelStatus / dispose�
 // 行为测试：从 client bundle 字符串中提取闭包表达式（verbatim 复用）→ 验证 cfg.yieldMs
 // 真实流入 setBackchannelHold 入参（不是硬编码 1500）。
 //
-// 说明：apply() 链路上 createAudioEngine → new Audio() 等浏览器全局依赖过多，
+// 说明：apply() 链路上 AudioPlayback → new Audio() 等浏览器全局依赖过多，
 // 本测试聚焦「wiring 表达式端到端正确」——从 bundle 源码抓出 onBackchannel 闭包的字面
 // 文本，eval 执行。这等价于 MicButton effect 内 createAsrEngine({ onBackchannel: ... }) 中
 // cfg.backchannelYield 为真时挂上的回调，由 cfg.yieldMs 决定 setBackchannelHold 入参。

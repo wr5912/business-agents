@@ -13,6 +13,7 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { createAsrEngine, type AsrEngine, type AsrState, type EchoRefSource } from './asr.ts'
 import { NlmsAec, estimateBulkDelay } from './aec.ts'
 import { resampleLinear } from './resample.ts'
+import { AudioPlayback } from './playback.ts'
 import { fixtureRecorder } from './fixture-recorder.ts'
 import { t, type TKey } from './strings.ts'
 import { DEFAULT_SEND_COMMANDS, matchesSendCommand } from './send-command.ts'
@@ -97,24 +98,6 @@ interface VoiceUiState {
   /** 当前页面展示的会话，供审批提示在未开麦克风时播放。 */
   visibleSessionId: string | null
   talkStatus?: TalkStatusView & { sessionId: string }
-}
-
-/**
- * 音频协议在 voice-remote.ts 共享维护；PCM 分块可在整句结束前起播。
- */
-/** 播放引擎的整句帧（客户端按句拼帧后的产物；P1-2 Web Audio 队列的输入）。 */
-interface PlayFrame {
-  encoding?: 'pcm-s16le'
-  sampleRate?: number
-  sourceMessageId?: string
-  sessionId: string
-  seq: number
-  /** 剥离 markdown 后的句子文本（实时字幕）。 */
-  text: string
-  /** 整句音频字节（MP3 或 WAV；自有 ArrayBuffer 缓冲，可直接入 Blob）。 */
-  audio: Uint8Array<ArrayBuffer>
-  /** 音频 MIME（audio/mpeg = Edge；audio/wav = 本地 VITS/Kokoro；降级 <audio> 路径用）。 */
-  mime?: string
 }
 
 /**
@@ -413,309 +396,6 @@ function applyVoiceClient(ctx: any): void {
   )
 }
 
-/**
- * 播放引擎（P1-2 Web Audio 队列）：句级 decodeAudioData → AudioBufferSourceNode
- * 以 start(max(now+lead, 上一句结束)) 链式调度（音频线程精度，句间缝隙 ≤50ms）；
- * GainNode 预留 ducking 挂点（P3 打断强化用）；decodeAudioData 失败（如极端帧/老
- * Safari）整段降级 <audio> 元素，保顺序播放。P1-5 起播埋点 = 首次调度发声时刻。
- */
-function createAudioEngine(
-  setUi: (patch: Partial<VoiceUiState>) => void,
-  onPlayed?: (frame: PlayFrame) => void,
-  onPlaybackRef?: (pcm: Float32Array, sampleRate: number, startWallMs: number) => void,
-  /** Fix：全队列播完回调（参考池据此清空，防旧回合参考漂移）。 */
-  onAllPlayed?: () => void,
-): {
-  push(frame: PlayFrame): void
-  finish(sessionId: string, seq: number, failed?: boolean): void
-  skip(): void
-  /** 手势栈内预热 AudioContext（Safari 非手势栈新建会 suspended 静默）。 */
-  warm(): void
-  /** P3-3：恢复 TTS 增益（≥30ms 斜坡，无爆音；打断后调用）。 */
-  unduck(): void
-} {
-  // --- 待播放：串行解码，decode 完成即调度（句序天然保持）。 ---
-  const pending: PlayFrame[] = []
-  // <audio> 降级路径（decodeAudioData 失败后整段使用，逻辑与原引擎一致）。
-  const fallbackAudio = new Audio()
-  let fallback = false
-  let fallbackPlaying = false
-  let ctx: AudioContext | null = null
-  let duckGain: GainNode | null = null
-  /** 上一句的调度结束时刻（context.currentTime 对齐；无缝衔接基准）。 */
-  let nextEndAt = 0
-  /** 当前已 start 的源（skip 时全部 stop）。 */
-  const activeSrcs = new Set<AudioBufferSourceNode>()
-  let decoding = false
-  /** 字幕队列：随真实起播推进（多句连播时字幕不能领先音频一整句）。 */
-  const captionQueue: { key: string; text: string }[] = []
-  const openStreams = new Set<string>()
-  const fallbackPcm = new Map<string, PlayFrame[]>()
-  const sourceFrames = new Map<AudioBufferSourceNode, { frame: PlayFrame; endAt: number }>()
-  const playbackTimers = new Set<ReturnType<typeof setTimeout>>()
-  const announced = new Set<string>()
-  const keyOf = (frame: { sessionId: string; seq: number }): string => `${frame.sessionId}:${frame.seq}`
-  let streamKey: string | null = null
-  const finished = (): void => {
-    if (!activeSrcs.size && !pending.length && !openStreams.size && !fallbackPlaying) {
-      setUi({ playing: false, playingCaption: null })
-      onAllPlayed?.()
-    }
-  }
-
-  const warm = (): void => {
-    if (ctx) {
-      void ctx.resume?.()
-      return
-    }
-    try {
-      const AC: typeof AudioContext =
-        window.AudioContext ?? (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext
-      ctx = new AC()
-      duckGain = ctx.createGain()
-      duckGain.gain.value = 1 // P3 ducking 挂点：打断时降增益、恢复斜坡
-      duckGain.connect(ctx.destination)
-      void ctx.resume?.()
-    } catch {
-      ctx = null // warm 失败：后续整段走 <audio> 降级
-    }
-  }
-
-  const playFallback = (): void => {
-    const frame = pending.shift() ?? null
-    if (!frame) {
-      fallbackPlaying = false
-      finished()
-      return
-    }
-    fallbackPlaying = true
-    const url = URL.createObjectURL(new Blob([frame.audio], { type: frame.mime === 'audio/wav' ? 'audio/wav' : 'audio/mpeg' }))
-    fallbackAudio.src = url
-    fallbackAudio.onended = () => {
-      URL.revokeObjectURL(url)
-      playFallback()
-    }
-    fallbackAudio.onerror = () => {
-      URL.revokeObjectURL(url)
-      playFallback()
-    }
-    fallbackAudio.onplaying = () => {
-      try {
-        onPlayed?.(frame)
-      } catch {
-        // 埋点失败不影响播放
-      }
-      // AEC 参考完整性：降级 <audio> 播放也喂参考池（尽力解码，失败则依赖浏览器原生 AEC）。
-      // 缺此路时外放/半开放耳机的 TTS 会被麦克风采到 → 回声被识别成新语音（复述回环）。
-      try {
-        if (ctx && frame.audio.length) {
-          void ctx
-            .decodeAudioData(frame.audio.buffer.slice(0))
-            .then((buf) => {
-              onPlaybackRef?.(buf.getChannelData(0), buf.sampleRate, performance.now())
-            })
-            .catch(() => {})
-        }
-      } catch {
-        // 忽略：无 ctx（全面降级）时由浏览器原生 echoCancellation 兜底
-      }
-    }
-    setUi({ playing: true, playingCaption: frame.text, ttsNotice: null })
-    fixtureRecorder.mark('tts-sentence', frame.text)
-    void fallbackAudio.play().catch(() => playFallback())
-  }
-
-  /** 解码串行队列：保持句序，decode 完成即无缝调度（音频线程精度）。 */
-  const drainPending = (): void => {
-    if (decoding || !ctx || !duckGain || pending.length === 0) return
-    decoding = true
-    void (async () => {
-      try {
-        while (pending.length > 0) {
-          let index = 0
-          if (streamKey) {
-            index = pending.findIndex(frame => keyOf(frame) === streamKey)
-            if (index < 0) {
-              if (openStreams.has(streamKey)) return
-              streamKey = null
-              index = 0
-            }
-          }
-          const frame = pending[index]
-          if (frame.encoding) streamKey = keyOf(frame)
-          // decodeAudioData 会 transfer 掉传入 buffer；传拷贝以保留原字节供降级路径用。
-          let buf: AudioBuffer
-          if (frame.encoding === 'pcm-s16le') {
-            if (frame.sampleRate !== 24000 || frame.audio.length % 2) throw new Error('PCM 音频格式无效')
-            buf = ctx!.createBuffer(1, frame.audio.length / 2, frame.sampleRate)
-            const view = new DataView(frame.audio.buffer, frame.audio.byteOffset, frame.audio.byteLength)
-            const channel = buf.getChannelData(0)
-            for (let i = 0; i < channel.length; i++) channel[i] = view.getInt16(i * 2, true) / 32768
-          } else buf = await ctx!.decodeAudioData(frame.audio.buffer.slice(0))
-          // skip/打断防护（Q2 真静音）：解码期间框架被清空则放弃播放。
-          if (pending.indexOf(frame) < 0) return
-          pending.splice(pending.indexOf(frame), 1)
-          const t0 = ctx!.currentTime
-          const at = Math.max(t0 + 0.02, nextEndAt)
-          const src = ctx!.createBufferSource()
-          src.buffer = buf
-          src.connect(duckGain!)
-          activeSrcs.add(src)
-          sourceFrames.set(src, { frame, endAt: at + buf.duration })
-          src.onended = () => {
-            if (!activeSrcs.delete(src)) return
-            sourceFrames.delete(src)
-            const key = keyOf(frame)
-            if (!openStreams.has(key) && ![...sourceFrames.values()].some(item => keyOf(item.frame) === key)) announced.delete(key)
-            // 字幕随真实起播推进：本句播完才切下一句（调度时刻不写，否则领先一整句）。
-            captionQueue.shift()
-            // 全队列播完才收门面状态（以在播源数为准：多句连播时 pending 会先空）。
-            if (captionQueue.length > 0) setUi({ playingCaption: captionQueue[0].text })
-            finished()
-          }
-          src.start(at)
-          nextEndAt = at + buf.duration
-          // P3-2：把播放 PCM（decodeAudioData 输出的 buffer 采样率）+ 调度墙钟
-          // 回传给回声参考池（采集侧经 windowAt 对齐取参考，前导 ECHO_DELAY_MS）。
-          try {
-            // L2：参考时间戳补 AudioContext outputLatency——声音实际出 DAC 在 at+outputLatency，
-            // 之前只记 at 导致参考比回声早一拍（delay 估计常失败 → 0）。确定性对齐，
-            // 不依赖混合信号上的互相关。
-            const outLat = ctx!.outputLatency ?? 0
-            const wallMs = performance.now() + (at + outLat - ctx!.currentTime) * 1000
-            onPlaybackRef?.(buf.getChannelData(0), buf.sampleRate, wallMs)
-          } catch {
-            // 参考捕获失败不影响播放
-          }
-          const key = keyOf(frame)
-          const announce = (): void => {
-            if (!activeSrcs.has(src)) return
-            const delay = (at + (ctx!.outputLatency ?? 0) - ctx!.currentTime) * 1000
-            if (ctx!.state !== 'running' || delay > 1) {
-              const timer = setTimeout(() => { playbackTimers.delete(timer); announce() }, ctx!.state === 'running' ? Math.max(1, delay) : 100)
-              playbackTimers.add(timer)
-              return
-            }
-            if (!announced.has(key)) {
-              announced.add(key)
-              try { onPlayed?.(frame) } catch { /* 埋点不影响播放。 */ }
-              fixtureRecorder.mark('tts-sentence', frame.text)
-            }
-          }
-          announce()
-          captionQueue.push({ key, text: frame.text })
-          setUi({ playing: true, playingCaption: captionQueue[0].text, ttsNotice: null })
-        }
-      } catch {
-        // 解码失败：停掉 Web Audio 在途源（避免与 <audio> 混播），整段降级（保句序）。
-        for (const src of activeSrcs) {
-          try {
-            src.stop()
-          } catch {
-            // ignore
-          }
-        }
-        activeSrcs.clear()
-        sourceFrames.clear()
-        captionQueue.length = 0
-        fallback = true
-        playFallback()
-      } finally {
-        decoding = false
-      }
-    })()
-  }
-
-  return {
-    push(frame) {
-      // C3 静默播放根治：浏览器会在后台标签页/长时间静音后挂起 AudioContext——此时播放
-      // 被正常调度但**无声**（UI 仍显示「朗读中」、字幕照走），真机表现为「AI 回复偶尔
-      // 不朗读」。每次入队先尝试 resume（用户已与页面交互过，粘性激活下可即时生效）。
-      warm()
-      if (frame.encoding) openStreams.add(keyOf(frame))
-      if (fallback || !ctx) {
-        if (frame.encoding) {
-          const key = keyOf(frame)
-          const chunks = fallbackPcm.get(key) ?? []
-          chunks.push(frame)
-          fallbackPcm.set(key, chunks)
-          return
-        }
-        pending.push(frame)
-        // 已在播则等 onended/onerror 链续播（与原引擎 paused 守卫同语义）。
-        if (fallbackAudio.paused) playFallback()
-        return
-      }
-      pending.push(frame)
-      drainPending()
-    },
-    finish(sessionId, seq, failed = false) {
-      const key = keyOf({ sessionId, seq })
-      openStreams.delete(key)
-      const chunks = fallbackPcm.get(key)
-      fallbackPcm.delete(key)
-      if (failed) {
-        for (let i = pending.length - 1; i >= 0; i--) if (keyOf(pending[i]) === key) pending.splice(i, 1)
-        for (const [src, item] of sourceFrames) if (keyOf(item.frame) === key) {
-          activeSrcs.delete(src)
-          sourceFrames.delete(src)
-          try { src.stop() } catch { /* 已结束。 */ }
-        }
-        for (let i = captionQueue.length - 1; i >= 0; i--) if (captionQueue[i].key === key) captionQueue.splice(i, 1)
-        nextEndAt = Math.max(ctx?.currentTime ?? 0, ...[...sourceFrames.values()].map(item => item.endAt))
-      } else if (chunks?.length) {
-        const size = chunks.reduce((sum, frame) => sum + frame.audio.length, 0)
-        const wav = new Uint8Array(44 + size)
-        const view = new DataView(wav.buffer)
-        for (const [offset, value] of [[0, 'RIFF'], [8, 'WAVEfmt '], [36, 'data']] as const) for (let i = 0; i < value.length; i++) wav[offset + i] = value.charCodeAt(i)
-        view.setUint32(4, 36 + size, true); view.setUint32(16, 16, true)
-        view.setUint16(20, 1, true); view.setUint16(22, 1, true)
-        view.setUint32(24, 24000, true); view.setUint32(28, 48000, true)
-        view.setUint16(32, 2, true); view.setUint16(34, 16, true); view.setUint32(40, size, true)
-        let offset = 44
-        for (const frame of chunks) { wav.set(frame.audio, offset); offset += frame.audio.length }
-        pending.push({ ...chunks[0], encoding: undefined, audio: wav, mime: 'audio/wav' })
-        if (fallbackAudio.paused) playFallback()
-      }
-      if (![...sourceFrames.values()].some(item => keyOf(item.frame) === key) && !pending.some(frame => keyOf(frame) === key)) announced.delete(key)
-      drainPending()
-      finished()
-    },
-    skip() {
-      pending.length = 0
-      streamKey = null
-      openStreams.clear()
-      fallbackPcm.clear()
-      announced.clear()
-      sourceFrames.clear()
-      for (const timer of playbackTimers) clearTimeout(timer)
-      playbackTimers.clear()
-      nextEndAt = 0 // P1-2/I1：打断后清调度基准，下句从 now 起播（防空窗）
-      fallbackPlaying = false
-      fallbackAudio.pause()
-      fallbackAudio.onended = null
-      fallbackAudio.onerror = null
-      for (const src of activeSrcs) {
-        try {
-          src.stop()
-        } catch {
-          // ignore
-        }
-      }
-      activeSrcs.clear()
-      captionQueue.length = 0
-      setUi({ playing: false, playingCaption: null })
-    },
-    warm,
-    unduck() {
-      if (!ctx || !duckGain) return
-      const now = ctx.currentTime
-      duckGain.gain.cancelScheduledValues(now)
-      duckGain.gain.setTargetAtTime(1, now, 0.035) // ≥30ms 斜坡恢复，无爆音
-    },
-  }
-}
-
 function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
   let activeSessionId: string | null = null
   const DEFAULT_BOOT: VoiceBootConfig = {
@@ -941,15 +621,13 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     setFrozen: (frozen) => aec.setFrozen(frozen),
   }
 
-  // 播放引擎与 bus 的生命周期相同（apply 闭包单例）；setUi 闭包延迟解引用，
-  // 事件回调触发时 notify 已就绪。onPlayed = P1-5 真实起播埋点；
-  // onPlaybackRef = P3-2 回声参考回传。
-  const engine = createAudioEngine(
-    (patch) => {
+  const engine = new AudioPlayback({
+    update(patch) {
       Object.assign(ui, patch)
       notify()
     },
-    (frame) => {
+    started(frame) {
+      fixtureRecorder.mark('tts-sentence', frame.text)
       stampTelemetry('first-audio-played')
       if (frame.sourceMessageId) {
         const receivedAt = summaryReceivedAt.get(frame.sourceMessageId)
@@ -958,13 +636,13 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
         summaryReceivedAt.delete(frame.sourceMessageId)
       }
     },
-    (pcm, sampleRate, wallMs) => {
+    reference(pcm, sampleRate, wallMs) {
       pushRef(pcm, sampleRate, wallMs)
       // P0-UX 双条 SVG 波形:同时算 RMS 推 botLevels(独立于回声参考池)
       pushBotLevels(pcm, sampleRate)
     },
-    // Fix：自然播完（无 TTS 在播）即清参考池——AEC 不再拿旧回合参考适配新语音。
-    () => {
+    // 自然播完后清空回声参考，避免延续上一回合的参考信号。
+    finished() {
       refActive = false
       refChunks.length = 0
       refTotal = 0
@@ -975,7 +653,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
         notify()
       }
     },
-  )
+  })
 
   const notify = (): void => {
     for (const fn of listeners) {

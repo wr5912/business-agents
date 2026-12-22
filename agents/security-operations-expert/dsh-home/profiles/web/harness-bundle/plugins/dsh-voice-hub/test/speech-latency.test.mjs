@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { test, mock } from 'node:test'
-import { readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
 import { once } from 'node:events'
 import { fileURLToPath } from 'node:url'
 import { createGzip } from 'node:zlib'
-import { build, transform } from 'esbuild'
+import { build } from 'esbuild'
+import { AudioPlayback } from '../src/playback.ts'
 import { RemoteTtsEngine } from '../src/tts-remote.ts'
 
 const compiled = async (file, stub = false) => {
@@ -144,11 +144,6 @@ test('流中失败不重播，取消只终止目标会话，后续请求正常�
   await queue.close()
 })
 
-const client = readFileSync(new URL('../src/client.tsx', import.meta.url), 'utf8')
-const engineCode = client.slice(client.indexOf('function createAudioEngine('), client.indexOf('\nfunction createVoiceBus('))
-const transformed = await transform("const fixtureRecorder={mark(){}};\n" + engineCode + '\nexport {createAudioEngine}', { loader: 'ts', format: 'esm' })
-const { createAudioEngine } = await import('data:text/javascript;base64,' + Buffer.from(transformed.code).toString('base64'))
-
 test('浏览器 PCM 无需整句解码即可调度，取消流清理在途源和计时器', async () => {
   const starts = [], buffers = [], stopped = [], played = []
   class AudioContext {
@@ -164,7 +159,7 @@ test('浏览器 PCM 无需整句解码即可调度，取消流清理在途源和
   class Audio { paused = true; pause() {} }
   const oldAudio = globalThis.Audio; globalThis.Audio = Audio
   const oldWindow = globalThis.window; globalThis.window = { AudioContext }
-  const engine = createAudioEngine(() => {}, frame => played.push(frame))
+  const engine = new AudioPlayback({ update() {}, started: frame => played.push(frame) })
   try {
     const pcm = new Uint8Array(4800); new DataView(pcm.buffer).setInt16(0, 16384, true)
     engine.push({ sessionId: 's', seq: 1, text: '尚未确认', audio: pcm, encoding: 'pcm-s16le', sampleRate: 24000 })
@@ -192,7 +187,7 @@ test('PCM 流按整句保持播放顺序，不同会话的分块不会交替拼�
   }
   const previousAudio=globalThis.Audio, previousWindow=globalThis.window
   globalThis.Audio=class {paused=true;pause(){}}; globalThis.window={AudioContext}
-  const engine=createAudioEngine(()=>{})
+  const engine = new AudioPlayback({ update() {} })
   const frame=(sessionId,seq)=>({sessionId,seq,text:'测试',audio:new Uint8Array(4800),encoding:'pcm-s16le',sampleRate:24000})
   try {
     engine.push(frame('s1',1)); await tick()
@@ -213,7 +208,7 @@ test('无 Web Audio 时 PCM 收齐后生成合法 WAV，播放未结束不提前
   globalThis.Audio=Audio;globalThis.window={}
   mock.method(URL,'createObjectURL',blob=>{blobs.push(blob);return 'blob:test'})
   mock.method(URL,'revokeObjectURL',()=>{})
-  const engine=createAudioEngine(()=>{},undefined,undefined,()=>done.push(true))
+  const engine = new AudioPlayback({ update() {}, finished: () => done.push(true) })
   try {
     engine.push({sessionId:'s',seq:1,text:'摘要',audio:new Uint8Array([1,0,2,0]),encoding:'pcm-s16le',sampleRate:24000})
     assert.equal(blobs.length,0)

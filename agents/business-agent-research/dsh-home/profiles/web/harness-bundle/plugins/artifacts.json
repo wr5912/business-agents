@@ -81,6 +81,7 @@
       "files": [
         "aec.ts",
         "audio-worklet.ts",
+        "playback.ts",
         "resample.ts",
         "segmenter.ts"
       ]
