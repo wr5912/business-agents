@@ -9,8 +9,10 @@ async function client(relative) {
   const noop = () => () => {}
   const React = { createElement: (type, props, ...children) => ({ type, props, children }),
     useMemo: run => run(), useRef: current => ({ current }), useEffect: noop, useState: initial => [initial, noop] }
+  const SettledCard = () => null
   const window = { addEventListener: noop, removeEventListener: noop,
-    __ModuleLoader__: { load(definition) { plugin = definition.factory(() => React) } } }
+    __ModuleLoader__: { load(definition) { plugin = definition.factory(name =>
+      name === '@eaglezlee/dsh-ui-html' ? { SettledCard } : React) } } }
   vm.runInNewContext(await readFile(new URL('../dsh-home/profiles/web/harness-bundle/plugins/' + relative, import.meta.url), 'utf8'), {
     window, document: { addEventListener: noop, removeEventListener: noop }, Map, Set, WeakSet,
   }, { filename: relative })
@@ -20,7 +22,7 @@ async function client(relative) {
   })
   const definition = definitions[0]
   const cards = slots.find(slot => slot.options.name === 'conversation.chat.turnTail' && slot.options.id !== 'security-threat-report-download')
-  return { select: cards.options.select, definition, slots }
+  return { select: cards.options.select, definition, slots, SettledCard }
 }
 
 const meta = kind => ({ schema_version: 'security-report/v1', kind, session_id: 'session-fixture',
@@ -73,7 +75,7 @@ for (const path of ['dsh-ui-html/lib/client.js', 'security-report-download/clien
 })
 
 test('新旧内联故障报告都只在面板中显示入口，资源不匹配时保留独立入口', async () => {
-  const { slots } = await client('security-report-download/client.js')
+  const { slots, SettledCard } = await client('security-report-download/client.js')
   const tool = slots.find(slot => slot.options.name === 'tool.call.toolview').component
   const receipt = meta('fault')
   const resource = { session_id: receipt.session_id, file_path: receipt.file_path, sha256: receipt.sha256, bytes: receipt.bytes }
@@ -91,4 +93,8 @@ test('新旧内联故障报告都只在面板中显示入口，资源不匹配�
   assert.equal(render(current, { ...resource, bytes: 1 }).props['data-security-report'], 'fault')
   assert.equal(render('<main>无预览入口</main>').props['data-security-report'], 'fault')
   assert.equal(render(current, resource, { ...receipt.presentation, run_id: 'other-run' }).props['data-security-report'], 'fault')
+  const archivedHtml = '<main>归档报告原文</main>'
+  const archived = render('', resource, { ...receipt.presentation, renderer: undefined, html: archivedHtml })
+  assert.equal(archived.children[1].type, SettledCard)
+  assert.equal(archived.children[1].props.meta.html, archivedHtml)
 })
