@@ -160,3 +160,7 @@ screenshots/
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/strings.ts
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/voice-settings-contract.ts
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/wakeword.ts
+
+# 报告浏览器制品由业务共用包按摘要装配。
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-report-download/client.js
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-report-download/client.js

@@ -101,6 +101,12 @@
         "voice-settings-contract.ts",
         "wakeword.ts"
       ]
+    },
+    {
+      "checksums": "dsh-home/profiles/web/harness-bundle/plugins/security-report-download/SHA256SUMS",
+      "files": [
+        "client.js"
+      ]
     }
   ]
 }

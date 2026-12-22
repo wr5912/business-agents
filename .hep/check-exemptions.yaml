@@ -570,19 +570,6 @@
     max-lines:
     - 0b46ab45a70c5598a9a3f6c5a4e8c235a417d86585c717107a5ec48296fb978c
 - id: C-REV-01
-  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-report-download/client.js
-  reason: 本批合入的业务主线资产，本轮实测重复块 5 项、函数长度 3 项、认知复杂度 3 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。
-  expires: 2026-12-20
-  findings:
-    max-lines-per-function:
-    - 3deed022aa56c99e28a953bcf28d64e18f8f818db5c5a50d1c622ca528004e0f
-    - a93d1ae7daf2ec5b448fe5c90ee9cd754a93ee34100b2cfc4fa643a98829908f
-    - fb77556f5e506a6d19e0d6c1ce0801758f9eb79ccbbe7bc7c4796805cd5aed33
-    sonarjs/cognitive-complexity:
-    - 4ef7e23288441a068760c9589429f92e9519918921bd0c28fa1f10848eb9a6b9
-    - 55f71ed8edcf3282d856c65c8997b9efef1411d338daeefbc21a7638b85912e9
-    - ec47006446fee00ede8954fdda6e77d2fe6c72b81ad6958fe90f56b73874d75b
-- id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-report-runtime.ts
   reason: 本批合入的业务主线资产，本轮实测重复块 29 项、嵌套深度 15 项、文件长度 1 项、函数长度 4 项、认知复杂度 7 项。保留当前装载，限期核查并收敛重复实现或拆分复杂逻辑。
   expires: 2026-12-20
@@ -1600,21 +1587,6 @@
     - eee9a092a7c60c7f5c6bdc33cc1a7e241c1ae40bfcde8ac19fd260deb5794b83
     max-lines:
     - b333af4ec3144c3384da106667c8af0647f6b56a837394b14bf2f4645c85fec8
-- id: C-REV-01
-  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-report-download/client.js
-  reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-lines-per-function 3 项、sonarjs/cognitive-complexity 3 项、duplicate-blocks 1 项。
-  expires: 2026-12-25
-  findings:
-    duplicate-blocks:
-    - bcd550fc802652ab09da81c84a41a22d1cb2e5fc6e18331e34a4657d9f515aa8
-    max-lines-per-function:
-    - 1545ea600c5e05113091835f1df5a91674e5d0a564ce67a7bbd3c7cc9114a73d
-    - 94882347649c6a9b897878244391792262523510390c3b6a4d54d10ab8d0246f
-    - b20ed2da9f617ab82e9050f67c74882a07d636cb47c50a8fd496584249f2c5a5
-    sonarjs/cognitive-complexity:
-    - 1aaa558310df13f596cd25c04cae36535b070b6320a03ae81f24afef41b773df
-    - 582b1868dec94ee877801843c2979adf4222328cd0c6a86b21f350a1aa2bbe5c
-    - ebda3d2eab23f53b3cbbb1301ef055dad4105098037c78ac2882f791336e14a6
 - id: C-REV-01
   path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-report-runtime.ts
   reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 22 项、max-lines 1 项、max-lines-per-function 4 项、sonarjs/cognitive-complexity 8 项、duplicate-blocks 2 项。
