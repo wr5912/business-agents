@@ -151,34 +151,20 @@ def validate_native_home(candidate, harness, *, public_plugins=False, artifact_s
 
 def validate_harness(candidate, aid, status, *, variant=False, artifact_source=None):
     harness = yaml.safe_load(local_path(candidate, "harness.yaml").read_text(encoding="utf-8"))
+    if not isinstance(harness, dict) or harness.get("schema_version") != "3.0":
+        raise ValueError("harness.yaml#/schema_version: 研发工作树的 Harness 必须使用 3.0")
     require_asset_contract(harness, "harness", "harness.yaml")
+    legacy_home = candidate / "dsh"
+    if legacy_home.exists() or legacy_home.is_symlink():
+        raise ValueError("资产根包含旧 DSH 路径 dsh/，请使用 dsh-home/")
     if harness["agent"]["id"] != aid:
         raise ValueError("Harness 与所属智能体身份不一致")
     asset_status = harness["agent"].get("asset_status")
     if asset_status is not None and asset_status != status:
         raise ValueError("Harness asset_status 必须与 manifest.status 一致")
-    if harness["schema_version"] in {"2.0", "3.0"}:
-        validate_native_home(candidate, harness, public_plugins=status == "active" and not variant,
-                             artifact_source=artifact_source)
-    else:
-        validate_legacy_home(candidate, harness["loadable_assets"])
+    validate_native_home(candidate, harness, public_plugins=status == "active" and not variant,
+                         artifact_source=artifact_source)
     return sum(1 for _ in harness_files(candidate, ("variant.json",) if variant else ("variants",)))
-
-
-def validate_legacy_home(candidate, loading):
-    for key in ("workspace", "preset_root", "managed_root"):
-        if not local_path(candidate, loading[key]).is_dir():
-            raise ValueError(f"装载目录不存在: {key}")
-    for key in ("profile_patch", "profile_manifest"):
-        if key in loading and not local_path(candidate, loading[key]).is_file():
-            raise ValueError(f"装载文件不存在: {key}")
-    preset = loading.get("preset_file", loading["preset_id"] + "/agent.cordis.yml")
-    if not local_path(local_path(candidate, loading["preset_root"]), preset).is_file():
-        raise ValueError("Preset 入口不存在")
-    if "guard" in loading and not local_path(local_path(candidate, loading["managed_root"]), loading["guard"]).is_file():
-        raise ValueError("Guard 入口不存在")
-    if not local_path(local_path(candidate, loading["workspace"]), "AGENTS.md").is_file():
-        raise ValueError("运行工作区缺少 AGENTS.md")
 
 
 def validate_variant(candidate, aid, status, *, artifact_source=None):

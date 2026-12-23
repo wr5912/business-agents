@@ -148,24 +148,41 @@ def test_variant_contract_rejects_invalid_registration(field, value):
 
 
 @pytest.fixture
-def variant_assets(tmp_path):
+def active_asset(tmp_path):
     root = tmp_path / "business"
-    parent = root / "agents/example"
-    for name in ("workspace", "managed", "presets/example"):
-        (parent / "dsh" / name).mkdir(parents=True)
-    for path in ("dsh/workspace/AGENTS.md", "dsh/managed/example.patch.yml",
-                 "dsh/presets/example/agent.cordis.yml", "evaluation.md"):
-        (parent / path).write_text("[]\n", encoding="utf-8")
-    (parent / "harness.yaml").write_text(yaml.safe_dump({
-        "schema_version": "1.0", "agent": {"id": "example"}, "loadable_assets": {
-            "workspace": "dsh/workspace", "managed_root": "dsh/managed", "preset_root": "dsh/presets",
-            "preset_id": "example", "profile_patch": "dsh/managed/example.patch.yml",
-        },
-    }), encoding="utf-8")
+    asset = root / "agents/example"
+    profile = asset / "dsh-home/profiles/web"
+    bundle = profile / "harness-bundle"
+    name = "example-harness"
+    files = {
+        asset / "dsh-home/AGENTS.md": "# 运行规则\n",
+        asset / "evaluation.md": "# 验收\n",
+        asset / "harness.yaml": yaml.safe_dump({
+            "schema_version": "3.0", "agent": {"id": "example"},
+            "loadable_assets": {"home": "dsh-home", "profile": "web", "preset_id": "example"},
+        }),
+        profile / "package.json": json.dumps({
+            "dependencies": {name: "link:./harness-bundle"},
+            "dsh": {"profile": {"bundles": ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", name]}},
+        }),
+        profile / "cordis.patch.yml": "[]\n",
+        bundle / "package.json": json.dumps({"name": name, "dsh": {"bundle": {"patch": "./cordis.patch.yml"}}}),
+        bundle / "cordis.patch.yml": "- name: '@deepseek-ai/dsh-agent-preset'\n  config: {id: example}\n",
+        bundle / "presets/example/agent.cordis.yml": "[]\n",
+    }
+    for path, content in files.items():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(content, encoding="utf-8")
     (root / "manifest.yaml").write_text(yaml.safe_dump({
         "schema_version": 1, "agents": [{"agent_id": "example", "status": "active",
                                         "path": "agents/example", "evaluation_path": "agents/example/evaluation.md"}],
     }), encoding="utf-8")
+    return root, asset
+
+
+@pytest.fixture
+def variant_assets(active_asset):
+    root, parent = active_asset
     variant = parent / "variants/VAR-example-low"
     shutil.copytree(parent, variant, ignore=shutil.ignore_patterns("variants"))
     fixture = checker.CONTRACT_PATH.parent / "fixtures/variant-registration.json"
@@ -182,11 +199,35 @@ def test_variant_validates_outside_parent_assets_and_accepts_frozen_draft(varian
     (variant / "variant.json").write_text(json.dumps(record), encoding="utf-8")
     assert checker.validate(root) == draft
 
-    (variant / "dsh/managed/example.patch.yml").unlink()
+    (variant / "dsh-home/profiles/web/cordis.patch.yml").unlink()
     error = checker.validate(root)["errors"]
     assert len(error) == 1
-    assert "variants/VAR-example-low" in error[0] and "profile_patch" in error[0]
+    assert "variants/VAR-example-low" in error[0] and "dsh-home/profiles/web/cordis.patch.yml" in error[0]
     assert checker.validate_harness(parent, "example", "active") > 0
+
+
+@pytest.mark.parametrize("variant", [False, True])
+def test_current_assets_reject_legacy_contract_and_home(variant_assets, variant):
+    root, main, draft, _ = variant_assets
+    candidate = draft if variant else main
+    path = candidate / "harness.yaml"
+    current = path.read_text(encoding="utf-8")
+    harness = yaml.safe_load(current)
+
+    harness["schema_version"] = "2.0"
+    harness["loadable_assets"]["home"] = "dsh"
+    path.write_text(yaml.safe_dump(harness), encoding="utf-8")
+    assert "harness.yaml#/schema_version" in checker.validate(root)["errors"][0]
+
+    harness["schema_version"] = "3.0"
+    path.write_text(yaml.safe_dump(harness), encoding="utf-8")
+    assert "harness.yaml#/loadable_assets/home" in checker.validate(root)["errors"][0]
+
+    path.write_text(current, encoding="utf-8")
+    (candidate / "dsh").mkdir()
+    assert "资产根包含旧 DSH 路径 dsh/" in checker.validate(root)["errors"][0]
+    (candidate / "dsh").rmdir()
+    assert checker.validate(root)["valid"]
 
 
 @pytest.mark.parametrize(("field", "value"), [
@@ -223,63 +264,53 @@ def test_home_example_owner_must_be_active(tmp_path):
 
 
 class TestPath:
-    def test_harness_load_paths_survive_migration(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            asset = root / "agents/example"
-            for name in ["workspace", "managed", "presets/example"]:
-                (asset / "dsh" / name).mkdir(parents=True)
-            (asset / "dsh/workspace/AGENTS.md").write_text("运行规则")
-            (asset / "evaluation.md").write_text("# 验收\n")
-            (asset / "dsh/presets/example/agent.cordis.yml").write_text("[]")
-            (asset / "dsh/managed/example.patch.yml").write_text("[]")
-            harness = {"schema_version": "1.0", "agent": {"id": "example"}, "loadable_assets": {
-                "workspace": "dsh/workspace", "managed_root": "dsh/managed",
-                "preset_root": "dsh/presets", "preset_id": "example",
-                "profile_patch": "dsh/managed/example.patch.yml"}}
-            (asset / "harness.yaml").write_text(yaml.safe_dump(harness))
-            manifest = {"schema_version": 1, "agents": [{"agent_id": "example", "status": "active",
-                        "path": "agents/example", "evaluation_path": "agents/example/evaluation.md"}]}
-            (root / "manifest.yaml").write_text(yaml.safe_dump(manifest))
-            clean = checker.validate(root)
-            assert (clean["valid"])
-            assert (clean["agent_count"]) == (clean["asset_count"])
-            assert ("version_count") not in (clean)
-            cache = asset / "dsh/managed/__pycache__"
-            cache.mkdir()
-            (cache / "helper.cpython-310.pyc").write_bytes(b"generated cache")
-            after_python = checker.validate(root)
-            assert after_python["valid"]
-            assert after_python["file_count"] == clean["file_count"]
-            credential_names = [".env", ".env.lab", ".credentials.yaml", "models.llm-api-key",
-                                "private.key", "certificate.pem", "service.token", "service.secret", "credentials.json"]
-            for name in credential_names:
-                (asset / "dsh/managed" / name).write_text("synthetic-credential-fixture")
-            with_credentials = checker.validate(root)
-            assert with_credentials["valid"], with_credentials["errors"]
-            assert with_credentials["file_count"] == clean["file_count"] + len(credential_names)
-            state = asset / "dsh/managed/local.sqlite"
-            state.write_text("fixture")
-            invalid = checker.validate(root)
-            assert not invalid["valid"]
-            assert "dsh/managed/local.sqlite" in " ".join(invalid["errors"])
-            state.unlink()
-            (asset.parent / "versions").mkdir()
-            result = checker.validate(root)
-            assert not (result["valid"])
-            assert (any("禁止保留特性分支目录" in error for error in result["errors"]))
-            (asset.parent / "versions").rmdir()
-            manifest["agents"][0]["versions"] = []
-            (root / "manifest.yaml").write_text(yaml.safe_dump(manifest))
-            result = checker.validate(root)
-            assert not (result["valid"])
-            assert any("未知字段 versions" in error for error in result["errors"])
-            manifest["agents"][0].pop("versions")
-            (root / "manifest.yaml").write_text(yaml.safe_dump(manifest))
-            (asset / "dsh/workspace").rename(asset / "workspace")
-            result = checker.validate(root)
-            assert not (result["valid"])
-            assert ("装载目录不存在: workspace") in (result["errors"][0])
+    def test_current_native_harness_load_paths(self, active_asset):
+        root, asset = active_asset
+        manifest_path = root / "manifest.yaml"
+        manifest = yaml.safe_load(manifest_path.read_text(encoding="utf-8"))
+        clean = checker.validate(root)
+        assert clean["valid"]
+        assert clean["agent_count"] == clean["asset_count"]
+        assert "version_count" not in clean
+
+        plugins = asset / "dsh-home/profiles/web/harness-bundle/plugins"
+        cache = plugins / "__pycache__"
+        cache.mkdir(parents=True)
+        (cache / "helper.cpython-310.pyc").write_bytes(b"generated cache")
+        after_python = checker.validate(root)
+        assert after_python["valid"]
+        assert after_python["file_count"] == clean["file_count"]
+        credential_names = [".env", ".env.lab", ".credentials.yaml", "models.llm-api-key",
+                            "private.key", "certificate.pem", "service.token", "service.secret", "credentials.json"]
+        for name in credential_names:
+            (plugins / name).write_text("synthetic-credential-fixture")
+        with_credentials = checker.validate(root)
+        assert with_credentials["valid"], with_credentials["errors"]
+        assert with_credentials["file_count"] == clean["file_count"] + len(credential_names)
+        state = plugins / "local.sqlite"
+        state.write_text("fixture")
+        invalid = checker.validate(root)
+        assert not invalid["valid"]
+        assert state.relative_to(asset).as_posix() in " ".join(invalid["errors"])
+        state.unlink()
+
+        (asset.parent / "versions").mkdir()
+        result = checker.validate(root)
+        assert not result["valid"]
+        assert any("禁止保留特性分支目录" in error for error in result["errors"])
+        (asset.parent / "versions").rmdir()
+        manifest["agents"][0]["versions"] = []
+        manifest_path.write_text(yaml.safe_dump(manifest), encoding="utf-8")
+        result = checker.validate(root)
+        assert not result["valid"]
+        assert any("未知字段 versions" in error for error in result["errors"])
+        manifest["agents"][0].pop("versions")
+        manifest_path.write_text(yaml.safe_dump(manifest), encoding="utf-8")
+
+        (asset / "dsh-home/AGENTS.md").rename(asset / "AGENTS.md")
+        result = checker.validate(root)
+        assert not result["valid"]
+        assert "原生 DSH HOME 缺少入口: dsh-home/AGENTS.md" in result["errors"][0]
 
     def test_rejects_external_path_and_symlink(self):
         with tempfile.TemporaryDirectory() as directory, tempfile.TemporaryDirectory() as external:
@@ -317,48 +348,24 @@ class TestPath:
             (asset / "harness.yaml").write_text("agent: {}\n")
             assert not checker.validate(root)["valid"]
 
-    def test_release_manifest_matches_active_agents(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            asset = root / "agents/example"
-            for name in ["workspace", "managed", "presets/example"]:
-                (asset / "dsh" / name).mkdir(parents=True)
-            (asset / "dsh/workspace/AGENTS.md").write_text("运行规则")
-            (asset / "evaluation.md").write_text("# 验收\n")
-            (asset / "dsh/presets/example/agent.cordis.yml").write_text("[]")
-            (asset / "dsh/managed/example.patch.yml").write_text("[]")
-            (asset / "harness.yaml").write_text(yaml.safe_dump({"schema_version": "1.0", "agent": {"id": "example"}, "loadable_assets": {
-                "workspace": "dsh/workspace", "managed_root": "dsh/managed", "preset_root": "dsh/presets",
-                "preset_id": "example", "profile_patch": "dsh/managed/example.patch.yml"}}))
-            (root / "manifest.yaml").write_text(yaml.safe_dump({"schema_version": 1, "agents": [{
-                "agent_id": "example", "status": "active", "path": "agents/example",
-                "evaluation_path": "agents/example/evaluation.md"}]}))
-            (root / "release-manifest.yaml").write_text(yaml.safe_dump({
-                "schema_version": 1, "kind": "BusinessAgentReleaseManifest",
-                "source_contract": "business:<agent-id>@<commit>", "active_agent_ids": ["other"],
-                "include": ["harness.yaml"], "forbidden_names": ["tests"], "forbidden_suffixes": [".key"]}))
-            result = checker.validate(root)
-            assert not (result["valid"])
-            assert ("active_agent_ids 必须与 manifest.yaml") in (" ".join(result["errors"]))
+    def test_release_manifest_matches_active_agents(self, active_asset):
+        root, _ = active_asset
+        (root / "release-manifest.yaml").write_text(yaml.safe_dump({
+            "schema_version": 1, "kind": "BusinessAgentReleaseManifest",
+            "source_contract": "business:<agent-id>@<commit>", "active_agent_ids": ["other"],
+            "include": ["harness.yaml"], "forbidden_names": ["tests"], "forbidden_suffixes": [".key"],
+        }), encoding="utf-8")
+        result = checker.validate(root)
+        assert not result["valid"]
+        assert any("active_agent_ids 必须与 manifest.yaml" in error for error in result["errors"])
 
-    def test_active_agent_requires_evaluation_source(self):
-        with tempfile.TemporaryDirectory() as directory:
-            root = Path(directory)
-            asset = root / "agents/example"
-            for name in ["workspace", "managed", "presets/example"]:
-                (asset / "dsh" / name).mkdir(parents=True)
-            (asset / "dsh/workspace/AGENTS.md").write_text("运行规则")
-            (asset / "dsh/presets/example/agent.cordis.yml").write_text("[]")
-            (asset / "dsh/managed/example.patch.yml").write_text("[]")
-            (asset / "harness.yaml").write_text(yaml.safe_dump({"schema_version": "1.0", "agent": {"id": "example"}, "loadable_assets": {
-                "workspace": "dsh/workspace", "managed_root": "dsh/managed", "preset_root": "dsh/presets",
-                "preset_id": "example", "profile_patch": "dsh/managed/example.patch.yml"}}))
-            (root / "manifest.yaml").write_text(yaml.safe_dump({"schema_version": 1, "agents": [{
-                "agent_id": "example", "status": "active", "path": "agents/example",
-                "evaluation_path": "agents/example/evaluation.md"}]}))
-            result = checker.validate(root)
-            assert not (result["valid"])
-            assert ("evaluation_path 不存在") in (" ".join(result["errors"]))
+    def test_active_agent_requires_evaluation_source(self, active_asset):
+        root, asset = active_asset
+        (asset / "evaluation.md").unlink()
+        result = checker.validate(root)
+        assert not result["valid"]
+        assert any("evaluation_path 不存在" in error for error in result["errors"])
+
 
 def test_active_v3_structural_check_reads_native_yaml(tmp_path):
     loadable = {"home": "dsh-home", "profile": "web", "preset_id": "sample"}
