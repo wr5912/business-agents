@@ -6,12 +6,30 @@
   "main": "./index.js",
   "exports": {
     ".": "./index.js",
-    "./client": "./client.js"
+    "./client": "./lib/client.js"
   },
   "scripts": {
     "typecheck": "tsc -p tsconfig.json",
-    "build": "npm run typecheck && esbuild client.tsx --bundle --platform=browser --format=iife --target=es2022 --loader:.gif=dataurl --loader:.webp=dataurl --outfile=client.js",
+    "build": "npm run typecheck && esbuild client.tsx --bundle --platform=browser --format=iife --target=es2022 --loader:.gif=dataurl --loader:.webp=dataurl --outfile=lib/client.js",
+    "pretest": "npm run build",
     "test": "node --test ui.test.mjs overview.test.mjs"
+  },
+  "hep": {
+    "build": {
+      "identity": "inputs",
+      "inputs": [
+        "package.json",
+        "package-lock.json",
+        "tsconfig.json",
+        "assets.d.ts",
+        "assets",
+        "client.tsx",
+        "delegation.ts",
+        "notification-actions.ts",
+        "notification-feed.ts"
+      ],
+      "outputs": ["lib/client.js"]
+    }
   },
   "devDependencies": {
     "@types/react": "19.0.0",
