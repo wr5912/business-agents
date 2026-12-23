@@ -180,3 +180,11 @@ screenshots/
 # 报告浏览器制品由业务共用包按摘要装配。
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-report-download/client.js
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-report-download/client.js
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr-stream.ts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/remote-service-check.ts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/remote-voice-host.ts
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/remote-recognition.ts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr-stream.ts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/remote-service-check.ts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/remote-voice-host.ts
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/remote-recognition.ts

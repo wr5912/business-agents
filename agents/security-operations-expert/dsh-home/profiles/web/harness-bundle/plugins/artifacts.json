@@ -88,12 +88,16 @@
       "checksums": "dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/voice-processing.SHA256SUMS",
       "files": [
         "aec.ts",
+        "asr-stream.ts",
         "audio-frame.ts",
         "audio-receiver.ts",
         "audio-worklet.ts",
         "microphone.ts",
         "pcm.ts",
         "playback.ts",
+        "remote-recognition.ts",
+        "remote-service-check.ts",
+        "remote-voice-host.ts",
         "resample.ts",
         "segmenter.ts"
       ]
