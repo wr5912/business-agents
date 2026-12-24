@@ -4,7 +4,7 @@
 
 ## 右侧「威胁事件通知」侧边栏没有消息卡片
 
-打开浏览器开发者工具的 Network，保持侧边栏可见，找到 `GET <实例路径>/api/security-operations/notifications`，记录状态码和响应体。门户 iframe 内使用实际发出的实例请求路径。示例请求路径为 `/agents/security-operations-expert/instances/lp-1130/api/security-operations/notifications`。
+打开浏览器开发者工具的 Network，保持侧边栏可见，找到 `GET <实例路径>/api/security-operations/notifications`，记录状态码和响应体。门户 iframe 内使用实际发出的实例请求路径。
 
 | 观察到的结果 | 定位与修复 |
 | --- | --- |
@@ -16,11 +16,11 @@
 
 ### HTTP 200 且列表为空时查哪里
 
-1. 核对访问方式。托管实例由平台运维在宿主上通过 `dsh-platform status --json` 确认运行中的 `dataRoot`，再核对 `<dataRoot>/config/business-access.json`。独立部署及明确免登录的实例按 `SECURITY_NOTIFICATIONS_USER_NAME` 选接收人，未设置或留空时为 `admin`。需要登录的实例按可信的登录用户 ID 筛选。请发布方确认消息的 `user_names` 数组包含该接收人，名称须完全匹配。旧版本存在免登录实例误用网关共享身份而看不到已保存消息的问题。若实例装载的版本缺少修复提交 `85e7ed2` 中的接收人选择逻辑，升级到包含该修复的业务版本。固定来源的实例需选择新版本重新创建，重载旧固定来源仍会使用原版本。
+1. 核对实例登录方式。托管实例由平台运维通过 `hep platform status --json` 确认实际 `dataRoot` 和接入配置。独立部署及明确免登录的实例按 `SECURITY_NOTIFICATIONS_USER_NAME` 选接收人，未设置或留空时为 `admin`。需要登录的实例按可信的登录用户 ID 筛选。请发布方确认 `user_names` 包含该接收人。固定来源需核对实际装载的提交。
 2. 核对实例配置的 `SECURITY_NOTIFICATIONS_NATS_URL` 和 `SECURITY_NOTIFICATIONS_SUBJECTS`。默认主题为 `notify.ws.incident`，现场以实际发布和订阅配置为准。检查实例所在网络能否连接配置的 NATS 地址，在实例日志中查找 `security notifications NATS URL invalid`、`security notifications NATS connection error` 和 `security notifications NATS error`。请发布方核实近期正常投递的时间、主题、`type`、`user_names` 和事件 ID。实例使用实时订阅，连接恢复后以新投递或实例已有持久记录复测。
-3. 修改实际生效的配置。托管实例使用宿主 `<dataRoot>/config/deployment.yaml` 的 `runtimeEnvironment`，该配置作用于采用此部署配置的实例。独立部署在安装目录的 `config/deployment.env` 设置，执行 `./standalone_agent_launcher restart` 并核对启动结果。平台侧按实例管理入口预览并重载目标实例，再核对实例实际环境和源码版本。
+3. 由运维按[业务环境合同](../../contract/environment-contract.v1.md)更新配置。托管实例先预览再重载，独立部署在安装目录执行 `./dsh-dev up --replace`，随后核对生效环境和源码版本。
 
-变量的默认值和填写说明见 [deployment.env.example](deployment.env.example)，完整路径为 `hep-lab/manager-workspace/business-agents/agents/security-operations-expert/deployment.env.example`。插件装载和配置映射见 [cordis.patch.yml](dsh-home/profiles/web/harness-bundle/cordis.patch.yml)，完整路径为 `hep-lab/manager-workspace/business-agents/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/cordis.patch.yml`。
+见本智能体的[配置模板](deployment.env.example)和[插件映射](dsh-home/profiles/web/harness-bundle/cordis.patch.yml)。
 
 ### 复测
 

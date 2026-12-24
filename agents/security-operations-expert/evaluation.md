@@ -1,6 +1,6 @@
 # security-operations-expert 评测
 
-本文件维护可在不同部署复用的业务 Case。通用评测与 Run 记录规则见[评测、证据与研究判断](https://github.com/wr5912/harness-engineering-platform-data/blob/main/docs/harness-research/evaluation-and-evidence.md#口径与输入)。
+本文件维护可在不同部署复用的业务 Case。通用评测与 Run 记录规则见[评测、证据与研究判断](https://github.com/wr5912/platform-manager-dsh-home/blob/feat/PLATFORM-quasi-production-20261122/docs/harness-research/evaluation-and-evidence.md#口径与输入)。
 
 - 实机评测从目标环境的实际目录、资产、台账和原回执核实对象及前置条件。用本次获准的数据替换占位符，并在 Run 记录实际输入、环境、权限、装载版本及证据。缺少所需数据、权限或能力时记录对应阻塞或未覆盖分支。
 - 跨页、分批和超预算按目标版本的实际边界选择样本。固定数据、故障注入和历史输入分别保留在离线测试、隔离测试或原 Run 证据中。业务输入明确给定的周期、调用次数和接口合同仍按原要求验收。
