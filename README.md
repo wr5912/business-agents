@@ -16,7 +16,11 @@
 
 ## 历史取证
 
-[抽样记录](agents/security-operations-expert/docs/处置建议抽样工作记录-20261208.md)与[设计报告](agents/security-operations-expert/docs/已研判事件抽样与应急处置设计报告-20261208.md)供历史对照。五个事件的现场观察用 `git show 73f3c0f06e191e9e2fbf4e68d46218cd7f554cd0:agents/security-operations-expert/docs/已研判事件处置复测清单.md` 回读。当前判据见各自的 `evaluation.md`。
+12 月 8 日的抽样记录和设计稿用于历史取证。原统计的撤回标记保留在原件。当前判据见各自的 `evaluation.md`。从完整业务仓读取。
+
+- `git show 114e15274aa111dd2d5fed4e9cd274811f8043ac:agents/security-operations-expert/docs/处置建议抽样工作记录-20261208.md`
+- `git show 114e15274aa111dd2d5fed4e9cd274811f8043ac:agents/security-operations-expert/docs/已研判事件抽样与应急处置设计报告-20261208.md`
+- `git show 73f3c0f06e191e9e2fbf4e68d46218cd7f554cd0:agents/security-operations-expert/docs/已研判事件处置复测清单.md`
 
 ## 研发与交付
 

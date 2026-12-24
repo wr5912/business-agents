@@ -15,7 +15,6 @@ from native_profile import restore_staged_artifacts, verify_native_wiring
 
 
 CONTRACT_PATH = Path(__file__).resolve().parents[1] / "contract" / "asset-contract.v1.schema.json"
-VARIANT_ID = re.compile(r"VAR-[A-Za-z0-9][A-Za-z0-9_-]{0,90}")
 
 
 @cache
@@ -32,7 +31,7 @@ def asset_validators(major=1):
     registry = Registry().with_resource(schema["$id"], Resource.from_contents(schema))
     return {
         name: Draft202012Validator({"$ref": f"{schema['$id']}#/$defs/{name}"}, registry=registry)
-        for name in ("harness", "manifest", "releaseManifest", "variantRegistration")
+        for name in ("harness", "manifest", "releaseManifest", "variantRegistration", "variantId")
         if name in schema["$defs"]
     }
 
@@ -168,8 +167,9 @@ def validate_harness(candidate, aid, status, *, variant=False, artifact_source=N
 
 
 def validate_variant(candidate, aid, status, *, artifact_source=None):
-    if candidate.is_symlink() or not candidate.is_dir() or not VARIANT_ID.fullmatch(candidate.name):
+    if candidate.is_symlink() or not candidate.is_dir():
         raise ValueError("变体须使用 VAR- 编号和普通目录")
+    require_asset_contract(candidate.name, "variantId", candidate.name)
     if (candidate / "variants").exists() or (candidate / "variants").is_symlink():
         raise ValueError("变体资产根下不能再定义变体")
     record_path = local_path(candidate, "variant.json")
