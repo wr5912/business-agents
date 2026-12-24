@@ -4,15 +4,15 @@
 
 ## 右侧「威胁事件通知」侧边栏没有消息卡片
 
-打开浏览器开发者工具的 Network，保持侧边栏可见，找到 `GET <实例路径>/api/security-operations/notifications`，记录状态码和响应体。门户 iframe 内使用实际发出的实例请求路径。
+保持侧边栏可见，在浏览器 Network 核对 `GET <实例路径>/api/security-operations/notifications`。门户 iframe 以实际请求路径为准。
 
-| 观察到的结果 | 定位与修复 |
+| 响应 | 下一步 |
 | --- | --- |
-| HTTP 200，`items` 有消息，但没有可用的 `incidentId` 或 `incidentIds` | 打开侧边栏「显示无事件 ID 消息」。能显示说明这些通知已送达。如果本应生成威胁事件卡片，请发布方核对消息中的 `incident_id` 或 `incident_ids`。`unreadCount` 为 0 时仍可显示已读卡片。 |
-| HTTP 200，`items` 有带事件 ID 的消息，但卡片仍为空 | 刷新实例页面，检查浏览器 Console 的异常和正在加载的 `security-operations-ui` 客户端版本。对照实例实际装载的业务来源和同一版本的插件源码。 |
-| HTTP 200，`items` 为空 | 先核对当前访问方式和通知接收人，再核对 NATS 订阅及近期投递。当前接收人没有收到消息时，空列表是正常结果。 |
-| HTTP 503，正文含 `notifications unavailable` | 查实例日志中的 `security-operations-ui notification storage failed` 或 `security-operations-ui notifications unavailable`，按报错修复实例持久存储后再试。 |
-| HTTP 401、403、404 或返回登录页 HTML | 记录实际响应和重定向。用有权限的会话分别检查平台实例入口与门户入口。仅门户失败时检查会话及代理路径。实例入口也返回 404 时，核对 `security-operations-ui` 插件及通知路由是否已装载。 |
+| 200，`items` 为空 | 核对接收人和近期投递。无人投递时允许为空。 |
+| 200，有消息但缺少 `incidentId` 或 `incidentIds` | 打开「显示无事件 ID 消息」。若应生成卡片，核对发布方的 `incident_id` 或 `incident_ids`。已读卡片也可显示。 |
+| 200，带事件 ID 仍无卡片 | 刷新后查看 Console，核对实际装载的 `security-operations-ui` 客户端与固定来源。 |
+| 503，`notifications unavailable` | 在实例日志查找 `security-operations-ui notification storage failed` 或 `security-operations-ui notifications unavailable`，检查持久存储。 |
+| 401、403、404 或登录页 | 用同一授权身份对照实例和门户的响应、重定向。仅门户失败时排查会话和代理路径。实例也返回 404 时检查插件和路由装载。 |
 
 ### HTTP 200 且列表为空时查哪里
 

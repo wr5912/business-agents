@@ -14,9 +14,13 @@
 
 平台以 `business:<agent-id>` 读取当前主线。固定版本追加 `@<URL编码后的Git tag或commit>`。变体草稿用 `business:<agent-id>/variants/<variant-id>`，登记后追加 `@<40位Git提交>`。Run 核对来源提交和评测文件摘要。
 
+## 历史取证
+
+[抽样记录](agents/security-operations-expert/docs/处置建议抽样工作记录-20261208.md)与[设计报告](agents/security-operations-expert/docs/已研判事件抽样与应急处置设计报告-20261208.md)供历史对照。五个事件的现场观察用 `git show 73f3c0f06e191e9e2fbf4e68d46218cd7f554cd0:agents/security-operations-expert/docs/已研判事件处置复测清单.md` 回读。当前判据见各自的 `evaluation.md`。
+
 ## 研发与交付
 
-七仓集成时，开发者共用 `manager-workspace/business-agents/` 的 Git 工作树与索引。提交时逐项核对暂存范围，按实际开发者设置本次作者和提交者。管理助手经平台接口查询授权的 MCP 登记与编排，通过 `platform_agents research/read-reference` 的 `topic=agent-review` 读取审查原则。
+开发者共享本仓工作树和索引，提交前核对暂存范围与本次作者、提交者。管理助手通过平台接口查阅授权的 MCP 登记与编排，通过 `platform_agents research/read-reference` 读取 `agent-review`。
 
 共用包由同级 `dsh-business-plugins/` 维护。本仓按[插件合同](contract/plugin-contract.v1.md)选择制品，`plugins/artifacts.json` 固定摘要。已有制品的集成环境可用 `hep deploy agent-artifacts --source business:<agent-id> --mode prepare` 补齐。更新报告浏览器入口时，在本仓运行 `./tools/with-env.sh node tools/build-report-download-client.mjs <共用包.tgz>`。
 
