@@ -12,7 +12,10 @@
       "checksums": "dsh-home/profiles/web/harness-bundle/plugins/security-operations-common.SHA256SUMS",
       "files": [
         "asset-workbook.mjs",
+        "business-html.mjs",
+        "device-status-runtime.mjs",
         "fault-evidence-guard.mjs",
+        "input-target-resolution.mjs",
         "mcp-tool-identity.mjs",
         "model-output-budget.mjs",
         "notification-subscriber.mjs",
@@ -31,6 +34,7 @@
         "threat-incident-reader.mjs",
         "threat-report-delivery.mjs",
         "threat-result-delivery.mjs",
+        "threat-turn-admission.mjs",
         "workspace-boundary.mjs"
       ]
     },

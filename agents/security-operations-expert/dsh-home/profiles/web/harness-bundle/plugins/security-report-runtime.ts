@@ -861,7 +861,7 @@ export function apply(ctx: any) {
   registerDeviceStatus(ctx, (name: string, args: RecordValue, callId: string, exec: any) =>
     readTool(name, args, callId, exec, undefined, false))
   registerInputTargetResolution(ctx, (name: string, args: RecordValue, callId: string, exec: any) =>
-    readTool(name, args, callId, exec, undefined, false))
+    readTool(name, args, callId, exec, undefined, false), { bindPolicyTargets: true })
   const reviewCurrentAccess = (detail: RecordValue, checks: RecordValue[], exec: any, assertCurrent: () => void) =>
     reviewLiveAccess(detail, checks, createFaultLogReader(ctx.get('mcpSessionManager'), exec, assertCurrent), exec.signal)
   const collectCurrentAccess = async (detail: RecordValue, plan: RecordValue[], scope: string, user: RecordValue, exec: any, assertCurrent: () => void) => {

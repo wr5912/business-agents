@@ -934,7 +934,7 @@ export function apply(ctx) {
         return tool;
     };
     registerDeviceStatus(ctx, (name, args, callId, exec) => readTool(name, args, callId, exec, undefined, false));
-    registerInputTargetResolution(ctx, (name, args, callId, exec) => readTool(name, args, callId, exec, undefined, false));
+    registerInputTargetResolution(ctx, (name, args, callId, exec) => readTool(name, args, callId, exec, undefined, false), { bindPolicyTargets: true });
     const reviewCurrentAccess = (detail, checks, exec, assertCurrent) => reviewLiveAccess(detail, checks, createFaultLogReader(ctx.get('mcpSessionManager'), exec, assertCurrent), exec.signal);
     const collectCurrentAccess = async (detail, plan, scope, user, exec, assertCurrent) => {
         const started = Date.now();

@@ -73,8 +73,12 @@ screenshots/
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-admission.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-candidate-selection.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-incident-reader.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/business-html.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/device-status-runtime.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/input-target-resolution.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-report-delivery.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-result-delivery.mjs
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/threat-turn-admission.mjs
 /agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/workspace-boundary.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/asset-workbook.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/asset-delimited-table.mjs
@@ -113,8 +117,12 @@ screenshots/
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-admission.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-candidate-selection.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-incident-reader.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/business-html.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/device-status-runtime.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/input-target-resolution.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-report-delivery.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-result-delivery.mjs
+/agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-turn-admission.mjs
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/workspace-boundary.mjs
 
 # 测试运行时生成的临时 Harness

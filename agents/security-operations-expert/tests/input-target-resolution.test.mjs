@@ -362,7 +362,7 @@ function accessFixture(initial, nativeResponse, source = asset(51, '前台终端
       return { answers: [{ id: questions[0].id, selected: [], custom: nativeResponse }] }
     } },
   }
-  resolution.registerInputTargetResolution(ctx, (_name, args) => ({ value: issue([source, target].filter(row => row?.hostname === args.hostname)) }))
+  resolution.registerInputTargetResolution(ctx, (_name, args) => ({ value: issue([source, target].filter(row => row?.hostname === args.hostname)) }), { bindPolicyTargets: true })
   const targets = { source: source.hostname, ...(target && { target: target.hostname }) }
   return { agent, source, queries, user, resolve: (args = targets) => resolver.execute(args, { agent, callId: 'opening-tool' }) }
 }
