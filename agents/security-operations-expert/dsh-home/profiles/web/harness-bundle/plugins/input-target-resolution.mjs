@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { isIP } from 'node:net'
+import { isIP, isIPv4 } from 'node:net'
 import { readScopedDeviceStatus, renderDeviceStatus } from './device-status-runtime.mjs'
 
 export const TARGET_RESOLUTION = 'resolve_secops_asset_targets'
@@ -21,8 +21,10 @@ const id = value => Number.isSafeInteger(value) && value > 0
 
 function assetIdentity(row) {
   const assetId = row?.assetId ?? row?.id
-  if (!id(assetId) || !isIP(row?.ip ?? '')) return
-  const asset = { assetId, hostname: displayText(row.hostname), ip: row.ip }
+  const primaryIp = isIPv4(row?.primary_ip ?? '') ? row.primary_ip : undefined
+  const ip = isIP(row?.ip ?? '') ? row.ip : primaryIp
+  if (!id(assetId) || !ip) return
+  const asset = { assetId, hostname: displayText(row.hostname), ip, ...(primaryIp && { primaryIp }) }
   for (const key of ['assetType', 'layerName', 'deptName', 'regionName', 'vlanName']) {
     const value = displayText(row[key])
     if (value) asset[key] = value
@@ -287,6 +289,38 @@ export function accessRequestDirection(request) {
   return clause ? parseAccessEndpoints(clause) : undefined
 }
 
+function policyEndpointDirection(request) {
+  const clause = /(?:^|[，,。；;\n])\s*(?:请(?:为|将)?\s*)?(?:(?:允许|放行|阻断|拒绝)\s*(?:从\s*)?|从\s*)([^，,。；;\n]{1,80}?)\s*(?:访问|到)\s*([^，,。；;\n]{1,80}?)\s*(?:的\s*)?(TCP|UDP)\s*(?:端口\s*|[/／:：]\s*)?(\d{1,5})(?![\w/-])/iu.exec(request)
+  if (clause) return { source: accessName(clause[1]), target: accessName(clause[2]),
+    protocol: clause[3].toUpperCase(), port: Number(clause[4]) }
+}
+
+const policyAddress = value => isIPv4(value.split('/')[0])
+  && /^(?:\d{1,3}\.){3}\d{1,3}(?:\/(?:[0-9]|[12][0-9]|3[0-2]))?$/u.test(value)
+
+export function policyTargetBindingProblem(agent, flow) {
+  const user = currentUser(agent)
+  const direction = policyEndpointDirection(messageText(user))
+  if (!direction) return
+  const record = activeTargets.get(agent)
+  const targets = record?.userId === user?.id ? record?.targets : undefined
+  for (const [role, addresses] of [['source', flow.sourceAddresses], ['target', flow.destinationAddresses]]) {
+    const query = direction[role]
+    const selected = targets?.[role]
+    let expected = query
+    if (!policyAddress(query)) {
+      if (selected?.state !== 'confirmed' || selected.query !== query)
+        return `请先通过当前 SOC 台账核对${labels[role]}。`
+      expected = selected.selected.primaryIp ?? selected.selected.ip
+      if (!isIPv4(expected)) return `${labels[role]}缺少已核实的 IPv4 地址。`
+    }
+    if (addresses?.length !== 1 || addresses[0] !== expected)
+      return `${labels[role]}地址与本次已核实的策略范围不一致。`
+  }
+  if (direction.protocol !== String(flow.protocol).toUpperCase() || direction.port !== flow.port)
+    return '协议或端口与本次指定的策略范围不一致。'
+}
+
 export function inspectionLookup(request) {
   const inquiry = /^(?:(?:请|帮我)\s*)*(?:只读\s*)?(?:查看|查询|看看|看一下|查一下|查查)\s*([^，。！？；,!?:;\n]{1,100}?)[。！？!?]*$/u.exec(request.trim())?.[1]
   if (!inquiry) return
@@ -542,6 +576,147 @@ async function socBindings(ctx, { agent, signal, toolStep }) {
   }))
 }
 
+async function askForAccessParameters(ctx, agent, signal, active, userId, access) {
+  const id = `secops-access-parameters-${userId}`
+  try {
+    const provider = ctx.get('userQuestions')
+    if (!provider?.ask) return
+    const response = await provider.ask({ agent, signal, questions: [{
+      id, header: '补充访问参数', question: `请补充本次排故的${access.missingText}。`,
+      options: [], multiSelect: false,
+    }] })
+    const answers = response?.answers?.filter(item => item?.id === id) ?? []
+    if (answers.length !== 1 || typeof answers[0].custom !== 'string') return
+    const answer = answers[0].custom.trim()
+    if (!answer) return
+    if (stopAccess.test(answer)) active.nativeAccessCancelled = true
+    else active.nativeAccessAnswer = connectionAnswer(answer) ?? { conflict: true }
+  } catch { signal?.throwIfAborted() }
+}
+
+function alternateAccessRole(lookup, targets) {
+  if (lookup.some(([role]) => role === 'service') && !targets.target
+    && ['not_found', 'unavailable'].includes(targets.service?.state)) return 'target'
+  if (lookup.some(([role]) => role === 'target') && !targets.service
+    && targets.target?.state === 'not_found') return 'service'
+}
+
+async function readTargetCandidates(ctx, readTool, exec, { request, inspection, targets, lookup }) {
+  const { signal } = exec
+  let directory, lookupError
+  try { directory = await socBindings(ctx, exec) }
+  catch (error) { lookupError = lookupFailure(error) }
+  signal?.throwIfAborted()
+  const read = (binding, suffix) => async filters => {
+    signal?.throwIfAborted()
+    binding.assertCurrent()
+    if (Object.keys(filters).some(field => !Object.hasOwn(binding.properties, field))) {
+      throw Error('当前台账查询不支持所需名称或分页字段')
+    }
+    const value = await readTool(binding.name, filters, `${exec.callId}:${suffix}`, exec)
+    binding.assertCurrent()
+    return socValue(value)
+  }
+  const resolve = async (role, query, phase = role) => {
+    const binding = directory?.[role === 'service' ? SERVICE_LIST : role === 'region' ? LAYER_LIST : LIST]
+    if (!binding) return { ...(lookupError ?? { state: 'unavailable' }), query }
+    let sequence = 0
+    const find = role === 'service' ? findServiceTarget : role === 'region' ? findRegionTarget : findAssetTarget
+    return { ...await find(query, filters => read(binding, `${phase}:${++sequence}`)(filters)), query }
+  }
+  await Promise.all(lookup.map(async ([role, query]) => {
+    targets[role] = await resolve(role, query)
+  }))
+  if (inspection?.role === 'device' && targets.device?.state === 'not_found' && /(?:设备|主机)$/u.test(inspection.query)) {
+    const shorter = inspection.query.replace(/(?:设备|主机)$/u, '').trim()
+    if (shorter) {
+      const similar = await resolve('device', shorter, 'device-shorter')
+      if (similar.state === 'confirmed') {
+        targets.device = { ...candidateResult([similar.selected]), query: inspection.query }
+      } else if (similar.state !== 'not_found') targets.device = { ...similar, query: inspection.query }
+    }
+  }
+  const named = namedAccessEndpoints(request)
+  const fallbackRole = named && alternateAccessRole(lookup, targets)
+  if (fallbackRole) targets[fallbackRole] = await resolve(fallbackRole, named.target)
+  signal?.throwIfAborted()
+  const pending = Object.fromEntries(lookup.map(([role]) => [role, targets[role]]))
+  if (fallbackRole) pending[fallbackRole] = targets[fallbackRole]
+  return { directory, read, pending }
+}
+
+async function chooseTargetCandidates(ctx, { agent, signal }, targets, questions) {
+  if (!questions.length) return targets
+  try {
+    const provider = ctx.get('userQuestions')
+    if (provider?.ask) return acceptTargetChoices(targets, questions, await provider.ask({ questions, agent, signal }))
+  } catch { signal?.throwIfAborted() }
+  return targets
+}
+
+function targetRequestProblem(request, args, entries, inspection, direction) {
+  if (!entries.length || entries.some(([role, query]) => !roles.includes(role) || !displayText(query) || !request.includes(query))) {
+    return '请使用用户本次实际给出的设备名称或 IP。'
+  }
+  if (inspection && (entries.length !== 1 || args[inspection.role] !== inspection.query)) {
+    return '请按本次填写的设备名或区域名查询。'
+  }
+  if (direction && entries.some(([role, query]) => {
+    const expected = direction[role === 'service' ? 'target' : role]
+    return expected !== undefined && query !== expected
+  })) {
+    return `请按用户说的方向查询：源端「${direction.source}」，目的端「${direction.target}」。`
+  }
+}
+
+async function resolvedTargetDetails(ctx, { agent, signal }, active, inspection, { directory, read }) {
+  const selected = active.targets[inspection?.role]
+  const binding = directory?.[LIST]
+  if (selected?.state === 'confirmed' && binding) {
+    const deviceStatus = await readScopedDeviceStatus(inspection.role, selected.selected, binding.properties,
+      (filters, page) => read(binding, `status:${page}`)(filters), signal)
+    return { deviceStatus }
+  }
+  const access = namedAccessProgress(agent)
+  if (access?.state !== 'needs_parameters' || active.offeredAccessQuestion) return access ? { access } : {}
+  active.offeredAccessQuestion = true
+  await askForAccessParameters(ctx, agent, signal, active, active.userId, access)
+  const progress = namedAccessProgress(agent)
+  return progress ? { access: progress } : {}
+}
+
+async function resolveInputTargets(ctx, readTool, args, exec) {
+  const { agent, signal } = exec
+  const current = currentUser(agent)
+  if (!current?.id || (agent?.session?.header?.delegationDepth ?? 0) !== 0 || !object(args)) return { state: 'disallowed' }
+  const request = messageText(current)
+  const inspection = inspectionLookup(request)
+  const policy = policyEndpointDirection(request)
+  const entries = Object.entries(args)
+  const message = targetRequestProblem(request, args, entries, inspection, accessRequestDirection(request) ?? policy)
+  if (message) return { state: 'invalid', message }
+  const previous = activeTargets.get(agent)
+  const record = previous?.userId === current.id ? previous : undefined
+  const targets = { ...record?.targets }
+  const lookup = entries.filter(([role, query]) => targets[role]?.query !== query && !(policy && policyAddress(query)))
+  if (!lookup.length) return { state: 'resolved', targets }
+  const candidates = await readTargetCandidates(ctx, readTool, exec, { request, inspection, targets, lookup })
+  if (currentUser(agent)?.id !== current.id) return { state: 'superseded' }
+  const questions = targetQuestions(`${agent.session.id}:${current.id}`, candidates.pending)
+  const resolved = await chooseTargetCandidates(ctx, exec, targets, questions)
+  signal?.throwIfAborted()
+  if (currentUser(agent)?.id !== current.id) return { state: 'superseded' }
+  const bindings = Object.values(candidates.directory ?? {})
+  for (const binding of bindings) binding.assertCurrent()
+  const active = { ...record, userId: current.id, targets: resolved }
+  activeTargets.set(agent, active)
+  const details = await resolvedTargetDetails(ctx, exec, active, inspection, candidates)
+  signal?.throwIfAborted()
+  if (currentUser(agent)?.id !== current.id) return { state: 'superseded' }
+  for (const binding of bindings) binding.assertCurrent()
+  return { state: 'resolved', targets: resolved, ...details }
+}
+
 export function registerInputTargetResolution(ctx, readTool) {
   const targetInput = { type: 'string', minLength: 1, maxLength: 120 }
   ctx.tools.register({
@@ -560,120 +735,6 @@ export function registerInputTargetResolution(ctx, readTool) {
         description: '查看所选设备或区域在 SOC 中的状态。', waitForInteraction: false, deviceStatus: value.deviceStatus,
       } : {},
     },
-    async execute(args, exec) {
-      const { agent, signal } = exec
-      const current = currentUser(agent)
-      if (!current?.id || (agent?.session?.header?.delegationDepth ?? 0) !== 0 || !object(args)) return { state: 'disallowed' }
-      const request = messageText(current)
-      const inspection = inspectionLookup(request)
-      const entries = Object.entries(args)
-      if (!entries.length || entries.some(([role, query]) => !roles.includes(role) || !displayText(query) || !request.includes(query))) {
-        return { state: 'invalid', message: '请使用用户本次实际给出的设备名称或 IP。' }
-      }
-      if (inspection && (entries.length !== 1 || args[inspection.role] !== inspection.query)) {
-        return { state: 'invalid', message: '请按本次填写的设备名或区域名查询。' }
-      }
-      const direction = accessRequestDirection(request)
-      if (direction && entries.some(([role, query]) => role === 'source' ? query !== direction.source
-        : (role === 'target' || role === 'service') && query !== direction.target)) {
-        return { state: 'invalid', message: `请按用户说的方向查询：源端「${direction.source}」，目的端「${direction.target}」。` }
-      }
-      const record = activeTargets.get(agent)
-      const targets = record?.userId === current.id ? { ...record.targets } : {}
-      const lookup = entries.filter(([role, query]) => targets[role]?.query !== query)
-      if (!lookup.length) return { state: 'resolved', targets }
-      let directory, lookupError
-      try { directory = await socBindings(ctx, exec) }
-      catch (error) { lookupError = lookupFailure(error) }
-      signal?.throwIfAborted()
-      const read = (binding, suffix) => async filters => {
-        signal?.throwIfAborted()
-        binding.assertCurrent()
-        if (Object.keys(filters).some(field => !Object.hasOwn(binding.properties, field))) {
-          throw Error('当前台账查询不支持所需名称或分页字段')
-        }
-        const value = await readTool(binding.name, filters, `${exec.callId}:${suffix}`, exec)
-        binding.assertCurrent()
-        return socValue(value)
-      }
-      const resolve = async (role, query, phase = role) => {
-        const binding = directory?.[role === 'service' ? SERVICE_LIST : role === 'region' ? LAYER_LIST : LIST]
-        if (!binding) return { ...(lookupError ?? { state: 'unavailable' }), query }
-        let sequence = 0
-        const find = role === 'service' ? findServiceTarget : role === 'region' ? findRegionTarget : findAssetTarget
-        return { ...await find(query, filters => read(binding, `${phase}:${++sequence}`)(filters)), query }
-      }
-      await Promise.all(lookup.map(async ([role, query]) => {
-        targets[role] = await resolve(role, query)
-      }))
-      if (inspection?.role === 'device' && targets.device?.state === 'not_found' && /(?:设备|主机)$/u.test(inspection.query)) {
-        const shorter = inspection.query.replace(/(?:设备|主机)$/u, '').trim()
-        if (shorter) {
-          const similar = await resolve('device', shorter, 'device-shorter')
-          if (similar.state === 'confirmed') {
-            targets.device = { ...candidateResult([similar.selected]), query: inspection.query }
-          } else if (similar.state !== 'not_found') targets.device = { ...similar, query: inspection.query }
-        }
-      }
-      const named = namedAccessEndpoints(request)
-      const fallbackRole = named && (lookup.some(([role]) => role === 'service')
-        && ['not_found', 'unavailable'].includes(targets.service?.state) && !targets.target ? 'target'
-        : lookup.some(([role]) => role === 'target') && targets.target?.state === 'not_found' && !targets.service ? 'service' : undefined)
-      if (fallbackRole) targets[fallbackRole] = await resolve(fallbackRole, named.target)
-      signal?.throwIfAborted()
-      const active = record?.userId === current.id ? { ...record, targets } : { userId: current.id, targets }
-      activeTargets.set(agent, active)
-      const pending = Object.fromEntries([...lookup.map(([role]) => [role, targets[role]]), ...(fallbackRole ? [[fallbackRole, targets[fallbackRole]]] : [])])
-      const questions = targetQuestions(`${agent.session.id}:${current.id}`, pending)
-      let resolved = targets
-      if (questions.length) {
-        try {
-          const provider = ctx.get('userQuestions')
-          if (provider?.ask) {
-            const answer = await provider.ask({ questions, agent, signal })
-            resolved = acceptTargetChoices(targets, questions, answer)
-          }
-        } catch { signal?.throwIfAborted() }
-      }
-      signal?.throwIfAborted()
-      if (currentUser(agent)?.id !== current.id) return { state: 'superseded' }
-      for (const binding of Object.values(directory ?? {})) binding.assertCurrent()
-      active.targets = resolved
-      const selected = inspection && resolved[inspection.role]
-      if (selected?.state === 'confirmed' && directory?.[LIST]) {
-        const binding = directory[LIST]
-        const deviceStatus = await readScopedDeviceStatus(inspection.role, selected.selected, binding.properties,
-          (filters, page) => read(binding, `status:${page}`)(filters), signal)
-        signal?.throwIfAborted()
-        if (currentUser(agent)?.id !== current.id) return { state: 'superseded' }
-        binding.assertCurrent()
-        return { state: 'resolved', targets: resolved, deviceStatus }
-      }
-      const access = namedAccessProgress(agent)
-      if (access?.state === 'needs_parameters' && !active.offeredAccessQuestion) {
-        const id = `secops-access-parameters-${current.id}`
-        active.offeredAccessQuestion = true
-        try {
-          const provider = ctx.get('userQuestions')
-          if (provider?.ask) {
-            const response = await provider.ask({ agent, signal, questions: [{
-              id, header: '补充访问参数', question: `请补充本次排故的${access.missingText}。`,
-              options: [], multiSelect: false,
-            }] })
-            const answers = response?.answers?.filter(item => item?.id === id) ?? []
-            if (answers.length === 1 && typeof answers[0].custom === 'string' && answers[0].custom.trim()) {
-              const answer = answers[0].custom.trim()
-              if (stopAccess.test(answer)) active.nativeAccessCancelled = true
-              else active.nativeAccessAnswer = connectionAnswer(answer) ?? { conflict: true }
-            }
-          }
-        } catch { signal?.throwIfAborted() }
-      }
-      signal?.throwIfAborted()
-      if (currentUser(agent)?.id !== current.id) return { state: 'superseded' }
-      for (const binding of Object.values(directory ?? {})) binding.assertCurrent()
-      const progress = namedAccessProgress(agent)
-      return { state: 'resolved', targets: resolved, ...(progress && { access: progress }) }
-    },
+    execute: (args, exec) => resolveInputTargets(ctx, readTool, args, exec),
   })
 }

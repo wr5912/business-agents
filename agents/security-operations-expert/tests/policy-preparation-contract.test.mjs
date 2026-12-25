@@ -11,9 +11,8 @@ test('策略准备分开流量端点、资产标识和执行设备', () => {
   assert.match(skill, /不以 `assetId`、流量端点 IP 或主机名替代执行 `deviceId`/)
   assert.match(skill, /源目的地址只描述规则匹配条件，不等于执行设备/)
   assert.match(instructions, /允许\/阻断 A 到 B 的某个端口[^\n]*只加载 `policy-configuration`[^\n]*只有明确要改某台主机自身[^\n]*`source=XX3AG`[^\n]*`host-policy`/u)
-  assert.match(skill, /按原样传 `hostname`（本身就是模糊查询）[^\n]+唯一全名匹配优先/)
-  assert.match(skill, /同一轮两端复用该入口。真正的查询失败或零命中不换分组/)
-  assert.match(skill, /多个合理匹配只让用户选择有歧义的一端，不自动取首条/)
+  assert.match(skill, /`resolve_secops_asset_targets`[^\n]+`source`、`target`[^\n]+DSH 原生问答确认[^\n]+只询问有歧义的端点/u)
+  assert.match(skill, /本轮回执的 `primaryIp` 或唯一 IPv4 `ip`/u)
   assert.match(skill, /IPv4 CIDR 原样保留（包括 `\/32`），不查台账、不改掩码/)
   assert.match(instructions, /CIDR 原样保留；只确定流量地址，不把端点当成执行设备/)
   assert.match(instructions, /明确指定防火墙时只核验指定目标和真实 `deviceId`，不查路径、不自动换设备/)
@@ -147,9 +146,7 @@ test('目录不是推荐或授权，未选定不预览，独立咨询到清单�
   assert.match(skill, /注明「在线状态：在线」及 SOC 来源/)
 })
 
-test('完整单命中与已核验候选均直接复用，不重复查询', () => {
-  assert.match(skill, /`total=1` 且已收到该条记录时，不改页大小、不重查、不另读详情/)
-  assert.match(skill, /只有回执明确还有未读页时才按原条件续页/)
+test('已核验候选直接复用，不重复查询', () => {
   assert.match(skill, /候选回执就是本轮执行设备核验结果[^\n]+`online=online`[^\n]+`supportedOperation=ACL\/ADD`/)
   assert.match(skill, /本轮源、目的全部地址（保留掩码）、协议和目的端口与候选回执、原生选择（如需）和 `deviceId` 关联；这些条件或设备变更后不沿用旧候选、选择或预览/)
   assert.match(skill, /不再单独调用图路径、`get_soc_asset_by_asset_id` 或 `get_ingest_dispatch_dispatchable_devices`/)

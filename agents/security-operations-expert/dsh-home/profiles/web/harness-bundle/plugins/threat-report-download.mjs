@@ -304,7 +304,7 @@ function pageSummary(row, report) {
   const confidence = matched?.confidence_score
   const finding = matched?.secondary_findings
   const otherFindings = trusted && fast ? '未评估' : !trusted ? '未提供'
-    : finding === null ? '无' : compactText([finding?.type, finding?.description].filter(value => typeof value === 'string').join('：'), 160) || '未提供'
+    : finding === null ? '无' : compactText(finding?.type, 160) || '未提供'
   return [
     row.incident_id, verdict + status, synopsis,
     trusted && fast ? '不适用' : trusted && Number.isFinite(confidence) && confidence >= 0 && confidence <= 1

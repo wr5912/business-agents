@@ -56,7 +56,7 @@ test('uses complete exact SOC identity and dynamically checks a single fuzzy mat
   const exact = await resolution.findAssetTarget('运维席位-17', read)
   assert.equal(exact.state, 'confirmed')
   assert.deepEqual(exact.selected, target)
-  assert.equal(queries[0].hostname, target.hostname)
+  assert.deepEqual(queries, [{ hostname: target.hostname, pageNum: 1, pageSize: 50 }])
 
   queries.length = 0
   const fuzzy = await resolution.findAssetTarget('运维席位', read)
@@ -364,8 +364,31 @@ function accessFixture(initial, nativeResponse, source = asset(51, '前台终端
   }
   resolution.registerInputTargetResolution(ctx, (_name, args) => ({ value: issue([source, target].filter(row => row?.hostname === args.hostname)) }))
   const targets = { source: source.hostname, ...(target && { target: target.hostname }) }
-  return { agent, source, queries, user, resolve: () => resolver.execute(targets, { agent, callId: 'opening-tool' }) }
+  return { agent, source, queries, user, resolve: (args = targets) => resolver.execute(args, { agent, callId: 'opening-tool' }) }
 }
+
+test('ACL candidate flow binds original endpoint names to the current SOC asset resolution', async () => {
+  const source = { ...asset(51, '研发终端-东 区', '192.0.2.51'), primary_ip: '192.0.2.151' }
+  const target = asset(52, '财务应用-主 机', '192.0.2.52')
+  const request = '我想新增一条防火墙访问规则，允许 研发终端-东 区 到 财务应用-主 机的 TCP 443。先看看候选。'
+  const flow = { sourceAddresses: [source.primary_ip], destinationAddresses: [target.ip], protocol: 'tcp', port: 443 }
+  const f = accessFixture(request, undefined, source, target)
+  const problem = input => resolution.policyTargetBindingProblem(f.agent, input)
+  assert.match(problem(flow), /核对源端/u)
+  assert.equal((await f.resolve({ source: target.hostname, target: source.hostname })).state, 'invalid')
+  assert.equal((await f.resolve()).targets.source.selected.primaryIp, source.primary_ip)
+  assert.equal(problem(flow), undefined)
+  assert.match(problem({ ...flow, sourceAddresses: [source.ip] }), /源端设备地址/u)
+  assert.match(problem({ ...flow, port: 8443 }), /协议或端口/u)
+  assert.match(problem({ catalogOnly: true }), /源端设备地址/u)
+
+  f.user('new-turn', request.replace(source.hostname, '198.51.100.12/32'))
+  const result = await f.resolve({ source: '198.51.100.12/32', target: target.hostname })
+  assert.equal(result.targets.source, undefined)
+  assert.equal(problem({ ...flow, sourceAddresses: ['198.51.100.12/32'] }), undefined)
+  f.user('same-text-new-turn', request)
+  assert.match(problem(flow), /核对源端/u)
+})
 
 test('compact TCP service text resolves both device names before starting the same connection', async () => {
   const request = 'Linux-主机-138-197 为什么不能访问Web-服务器-138-167 的TCP80服务'

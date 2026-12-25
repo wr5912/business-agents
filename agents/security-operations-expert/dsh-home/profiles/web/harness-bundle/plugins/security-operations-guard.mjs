@@ -14,10 +14,12 @@ export { validateResponsePlanInput, validateResponsePlanOutput } from './respons
 import { inspectionIntent, isOrdinaryRoutine } from './inspection-preparation-runtime.mjs'
 import { assetOnboardingBackground, businessAccessRequest, deviceOfflineRequest, offlinePathEndpoints, inspectionOfflineHandoff, inventoryGapHandoff, readThreatInventoryTarget, THREAT_INVENTORY_TARGET } from './cross-module-evidence.mjs'
 import { inventoryTargetForTurn, markNamedAccessSubmitted, namedAccessEndpoints, selectedAssetTargets,
-  targetBindingProblem, TARGET_RESOLUTION } from './input-target-resolution.mjs'
+  policyTargetBindingProblem, targetBindingProblem, TARGET_RESOLUTION } from './input-target-resolution.mjs'
 import { selectTroubleshootingRun } from './security-report-source.mjs'
 import { blocksStream } from './source-tcp-runtime.mjs'
 import { policyCandidateInput, verifyPolicyFirewall } from './policy-candidate-runtime.mjs'
+import { policyAddresses } from './policy-addresses.mjs'
+import { candidateTool } from './policy-dispatch-turn.mjs'
 import { POLICY_COMPOSITION, securityOperationsRoutes } from './security-operations-roles.mjs'
 import { responseTool } from './incident-response-runtime.mjs'
 import { defaultPendingThreatQuery, isDefiniteThreatOrdinalRequest, pendingThreatQueryArgs,
@@ -68,6 +70,24 @@ function inspectionHandoffAsset({ assetId, ip }) {
 
 function toolArgumentError(message) {
   return { isError: true, error: { message }, content: [{ type: 'text', text: message }] }
+}
+
+function policyFlowProblem(exec, tool) {
+  const input = exec.arguments
+  try {
+    if (tool === candidateTool) return policyTargetBindingProblem(exec.agent, policyCandidateInput(input, true))
+    if (tool !== POLICY_COMPOSITION || !['preview', 'draft'].includes(input?.stop)) return
+    const change = input.changes
+    if (!isRecord(change)) return
+    return policyTargetBindingProblem(exec.agent, { ...policyAddresses(change), protocol: change.protocol, port: change.destinationPort })
+  } catch {
+    // 参数格式由原生工具合同处理。
+  }
+}
+
+function beforePolicyExecute(exec, next, canonicalName, policy) {
+  const reason = policyFlowProblem(exec, canonicalName(exec.name))
+  return reason ? { kind: 'deny', reason } : policy.beforeExecute(exec, next)
 }
 
 const compositionGetter = (tool, operation) => tool === `mcp__inspection-compositions__${operation}`
@@ -293,7 +313,7 @@ ${message}` : message)
       yield* next()
     })()
   })
-  ctx.on('tools/pre-execute', (exec, next) => policy.beforeExecute(exec, next))
+  ctx.on('tools/pre-execute', (exec, next) => beforePolicyExecute(exec, next, canonicalName, policy))
   ctx.tools.guard((exec) => {
     const state = exec.agent && threatTurns.get(exec.agent.session)
     const turn = state?.allowed && currentTurn(exec.agent)

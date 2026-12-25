@@ -800,6 +800,26 @@ test('巡检和排故的具名节点明细须显式提交分页范围', async ()
   }
 })
 
+test('ACL 候选和紧凑草案在端点核对前均停止派发', async () => {
+  const hooks = new Map()
+  const agent = activeRequest('新增一条 ACL，允许 研发终端 到 财务应用的 TCP 443。')
+  apply({
+    tools: { guard() {}, get() {} },
+    mcpSessionManager: { resolveTool: (source, name) => `mcp__${source}__${name}` },
+    on: (name, hook) => hooks.set(name, hook),
+  })
+  const invoke = (name, args) => hooks.get('tools/pre-execute')({ name, arguments: args, agent },
+    () => assert.fail('未核对的端点不应派发'))
+  const addresses = { sourceAddresses: ['192.0.2.11'], destinationAddresses: ['192.0.2.12'], protocol: 'TCP' }
+  const candidates = await invoke('discover_policy_firewalls', { ...addresses, port: 443 })
+  const draft = await invoke('mcp__policy-response-acceptance__policy_change',
+    { stop: 'draft', changes: { ...addresses, destinationPort: 443 } })
+  for (const result of [candidates, draft]) {
+    assert.equal(result.kind, 'deny')
+    assert.match(result.reason, /核对源端设备/u)
+  }
+})
+
 test('DSH 原生派发只把已通过检查的故障参数交给工具正文', async t => {
   const require = runtimeRequire()
   const { Context } = require('@deepseek-ai/cordis')
