@@ -486,7 +486,7 @@ ${message}` : message)
       state.runId = result.run_id
       state.mode = result.status
       state.phase = 'claimed'
-    } else if (['unknown', 'rejected', 'empty', 'select_failed'].includes(result.status) && typeof result.delivery?.markdown === 'string') {
+    } else if (['unknown', 'rejected', 'empty', 'select_failed', 'claim_conflict'].includes(result.status) && typeof result.delivery?.markdown === 'string') {
       state.stopReason = result.delivery.markdown
     }
     return reply

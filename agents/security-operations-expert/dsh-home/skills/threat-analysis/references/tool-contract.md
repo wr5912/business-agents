@@ -6,7 +6,7 @@
 
 `prepare_threat_evidence`：指定事件传 `incident_id`；按待研判队列办理一件传 `next_pending: true`，不同时传两者。只有明确的业务认领冲突（409）才按队列换下一件。
 
-取证回执的 `status`：`full` 完整研判；`fast` 名单快判，采用回执 `verdict`；`failure` 表示已认领但证据不足；`empty`、`select_failed`、`rejected`、`unknown` 分别按原回执处理。必要时按事件 ID 只读核对。
+取证回执的 `status`：`full` 完整研判；`fast` 名单快判，采用回执 `verdict`；`failure` 表示已认领但证据不足；`empty`、`select_failed`、`claim_conflict`、`rejected`、`unknown` 按原回执处理。必要时按事件 ID 只读核对。
 
 ## 取证回执
 

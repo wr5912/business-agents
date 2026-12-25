@@ -81,6 +81,7 @@ test('同一待办入口直接调用真实工具，未获授权或空队列时�
   await hooks.get('agent/pre-step')({ ...step, turn: 3 }, () => {})
   assert.equal((await stream()).name, prepare)
   await prepareReply('select_failed', 'SOC 清单回执不完整，本轮未认领事件。')
+  await prepareReply('claim_conflict', '队首认领冲突，本轮未取得认领。')
   assert.match((await stream()).text, /清单回执不完整.*未认领/u)
 
   const incident_id = 'INC-20261203-000091'
