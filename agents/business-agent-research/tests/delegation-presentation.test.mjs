@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { delegationReceipt } from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/delegation.js'
+import { delegationReceipt } from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/delegation.ts'
 import { apply } from '../dsh-home/profiles/web/harness-bundle/plugins/research-scope.mjs'
 
 const content = [{ type: 'text', text: 'started subagent test-child-session' }]

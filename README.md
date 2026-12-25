@@ -34,6 +34,8 @@
 
 集成环境从控制仓执行 `source ./tools/hep-env.sh --inherit` 后进入本仓。独立检出时，向 `TMPDIR` 传入已分配的仓外 `.tmp/` 实体子目录，按 [requirements-check.txt](tools/requirements-check.txt) 准备 Python 依赖。用 `git config --local core.hooksPath .hep/hooks` 启用提交检查，`./.hep/hooks/hep-check --version` 查看检查器，`HEP_CHECK_HOME` 可指定解包目录。
 
+运行全量业务测试前，进入插件目录，执行 `npm ci` 和 `npm run build` 生成浏览器入口。[工作台插件目录](agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui)
+
 ```sh
 ./tools/with-env.sh python3 tools/check_agents.py
 ./tools/with-env.sh python3 -m pytest -q tools

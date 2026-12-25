@@ -1,18 +1,13 @@
-import pytest
-import importlib.util
 from hashlib import sha256
 import json
 from pathlib import Path
 import shutil
 import tempfile
 
-
+import pytest
 import yaml
 
-
-spec = importlib.util.spec_from_file_location("checker", Path(__file__).with_name("check_agents.py"))
-checker = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(checker)
+import check_agents as checker
 
 
 @pytest.fixture

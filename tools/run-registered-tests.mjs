@@ -15,4 +15,5 @@ const options = { cwd: root, stdio: 'inherit' }
 execFileSync(process.execPath, ['--test', build], options)
 execFileSync(process.execPath, ['--test', ...nodeTests], options)
 execFileSync(process.env.HEP_PYTHON || 'python3',
-  ['-B', '-m', 'pytest', '-q', '--import-mode=importlib', ...pythonTests, ...process.argv.slice(2)], options)
+  ['-B', '-m', 'pytest', '-q', '--import-mode=importlib', ...pythonTests, ...process.argv.slice(2)],
+  { ...options, env: { ...process.env, PYTHONPATH: join(root, 'tools') } })
