@@ -24,41 +24,28 @@
     - dea2a5e101a169df4bdbb1c0afd109c5d2ac4548f7d8b4637ef1c7c9de54eb96
 - id: C-REV-01
   path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
+  reason: 保留研究智能体的端点采证、故障接续和证据回执组装。
   expires: 2026-12-30
   findings:
-    max-depth:
-    - 8a2d5c0b457ce56f7eb187b92e77b9202c8eb81db11d1ec68a1d2ab5e52d5379
-    - 8ea16d27c6c9d6898a37580303620bec1068771a3017ac06ceda5106a1d59b09
-    - d7aa03c48317ff36799010c512749a369983ba55681ada1ab8f0f239e70acb9b
-    - 01c9e3dee135dfa19c90e7650b31b62e64756f47a96ddd276259d8af820b6d8f
-    - 1fb066232745fd63086bdeb1dd07f684af9a0663159104d5185817212a8167fb
-    max-lines-per-function:
-    - f8e0197f2f6a7d057f9aee65319c71e75c6dae79c3fa3e4c9e17894e94daa22b
-    - e64da85c19182d1772dfe231e5463f5cd5d44819e67a1adef4d0fbc2f66703d6
-    - 48d1a4fd7707f62e6a815ade58f744c7ef2f79bd0bdc6992aaad69817c1f9f6f
-    - 78a3bb1db28ed2cf4702d2833d47fc031b0267ae422e41fa303e2e7232cc20e9
-    sonarjs/cognitive-complexity:
-    - 268fb859ee0a8b6df5b127e9ec00a3ab083edccd5d4d7db6aaeeae0ebdf13f6d
-    - afef4fd518e3b77ca21b0d21f3b186d23320467e162b375ae46fe901d46309cb
-    - 170877b6f5b3429c1483527bdffccf5e09d4b4630a8d80d77730a6c10356bdfe
-    - 00ea79ecda4af4b0d1365d7df0863781163e6a0fe4689871bfc2864170e28c4c
-    - a84ee0ad27cb01ca930d56e9fb31b29e75189328d86cbf763cc6b587c2693c92
     duplicate-blocks:
-    - aef105d6617daf6ccc065540b605ec0e324b9833719bcf9d9fe2e8291a952715
+    - 04ebc3914d5ac3afad1966e35aa23ad93992ab10345868fa101f7d04e9b251b9
     - 148108ac742e9142993d6fe009b7e1490f5587daae9f9a01b94735aa326b0a04
-    - 01bbaab8e6c59f88fe67bf8aeb906c0822ff5d7020011c24c49227d7e0708370
-    - d44fedeeacd5e307d5eb2a86f68fdc443d70c774f9d114753bc00cbf5a7fa471
-    - 0baa896ca940dac7219a97f5dd6bbc55f36eb7805829a4becfe5ff4e4f7356ac
-    - 416568d295b1fe57b44d26b5865b03a9e5b20fce5b62d618323cacb6ff465893
-    - ccb456b2e566de5e73edc6f32ed1987be7227e5326f952c25573e4b7c635aa71
-    - 946931e5d31da610b0a97bfa5d323418bdb4f977eddc8ee202d70e30dad79e0c
     - 367392166b57cd2a96256d31da9a47d4be6ea7b13de0da7f9e91702ab64054b2
-    - 88e080c780068cb830880f4fca5b97a889d73ebeaf7aca889344b2212a02372a
     - 6986084d5b6e78281c87d74c188549b81c05f1a4a5c15d9949eed7796c2d3cb0
     - 889eca2a3a267b1b5c8edfed83e0867036aead9a7e6284cbe4d98a8e988c3de7
+    - 88e080c780068cb830880f4fca5b97a889d73ebeaf7aca889344b2212a02372a
     - 92c9d4e9ef3b7b420e448028b74f346f6f4e6f4afb85dc7670406a9c24201ee2
+    - e4dbd158950581123ac183c6b921da9a54c7fb4d36b90527bf601e070fc2e77e
+    - e9ac3033e06b88d18b27f6233a95aa6fb7488ccf2236ad2347dadc6b4a8ea5b6
     - f55d94a67a59bfef9727739205480829b9175c94296b943ebf450122c377d5d4
+    max-depth:
+    - 1fb066232745fd63086bdeb1dd07f684af9a0663159104d5185817212a8167fb
+    max-lines-per-function:
+    - 78a3bb1db28ed2cf4702d2833d47fc031b0267ae422e41fa303e2e7232cc20e9
+    - f67b97f53229bf1f9254706fa82670962460e0a1d5c5050109888c1eb161b3ac
+    sonarjs/cognitive-complexity:
+    - a84ee0ad27cb01ca930d56e9fb31b29e75189328d86cbf763cc6b587c2693c92
+    - c5e10dc9f2614c83914dd04cc68e91f105de0d7f44c1c4649deb1ae883d4cb7d
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts
   reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
@@ -284,38 +271,16 @@
     - 00e59b7073ce29ae100585b661307f691e20b7597ce16bd346fb52d101a9edf2
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs
-  reason: 迁移期保留本轮用户请求、原生投递回执和同案提交的逐项校验。限期结合真实研判验证复核分支与重复度量。 v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 10 项、max-lines 1 项、max-lines-per-function 6 项、sonarjs/cognitive-complexity 7 项。 T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
+  reason: 保留安全运营专家的故障接续和同案证据校验。
   expires: 2026-12-25
   findings:
-    sonarjs/cognitive-complexity:
-    - 615d71063fe9da68d43d3a24a3e4a114f595939993c1959ca619424192c5eb5b
-    - 9e8737c5c4d350754ad150c30b82dc3681b4dbc6c3ba142a1f7b027c8e59e8bc
-    - b3c670cdccef1e79ff9a754433594cacbb9321e4bd36b530fb8c50cc1c5a1db1
-    - ba4d414bb9c087bdbbecf165ba4485898251df58f792c7d7075ff1bec8370f43
-    - d89d2911ae6b93c856d50143c7c53727d42716617f69197b361f50df168076d3
-    - e5b4a197e8e31e0d7fe06a0e197132b26d5d528b619567fd9460b733032ae029
-    - ed6a61634a76536b0ca033c02f9cd3747bbe30e0a38b43d6bb1a11bfced3b377
     max-depth:
     - 08602ab43fb8fb23f0202a9cb5bf6daab7ac96b9c5d6194fdcf60b8fb671bc42
-    - 2ba91a0ed50ba8870e426e7c5c8657060acac759f57ea55381e70048659078d2
-    - 7acdc98a121e380c3a5e9259e01e77ab04e1cd7eefc083b3ac26200cedc65e72
-    - 848da6fce73e547c975202b9aebe01dcbf7fa080b4945cc52b97f68e3e272bc7
-    - 90368f957e5723985c41cdb02cc258e30a5a9fd0b7faad1f3a755ae148570eae
-    - b700ecfdf676dda554f834e0d0a60a19cb8774b279bdcdafb34af40577b53b8d
-    - dd30612ab560ccc95fa7216d8651894d61f281ddaab0e57c1aeab097ae30f945
-    - fa510f09b3d915cf5fcd0391e01a2d084d20ce6ca1188f5854ad8b523f383f7f
-    - ff2113494782268a310712efc2714c9f84f18fc5206a86090ce2cf1d6cf68ea0
-    - ffa93a694e55bb8f4c2b38ede8123138e692c8bf53e309b872c67be3b0822f5c
     max-lines-per-function:
-    - 14e4b3adc5ba05354c97cf086b4c94af88d3a940320b30652145562906a119df
-    - 2a80a4492218475b6f77b3b6f7521afce3a3e5adbe17a156680b8a71510e6a9e
-    - 4ed180dad30e665ac4cccd73b98fca9c0433d1efe4dbf245f364b6a399d0ec31
-    - 896a82fcb259a39dbd72bdf1219f100ef0e4fbe9c14d19b5f3d2b2b623160d9c
-    - b8017d939ae494c52da85a4e8658aad5d80297e5cd232f1ded9eac50d2d14c49
-    - e794a5c4bc3802c9ecb9ada748bb839366c9183a74f88c114b8834d214469bf7
-    - f3ee621bba683b61386b6425e6150ee198b3226640266aaebc82a9403a8552f3
-    max-lines:
-    - 75981d11cf5db4fb515e56b0b901f52154f5c9ecb3a823d9ee35dceafa5a52e4
+    - 088c24f14677287327fca97351afc6bb757f09f3f8f99e2e5c5b3e1dcda07359
+    - 59c86d84041b8f7c34c74c585c4f8da8d768ea815bcf86bbd0120630a3027171
+    sonarjs/cognitive-complexity:
+    - 8afe215459ef3b3d38959bf7405fea4333e82f72114dff91c3bfc989222996b8
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/client.tsx
   reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
@@ -1333,12 +1298,13 @@
     - b333af4ec3144c3384da106667c8af0647f6b56a837394b14bf2f4645c85fec8
 - id: C-REV-01
   path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-report-runtime.ts
-  reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 22 项、max-lines 1 项、max-lines-per-function 4 项、sonarjs/cognitive-complexity 8 项、duplicate-blocks 2 项。
+  reason: 两套 Harness 分别装载报告运行时，安全运营专家有独立的策略靶标。
   expires: 2026-12-25
   findings:
     duplicate-blocks:
     - 461b7a9c3f054aaa639b465df603beddcad0a76c2f3a4d6a7f957b9ec635ed50
-    - a77dcd97eb3b4e45b06bcec63327ac46853e81aa65b5812068f42ce6750aceb0
+    - 607e5b705b1591be2ef567fb82a51a6c153cd615f72aa0e3a096b8888bc0c59a
+    - d172025a1a6bd15d547d3a212bd65e75cc252f49cd595ed162991ebd336c7297
     sonarjs/cognitive-complexity:
     - 1c46975c85af9eb2952fb64c3891beb92fdf26cca2b6add2e372f254f790476c
     - 3f57ad12c0429f8121fc77089d89fccd098de92a980919dc2e989966c8500918
