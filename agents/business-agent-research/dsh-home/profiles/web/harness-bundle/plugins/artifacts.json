@@ -29,6 +29,7 @@
         "threat-admission.mjs",
         "threat-candidate-selection.mjs",
         "threat-incident-reader.mjs",
+        "threat-report-delivery.mjs",
         "threat-result-delivery.mjs",
         "workspace-boundary.mjs"
       ]

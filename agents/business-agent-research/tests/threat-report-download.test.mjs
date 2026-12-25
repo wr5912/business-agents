@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { createReportHandler, REPORT_ROUTE } from '../dsh-home/profiles/web/harness-bundle/plugins/threat-report-download.mjs'
+import { createReportHandler, REPORT_ROUTE } from '../dsh-home/profiles/web/harness-bundle/plugins/threat-report-delivery.mjs'
 import { createServer } from 'node:http'
 import { runInNewContext } from 'node:vm'
 

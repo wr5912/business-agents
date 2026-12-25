@@ -35,7 +35,6 @@ import { hasQueuedHuman, ORDERED_THREAT_REQUEST, THREAT_SUBMIT, THREAT_QUERY,
   authorizeScheduledThreatSubmission, threatBlocked, threatSubmissionBlock, toolPayload,
   threatToolFailure } from './threat-admission.mjs'
 export { faultEchoContext, echoViolations, structuredEchoSummary } from './fault-evidence-guard.mjs'
-export { isAuthorizedScheduledThreatSubmission } from './threat-admission.mjs'
 
 export const name = 'security-operations-guard'
 export const inject = ['tools', 'mcpSessionManager', 'llm', 'subagents']
