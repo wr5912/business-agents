@@ -61,7 +61,8 @@ test('工作台保留原生入口、委派展示、通知交互和图标回退',
   let localeSnapshot = { mode: 'host', status: 'loading' }
   let notifyLocale
 
-  runInNewContext(readFileSync(new URL('./client.js', import.meta.url), 'utf8'), {
+  const client = new URL(import.meta.resolve('dsh-security-operations-ui/client'))
+  runInNewContext(readFileSync(client, 'utf8'), {
     window: { confirm() { return true }, __ModuleLoader__: { load(value) { plugin = value } } },
     crypto: { randomUUID() { return 'new-employee' } },
     localStorage: { getItem(key) { return storage.get(key) ?? null }, setItem(key, value) { storage.set(key, value) } },

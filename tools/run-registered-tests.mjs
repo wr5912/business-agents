@@ -12,6 +12,12 @@ const pythonTests = paths.filter(path => path.endsWith('.py'))
 assert.ok(paths.includes(build) && nodeTests.length && pythonTests.length, '业务测试登记缺少构建、Node 或 Python 用例')
 
 const options = { cwd: root, stdio: 'inherit' }
+
+for (const path of nodeTests.filter(path => path.endsWith('/security-operations-ui/ui.test.mjs'))) {
+  const cwd = join(root, dirname(path))
+  execFileSync('npm', ['ci', '--prefer-offline', '--no-audit', '--no-fund'], { ...options, cwd })
+  execFileSync('npm', ['run', 'build'], { ...options, cwd })
+}
 execFileSync(process.execPath, ['--test', build], options)
 execFileSync(process.execPath, ['--test', ...nodeTests], options)
 execFileSync(process.env.HEP_PYTHON || 'python3',

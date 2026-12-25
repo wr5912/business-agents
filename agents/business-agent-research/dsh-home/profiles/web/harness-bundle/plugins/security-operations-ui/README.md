@@ -1,6 +1,6 @@
 # 安全运营界面配置
 
-源文件为 `client.tsx`；提交界面修改时在本目录执行 `npm run build`，同时保存生成的 `client.js`。运行时只加载生成文件。构建依赖放在资产目录之外，避免随 Harness 分发。
+界面源码为 `client.tsx`。平台按包内构建合同生成 `lib/client.js`，DSH 通过 `./client` 导出装载该产物。本目录的 `npm run build` 使用同一构建命令，`npm test` 会先构建再验证界面。
 
 ## 独立图标
 

@@ -31,6 +31,7 @@ screenshots/
 !/agents/*/dsh-home/profiles/*/harness-bundle/plugins/**/lib/
 !/agents/*/variants/VAR-*/dsh-home/profiles/*/harness-bundle/plugins/**/lib/
 /agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/lib/client.js
+/agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/lib/client.js
 
 # 语音唤醒制品按 SHA-256 从数据工作区制品库物化。
 /agents/*/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/sherpa-onnx-wasm-kws-main.data

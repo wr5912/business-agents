@@ -121,16 +121,6 @@
     sonarjs/cognitive-complexity:
     - fe471ea3cf3bdba0d1a3487269674cdfd0ab6edf23f1a85f7faa9a464f24449a
 - id: C-REV-01
-  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/device-status-runtime.mjs
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
-  findings:
-    max-depth:
-    - 8e74734f8f4e2d4be59d8f760993b67331a0a96b3a4cc01deb4a2f688d88f858
-    sonarjs/cognitive-complexity:
-    - ca5db8a82f89b689a06221583bdd51791a9375c4b63d083e2607814dbfd7cd75
-    - 52bb4ad451e484149e9097041d31053f538e2b0d81a79f44590392b553c2fb2a
-- id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-think-zh/client.js
   reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
   expires: 2026-12-30
@@ -272,25 +262,6 @@
     - 5e89c06c26d54aead8692ef74dcae7ebeb176dd20853d49bd7c0a9e49e3d871c
     sonarjs/cognitive-complexity:
     - 835863203a318b29c50788b52e175dc07017445f5c2302b97ed0b439bf108a7b
-- id: C-REV-01
-  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/input-target-resolution.mjs
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
-  findings:
-    max-depth:
-    - 7bb941446dd4cf3d90c9b7d75bba97d481d3df4d28b1968c26be0d367ac02bb6
-    max-lines-per-function:
-    - c5cc77f92d182a40c47f29356d00e15244afa65b89f46dbb87c50218b1c847f7
-    - 6758bee7000e8c08f0efab20c30d53a3494433d5a8657d0868250469ecc789bd
-    sonarjs/cognitive-complexity:
-    - 258d7e6c255c4e84e653e8077fc8ce45f051eb58fc91761b7167de8c493407a3
-    - 5fd50c43e0b77c04f9dec4148fd809a53c33219ffbcbf702aa24fb0d367b0083
-    - fa25e8f4104afc6c6df70d482e6f1d4415de09c7a228d0fb5a9d48d17cc94c76
-    - b0200138a7656b37f10bbb88643b5acb8ba68da2bcf00b4e620a5912a5973036
-    - 911bfcb0c5add61026819edc6ae64ae1c08968b59952b6474ae45c9673616804
-    - 8d1c74a0b35e6a4e7cd2238db7097255941caecbaebfe62e858196cff449261b
-    duplicate-blocks:
-    - ce38477ae4156214fb7b69d455ea6e03ca0ce01fd8c50daf45b614af08e60e32
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-preparation-runtime.ts
   reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
@@ -670,13 +641,6 @@
     duplicate-blocks:
     - 285d375b315fcd071013bc6405a77522112c3a8aa8e65769189ef557bae8579c
 - id: C-REV-01
-  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/business-html.mjs
-  reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。
-  expires: 2026-12-25
-  findings:
-    duplicate-blocks:
-    - 4f5dcd869e0c59939a5b742e564767c6d42bf5a8b1cc00890992c144e26830af
-- id: C-REV-01
   path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs
   reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 sonarjs/cognitive-complexity 4 项、duplicate-blocks 1 项。
   expires: 2026-12-25
@@ -688,18 +652,6 @@
     - 97d254e984e7e0bf1d891dc797878183c3a5f93045db6d0407fe9b65c39745bf
     - ed8f851cd03d60a5aa12026acc6f1e6a47a8144b767f5ced5ee843251d979050
     - f45e4c1b2024fd7f120a76bd963ef75e4786575979941aa7e3805a3de86e386e
-- id: C-REV-01
-  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/device-status-runtime.mjs
-  reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、sonarjs/cognitive-complexity 2 项、duplicate-blocks 1 项。
-  expires: 2026-12-25
-  findings:
-    duplicate-blocks:
-    - 453710bbb47a1420547fcde7132abe2d08b0d2948a63838cfb6287621a3f5097
-    sonarjs/cognitive-complexity:
-    - 7b00cf7ead1eaa80326e80aff3a320098de2b7256ba710e5ecbec53ac592525e
-    - af161eaa5f67cc6d8d25a2dd93c7240998ac62ef921c34edbd8457462e38c528
-    max-depth:
-    - b2abf53eda555d0b5518b59b2e7291cd99223a6012d6ca17cf91ab14f7315e81
 - id: C-REV-01
   path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/diagnostic-proposal/selection.mjs
   reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 duplicate-blocks 1 项。
@@ -1248,25 +1200,6 @@
   findings:
     duplicate-blocks:
     - be2886d939e29cc6aeb9a2a0176fe3dc28add9d90735e2592be2d804cf6e833b
-- id: C-REV-01
-  path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/input-target-resolution.mjs
-  reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 1 项、max-lines-per-function 2 项、sonarjs/cognitive-complexity 6 项、duplicate-blocks 1 项。
-  expires: 2026-12-25
-  findings:
-    duplicate-blocks:
-    - 9662d52fb2a37d0a0a516941090a17440da011f198668cc2d19f7c028a0b0e66
-    sonarjs/cognitive-complexity:
-    - 01c3704ea2ec0e1d5215666f524c2f9e290a2545cc9b586b42aff8abd1f0b3e1
-    - 63a13c52d9e2e31816b29583b25b3263c2c2d86281e162e12990c1dc3da5616a
-    - 7c200549908a6736759f6acfc128df27e3485f10eafc82f89801484c778daef2
-    - c85d153f71c062a803b0ac4521fb1ea1e0d4496550aae1eae0fa4f8161980684
-    - cba31e437d13821e210c43676351b182f7e6b7b182501f94cfa29ee4f3f12168
-    - efaa5faa97b434205aa8dcb782f6d2cd3ad9af75ae6519572f08405aed15e888
-    max-lines-per-function:
-    - 5a348b7977148d4b12d8aa6fd089e69a7a2577458bbf0d47af7bb2fde5d8971b
-    - c47ff6f598c1434058639be6448dfec38ed4fe9bdf9f41964c825826e8e22674
-    max-depth:
-    - e3c805cd6fd42ed383df7ed42bbb2a2e87f543dc59b201dc349e11ebde885238
 - id: C-REV-01
   path: agents/business-agent-research/dsh-home/profiles/web/harness-bundle/plugins/inspection-preparation-runtime.ts
   reason: v4.4 平台交付已登记的业务源码问题，交由智能体开发者通过管理助手质量回执定位和整改。 本次命中 max-depth 5 项、max-lines-per-function 3 项、sonarjs/cognitive-complexity 4 项、duplicate-blocks 4 项。
