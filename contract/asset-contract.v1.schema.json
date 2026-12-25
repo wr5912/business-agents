@@ -1,6 +1,6 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
-  "$id": "https://schemas.hep-lab.invalid/business/asset-contract/1.3.0/schema.json",
+  "$id": "https://schemas.hep-lab.invalid/business/asset-contract/1.4.0/schema.json",
   "title": "HEP 业务资产合同",
   "oneOf": [
     { "$ref": "#/$defs/harness" },
@@ -246,12 +246,11 @@
     "releaseManifest": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["schema_version", "kind", "source_contract", "active_agent_ids"],
+      "required": ["schema_version", "kind", "source_contract"],
       "properties": {
-        "schema_version": { "const": 1 },
+        "schema_version": { "const": 2 },
         "kind": { "const": "BusinessAgentReleaseManifest" },
         "source_contract": { "const": "business:<agent-id>@<commit>" },
-        "active_agent_ids": { "type": "array", "uniqueItems": true, "items": { "$ref": "#/$defs/id" } },
         "include": { "type": "array", "items": { "$ref": "#/$defs/relativePath" } },
         "forbidden_names": { "$ref": "#/$defs/textList" },
         "forbidden_suffixes": { "type": "array", "items": { "type": "string", "pattern": "^\\." } },

@@ -1,8 +1,6 @@
-schema_version: 1
+schema_version: 2
 kind: BusinessAgentReleaseManifest
 source_contract: business:<agent-id>@<commit>
-active_agent_ids:
-  - sample-agent
 include:
   - harness.yaml
   - evaluation.md

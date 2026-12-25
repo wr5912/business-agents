@@ -12,4 +12,6 @@
 
 研发指引、生成物、运行记录与提交格式见 C-AGENTS-01、C-SSOT-06、C-SEC-01、C-COMMIT-01。
 
+跨仓替换按[七仓退役治理](https://github.com/wr5912/hep-lab/blob/feat/PLATFORM-quasi-production-20261122/REVIEW.md#架构演进与退役治理)核对消费链、兼容和旧入口。
+
 按[七仓文档原则](https://github.com/wr5912/hep-lab/blob/feat/PLATFORM-quasi-production-20261122/REVIEW.md#文档保留与退役)逐段精简本仓说明。保留业务意图、验收和排故依据，运行规则由实际加载的指令与 Skill 维护。

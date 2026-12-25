@@ -343,16 +343,16 @@ class TestPath:
             (asset / "harness.yaml").write_text("agent: {}\n")
             assert not checker.validate(root)["valid"]
 
-    def test_release_manifest_matches_active_agents(self, active_asset):
+    def test_release_manifest_rejects_duplicate_agent_inventory(self, active_asset):
         root, _ = active_asset
         (root / "release-manifest.yaml").write_text(yaml.safe_dump({
-            "schema_version": 1, "kind": "BusinessAgentReleaseManifest",
-            "source_contract": "business:<agent-id>@<commit>", "active_agent_ids": ["other"],
+            "schema_version": 2, "kind": "BusinessAgentReleaseManifest",
+            "source_contract": "business:<agent-id>@<commit>", "active_agent_ids": ["example"],
             "include": ["harness.yaml"], "forbidden_names": ["tests"], "forbidden_suffixes": [".key"],
         }), encoding="utf-8")
         result = checker.validate(root)
         assert not result["valid"]
-        assert any("active_agent_ids 必须与 manifest.yaml" in error for error in result["errors"])
+        assert any("未知字段 active_agent_ids" in error for error in result["errors"])
 
     def test_active_agent_requires_evaluation_source(self, active_asset):
         root, asset = active_asset

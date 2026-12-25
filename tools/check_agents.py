@@ -247,14 +247,11 @@ def validate(root, *, active_only=False, artifact_source=None):
     assets = 0
     files = 0
     release_path = root / "release-manifest.yaml"
-    release = None
     if release_path.is_file():
         try:
-            release = yaml.safe_load(release_path.read_text(encoding="utf-8"))
-            require_asset_contract(release, "releaseManifest", release_path.name)
+            require_asset_contract(yaml.safe_load(release_path.read_text(encoding="utf-8")), "releaseManifest", release_path.name)
         except (OSError, ValueError, yaml.YAMLError) as exc:
             errors.append(str(exc))
-            release = None
     version_dirs = sorted(
         path for path in (root / "agents").rglob("versions")
         if path.is_dir()
@@ -284,9 +281,6 @@ def validate(root, *, active_only=False, artifact_source=None):
     discovered = {p.name for p in (root / "agents").iterdir() if p.is_dir() and not ephemeral_asset(p)}
     if discovered != ids:
         errors.append("manifest.yaml 未完整列出所有 Agent")
-    if release is not None:
-        if set(release.get("active_agent_ids") or []) != expected_active:
-            errors.append("release-manifest.yaml active_agent_ids 必须与 manifest.yaml 的 active Agent 完全一致")
     return {"valid": not errors, "agent_count": len(ids), "asset_count": assets,
             "file_count": files, "errors": errors}
 

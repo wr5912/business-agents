@@ -1,5 +1,9 @@
 # 业务资产合同变更记录
 
+## 1.4.0（目录及发布合同）
+
+`release-manifest.yaml` 的文档版本升为 `2`。发布清单声明资产规则，启用的智能体由 `manifest.yaml` 中的 `status` 确定。历史介质按固定业务提交取得其原合同。Harness 文档版本独立演进。
+
 ## 3.0.0
 
 [原生 Harness v3 合同](asset-contract.v3.schema.json)将当前资产的 HOME 固定为 `dsh-home/`。Profile、Skill、Preset 和运行指令在 HOME 内仍沿用原生相对路径。先验证业务资产与平台消费者，再更新来源登记。历史 v1 和 v2 继续按固定提交读取。
