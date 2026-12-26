@@ -5,6 +5,7 @@
       "checksums": "dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/SHA256SUMS",
       "files": [
         "sherpa-onnx-wasm-kws-main.data",
+        "sherpa-onnx-wasm-kws-main.js",
         "sherpa-onnx-wasm-kws-main.wasm"
       ]
     },

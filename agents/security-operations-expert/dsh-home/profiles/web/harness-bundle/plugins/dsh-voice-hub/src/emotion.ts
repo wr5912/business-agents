@@ -46,6 +46,14 @@ export function parseEmotionTags(raw: string): EmotionSegment[] {
     out.push(seg)
   }
 
+  const applyBreak = (milliseconds: number) => {
+    if (!Number.isFinite(milliseconds) || milliseconds <= 0) return
+    if (buf.trim()) flush()
+    const last = out.at(-1)
+    if (last) addBreak(last, milliseconds)
+    else pendingBreakMs += milliseconds
+  }
+
   // 用 matchAll 顺序扫描；每个 match 替换为「flush 之前累积的 buf + 标签处理」
   let lastEnd = 0
   for (const m of raw.matchAll(TAG_RE)) {
@@ -54,52 +62,21 @@ export function parseEmotionTags(raw: string): EmotionSegment[] {
     lastEnd = idx + m[0].length
     const tag = (m[1] ?? '').toLowerCase().trim()
     if (tag.startsWith('break')) {
-      const ms = Number(m.groups?.ms ?? 0)
-      if (!Number.isFinite(ms) || ms <= 0) continue
-      // break 是结构分隔符：先 flush 已累积文本（≥1 个非空字符）。
-      // 语义：break ms 累加到「它之前的最后一段」的 preBreakMs（不论 buf 是否空）。
-      if (buf.trim().length > 0) {
-        flush()
-      }
-      const last = out[out.length - 1]
-      if (last) {
-        ;(last as EmotionSegment & { preBreakMs?: number }).preBreakMs =
-          ((last as { preBreakMs?: number }).preBreakMs ?? 0) + ms
-      } else {
-        // break 在最前面（无任何已 flush 段）→ 累加到 pendingBreakMs，等下一段文本到来时再挂
-        pendingBreakMs += ms
-      }
-    } else if (tag === 'whisper') {
-      // 进入 whisper 作用域：先 flush 已累积文本（那段不是 whisper）
-      flush()
-      whisper = true
-    } else if (tag === '/whisper') {
-      flush()
-      whisper = false
-    } else {
-      // laugh / sigh / emphasis：单标签，剥离不读出；不产生段
-      // —— 但若之前累积了文本，应 flush 成段（标签相当于"段尾标点"前的边界）
-      // 这里选择不在标签处强行切段，因为它们语义上不是分隔；flush 留给后续真实文本到达时
-      // 但若标签出现在文本末尾，需要把累积的文本刷出
-      // ——我们不在这里 flush，留给文本继续累积时由下一次 flush 触发；末尾累积在循环结束后统一 flush
+      applyBreak(Number(m.groups?.ms ?? 0))
+      continue
     }
+    if (tag !== 'whisper' && tag !== '/whisper') continue
+    flush()
+    whisper = tag === 'whisper'
   }
   buf += raw.slice(lastEnd)
   flush()
-  // 收尾：若仍有 pendingBreakMs（break 在最末无后续段文本），累加到「最后一段」
-  if (pendingBreakMs > 0) {
-    const last = out[out.length - 1]
-    if (last) {
-      ;(last as EmotionSegment & { preBreakMs?: number }).preBreakMs =
-        ((last as { preBreakMs?: number }).preBreakMs ?? 0) + pendingBreakMs
-    }
-    pendingBreakMs = 0
-  }
-
-  // 不平衡处理：「有打开无关闭」时把 out 中所有 whisper=true 段降级为 false
-  // ——保守语义：开启而无关闭 → 视作未开启（不误降音量）。
-  if (whisper) {
-    for (const s of out) s.whisper = false
-  }
+  const last = out.at(-1)
+  if (last && pendingBreakMs > 0) addBreak(last, pendingBreakMs)
+  if (whisper) out.forEach(segment => { segment.whisper = false })
   return out
+}
+
+function addBreak(segment: EmotionSegment & { preBreakMs?: number }, milliseconds: number): void {
+  segment.preBreakMs = (segment.preBreakMs ?? 0) + milliseconds
 }

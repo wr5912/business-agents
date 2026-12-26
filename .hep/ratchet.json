@@ -4,12 +4,12 @@
     "unmapped-rule": 0
   },
   "C-REV-01": {
-    "max-depth": 3,
+    "max-depth": 0,
     "max-lines": 0,
     "max-lines-per-function": 0,
-    "sonarjs/cognitive-complexity": 4,
+    "sonarjs/cognitive-complexity": 0,
     "floating-promise": 0,
-    "duplicate-blocks": 1,
+    "duplicate-blocks": 0,
     "ruff-complexity": 0,
     "python-file-lines": 0,
     "unused-python": 0,
@@ -20,14 +20,5 @@
   "C-TEST-02": {
     "source-text-assertions": 0
   },
-  "C-REV-01.fingerprints": {
-    "0547727062301b5b0b005b010c5fd6811e1ef21e5a17605ee3b4ba6fde8f285f": 1,
-    "215c233b52b1fb2a3b5a305538e479ba0a1d422209cf8db1ce563f806aa5e5ed": 1,
-    "9ea07bc18650be176d6801ac1fd33e389beb5426bea60d2e6a5172f974f9e132": 1,
-    "a839e51d9264f200dc94d8229b8cb060402cc7c8cb2f4223e90963a45a74312f": 1,
-    "b2779182b57ce6eb9f20c23a2c03dfa7847e7da3fab2befb47a1356bb65f0bd5": 1,
-    "b7afa8485d0d23d1855426bbb62a69059c4ec9463271aca40a1b090144566862": 1,
-    "e25c86cf92abb94707d5bd8b6b525591d151615d0b7d74224b7fafb024687f15": 1,
-    "f52a248a9a308ee149238abb3a788ba7f68ca718e59a5e3269b2b2e3e6fdd60f": 1
-  }
+  "C-REV-01.fingerprints": {}
 }

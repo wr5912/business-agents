@@ -177,23 +177,8 @@ export function startSenseWorker(data: SenseWorkerData): void {
               },
             })
           }
-          if (msg.op === 'decode' && msg.samples) {
-            const stream = recognizer.createStream()
-            try {
-              stream.acceptWaveform(16000, msg.samples)
-              recognizer.decode(stream)
-              const text = recognizer.getResult(stream).text.trim()
-              port.postMessage({ id: msg.id, ok: true, text })
-            } finally {
-              try {
-                stream.free()
-              } catch {
-                // ignore
-              }
-            }
-            return
-          }
-          port.postMessage({ id: msg.id, ok: true, text: '' })
+          const text = msg.op === 'decode' && msg.samples ? decodeMessage(recognizer, msg.samples) : ''
+          port.postMessage({ id: msg.id, ok: true, text })
           return
         }
         port.postMessage({ id: msg.id, ok: false, error: 'unknown op: ' + msg.op })
@@ -209,4 +194,15 @@ export function startSenseWorker(data: SenseWorkerData): void {
 // worker_threads 直接执行本文件时启动（主线程 import 本模块不触发）。
 if (parentPort) {
   startSenseWorker(workerData as SenseWorkerData)
+}
+
+function decodeMessage(recognizer: ReturnType<SherpaModule['createOfflineRecognizer']>, samples: Float32Array): string {
+  const stream = recognizer.createStream()
+  try {
+    stream.acceptWaveform(16000, samples)
+    recognizer.decode(stream)
+    return recognizer.getResult(stream).text.trim()
+  } finally {
+    try { stream.free() } catch { /* 释放失败不覆盖识别结果。 */ }
+  }
 }

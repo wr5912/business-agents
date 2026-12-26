@@ -71,10 +71,12 @@ export function accessOutcome(checks) {
   const instanceConnected = checks.some(row => row.check === 'instance-tcp' && row.observation.outcome === 'connected')
   const sourceReplied = checks.some(row => row.check === 'source-reachability' && row.observation.outcome === 'reply')
   const targetReplied = checks.some(row => row.check === 'target-reachability' && row.observation.outcome === 'reply')
-  if (original === 'connected') {
-    if (source === 'down' || target === 'down' || listenerConflict || listener === 'no_listener' || listener === 'bound_elsewhere') return
-    return { code: 'TCP_NOT_REPRODUCED', title: '原客户端 TCP 建连成功，本次未复现建连失败', next: '从原客户端核对实际业务响应。' }
-  }
+  return classifyAccess({ original, source, target, listener, service, listenerConflict, instanceConnected, sourceReplied, targetReplied })
+}
+
+function classifyAccess(context) {
+  const { original, source, target, listener, service, listenerConflict, instanceConnected, sourceReplied, targetReplied } = context
+  if (original === 'connected') return connectedAccess({ source, target, listenerConflict, listener })
   if (source === 'down' && !sourceReplied && target !== 'down' && ['no-route', 'timeout'].includes(original)
     && (listener === 'listening' || instanceConnected))
     return { code: 'SOURCE_ACCESS_DOWN', title: '根因已确认，原客户端网络接入中断', next: '恢复原客户端接入接口，再从原客户端复测。' }
@@ -83,8 +85,17 @@ export function accessOutcome(checks) {
   if (original === 'refused' && source !== 'down' && target !== 'down' && listener === 'no_listener' && !instanceConnected)
     return service === 'stopped' ? { code: 'SERVICE_STOPPED', title: '根因已确认，目标服务已停止，端口未监听', next: '恢复目标服务，再从原客户端复测。' }
       : { code: 'PORT_NOT_LISTENING', title: '原客户端建连被拒绝，目标端口未监听', next: '核对目标服务进程和监听配置，再从原客户端复测。' }
+  return uncertainAccess(original, instanceConnected)
+}
+
+function uncertainAccess(original, instanceConnected) {
   const failure = { refused: '原客户端连接被拒绝', timeout: '原客户端连接超时', 'no-route': '原客户端没有可用出站路径' }[original]
   if (failure) return { code: 'ORIGINAL_TCP_FAILED', title: instanceConnected ? `${failure}，旁路可建连` : failure,
     next: instanceConnected || original === 'no-route' ? '核对原客户端网络接入、实际去回程和本次策略命中。'
       : original === 'refused' ? '核对目标主机监听及实际返回拒绝的位置。' : '核对目标设备、端口监听和实际访问路径。' }
+}
+
+function connectedAccess({ source, target, listenerConflict, listener }) {
+  if (source === 'down' || target === 'down' || listenerConflict || listener === 'no_listener' || listener === 'bound_elsewhere') return
+  return { code: 'TCP_NOT_REPRODUCED', title: '原客户端 TCP 建连成功，本次未复现建连失败', next: '从原客户端核对实际业务响应。' }
 }

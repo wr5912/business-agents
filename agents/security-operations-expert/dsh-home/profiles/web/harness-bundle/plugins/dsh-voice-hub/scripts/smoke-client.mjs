@@ -23,7 +23,8 @@ if (!url) {
 const allowRe = [/favicon/i]
 for (const a of process.argv.slice(3)) {
   const m = a.match(/^--allow-console-error=(.+)$/)
-  if (m) for (const r of m[1].split(',')) if (r) allowRe.push(new RegExp(r))
+  if (!m) continue
+  allowRe.push(...m[1].split(',').filter(Boolean).map(pattern => new RegExp(pattern)))
 }
 
 const executablePath = process.env.PLAYWRIGHT_CHROMIUM

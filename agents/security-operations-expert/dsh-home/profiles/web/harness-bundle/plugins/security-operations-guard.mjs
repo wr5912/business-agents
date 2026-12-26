@@ -88,7 +88,7 @@ export function createSecurityOperationsGuard(options = {}) {
   }, options)
 }
 
-export function apply(ctx, _config, dependencies = {}) {
+function registerEvidenceTools(ctx, dependencies) {
   const resolveEvidenceTool = agent => (group, raw) => {
     const manager = ctx.mcpSessionManager
     const direct = manager?.resolveTool?.(group, raw)
@@ -149,6 +149,145 @@ export function apply(ctx, _config, dependencies = {}) {
       return turn ? evidenceReaders[domain](turn, agent, exec) : { state: 'disallowed' }
     },
   })
+  return readInspectionHandoff
+}
+
+function compositionArgumentProblem(exec, tool, readInspectionHandoff) {
+  if ((tool === 'mcp__asset-management__discover_assets' || tool === 'asset_onboarding'
+    && ['discover', 'resume', 'commit'].includes(exec.arguments?.action)) && inventoryTargetForTurn(exec.agent)) {
+    return toolArgumentError('本次只核对设备纳管状态。')
+  }
+  if (!exec.parent && compositionGetter(tool, 'get_composition_details') && exec.arguments?.node_id) {
+    const { limit } = exec.arguments
+    if (!Number.isInteger(limit) || limit < 1 || limit > 5) {
+      return toolArgumentError('请显式提交明细分页 limit。首读用 1，续读按所需字段提交 1 至 5，保留原 run_id、node_id 和 offset。')
+    }
+  }
+  if (exec.parent || !['mcp__troubleshooting-compositions__get_composition_run',
+    'mcp__troubleshooting-compositions__get_composition_details'].includes(tool)) return
+  const turn = activeUserTurn(exec.agent)
+  if (!turn) return
+  const evidence = readInspectionHandoff(turn, exec.agent)
+  if (evidence.next_read && exec.arguments?.run_id === evidence.run_id) {
+    return toolArgumentError(inspectionReadInstruction(evidence.next_read))
+  }
+}
+
+function inspectionHandoffChoice(handoff) {
+  const choices = handoff.candidates.slice(0, 10)
+    .map(({ asset }) => `- ${asset.hostname || '未命名设备'} · ${asset.ip} · 资产编号 ${asset.assetId}`)
+  const omitted = handoff.candidates.length - choices.length
+  const example = handoff.candidates[0].asset.assetId
+  const message = [
+    `原巡检有 ${handoff.candidates.length} 条离线记录符合描述，请确认要查哪一台。本轮排故尚未启动。`,
+    ...choices,
+    ...(omitted ? [`另有 ${omitted} 条匹配记录，可补充设备名称或 IP 缩小范围。`] : []),
+    `例如回复「排查资产编号 ${example} 为什么离线」。`,
+  ].join('\n')
+  return { isError: true, error: { message }, content: [{ type: 'text', text: message }],
+    meta: { inspection_offline_choice: message } }
+}
+
+function inspectionHandoffProblem(handoff, offlineTool, args) {
+  if (offlineTool && handoff.state === 'ambiguous') return inspectionHandoffChoice(handoff)
+  const message = handoff.state === 'disallowed' ? '本轮缺少明确的巡检离线排故请求。'
+    : !offlineTool ? '巡检离线接续须使用设备离线诊断。'
+      : handoff.state === 'unknown' ? handoff.next_read ? inspectionReadInstruction(handoff.next_read)
+        : '未取得原巡检运行的同次完整状态明细或唯一离线资产。请先核对原运行明细。'
+        : undefined
+  if (message) return toolArgumentError(message)
+  const asset = inspectionHandoffAsset(handoff.candidate.asset)
+  if (!asset) return toolArgumentError('原巡检资产编号无效，请核对同次巡检明细。')
+  if (!isDeepStrictEqual(args?.asset, asset)) {
+    return toolArgumentError(`请求的资产与原巡检观测不一致，请显式提交 asset=${JSON.stringify(asset)}。`)
+  }
+}
+
+function faultTargetProblem(exec, turn, targets, offlineTool, canonicalName) {
+  const { user, events } = turn
+  const request = userText(user)
+  const args = exec.arguments
+  if (args?.resume_run_id === undefined) return targetBindingProblem(request, args, targets, offlineTool)
+  try {
+    const run = selectTroubleshootingRun(exec.agent.id, events.filter(event => event.seq < user.seq),
+      args.resume_run_id, canonicalName)
+    const expected = offlineTool ? 'troubleshooting-device-offline' : 'troubleshooting-business-access'
+    if (!namedAccessEndpoints(request) && run?.workflow === expected) return
+  } catch {
+    // 原运行不可用时使用统一的拒绝回执。
+  }
+  return '没有可核实的本会话原故障运行，无法沿这个编号继续排查。'
+}
+
+function faultWindowProblem(turn, offlineTool, exec) {
+  try {
+    const window = faultWindowForTurn(turn, !offlineTool)
+    if (window && (!matchesFaultTime(exec.arguments?.from, window.from) || !matchesFaultTime(exec.arguments?.to, window.to))) {
+      return toolArgumentError(`请按用户原消息时间提交历史查询窗口 ${JSON.stringify(window)}。`)
+    }
+  } catch (error) {
+    return toolArgumentError(error.message)
+  }
+}
+
+function faultStartProblem({ user, boundary }, agent, targets, offlineTool, first) {
+  const request = userText(user)
+  if (offlineTool && shortBusinessSymptom(request)) {
+    return toolArgumentError('本轮是业务访问异常。请先核对实际发起端、访问目标、协议和目标端口，再做访问排查。')
+  }
+  if (/^\s*(?:请\s*)?继续(?:排故|排查|诊断|故障排查)?[。！!\s]*$/u.test(request)) {
+    return toolArgumentError('继续排故只读取原运行，本轮未重发诊断。')
+  }
+  if (first?.turnSeq === boundary.seq && first.userId === user.data.id) {
+    const message = '本轮排故已发起一次。请沿首个调用的原 Run 查询和交付报告；原 Run 结果未知时不要重发。'
+    return { isError: true, error: { message }, content: [{ type: 'text', text: `Error: ${message}` }],
+      meta: { fault_start: { state: 'blocked_duplicate', first_call_id: first.callId } } }
+  }
+  if ([...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])].some(message => message?.source?.kind === 'user')) {
+    return toolArgumentError('收到新的用户消息，请先处理改参或取消。本次未发起排故。')
+  }
+  if (offlineTool && (businessAccessRequest(request) || namedAccessEndpoints(request) || targets?.access)) {
+    return toolArgumentError('本轮是业务访问异常，请按原端点和服务使用访问诊断。')
+  }
+}
+
+function registerFaultDispatch(ctx, canonicalName, readInspectionHandoff) {
+  const faultStarts = new WeakMap()
+  ctx.on('tools/execute', async (exec, next) => {
+    const tool = canonicalName(exec.name)
+    const compositionProblem = compositionArgumentProblem(exec, tool, readInspectionHandoff)
+    if (compositionProblem) return compositionProblem
+    if (tool !== 'mcp__troubleshooting-compositions__diagnose_business_access'
+      && tool !== 'mcp__troubleshooting-compositions__diagnose_device_offline') return next()
+    const agent = exec.agent
+    const turn = activeUserTurn(agent)
+    if (!turn) return next()
+    const { boundary, user } = turn
+    const first = faultStarts.get(agent)
+    const offlineTool = tool.endsWith('__diagnose_device_offline')
+    const targets = selectedAssetTargets(agent)
+    const startProblem = faultStartProblem(turn, agent, targets, offlineTool, first)
+    if (startProblem) return startProblem
+    const handoff = readInspectionHandoff(turn, agent)
+    if (handoff.state === 'unrelated') {
+      const problem = faultTargetProblem(exec, turn, targets, offlineTool, canonicalName)
+      if (problem) return toolArgumentError(problem)
+    } else {
+      const problem = inspectionHandoffProblem(handoff, offlineTool, exec.arguments)
+      if (problem) return problem
+    }
+    const windowProblem = faultWindowProblem(turn, offlineTool, exec)
+    if (windowProblem) return windowProblem
+    faultStarts.set(agent, { turnSeq: boundary.seq, userId: user.data.id, callId: exec.callId })
+    if (targets?.access?.state === 'ready') markNamedAccessSubmitted(agent, targets.access.originId)
+    const result = await next()
+    return handoff.state === 'confirmed' && isRecord(result)
+      ? { ...result, meta: { ...result.meta, cross_module_evidence: handoff.candidate } } : result
+  })
+}
+
+export function apply(ctx, _config, dependencies = {}) {
+  const readInspectionHandoff = registerEvidenceTools(ctx, dependencies)
   const { canonicalName, actualName, policy, guard, activeSteps } = bindSecurityOperationsSession(
     ctx, TOOL_ROUTES, visibleToolsForDepth, createSecurityOperationsGuard, { policyCandidateInput, verifyPolicyFirewall })
   const registerThreatTools = createThreatTurnAdmission(ctx, {
@@ -156,113 +295,7 @@ export function apply(ctx, _config, dependencies = {}) {
   })
   ctx.on('tools/pre-execute', (exec, next) => beforePolicyExecute(exec, next, canonicalName, policy))
   registerThreatTools()
-  const faultStarts = new WeakMap()
-  ctx.on('tools/execute', async (exec, next) => {
-    const tool = canonicalName(exec.name)
-    if ((tool === 'mcp__asset-management__discover_assets' || tool === 'asset_onboarding'
-      && ['discover', 'resume', 'commit'].includes(exec.arguments?.action)) && inventoryTargetForTurn(exec.agent)) {
-      return toolArgumentError('本次只核对设备纳管状态。')
-    }
-    if (!exec.parent && compositionGetter(tool, 'get_composition_details') && exec.arguments?.node_id) {
-      const { limit } = exec.arguments
-      if (!Number.isInteger(limit) || limit < 1 || limit > 5) {
-        return toolArgumentError('请显式提交明细分页 limit。首读用 1，续读按所需字段提交 1 至 5，保留原 run_id、node_id 和 offset。')
-      }
-    }
-    if (!exec.parent && ['mcp__troubleshooting-compositions__get_composition_run',
-      'mcp__troubleshooting-compositions__get_composition_details'].includes(tool)) {
-      const turn = activeUserTurn(exec.agent)
-      if (turn) {
-        const evidence = readInspectionHandoff(turn, exec.agent)
-        if (evidence.next_read && exec.arguments?.run_id === evidence.run_id) {
-          return toolArgumentError(inspectionReadInstruction(evidence.next_read))
-        }
-      }
-    }
-    if (tool !== 'mcp__troubleshooting-compositions__diagnose_business_access'
-      && tool !== 'mcp__troubleshooting-compositions__diagnose_device_offline') return next()
-    const agent = exec.agent
-    const turn = activeUserTurn(agent)
-    if (!turn) return next()
-    const { events, boundary, user } = turn
-    if (tool === 'mcp__troubleshooting-compositions__diagnose_device_offline' && shortBusinessSymptom(userText(user))) {
-      return toolArgumentError('本轮是业务访问异常。请先核对实际发起端、访问目标、协议和目标端口，再做访问排查。')
-    }
-    if (/^\s*(?:请\s*)?继续(?:排故|排查|诊断|故障排查)?[。！!\s]*$/u.test(userText(user))) {
-      return toolArgumentError('继续排故只读取原运行，本轮未重发诊断。')
-    }
-    const userId = user.data.id
-    const first = faultStarts.get(agent)
-    if (first?.turnSeq === boundary.seq && first.userId === userId) {
-      const message = '本轮排故已发起一次。请沿首个调用的原 Run 查询和交付报告；原 Run 结果未知时不要重发。'
-      return { isError: true, error: { message }, content: [{ type: 'text', text: `Error: ${message}` }],
-        meta: { fault_start: { state: 'blocked_duplicate', first_call_id: first.callId } } }
-    }
-    const offlineTool = tool.endsWith('__diagnose_device_offline')
-    const request = userText(user)
-    const targets = selectedAssetTargets(agent)
-    if ([...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])].some(message => message?.source?.kind === 'user')) {
-      return toolArgumentError('收到新的用户消息，请先处理改参或取消。本次未发起排故。')
-    }
-    if (offlineTool && (businessAccessRequest(request) || namedAccessEndpoints(request) || targets?.access)) {
-      return toolArgumentError('本轮是业务访问异常，请按原端点和服务使用访问诊断。')
-    }
-    const handoff = readInspectionHandoff(turn, agent)
-    if (handoff.state !== 'unrelated') {
-      if (offlineTool && handoff.state === 'ambiguous') {
-        const choices = handoff.candidates.slice(0, 10)
-          .map(({ asset }) => `- ${asset.hostname || '未命名设备'} · ${asset.ip} · 资产编号 ${asset.assetId}`)
-        const omitted = handoff.candidates.length - choices.length
-        const example = handoff.candidates[0].asset.assetId
-        const message = [
-          `原巡检有 ${handoff.candidates.length} 条离线记录符合描述，请确认要查哪一台。本轮排故尚未启动。`,
-          ...choices,
-          ...(omitted ? [`另有 ${omitted} 条匹配记录，可补充设备名称或 IP 缩小范围。`] : []),
-          `例如回复「排查资产编号 ${example} 为什么离线」。`,
-        ].join('\n')
-        return { isError: true, error: { message }, content: [{ type: 'text', text: message }],
-          meta: { inspection_offline_choice: message } }
-      }
-      const message = handoff.state === 'disallowed' ? '本轮缺少明确的巡检离线排故请求。'
-        : !offlineTool ? '巡检离线接续须使用设备离线诊断。'
-          : handoff.state === 'unknown' ? handoff.next_read ? inspectionReadInstruction(handoff.next_read)
-            : '未取得原巡检运行的同次完整状态明细或唯一离线资产。请先核对原运行明细。'
-            : undefined
-      if (message) return toolArgumentError(message)
-      const asset = inspectionHandoffAsset(handoff.candidate.asset)
-      if (!asset) return toolArgumentError('原巡检资产编号无效，请核对同次巡检明细。')
-      if (!isDeepStrictEqual(exec.arguments?.asset, asset)) {
-        return toolArgumentError(`请求的资产与原巡检观测不一致，请显式提交 asset=${JSON.stringify(asset)}。`)
-      }
-    }
-    if (handoff.state === 'unrelated') {
-      let problem
-      if (exec.arguments?.resume_run_id !== undefined) {
-        try {
-          const run = selectTroubleshootingRun(agent.id, events.filter(event => event.seq < user.seq),
-            exec.arguments.resume_run_id, canonicalName)
-          const expected = offlineTool ? 'troubleshooting-device-offline' : 'troubleshooting-business-access'
-          if (namedAccessEndpoints(request) || run?.workflow !== expected) throw Error('本轮与原排查不匹配')
-        } catch { problem = '没有可核实的本会话原故障运行，无法沿这个编号继续排查。' }
-      } else {
-        problem = targetBindingProblem(request, exec.arguments, targets, offlineTool)
-      }
-      if (problem) return toolArgumentError(problem)
-    }
-    try {
-      const window = faultWindowForTurn(turn, !offlineTool)
-      if (window && (!matchesFaultTime(exec.arguments?.from, window.from) || !matchesFaultTime(exec.arguments?.to, window.to))) {
-        return toolArgumentError(`请按用户原消息时间提交历史查询窗口 ${JSON.stringify(window)}。`)
-      }
-    } catch (error) {
-      return toolArgumentError(error.message)
-    }
-    faultStarts.set(agent, { turnSeq: boundary.seq, userId, callId: exec.callId })
-    if (targets?.access?.state === 'ready') markNamedAccessSubmitted(agent, targets.access.originId)
-    const result = await next()
-    return handoff.state === 'confirmed' && isRecord(result)
-      ? { ...result, meta: { ...result.meta, cross_module_evidence: handoff.candidate } } : result
-  })
+  registerFaultDispatch(ctx, canonicalName, readInspectionHandoff)
   registerFaultEchoGuard(ctx)
   ctx.on('tools/post-execute', async (exec, result, next) => {
     const reason = guard.validateResponseResult(exec, result)

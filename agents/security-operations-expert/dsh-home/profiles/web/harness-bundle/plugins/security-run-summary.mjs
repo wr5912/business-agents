@@ -86,6 +86,10 @@ export function faultRunSummary(run, detail, intent) {
   const recommendation = primaryTitle ? `先核查：${primaryTitle}。当前仅为原报告建议，尚未执行。` : '原报告未保存可核实的首要建议。'
   const summary = factText(saved.incidentSummary)
   if (intent === 'next') return [summary, judgement, recommendation].filter(Boolean).join('\n\n')
+  return [summary, judgement, faultEvidenceSummary(facts, detail, causes), recommendation].filter(Boolean).join('\n\n')
+}
+
+function faultEvidenceSummary(facts, detail, causes) {
   const flow = facts.find(item => item.check === 'policyEvidence')?.flow_summary
   const path = facts.find(item => item.business_path)?.business_path ?? detail.business_path
   const completePath = path?.complete === true && rows(path.nodes).filter(node => node.name || node.id || node.ip).length > 1
@@ -102,5 +106,5 @@ export function faultRunSummary(run, detail, intent) {
   const service = causes.find(cause => cause.id === 'service-not-listening')
   const serviceText = service && ['unknown', 'insufficient_capability'].includes(service.status)
     ? '目标端口的监听进程和服务状态仍待核实。' : ''
-  return [summary, judgement, policyText + serviceText, recommendation].filter(Boolean).join('\n\n')
+  return policyText + serviceText
 }

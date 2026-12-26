@@ -28,19 +28,18 @@ export function summarySource(event: SessionEvent, events: readonly SessionEvent
     || !['stop', 'tool-calls'].includes(finish.chunk.reason.kind)) return null
   const text = event.data.message.content.filter((block) => block.type === 'text').map((block) => block.text).join('\n').trim()
   if (!text) return null
-  let previous: Extract<SessionEvent, { type: 'request/header' }> | undefined
-  for (let index = events.length - 1; index >= 0; index--) {
-    const item = events[index]!
-    if (item.type === 'request/header' && !LOCAL_DELIVERY_PROVIDERS.has(item.data.header.config.provider)) {
-      previous = item
-      break
-    }
-  }
-  const route = !LOCAL_DELIVERY_PROVIDERS.has(source.provider) ? source
-    : fallbackRoute && !LOCAL_DELIVERY_PROVIDERS.has(fallbackRoute.provider) ? fallbackRoute
-    : previous?.type === 'request/header' ? previous.data.header.config : undefined
+  const route = summaryRoute(source, events, fallbackRoute)
   // 没有原生路由时仍保留正文，允许显式 summaryModel；默认调用则受控失败。
   return { text, ...(route ? { provider: route.provider, model: route.model } : {}) }
+}
+
+function summaryRoute(source: { provider: string; model: string }, events: readonly SessionEvent[],
+  fallback?: { provider: string; model: string }) {
+  if (!LOCAL_DELIVERY_PROVIDERS.has(source.provider)) return source
+  if (fallback && !LOCAL_DELIVERY_PROVIDERS.has(fallback.provider)) return fallback
+  const previous = events.findLast(event => event.type === 'request/header'
+    && !LOCAL_DELIVERY_PROVIDERS.has(event.data.header.config.provider))
+  return previous?.type === 'request/header' ? previous.data.header.config : undefined
 }
 
 interface SummaryJob {

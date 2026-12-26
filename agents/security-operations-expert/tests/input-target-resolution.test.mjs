@@ -65,6 +65,16 @@ test('uses complete exact SOC identity and dynamically checks a single fuzzy mat
   assert.equal(queries[1].keyword, '运维席位')
 })
 
+test('缺少 IP 时使用台账提供的有效主 IPv4 地址', async () => {
+  const row = { assetId: 17, hostname: '运维席位', primary_ip: '192.0.2.17' }
+  const lookup = record => resolution.findAssetTarget(row.hostname, () => issue([record]))
+  assert.deepEqual(await lookup(row), {
+    state: 'confirmed', selected: { assetId: row.assetId, hostname: row.hostname, ip: row.primary_ip, primaryIp: row.primary_ip },
+  })
+  assert.equal((await lookup({ ...row, ip: '2001:db8::17' })).selected.ip, '2001:db8::17')
+  assert.equal((await lookup({ ...row, primary_ip: '192.0.2.999' })).state, 'incomplete')
+})
+
 test('why-can’t-access accepts device names and preserves the requested endpoint and transport', () => {
   for (const [source, prompt] of [
     ['Linux-主机-138-197', '排查Linux-主机-138-197为什么不能访问172.16.138.210的TCP/36000服务'],
