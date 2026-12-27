@@ -831,7 +831,7 @@ test('DSH 原生派发只把已通过检查的故障参数交给工具正文', a
   const ctx = new Context(), calls = [], presented = new Map()
   const name = 'mcp__troubleshooting-compositions__diagnose_business_access'
   const services = await ctx.plugin({ name: 'fault-native-fixture', apply(inner) {
-    new SystemPrompt(inner, {})
+    new SystemPrompt(inner, SystemPrompt.Config({}))
     new ToolRuntime(inner)
     applyNative(inner)
     inner.provide('mcpSessionManager', { resolveTool: (group, raw) => `mcp__${group}__${raw}` })

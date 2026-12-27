@@ -30,7 +30,7 @@ async function fixture(t, { nativeGroup = false, foreignOwner = false, unavailab
   const presented = new Map()
   let groupDigest = 'initial-group'
   const services = await ctx.plugin({ name: 'inspection-native-services', apply(inner) {
-    new SystemPrompt(inner, {})
+    new SystemPrompt(inner, SystemPrompt.Config({}))
     new ToolRuntime(inner); applyNative(inner)
     inner.on('tools/pre-execute', (exec, next) => {
       presented.set(exec.token, structuredClone(exec.arguments))

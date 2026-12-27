@@ -54,7 +54,7 @@ test('原生主角色隐藏原始策略；已冻结的旧工具目录也不能�
   ])
   const inherited = [...aliases.values(), policyReadNames[4]]
   await ctx.plugin({ name: 'policy-guard-native-services', apply(inner) {
-    new SystemPrompt(inner, {})
+    new SystemPrompt(inner, SystemPrompt.Config({}))
     new ToolRuntime(inner)
     applyNative(inner)
     inner.provide('mcpSessionManager', { resolveTool: (source, raw) => source === 'policy-response' ? aliases.get(raw) : undefined })

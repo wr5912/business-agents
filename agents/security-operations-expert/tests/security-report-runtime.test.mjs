@@ -42,7 +42,7 @@ async function fixture(t, kind = 'inspection', options = {}) {
   const targetDigest = 'd'.repeat(64)
   const agent = { id: 'report-session', session: { id: 'report-session', header: { delegationDepth: 0 }, snapshotEvents: () => events } }
   const services = await ctx.plugin({ name: 'report-native-fixture-services', apply(inner) {
-    new SystemPrompt(inner, {})
+    new SystemPrompt(inner, SystemPrompt.Config({}))
     new ToolRuntime(inner); applyNative(inner)
     if (!options.noReportServices) inner.provide('attachments', {
       async saveFile(value) {

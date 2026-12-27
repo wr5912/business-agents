@@ -40,7 +40,7 @@ async function fixture(t, {denied = false, showError = false, withoutUi = false,
     header: replay?.header ?? {id: sid, version: 4, createdAt: 0, isSeeded: false, delegationDepth: 0},
     snapshotEvents: () => events}}
   const services = await ctx.plugin({name: 'asset-native-fixture', apply(inner) {
-    new SystemPrompt(inner, {})
+    new SystemPrompt(inner, SystemPrompt.Config({}))
     new ToolRuntime(inner); applyNative(inner)
     if (attachmentStream) inner.provide('attachments', {readFileStream: attachmentStream})
     inner.provide('businessCompositionResults', {supports: group => group === GROUP_ID, async read({groupId, runId, kind, artifactId}) {

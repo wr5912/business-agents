@@ -119,7 +119,7 @@ test('同一 DSH 会话在工具目录不变时读到新增领域，能回查正
   await ctx.plugin({ name: 'knowledge-test-web-services', apply(inner) {
     inner.provide('webServer', { register: () => () => {}, publicPath: path => path })
     inner.provide('connection', { requestRejection: () => undefined })
-    new SystemPrompt(inner, {})
+    new SystemPrompt(inner, SystemPrompt.Config({}))
     new ToolRuntime(inner)
     applyNativeExecutor(inner)
   } })

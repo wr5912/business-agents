@@ -26,7 +26,7 @@ async function fixture(t, { user = '准备上述例行变更并请我确认后�
   await ctx.plugin(require('@deepseek-ai/dsh-session-store').default)
   await ctx.plugin(require('@deepseek-ai/dsh-session-projection').default)
   await ctx.plugin({ name: 'reviewed-policy-fixture', apply(inner) {
-    new SystemPrompt(inner, {})
+    new SystemPrompt(inner, SystemPrompt.Config({}))
     new ToolRuntime(inner)
     nativeRegistry(inner)
     inner.provide('mcpSessionManager', { resolveTool: () => tool })

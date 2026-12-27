@@ -77,7 +77,7 @@ async function fixture(t, options = {}) {
   await ctx.plugin(MemorySessionDataService)
   await ctx.plugin(SessionStore)
   const services = await ctx.plugin({ name: 'threat-delivery-fixture-services', inject: ['sessions', 'sessionData'], async apply(inner) {
-    new SystemPrompt(inner, {})
+    new SystemPrompt(inner, SystemPrompt.Config({}))
     new ToolRuntime(inner)
     session = await createLiveSession(inner, { id: 'current-report-session', meta: { agentPreset: 'security-operations-expert', delegationDepth: options.depth ?? 0 } })
     new LocalAttachmentStore(inner, { dshHome: home })
