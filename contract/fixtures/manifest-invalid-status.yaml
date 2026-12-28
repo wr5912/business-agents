@@ -1,0 +1,5 @@
+schema_version: 1
+agents:
+  - agent_id: sample-agent
+    path: agents/sample-agent
+    status: upcoming

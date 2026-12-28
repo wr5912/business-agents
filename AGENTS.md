@@ -1,12 +1,17 @@
 # 业务智能体源码
 
-每个 `agents/<agent-id>/` 保存一个业务的设计、当前验收口径和主线运行资产，由根级 `manifest.yaml` 索引。active Agent 必须声明并维护 `evaluation_path`；运行行为指令位于各资产的 `dsh/workspace/AGENTS.md`。
+七仓集成时，从本仓启动 Codex 先读 `../../AGENTS.md` 的「研发任务分流」，按控制仓路径读取相应 Skill。
 
-维护时保持 `harness.yaml` 声明的相对装载路径完整；需求、定义、验收标准和主线 Harness 在本仓库保持一份当前事实源。Experiment、Run、Decision、发布来源和历史证据由 `harness-engineering-platform-data` 管理；Run 必须保存本仓库提交与评测文件摘要，不能用后续编辑覆盖历史口径。配置和凭据可一同纳入 Git。会话、日志、缓存和依赖目录保持本地忽略。
+【判断】以源码维护身份工作。`agents/<agent-id>/dsh-home/AGENTS.md` 是运行指令。保持 `harness.yaml` 声明的原生相对路径，变体独立于主线。需求与验收标准跟随业务资产维护。仅在 [README](README.md) 和现有合同中维护通用研发入口。
 
-提交前运行 `python3 tools/check_agents.py`、相关构建与测试；业务行为变化还须通过平台实际评测。
-用户要求提交代码时，完成验证后提交并推送到约定远端的独立业务分支，再核对远端提交。
+【判断】本仓负责业务装配、专属插件和原生 MCP 声明。共用业务包归 `dsh-business-plugins`，编排归数据仓，执行器归程序仓。管理助手通过平台接口查阅已授权数据。个人开发机使用 `<用户名>-dev`，两业务仓都跟踪各自的同名远端分支。业务变更经 PR 或 MR 合入受保护的 `main`，只提交本次工作范围。
 
-原生 MCP 配置随所属业务 Harness 的 DSH 文件保存；MCP 框架属于 harness-engineering-platform，用户配置的服务和组合编排属于 harness-engineering-platform-data，配置与开发方法属于 platform-manager-dsh-home。Harness 不存数据库，不增加 `agent/` 包装层或逐智能体的研发 AGENTS.md、README.md、source.yaml。
+临时智能体使用 `zz-test-<runid>` 和 `ephemeral`，测试资产不进入 `main`。凭据可随唯一所属配置入 Git，数据库口令和网关共享 Token 留在平台。运行会话、日志和依赖按本地资产管理。
 
-这里是源码维护身份，读取 `dsh/workspace/AGENTS.md` 不切换成该业务角色。跨仓事项查阅父工作区 AGENTS.md（存在时）；从本仓启动的开发工具使用本文件，不假设自动继承父仓上下文。
+按 [README](README.md) 运行资产检查、相关构建和测试。业务行为变更按 `evaluation_path` 实测，记录来源提交、评测文件摘要和证据。交付前运行 `hep check`，失败时按检查规则修复或登记带理由和期限的豁免。授权推送后核对目标分支提交。
+
+研发指引、生成物、运行记录与提交格式见 C-AGENTS-01、C-SSOT-06、C-SEC-01、C-COMMIT-01。
+
+跨仓替换按[七仓退役治理](https://github.com/wr5912/hep-lab/blob/feat/PLATFORM-quasi-production-20261122/REVIEW.md#架构演进与退役治理)核对消费链、兼容和旧入口。
+
+按[七仓文档原则](https://github.com/wr5912/hep-lab/blob/feat/PLATFORM-quasi-production-20261122/REVIEW.md#文档保留与退役)逐段精简本仓说明。保留业务意图、验收和排故依据，运行规则由实际加载的指令与 Skill 维护。

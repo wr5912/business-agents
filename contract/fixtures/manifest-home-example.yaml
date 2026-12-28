@@ -1,0 +1,19 @@
+schema_version: 1
+agents:
+- agent_id: sample-agent
+  path: agents/sample-agent
+  status: active
+  evaluation_path: agents/sample-agent/evaluation.md
+home_example:
+  agent_id: sample-agent
+  case_id: U-FIXTURE-LIST-001
+  plugin_id: fixture-ledger-tool
+  source_kind: fixture_mock
+  label: 固定模拟台账体验
+  title: 模拟台账
+  description: 查看固定的模拟记录和汇总。
+  version_label: 模拟台账示例版本
+  unavailable_message: 当前工作区尚未安装模拟台账示例。
+  missing_case_message: 示例版本缺少模拟台账的评测用例。
+  run_prompt: 读取固定的三条模拟台账记录并汇总。
+  build_prompt: 根据用户给出的三条记录构建一个台账整理助手。
