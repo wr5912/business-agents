@@ -11,4 +11,4 @@
 
 Web 实例默认 HTTP、无需登录。访问协议与登录方式独立配置。修改资产声明后重载托管实例或重新导出独立包。独立现场配置变更后在安装目录运行 `./dsh-dev up --replace`。
 
-字段和作用域见[程序仓环境定义](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/packages/host/hep-context/contracts/environment-schema.ts)。当前 Harness 文件结构见[资产合同 v3](asset-contract.v3.schema.json)，历史来源见[变更记录](CHANGELOG.md)。
+字段和作用域见[程序仓环境定义](https://github.com/wr5912/harness-engineering-platform/blob/main/packages/host/hep-context/contracts/environment-schema.ts)。当前 Harness 文件结构见[资产合同 v3](asset-contract.v3.schema.json)，历史来源见[变更记录](CHANGELOG.md)。
