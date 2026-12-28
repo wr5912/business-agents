@@ -1,6 +1,6 @@
 # business-agents
 
-本仓维护业务智能体的需求、验收标准与原生 Harness。[manifest.yaml](manifest.yaml) 索引资产和 `evaluation_path`，[release-manifest.yaml](release-manifest.yaml) 限定发布范围。研发前查阅[智能体审查原则](https://github.com/wr5912/platform-manager-dsh-home/blob/feat/PLATFORM-quasi-production-20261122/docs/harness-research/agent-review.md)和[七仓审查原则](https://github.com/wr5912/hep-lab/blob/feat/PLATFORM-quasi-production-20261122/REVIEW.md)。
+本仓维护业务智能体的需求、验收标准与原生 Harness。[manifest.yaml](manifest.yaml) 索引资产和 `evaluation_path`，[release-manifest.yaml](release-manifest.yaml) 限定发布范围。研发前查阅[智能体审查原则](https://github.com/wr5912/platform-manager-dsh-home/blob/main/docs/harness-research/agent-review.md)和[七仓审查原则](https://github.com/wr5912/hep-lab/blob/main/REVIEW.md)。
 
 ## 从哪里开始
 
