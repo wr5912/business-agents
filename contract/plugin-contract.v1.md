@@ -1,6 +1,6 @@
 # 业务插件公开合同 v1.0.0
 
-业务仓维护原生 Preset、Profile、专属插件及制品选择。[业务插件仓](https://github.com/wr5912/dsh-business-plugins/blob/feat/PLATFORM-quasi-production-20261122/README.md)维护共用源码和测试。程序仓维护 DSH Runtime、通用代理与装载工具。插件由业务 Harness 的 `loadable_assets` 定位，模块入口由原生 Preset 或 Profile 声明。运行时共享的 MCP 连接、工具发现、资源读取和重连使用 DSH 公开 MCP 接口。
+业务仓维护原生 Preset、Profile、专属插件及制品选择。[业务插件仓](https://github.com/wr5912/dsh-business-plugins/blob/main/README.md)维护共用源码和测试。程序仓维护 DSH Runtime、通用代理与装载工具。插件由业务 Harness 的 `loadable_assets` 定位，模块入口由原生 Preset 或 Profile 声明。运行时共享的 MCP 连接、工具发现、资源读取和重连使用 DSH 公开 MCP 接口。
 
 | 面 | 公开接入方式 |
 | --- | --- |
@@ -19,6 +19,6 @@
 
 ## 依赖与交付
 
-- 共用制品按 `plugins/artifacts.json` 及相应文件摘要核对。跨域依赖限于[工作区锁](https://github.com/wr5912/hep-lab/blob/feat/PLATFORM-quasi-production-20261122/.hep/workspace.lock.yaml)批准的公开平台包，按精确版本和公开导出装载。
+- 共用制品按 `plugins/artifacts.json` 及相应文件摘要核对。跨域依赖限于[工作区锁](https://github.com/wr5912/hep-lab/blob/main/.hep/workspace.lock.yaml)批准的公开平台包，按精确版本和公开导出装载。
 - 各包逐项声明构建与运行依赖。核对锁定 DSH 的实际 `exports`、目标 Runtime 的角色和架构，以及 Node、Python 的离线依赖。解释器通过目标环境 `PATH` 解析。
-- 独立交付核对[运行依赖锁](https://github.com/wr5912/harness-engineering-platform/blob/feat/PLATFORM-quasi-production-20261122/packages/runtime/hep-business-runtime/adapter/standalone-deps/package-lock.json)与角色投影。版本顺序见[变更记录](CHANGELOG.md)。
+- 独立交付核对[运行依赖锁](https://github.com/wr5912/harness-engineering-platform/blob/main/packages/runtime/hep-business-runtime/adapter/standalone-deps/package-lock.json)与角色投影。版本顺序见[变更记录](CHANGELOG.md)。
