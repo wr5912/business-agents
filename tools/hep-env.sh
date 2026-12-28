@@ -23,13 +23,13 @@ export HARNESS_PROGRAM_ROOT HARNESS_ASSET_ROOT HARNESS_MANAGER_DSH_HOME
 hep_env_program=${HARNESS_PROGRAM_ROOT:-}
 if [[ -z "$hep_env_program" ]]; then
   hep_env_workspace="$(CDPATH= cd -- "$hep_env_root/../.." && pwd -P)"
-  if [[ -f "$hep_env_workspace/.hep-lab/sources.json" ]]; then
+  if [[ -x "$hep_env_workspace/tools/hep-lab" && -f "$hep_env_workspace/.hep/sources.json" ]]; then
     hep_env_program="$hep_env_workspace/harness-engineering-platform"
   fi
 fi
-if [[ -n "$hep_env_program" && -f "$hep_env_program/platform/tool-env.sh" ]]; then
+if [[ -n "$hep_env_program" && -f "$hep_env_program/packages/tooling/hep-deploy/platform-support/tool-env.sh" ]]; then
   export HARNESS_PROGRAM_ROOT="$hep_env_program"
-  source "$hep_env_program/platform/tool-env.sh" || return 2
+  source "$hep_env_program/packages/tooling/hep-deploy/platform-support/tool-env.sh" || return 2
   export HEP_ENV_ROOT="$hep_env_root"
   return 0
 fi
@@ -53,17 +53,17 @@ hep_env_pick() {
 }
 
 HEP_NODE="$(hep_env_pick "${HEP_NODE:-${HARNESS_NODE:-}}" \
-  "${HARNESS_PROGRAM_ROOT:-}/runtime/node/bin/node" \
-  "$hep_env_root/.local/node/bin/node" \
+  "${HARNESS_PROGRAM_ROOT:-}/.hep/toolchain/installed/node/bin/node" \
+  "$hep_env_root/.hep/state/node/bin/node" \
   "$(command -v node 2>/dev/null || true)")" || {
-  echo "找不到 Node.js。请设置 HEP_NODE，或准备 runtime/node/bin/node。" >&2
+  echo "找不到 Node.js。请设置 HEP_NODE，或准备程序仓 .hep/toolchain/installed/node/bin/node。" >&2
   return 2
 }
 HEP_NODE=$(hep_env_absolute "$HEP_NODE")
 
 HEP_PYTHON="$(hep_env_pick "${HEP_PYTHON:-${HARNESS_PYTHON:-}}" \
   "${HARNESS_PROGRAM_ROOT:-}/runtime/python/bin/python3" \
-  "$hep_env_root/.local/python/bin/python3" \
+  "$hep_env_root/.hep/state/python/bin/python3" \
   "/usr/bin/python3.10" \
   "$(command -v python3 2>/dev/null || true)")" || {
   echo "找不到 Python 3.10+。请设置 HEP_PYTHON，或准备 runtime/python/bin/python3。" >&2
@@ -84,9 +84,10 @@ HEP_DSH=$(hep_env_absolute "${HEP_DSH:-}")
 HARNESS_DSH_ENTRY=$(hep_env_absolute "${HEP_DSH:-${HARNESS_DSH_ENTRY:-}}")
 
 HEP_NODE="$HEP_NODE" HEP_PYTHON="$HEP_PYTHON" "$HEP_NODE" -e '
-const [major, minor] = process.versions.node.split(".").map(Number)
-if (major < 24 || (major === 24 && minor < 9)) {
-  console.error(`Node.js 版本过低：${process.versions.node}；需要 24.9+`)
+const [major, minor, patch] = process.versions.node.split(".").map(Number)
+if (!(major === 24 && (minor > 22 || minor === 22 && patch >= 3) ||
+      major === 26 && (minor > 13 || minor === 13 && patch >= 1) || major > 26)) {
+  console.error(`Node.js 版本不兼容：${process.versions.node}；需要 ^24.22.3 或 >=26.13.1`)
   process.exit(2)
 }
 ' || return 2

@@ -1,28 +1,48 @@
 # business-agents
 
-本仓库专门存储和版本管理业务智能体的 Harness 资产，以及对应的业务设计、需求和当前验收标准。[manifest.yaml](manifest.yaml) 索引各业务智能体，[release-manifest.yaml](release-manifest.yaml) 定义 active Agent 的发布 allowlist；每个 `agents/<agent-id>/` 保存一份主线资产，由 `harness.yaml` 声明原生装载入口，active Agent 的 `evaluation_path` 指向当前业务验收文件。发布来源统一使用 [GitHub](https://github.com/wr5912/business-agents) 的固定提交；运行时不根据本机地址切换来源。
+本仓维护业务智能体的需求、验收标准与原生 Harness。[manifest.yaml](manifest.yaml) 索引资产和 `evaluation_path`，[release-manifest.yaml](release-manifest.yaml) 限定发布范围。研发前查阅[智能体审查原则](https://github.com/wr5912/platform-manager-dsh-home/blob/feat/PLATFORM-quasi-production-20261122/docs/harness-research/agent-review.md)和[七仓审查原则](https://github.com/wr5912/hep-lab/blob/feat/PLATFORM-quasi-production-20261122/REVIEW.md)。
 
-| 路径 | 内容 |
+## 从哪里开始
+
+| `agents/<agent-id>/` 下的路径 | 用途 |
 | --- | --- |
-| `agents/<agent-id>/harness.yaml` | 智能体身份与资产装载声明 |
-| `agents/<agent-id>/evaluation.md` | 当前业务需求、Case 与验收标准 |
-| `agents/<agent-id>/troubleshooting.md` | 已整理的业务智能体故障、修复与复测方法 |
-| `agents/<agent-id>/dsh/workspace/` | 运行指令、Skill 及业务参考资料 |
-| `agents/<agent-id>/dsh/presets/` | 原生 DSH Preset 与工具选择 |
-| `agents/<agent-id>/dsh/managed/` | Profile、业务插件和 MCP 客户端连接配置 |
-| `tools/` | 仓库资产维护工具 |
+| `evaluation.md`、`troubleshooting.md` | 当前业务 Case、验收条件与排故方法。参见[安全运营排故](agents/security-operations-expert/troubleshooting.md) |
+| `harness.yaml`、`deployment.env.example` | [资产声明](contract/asset-contract.v3.schema.json)及[业务环境参数](contract/environment-contract.v1.md) |
+| `dsh-home/` | 原生身份、Skill、参考资料、Profile、Preset、Bundle 和 MCP 选择 |
+| `project/` | 可选任务种子。实例在 `project-workspace/` 工作，临时文件放在其中的 `.tmp/` |
+| `variants/<variant-id>/` | 独立的 Harness 和原生 HOME，`variant.json` 固定父版与变体资产提交 |
 
-- 安全运营智能体的[故障排查 FAQ](agents/security-operations-expert/troubleshooting.md)
-- 安全运营智能体的[基于黑名单的快速研判设计](agents/security-operations-expert/基于黑名单的快速研判设计.md)（未实施）
+平台以 `business:<agent-id>` 读取当前主线。固定版本追加 `@<URL编码后的Git tag或commit>`。变体草稿用 `business:<agent-id>/variants/<variant-id>`，登记后追加 `@<40位Git提交>`。Run 核对来源提交和评测文件摘要。
 
-托管与独立智能体使用同一套 DSH 原生 MCP 发现、调用、资源与重连机制。Harness 保存服务 ID、分组与工具选择；托管实例从平台当前登记动态取得连接参数及凭据，宿主回环服务通过平台 MCP 出口访问，不把现场 IP 固定在 Harness。独立实例使用目标环境的本地配置。分组 Token 由平台生成，保存分组即可取得连接。MCP 服务框架、LFX 和组合执行器由 `harness-engineering-platform` 维护并在平台端运行；用户组合、服务配置、Run 与实例状态由 `harness-engineering-platform-data` 管理，配置和开发方法由 `platform-manager-dsh-home` 维护。Harness 保持文件形式，不存入数据库。
+## 历史取证
 
-当前来源使用 `business:<agent-id>`，固定版本使用 `business:<agent-id>@<URL编码后的Git tag或commit>`。通过平台资产、评测和部署入口使用同一 Harness；未提交修改允许运行，dirty 仅提醒。独立部署保持智能体生命周期独立，使用平台组合服务仍需网络连接平台；包内提供运行依赖，模型及 MCP 现场连接由目标环境配置，会话、报告、日志和缓存留在实例运行目录。
+12 月 8 日的抽样记录和设计稿用于历史取证。原统计的撤回标记保留在原件。当前判据见各自的 `evaluation.md`。从完整业务仓读取。
 
-业务环境变量随 Harness 声明：公开参数的名称、默认值和填写说明统一放在 `dsh/workspace/deployment.env.example`，凭据只在 `harness.yaml` 的 `credential_environment_keys` 中声明名称。平台和独立包从同一份来源合同读取，新增、删除公开参数无需改平台变量清单。平台通过数据仓 `config/deployment.yaml` 的 `runtimeEnvironment` 覆盖，独立包通过 `config/deployment.env` 覆盖；显式空值保留。修改声明后重载平台实例，独立包重新导出；现场配置修改后执行 `./standalone_agent_launcher restart`。这些变更均复用标准 Runtime 镜像。
+- `git show 114e15274aa111dd2d5fed4e9cd274811f8043ac:agents/security-operations-expert/docs/处置建议抽样工作记录-20261208.md`
+- `git show 114e15274aa111dd2d5fed4e9cd274811f8043ac:agents/security-operations-expert/docs/已研判事件抽样与应急处置设计报告-20261208.md`
+- `git show 73f3c0f06e191e9e2fbf4e68d46218cd7f554cd0:agents/security-operations-expert/docs/已研判事件处置复测清单.md`
 
-业务构建、资产检查与测试统一使用 Node.js 24.9+、Python 3.10+。所有命令通过 `tools/hep-env.sh` 生效 `HEP_NODE`、`HEP_PYTHON`、`HEP_PNPM` 及对应 `HARNESS_*` 变量；直接执行命令时使用 `tools/with-env.sh <命令> ...`，不要依赖当前 Shell 的裸解释器。运行 `tools/with-env.sh python3 tools/check_agents.py` 检查资产结构，`tools/with-env.sh python3 -m pytest -q tools` 测试检查工具，`tools/with-env.sh pnpm install --frozen-lockfile && tools/with-env.sh pnpm build && tools/with-env.sh pnpm test` 构建并测试业务插件。位于五仓工作区时，环境入口自动使用程序仓的统一环境。
+## 研发与交付
 
-业务插件在 Runtime 中通过 `PATH` 调用 `python3`、`node`，不绑定宿主机路径或具体次版本；需要指定解释器时优先使用显式配置，并在不可执行或低于最低版本时返回实际原因。标准 Runtime 负责提供解释器和依赖，镜像与依赖版本仍按平台锁文件构建；修改 Harness 无需重建镜像。
+开发者共享本仓工作树和索引，提交前核对暂存范围与本次作者、提交者。管理助手通过平台接口查阅授权的 MCP 登记与编排，通过 `platform_agents research/read-reference` 读取 `agent-review`。
 
-分页巡检、固定资料研究与训练任务的共用源码位于 `shared/task-runtime.mjs`；`pnpm build` 将其物化到四个 Harness 的 `dsh/managed/task-runtime.mjs`，`pnpm check:build` 核对产物。
+共用包由同级 `dsh-business-plugins/` 维护。本仓按[插件合同](contract/plugin-contract.v1.md)选择制品，`plugins/artifacts.json` 固定摘要。已有制品的集成环境可用 `hep deploy agent-artifacts --source business:<agent-id> --mode prepare` 补齐。更新报告浏览器入口时，在本仓运行 `./tools/with-env.sh node tools/build-report-download-client.mjs <共用包.tgz>`。
+
+托管实例只读装载 Git 资产，实例配置和会话写入各自的 `dsh-home/`。托管 MCP 连接按平台登记获取，独立交付使用目标环境配置。调用平台发布的 MCP 工具时，实例需能访问相应服务。
+
+## 本仓验证
+
+集成环境从控制仓执行 `source ./tools/hep-env.sh --inherit` 后进入本仓。独立检出时，向 `TMPDIR` 传入已分配的仓外 `.tmp/` 实体子目录，按 [requirements-check.txt](tools/requirements-check.txt) 准备 Python 依赖。用 `git config --local core.hooksPath .hep/hooks` 启用提交检查，`./.hep/hooks/hep-check --version` 查看检查器，`HEP_CHECK_HOME` 可指定解包目录。
+
+运行全量业务测试前，进入插件目录，执行 `npm ci` 和 `npm run build` 生成浏览器入口。[工作台插件目录](agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui)
+
+```sh
+./tools/with-env.sh python3 tools/check_agents.py
+./tools/with-env.sh python3 -m pytest -q tools
+./tools/with-env.sh pnpm install --frozen-lockfile
+./tools/with-env.sh pnpm build
+./tools/with-env.sh pnpm check:build
+./tools/with-env.sh pnpm test
+```
+
+业务行为变更还需按对应 `evaluation_path` 在目标环境复验。合同版本见[变更记录](contract/CHANGELOG.md)。

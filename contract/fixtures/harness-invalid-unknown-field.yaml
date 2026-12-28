@@ -1,0 +1,10 @@
+schema_version: '1.0'
+agent:
+  id: sample-agent
+  undeclared_label: 示例
+loadable_assets:
+  workspace: dsh/workspace
+  preset_root: dsh/presets
+  managed_root: dsh/managed
+  preset_id: sample-agent
+  profile_patch: dsh/managed/sample.patch.yml

@@ -1,0 +1,9 @@
+{
+  "schema_version": 1,
+  "id": "VAR-example-low",
+  "agent_id": "example",
+  "variant_name": "低算力变体",
+  "compute_tier": "low",
+  "parent_commit": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "source_commit": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+}

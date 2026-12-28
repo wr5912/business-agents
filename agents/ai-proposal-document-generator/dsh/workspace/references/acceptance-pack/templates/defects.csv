@@ -1,2 +1,0 @@
-defect_id,severity,description,source_case,impact,owner,due_date,status,resolution,evidence
-D-001,P1,补遗修改的并发指标未列入影响分析,AC-CHANGE-001,阻断发布,,,,未关闭,,
