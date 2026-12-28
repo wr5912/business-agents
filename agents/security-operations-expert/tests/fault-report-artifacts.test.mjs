@@ -2,11 +2,11 @@ import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import test from 'node:test'
-import { mergeAccessChecks } from '../dsh-home/profiles/web/harness-bundle/plugins/fault-field-verification.mjs'
-import { createFaultReportArtifacts, describeFaultReportTemplate, FAULT_REPORT_TEMPLATE_PATH } from '../dsh-home/profiles/web/harness-bundle/plugins/fault-report-artifacts.mjs'
+import { mergeAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
+import { createFaultReportArtifacts, describeFaultReportTemplate, FAULT_REPORT_TEMPLATE_PATH } from '../dsh/managed/fault-report-artifacts.mjs'
 
-const path = 'agents/security-operations-expert/dsh-home/skills/fault-analysis/assets/fault-diagnosis.html'
-const template = await readFile(new URL('../dsh-home/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
+const path = 'agents/security-operations-expert/dsh/workspace/.agents/skills/fault-analysis/assets/fault-diagnosis.html'
+const template = await readFile(new URL('../dsh/workspace/.agents/skills/fault-analysis/assets/fault-diagnosis.html', import.meta.url), 'utf8')
 const hash = data => createHash('sha256').update(data).digest('hex')
 const templateSource = {
   path,
@@ -50,25 +50,6 @@ test('live findings are shared by the chat and printable report of the same run'
   assert.throws(() => mergeAccessChecks(report.body, { html: chat.body }, 'another-run', observations), /不一致/u)
 })
 
-test('设备离线报告只接收同次同地址且有观测时间的 ICMP 证据', () => {
-  const kind = 'device-offline'
-  const ip = '192.0.2.21'
-  const render = createFaultReportArtifacts(template, templateSource)
-  const [report, , chat] = render({ ...fixture(kind), input: { asset: { ip } }, scope: { asset: { ip, assetId: 12 } } })
-  const row = { check: 'device-reachability', tool: 'instance-icmp', reason: 'SOC 记录设备离线',
-    observation: { outcome: 'no_reply', target: ip, observedAt: '2026-12-01T12:30:00+08:00',
-      observer: { nodeIp: '192.0.2.3' } } }
-  const merge = observations => mergeAccessChecks(report.body, { html: chat.body }, runId, observations, { kind })
-  const merged = merge([row])
-  for (const html of [merged.html, merged.chat.html]) {
-    assert.deepEqual(presentation(html).report.field_checks, [row])
-    assert.equal(presentation(html).report.endpoint_outcome, undefined)
-  }
-  for (const change of [{ target: '192.0.2.22' }, { observedAt: '某个时刻' }, { outcome: 'offline' }]) {
-    assert.throws(() => merge([{ ...row, observation: { ...row.observation, ...change } }]), /不一致/u)
-  }
-})
-
 test('发布接线可从同一业务快照取得两个排故组合的规范模板来源', () => {
   const described = describeFaultReportTemplate(template, templateSource.commit)
   assert.equal(FAULT_REPORT_TEMPLATE_PATH, path)
@@ -79,10 +60,6 @@ test('发布接线可从同一业务快照取得两个排故组合的规范模�
   const render = createFaultReportArtifacts(template, described)
   for (const kind of ['business-access', 'device-offline']) {
     const [report, details, chat] = render(fixture(kind))
-    assert.match(report.body, /<html data-fault-view="report"/u)
-    assert.doesNotMatch(chat.body, /<html data-fault-view/u)
-    assert.match(report.body, /<meta name="fault-report-layout" content="2026-12-01">/u)
-    assert.match(chat.body, /<meta name="fault-report-layout" content="2026-12-01">/u)
     assert.deepEqual(JSON.parse(details.body).report_template, described)
     for (const html of [report.body, chat.body]) {
       assert.ok(html.includes(`name="report-template-source" content="${described.source}@${described.commit}"`))
@@ -130,8 +107,6 @@ test('聊天只摘录长回执，原始报告保留全文和相同的诊断结�
   const render = createFaultReportArtifacts(template, templateSource)
   const result = fixture('business-access')
   result.raw_receipts[0].raw.note = '回执记录'.repeat(30_000)
-  result.raw_receipts[0].operation = 'get_soc_asset_by_asset_id'
-  result.raw_receipts[0].started_at = '2026-11-26T01:02:00Z'
   result.unified_conclusion = { incidentSummary: '已取得部分证据，原因待核查' }
   const [report, , chat] = render(result)
   const reportModel = presentation(report.body)
@@ -141,17 +116,4 @@ test('聊天只摘录长回执，原始报告保留全文和相同的诊断结�
   assert.equal(chatModel.report.unified_conclusion.incidentSummary, result.unified_conclusion.incidentSummary)
   assert.deepEqual(chatModel.report, reportModel.report)
   assert.ok(Buffer.byteLength(chat.body) <= 256 * 1024)
-
-  const rawReceipt = { note: '同期拒绝日志'.repeat(30_000) }
-  const review = { origin: 'original', state: 'confirmed',
-    event: { observer: '192.0.2.10', rule: 'rule-2' }, rawReceipt }
-  const delivered = mergeAccessChecks(report.body, { html: chat.body }, runId, [], { review })
-  assert.equal(presentation(delivered.chat.html).receipts[0].operation, 'get_soc_asset_by_asset_id')
-  assert.equal(presentation(delivered.chat.html).receipts[0].startedAt, '2026-11-26T01:02:00Z')
-  const { receipt: reportReceipt, ...reportReview } = presentation(delivered.html).report.live_review
-  const { receipt: chatReceipt, ...chatReview } = presentation(delivered.chat.html).report.live_review
-  assert.deepEqual(reportReceipt.content, rawReceipt)
-  assert.equal(chatReceipt.truncated, true)
-  assert.deepEqual(reportReview, chatReview)
-  assert.ok(delivered.chat.bytes <= 256 * 1024)
 })

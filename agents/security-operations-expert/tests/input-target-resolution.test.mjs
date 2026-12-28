@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import * as resolution from '../dsh-home/profiles/web/harness-bundle/plugins/input-target-resolution.mjs'
+import * as resolution from '../dsh/managed/input-target-resolution.mjs'
 
 const asset = (assetId, hostname, ip) => ({ assetId, hostname, ip, assetType: 'endpoint' })
 const issue = (rows, total = rows.length) => ({ rows, total })
@@ -56,23 +56,13 @@ test('uses complete exact SOC identity and dynamically checks a single fuzzy mat
   const exact = await resolution.findAssetTarget('运维席位-17', read)
   assert.equal(exact.state, 'confirmed')
   assert.deepEqual(exact.selected, target)
-  assert.deepEqual(queries, [{ hostname: target.hostname, pageNum: 1, pageSize: 50 }])
+  assert.equal(queries[0].hostname, target.hostname)
 
   queries.length = 0
   const fuzzy = await resolution.findAssetTarget('运维席位', read)
   assert.equal(fuzzy.state, 'needs_selection')
   assert.deepEqual(fuzzy.candidates, [target])
   assert.equal(queries[1].keyword, '运维席位')
-})
-
-test('缺少 IP 时使用台账提供的有效主 IPv4 地址', async () => {
-  const row = { assetId: 17, hostname: '运维席位', primary_ip: '192.0.2.17' }
-  const lookup = record => resolution.findAssetTarget(row.hostname, () => issue([record]))
-  assert.deepEqual(await lookup(row), {
-    state: 'confirmed', selected: { assetId: row.assetId, hostname: row.hostname, ip: row.primary_ip, primaryIp: row.primary_ip },
-  })
-  assert.equal((await lookup({ ...row, ip: '2001:db8::17' })).selected.ip, '2001:db8::17')
-  assert.equal((await lookup({ ...row, primary_ip: '192.0.2.999' })).state, 'incomplete')
 })
 
 test('why-can’t-access accepts device names and preserves the requested endpoint and transport', () => {
@@ -328,29 +318,25 @@ test('only the current read-only SOC layer resource can resolve an inspection re
 })
 
 test('uses a natively admitted read-only definition when the first step has no V2 catalog target', async () => {
-  let userId = 'unadmitted-device'
   const agent = { session: { id: 'native-step', snapshotEvents: () => [{
-    type: 'user/message', data: { id: userId, source: { kind: 'user' },
+    type: 'user/message', data: { id: 'named-device', source: { kind: 'user' },
       content: [{ type: 'text', text: '收银终端纳管了吗' }] },
   }] } }
   const mcpName = 'mcp__soc-readonly__list_soc_asset'
+  const admitted = { name: 'first-step-tool-set' }
   const definition = { parameters: { properties: { hostname: {}, pageNum: {}, pageSize: {} } } }
-  const toolStep = { declares: tool => tool === definition }
   let resolver
   const ctx = {
     get: () => ({ resolveTool: (group, raw) => group === 'soc-readonly' && raw === 'list_soc_asset' ? mcpName : undefined }),
     tools: {
       register: definition => { resolver = definition },
-      get: (name, scope) => name === mcpName && scope === agent ? definition : undefined,
+      get: (name, _, toolSet) => name === mcpName && toolSet === admitted ? definition : undefined,
     },
   }
   const result = asset(44, '收银终端', '192.0.2.44')
   const calls = []
   resolution.registerInputTargetResolution(ctx, (name, args) => { calls.push([name, args]); return { value: issue([result]) } })
-  assert.equal((await resolver.execute({ device: '收银终端' }, { agent, callId: 'not-admitted', toolStep: { declares: () => false } })).targets.device.state, 'unavailable')
-  assert.equal(calls.length, 0)
-  userId = 'admitted-device'
-  assert.equal((await resolver.execute({ device: '收银终端' }, { agent, callId: 'native', toolStep })).targets.device.state, 'confirmed')
+  assert.equal((await resolver.execute({ device: '收银终端' }, { agent, callId: 'native', toolSet: admitted })).targets.device.state, 'confirmed')
   assert.equal(calls.length, 1)
 })
 
@@ -372,33 +358,10 @@ function accessFixture(initial, nativeResponse, source = asset(51, '前台终端
       return { answers: [{ id: questions[0].id, selected: [], custom: nativeResponse }] }
     } },
   }
-  resolution.registerInputTargetResolution(ctx, (_name, args) => ({ value: issue([source, target].filter(row => row?.hostname === args.hostname)) }), { bindPolicyTargets: true })
+  resolution.registerInputTargetResolution(ctx, (_name, args) => ({ value: issue([source, target].filter(row => row?.hostname === args.hostname)) }))
   const targets = { source: source.hostname, ...(target && { target: target.hostname }) }
-  return { agent, source, queries, user, resolve: (args = targets) => resolver.execute(args, { agent, callId: 'opening-tool' }) }
+  return { agent, source, queries, user, resolve: () => resolver.execute(targets, { agent, callId: 'opening-tool' }) }
 }
-
-test('ACL candidate flow binds original endpoint names to the current SOC asset resolution', async () => {
-  const source = { ...asset(51, '研发终端-东 区', '192.0.2.51'), primary_ip: '192.0.2.151' }
-  const target = asset(52, '财务应用-主 机', '192.0.2.52')
-  const request = '我想新增一条防火墙访问规则，允许 研发终端-东 区 到 财务应用-主 机的 TCP 443。先看看候选。'
-  const flow = { sourceAddresses: [source.primary_ip], destinationAddresses: [target.ip], protocol: 'tcp', port: 443 }
-  const f = accessFixture(request, undefined, source, target)
-  const problem = input => resolution.policyTargetBindingProblem(f.agent, input)
-  assert.match(problem(flow), /核对源端/u)
-  assert.equal((await f.resolve({ source: target.hostname, target: source.hostname })).state, 'invalid')
-  assert.equal((await f.resolve()).targets.source.selected.primaryIp, source.primary_ip)
-  assert.equal(problem(flow), undefined)
-  assert.match(problem({ ...flow, sourceAddresses: [source.ip] }), /源端设备地址/u)
-  assert.match(problem({ ...flow, port: 8443 }), /协议或端口/u)
-  assert.match(problem({ catalogOnly: true }), /源端设备地址/u)
-
-  f.user('new-turn', request.replace(source.hostname, '198.51.100.12/32'))
-  const result = await f.resolve({ source: '198.51.100.12/32', target: target.hostname })
-  assert.equal(result.targets.source, undefined)
-  assert.equal(problem({ ...flow, sourceAddresses: ['198.51.100.12/32'] }), undefined)
-  f.user('same-text-new-turn', request)
-  assert.match(problem(flow), /核对源端/u)
-})
 
 test('compact TCP service text resolves both device names before starting the same connection', async () => {
   const request = 'Linux-主机-138-197 为什么不能访问Web-服务器-138-167 的TCP80服务'

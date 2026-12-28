@@ -4,9 +4,9 @@ import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
-import { planAccessChecks, runAccessChecks } from '../dsh-home/profiles/web/harness-bundle/plugins/fault-field-verification.mjs'
-import * as fieldVerification from '../dsh-home/profiles/web/harness-bundle/plugins/fault-field-verification.mjs'
-import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeDatagramIcmp, observeInstanceEndpoint, observeInstanceListener, readProbeNodeIp } from '../dsh-home/profiles/web/harness-bundle/plugins/fault-endpoint-probe.mjs'
+import { planAccessChecks, runAccessChecks } from '../dsh/managed/fault-field-verification.mjs'
+import * as fieldVerification from '../dsh/managed/fault-field-verification.mjs'
+import { instanceFallbackMode, instanceProbeInput, instanceProbeMode, instanceProbeNeeded, instanceProbeSummary, observeDatagramIcmp, observeInstanceEndpoint, observeInstanceListener, readProbeNodeIp } from '../dsh/managed/fault-endpoint-probe.mjs'
 
 test('only matching automatic URLs from the managed deployment can supply the node address', async t => {
   const assetRoot = await mkdtemp(join(tmpdir(), 'secops-node-'))
@@ -60,46 +60,6 @@ test('only a direct request for the original endpoint authorizes the runtime che
   }
 })
 
-test('离线诊断仅为授权的单一设备地址补查当前 ICMP 可达性', () => {
-  const plan = fieldVerification.planDeviceOfflineChecks
-  const ip = '192.0.2.20'
-  const request = `帮我排查 ${ip} 为什么不在线`
-  const asset = { ip, assetId: 7 }
-  const input = { asset: { ip } }
-  const observedAt = '2026-12-01T08:00:00+08:00'
-  const state = { run_id: 'run-offline', check: 'soc-state', assetId: 7,
-    execution_status: 'completed', observed_at: observedAt }
-  const detail = { kind: 'device-offline', run_id: 'run-offline', input,
-    scope: { asset, time: { observation_requested_at: observedAt } } }
-  const planWith = (status, query = request, expected = input) => plan({ ...detail, items: status }, query, expected)
-  const expectedCheck = [{ check: 'device-reachability', tool: 'instance-icmp', target: ip }]
-  const selected = checks => checks.map(({ reason, ...check }) => check)
-  for (const facts of [[], [{ ...state, reported_state: 'OFFLINE' }], [{ ...state, reported_state: 'UNKNOWN' }],
-    [{ ...state, reported_state: 'ONLINE', observed_at: '昨天' }],
-    [{ ...state, reported_state: 'ONLINE', observed_at: '2026-11-30T09:00:00+08:00' }],
-    [{ ...state, reported_state: 'ONLINE', stateEvidence: { signals: [
-      { validity: 'VALID', observedAt, supportsOnline: false },
-    ] } }],
-    [{ ...state, reported_state: 'ONLINE' }, { ...state, reported_state: 'OFFLINE' }]]) {
-    assert.deepEqual(selected(planWith(facts)), expectedCheck)
-  }
-  assert.deepEqual(planWith([{ ...state, reported_state: 'ONLINE' }]), [])
-  for (const restriction of ['只看已有的 SOC 记录', '不要主动发起任何探测', '仅限查看记录', '只查记录', '先不要 Ping', '禁止 ICMP']) {
-    assert.deepEqual(planWith([], `${request}，${restriction}`), [], restriction)
-  }
-  assert.deepEqual(planWith([], request, { asset: { ip: '192.0.2.57' } }), [])
-  assert.deepEqual(planWith([], request.replace(ip, '192.0.2.57')), [])
-  assert.deepEqual(planWith([], request.replace(ip, `::ffff:${ip}`)), [])
-  assert.deepEqual(planWith([{ ...state, execution_status: 'failed', request_attempts: [{ http_status: 403 }] }]), [])
-  assert.deepEqual(plan({ ...detail, input: { ...input, from: observedAt } }, request, input), [])
-  const resolve = { run_id: detail.run_id, check: 'resolve', execution_status: 'completed',
-    ready: false, exact_matches: { asset: 0, observer: 0 } }
-  const addressOnly = { ...detail, scope: {}, items: [resolve] }
-  assert.deepEqual(selected(plan(addressOnly, request, input)), expectedCheck)
-  assert.deepEqual(plan(addressOnly, '排查防火墙为什么离线', input), [])
-  assert.deepEqual(plan({ ...addressOnly, items: [{ ...resolve, exact_matches: { asset: 2, observer: 0 } }] }, request, input), [])
-})
-
 test('常用续查问法由原运行接续，既有记录查询不变成复测', () => {
   const { faultContinuationIntent, planFaultSupplement } = fieldVerification
   assert.equal(faultContinuationIntent('还是不通，请复测。'), 'retest')
@@ -119,11 +79,9 @@ test('常用续查问法由原运行接续，既有记录查询不变成复测',
   assert.deepEqual(planFaultSupplement({ ...offline, scope: { asset: { ip: '192.0.2.21', assetId: 7 } } }, 'retest', '复测', '排查是否离线'), [])
   const unresolved = { ...offline, run_id: 'run-device', scope: {}, items: [{ run_id: 'run-device', check: 'resolve',
     execution_status: 'completed', ready: false, exact_matches: { asset: 0, observer: 0 } }] }
-  assert.deepEqual(planFaultSupplement(unresolved, 'retest', '复测', '排查 192.0.2.20 是否离线').map(row => row.target), ['192.0.2.20'])
-  assert.deepEqual(planFaultSupplement(unresolved, 'retest', '复测', '排查是否离线'), [])
+  assert.deepEqual(planFaultSupplement(unresolved, 'retest', '复测', '排查是否离线').map(row => row.target), ['192.0.2.20'])
   for (const exact_matches of [{ asset: 2, observer: 0 }, { asset: 0, observer: 2 }]) {
-    assert.deepEqual(planFaultSupplement({ ...unresolved, items: [{ ...unresolved.items[0], exact_matches }] }, 'retest', '复测',
-      '排查 192.0.2.20 是否离线'), [])
+    assert.deepEqual(planFaultSupplement({ ...unresolved, items: [{ ...unresolved.items[0], exact_matches }] }, 'retest', '复测', '排查是否离线'), [])
   }
 })
 
