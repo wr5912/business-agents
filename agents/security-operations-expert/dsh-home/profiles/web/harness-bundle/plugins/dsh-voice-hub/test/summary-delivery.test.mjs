@@ -22,25 +22,35 @@ const waitFor = async check => {
 }
 const job = (source, settings = SUMMARY_DEFAULTS) => ({ sessionId: 'basic-session', sourceMessageId: 'basic-delivery', turn: 1, step: 2, targetTabId: 'basic-tab', ...source, settings })
 
-test('实际巡检流中间件交付完整正文，语音摘要沿原生模型路由独立发送', async () => {
+test('实际巡检流中间件交付完整正文，语音摘要沿原生模型路由独立发送', async t => {
   const history = [header('previous-native', 'old-model'), header('selected-native', 'current-model')]
-  const hooks = new Map()
-  const tools = { get: () => undefined }
-  preparation.apply({
-    on: (name, hook) => hooks.set(name, hook),
-    tools,
-    mcpSessionManager: {},
-    effect() {},
-  })
-  const agent = { id: 'basic-session', session: {}, ctx: {
-    inject(_names, apply) { apply({ tools }); return { dispose() {} } },
-  } }
+  const require = runtimeRequire()
+  const { Context } = require('@deepseek-ai/cordis')
+  const { SystemPrompt } = require('@deepseek-ai/dsh-system-prompt')
+  const { ToolRuntime } = require('@deepseek-ai/dsh-tools')
+  const { apply: applyNative } = require('@deepseek-ai/dsh-tool-registry-native')
+  const { createScope, scopeTarget } = require('@deepseek-ai/dsh-scope')
+  const { markAgentLoopRequest } = require('@deepseek-ai/dsh-llm')
+  const ctx = new Context()
+  const services = await ctx.plugin({ name: 'summary-delivery-native-services', apply(inner) {
+    new SystemPrompt(inner, SystemPrompt.Config({}))
+    new ToolRuntime(inner)
+    applyNative(inner)
+    inner.provide('mcpSessionManager', {})
+  } })
+  const preparationPlugin = await ctx.plugin(preparation)
+  const agent = { id: 'basic-session', session: { id: 'basic-session', header: { delegationDepth: 0 } } }
+  const scope = createScope(ctx, agent)
+  agent.ctx = scope.ctx
+  t.after(async () => { await preparationPlugin.dispose(); await scope.dispose(); await services.dispose(); await ctx.fiber.dispose() })
   const { signal } = new AbortController()
+  const target = scopeTarget(agent, agent)
+  await ctx.serial(target, 'agent/created', { agent, signal, source: 'startup' })
   const user = { id: 'request', source: { kind: 'user' }, content: [{ type: 'text', text: '请做一次常规巡检' }] }
-  await hooks.get('agent/pre-step')({ agent, step: 1, signal }, async () => ({ kind: 'enter', messages: [user] }))
+  await ctx.waterfall(target, 'agent/pre-step', { agent, step: 1, signal }, async () => ({ kind: 'enter', messages: [user] }))
   const route = { provider: 'selected-native', model: 'current-model' }
-  const request = runtimeRequire()('@deepseek-ai/dsh-llm').markAgentLoopRequest({ ...route, sessionId: agent.id, signal })
-  const stream = hooks.get('llm/stream')
+  const request = markAgentLoopRequest({ ...route, sessionId: agent.id, signal })
+  const stream = (options, next) => ctx.waterfall('llm/stream', options, next)
   const chunks = []
   for await (const chunk of stream(request, () => assert.fail('巡检状态须由已装载的流中间件交付'))) chunks.push(chunk)
   assert.deepEqual(chunks.at(-1), finish)
