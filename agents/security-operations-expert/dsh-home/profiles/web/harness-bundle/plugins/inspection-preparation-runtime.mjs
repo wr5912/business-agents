@@ -14,7 +14,9 @@ const statusOwners = {
     get_graph_resolve_ip_host: 'ai-soc-graph',
 };
 const statusReads = Object.keys(statusOwners);
+const statusToolNames = new Set(statusReads.map(raw => `mcp__soc-readonly__${raw}`));
 const allStatus = 'inspect_device_status';
+const inspectionMarker = Symbol.for('security-operations.inspection.runtime');
 const cancelInspection = /(?:取消|停止)(?:本次|此次|当前|这次)?巡检|(?:^|[，。；,;\n])\s*(?:请\s*)?(?:取消|停止|撤销|暂停)[^，。；,;\n]*巡检/u;
 const inspectionConfirmation = /^(?:请)?确认(?:执行|启动|开始|巡检)[。！!]*$/u;
 const batchReference = /(?:这|本|该|刚才[这那]?|上述|同一|那)(?:一)?批(?:次)?|(?:纳管|登记|导入)批次/u;
@@ -373,7 +375,7 @@ function previousInspectionStart(events, names, scope) {
         }
     });
 }
-async function bindings(ctx, agent, group, ownerId, names) {
+async function bindings(ctx, agent, group, ownerId, names, signal) {
     const manager = ctx.mcpSessionManager;
     const bound = new Map();
     for (const raw of names) {
@@ -386,7 +388,7 @@ async function bindings(ctx, agent, group, ownerId, names) {
         try {
             const current = manager.currentGroup(group, 2);
             if (current?.targetDigest) {
-                const catalog = await manager.listGroupTools(group, 2);
+                const catalog = await manager.listGroupTools(group, 2, signal);
                 const target = catalog?._meta?.['io.deepseek.dsh/mcp-group-target'];
                 if (target?.version === 2 && target.digest === current.targetDigest
                     && manager.currentGroup(group, 2)?.targetDigest === current.targetDigest) {
@@ -412,9 +414,9 @@ async function bindings(ctx, agent, group, ownerId, names) {
         }
         catch { /* An unavailable inspection directory must not block unrelated conversation tools. */ }
     }
-    return { bound, targetDigest, assertCurrent() {
+    return { bound, assertCurrent() {
             if (targetDigest && manager.currentGroup(group, 2)?.targetDigest !== targetDigest)
-                throw new Error('巡检分组来源已变化，请重新核对当前工具目录');
+                throw new Error('巡检分组来源已变化，请开启新会话后重试');
         } };
 }
 /** 调用身份由真实消息生成；平台负责持久化受理和原请求重放。 */
@@ -440,43 +442,28 @@ export function inspectionExecution(raw, exec, context = activeInspection(exec))
 }
 export function apply(ctx) {
     const mounted = new WeakMap();
-    const contexts = new WeakMap();
     const starts = new WeakMap();
     const batchReplies = new Map();
-    async function mount(agent) {
+    ctx.on('agent/created', async ({ agent, signal }) => {
         if ((agent.session.header?.delegationDepth ?? 0) !== 0)
             return;
-        let context = contexts.get(agent);
-        if (!context) {
-            let scoped;
-            const fiber = agent.ctx.inject(['tools'], (inner) => { scoped = inner; });
-            context = Promise.resolve(fiber).then(() => scoped);
-            contexts.set(agent, context);
-            ctx.effect(() => () => fiber.dispose());
-        }
-        const tools = (await context).tools;
-        let entries = mounted.get(agent);
-        if (!entries) {
-            entries = new Map();
-            mounted.set(agent, entries);
-        }
+        let scoped;
+        const fiber = agent.ctx.inject(['tools'], (inner) => { scoped = inner; });
+        ctx.effect(() => () => fiber.dispose());
+        await fiber;
         const groups = await Promise.all([
-            bindings(ctx, agent, 'inspection-compositions', 'platform-compositions', runs),
-            bindings(ctx, agent, 'soc-readonly', statusOwners, statusReads),
+            bindings(ctx, agent, 'inspection-compositions', 'platform-compositions', runs, signal),
+            bindings(ctx, agent, 'soc-readonly', statusOwners, statusReads, signal),
         ]);
+        signal?.throwIfAborted();
+        const entries = new Map();
+        mounted.set(agent, entries);
         const candidates = [
             ...runs.map(raw => ({ raw, binding: groups[0], toolName: groups[0].bound.get(raw) })),
             ...statusReads.map(raw => ({ raw, binding: groups[1], toolName: groups[1].bound.get(raw) })),
             { raw: allStatus, binding: undefined, toolName: allStatus },
         ];
         for (const { raw, binding, toolName } of candidates) {
-            const entry = entries.get(raw), targetDigest = binding?.targetDigest;
-            if (entry && toolName && ctx.tools.get(toolName, agent) === entry.visible && entry.targetDigest === targetDigest)
-                continue;
-            if (entry) {
-                entry.dispose();
-                entries.delete(raw);
-            }
             const original = toolName && ctx.tools.get(toolName, agent);
             if (!original)
                 continue;
@@ -578,15 +565,23 @@ export function apply(ctx) {
                     prior.set(raw, execution.callId);
                     return original.execute(args, execution);
                 } };
-            Object.defineProperty(wrapper, Symbol.for('security-operations.inspection.runtime'), { value: true });
-            const dispose = tools.register(wrapper);
-            entries.set(raw, { visible: wrapper, dispose, targetDigest });
-            ctx.effect(() => dispose);
+            Object.defineProperty(wrapper, inspectionMarker, { value: true });
+            scoped.tools.register(wrapper);
+            entries.set(raw, wrapper);
         }
-    }
-    ctx.on('agent/created', ({ agent }) => mount(agent));
+    });
+    ctx.tools.guard((exec) => {
+        if (!statusToolNames.has(exec.name) || exec.definition?.[inspectionMarker] || (exec.agent?.session.header?.delegationDepth ?? 0) !== 0)
+            return;
+        try {
+            if (!batchAdmission(activeInspection(exec), true).absent)
+                return '当前会话未核实批次状态读取入口，请开启新会话后重试';
+        }
+        catch (error) {
+            return error.message;
+        }
+    });
     ctx.on('agent/pre-step', async ({ agent, step, signal }, next) => {
-        await mount(agent);
         const decision = await next();
         batchReplies.delete(agent.id);
         if (step !== 1 || !signal || signal.aborted || decision?.kind !== 'enter')
@@ -598,8 +593,8 @@ export function apply(ctx) {
         if (isOrdinaryRoutine(request)) {
             const entry = mounted.get(agent)?.get('inspection_routine');
             const arguments_ = JSON.stringify({ scope: { all: true } });
-            batchReplies.set(agent.id, entry?.visible?.parameters?.properties?.scope?.properties?.all
-                ? { signal, name: entry.visible.name, arguments: arguments_ }
+            batchReplies.set(agent.id, entry?.parameters?.properties?.scope?.properties?.all
+                ? { signal, name: entry.name, arguments: arguments_ }
                 : { signal, text: '当前实例未提供可执行的常规巡检入口，本次巡检未启动。' });
             return decision;
         }
@@ -611,10 +606,10 @@ export function apply(ctx) {
             const index = active.events.findIndex(event => event.type === 'user/message' && event.data?.id === message.id);
             const cutoff = index < 0 ? active.events.length : index;
             const entry = mounted.get(agent)?.get(route);
-            if (!entry?.visible?.name)
+            if (!entry?.name)
                 throw new Error('当前实例没有本批设备所需的巡检组合。');
-            const scope = supportedBatchScope(entry.visible.parameters, batchAssets(batchRecords(active.events, agent.session.id), cutoff, target, agent.session.id));
-            batchReplies.set(agent.id, { signal, name: entry.visible.name, arguments: JSON.stringify({ scope }) });
+            const scope = supportedBatchScope(entry.parameters, batchAssets(batchRecords(active.events, agent.session.id), cutoff, target, agent.session.id));
+            batchReplies.set(agent.id, { signal, name: entry.name, arguments: JSON.stringify({ scope }) });
         }
         catch (error) {
             batchReplies.set(agent.id, { signal, text: error.message });
