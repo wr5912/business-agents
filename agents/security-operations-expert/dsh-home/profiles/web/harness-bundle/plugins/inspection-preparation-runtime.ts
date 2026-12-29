@@ -455,7 +455,7 @@ function readInspectionStatus(original: Value, raw: string, args: Value, exec: V
 }
 
 function ensureStartScope(raw: string, args: Value, parameters: Value, batch: InspectionBatch, userRequested: boolean, request: string) {
-  if (!batch.absent) {
+  if (batch.absent === false) {
     assertBatchScope(raw, parameters, args, batch)
     return
   }
