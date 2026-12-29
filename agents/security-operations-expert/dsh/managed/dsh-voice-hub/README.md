@@ -24,10 +24,10 @@ DSH Web 语音交互插件，npm 包名为 `@aisoc/dsh-voice-hub`。支持语音
 
 ## 安装和配置
 
-要求 Node.js 24.9+、支持 Web Audio 和麦克风权限的浏览器，以及 DSH `0.1.7-rc.2` 或更高版本。开发依赖锁定 DSH `0.1.7-rc.2`，使用 `npm ci --legacy-peer-deps --ignore-scripts` 恢复。常开唤醒会加载随插件提供的浏览器端关键词模型；待机音频只在本机处理，唤醒后才连接 ASR。完整对话需要在 DSH 中配置可用的对话模型凭据。
+使用标准 Runtime 提供的 Node.js 和 `package.json` 声明的 DSH 版本。浏览器须支持 Web Audio，并允许麦克风权限。开发依赖使用 `npm ci --legacy-peer-deps --ignore-scripts` 恢复。常开唤醒会加载随插件提供的浏览器端关键词模型；待机音频只在本机处理，唤醒后才连接 ASR。完整对话需要在 DSH 中配置可用的对话模型凭据。
 
 ```bash
-# 在本 Candidate 的 dsh-voice-hub 目录运行
+# 在 dsh-voice-hub 目录运行
 npm ci --legacy-peer-deps --ignore-scripts
 npm run build
 dsh plugin --profile web add "$PWD" --ignore-scripts
