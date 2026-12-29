@@ -1,13 +1,15 @@
 // 真正的分组、连接和 DSH 工具执行；仅本地知识服务数据为合成夹具，不调用模型或 SOC。
 import assert from 'node:assert/strict'
 import { randomBytes } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createServer } from 'node:http'
+import { createRequire } from 'node:module'
+import { join } from 'node:path'
 import test from 'node:test'
 import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
-import { createSecurityOperationsGuard } from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
-import { nativeMcpRequire, platform, platformIntegration, platformRequire } from '../../../tools/platform-mcp-fixture.mjs'
+import { createSecurityOperationsGuard } from '../dsh/managed/security-operations-guard.mjs'
+import { platform, platformIntegration, platformRequire } from './platform-mcp-fixture.mjs'
 
 const groupId = 'knowledgebase'
 const groupPath = '/hep/mcp/groups/knowledgebase/v2'
@@ -24,7 +26,7 @@ const names = Object.keys(contract)
 
 function knowledgeConnection() {
   const yaml = platformRequire('js-yaml')
-  const seed = yaml.load(readFileSync(new URL('../dsh-home/profiles/web/cordis.patch.yml', import.meta.url), 'utf8'))
+  const seed = yaml.load(readFileSync(new URL('../dsh/managed/web-profile.seed.patch.yml', import.meta.url), 'utf8'))
   const manager = seed.flatMap(row => row.insert ?? []).find(row => row.id === 'mcp-session-manager')
   const matching = manager.config.servers.filter(server => server.id === groupId)
   assert.equal(matching.length, 1)
@@ -44,10 +46,15 @@ test('知识库连接使用一个受管 v2 分组，只声明七个读工具且�
 test('同一 DSH 会话在工具目录不变时读到新增领域，能回查正文和同库 Wiki；拒绝后不返回资料', platformIntegration, async t => {
   const { McpServer, createMcpHandler } = platformRequire('@modelcontextprotocol/server')
   const { toNodeHandler } = platformRequire('@modelcontextprotocol/node')
-  const native = await nativeMcpRequire()
+  const programRoot = process.env.HARNESS_PROGRAM_ROOT
+  const { runtimeRequire } = await import(pathToFileURL(join(programRoot, 'runtime/adapters/dsh-web/src/resolve-runtime.ts')).href)
+  const client = '@deepseek-ai/dsh-mcp-client'
+  const manifest = '/opt/dsh/apps/cli/package.json'
+  // 管理器和测试会话共用原生 MCP 客户端的作用域注册表。
+  const native = createRequire(runtimeRequire(client, existsSync(manifest) ? manifest : undefined).resolve(client))
   const [{ Context }, { SystemPrompt }, { ToolRuntime }, { apply: applyNativeExecutor }, { createScope }] = await Promise.all([
     '@deepseek-ai/cordis', '@deepseek-ai/dsh-system-prompt', '@deepseek-ai/dsh-tools',
-    '@deepseek-ai/dsh-tool-registry-native', '@deepseek-ai/dsh-scope',
+    '@deepseek-ai/dsh-tool-executor-native', '@deepseek-ai/dsh-scope',
   ].map(name => import(pathToFileURL(native.resolve(name)).href)))
   const ctx = new Context()
   const token = randomBytes(32).toString('hex')
@@ -119,7 +126,7 @@ test('同一 DSH 会话在工具目录不变时读到新增领域，能回查正
   await ctx.plugin({ name: 'knowledge-test-web-services', apply(inner) {
     inner.provide('webServer', { register: () => () => {}, publicPath: path => path })
     inner.provide('connection', { requestRejection: () => undefined })
-    new SystemPrompt(inner, SystemPrompt.Config({}))
+    new SystemPrompt(inner, {})
     new ToolRuntime(inner)
     applyNativeExecutor(inner)
   } })
@@ -137,7 +144,7 @@ test('同一 DSH 会话在工具目录不变时读到新增领域，能回查正
   await ctx.serial('agent/created', { agent })
   const publicName = name => `mcp__${groupId}__${name}`
   for (let i = 0; i < 300 && !ctx.tools.get(publicName('wiki_index'), agent); i++) await delay(10)
-  const catalog = () => ctx.tools.getAll(agent).map(tool => tool.name).filter(name => name.startsWith(`mcp__${groupId}__`)).sort()
+  const catalog = () => ctx.tools.schemas(agent).map(tool => tool.name).filter(name => name.startsWith(`mcp__${groupId}__`)).sort()
   const initialCatalog = catalog()
   assert.deepEqual(initialCatalog, names.map(publicName).sort())
   assert.equal(ctx.tools.get(publicName('ask'), agent), undefined)

@@ -1,0 +1,2 @@
+change_id,source,change_type,old_value,new_value,affected_requirements,affected_sections,affected_evidence,approval,status
+CHG-001,amendment-01.md,补遗,10000并发,15000并发,REQ-006,3.2;5.1,E-004,待审批,待处理
