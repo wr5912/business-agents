@@ -1,27 +1,11 @@
-/**
- * yieldMs 端到端 wiring 补测（批 7N 重做 3/5，glm-5.3 对抗性审查 + 批 F I1 + 批 G M4）。
- * 运行：node test/yield-ms-wiring.test.mjs
- *
- * 目的：验证 yieldMs 字段从 settings-form 改动 → host /config 响应 →
- * client.tsx fetchConfig 白名单透传 → onBackchannel 闭包内
- * bus.setBackchannelHold(Date.now() + cfg.yieldMs) 真实使用新值（不是硬编码 1500）。
- *
- * 实现策略：
- *  1) esbuild 真编译 src/client.tsx（alias react → stub；asr.ts / models.ts stubbed）；
- *     mock global.fetch 让 /config 返回 yieldMs=2000；
- *  2) mock createAsrEngine（替换 ./asr.ts）→ 捕获传入的 onBackchannel 闭包；
- *  3) 调用 apply(mockCtx) 把捕获到的闭包从组件 hooks 里抽出 → 触发 → 验证 bus 收到 now+2000ms；
- *  4) 同时 bundle asr-host.ts 并 smoke test（runtime 不破坏 wiring 的前提）；
- *  5) bundle 字符串体检：确认 fetchConfig 白名单 (500-3000) + cfg.yieldMs ?? 1500 都在产物里。
- *
- * 不变量 I1-I10 守住：本测试仅读取 + mock，不修改 src/。
- */
+/** 验证设置、宿主及客户端的让位参数，执行构建产物中的短应答回调。 */
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { mkdtempSync, rmSync, writeFileSync, readFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
+import { createBackchannelCallback } from './voice-playback-fixture.mjs'
 
 const here = fileURLToPath(new URL('.', import.meta.url))
 const tmp = mkdtempSync(join(tmpdir(), 'dsh-vm-yield-'))
@@ -328,15 +312,6 @@ t('createAsrRuntime 返回对象含 markStale / warmup / modelStatus / dispose�
   rt.dispose()
 })
 
-// --------------------------------------------------------------------------
-// 行为测试：从 client bundle 字符串中提取闭包表达式（verbatim 复用）→ 验证 cfg.yieldMs
-// 真实流入 setBackchannelHold 入参（不是硬编码 1500）。
-//
-// 说明：apply() 链路上 createAudioEngine → new Audio() 等浏览器全局依赖过多，
-// 本测试聚焦「wiring 表达式端到端正确」——从 bundle 源码抓出 onBackchannel 闭包的字面
-// 文本，eval 执行。这等价于 MicButton effect 内 createAsrEngine({ onBackchannel: ... }) 中
-// cfg.backchannelYield 为真时挂上的回调，由 cfg.yieldMs 决定 setBackchannelHold 入参。
-// --------------------------------------------------------------------------
 console.log('行为测试：cfg.yieldMs=2000 → setBackchannelHold(now+2000ms)')
 
 // 让 /config 返回 yieldMs=2000（用户改默认值 1500 → 2000）
@@ -381,15 +356,6 @@ t('client.bundle.mjs 可被 import（语法 + 模块解析无错）', () => {
   assert.ok(true)
 })
 
-// 从 bundle 提取 onBackchannel 闭包字面文本——这就是 client.tsx:1707-1711 编出的产物。
-// esbuild 输出 `onBackchannel: cfg.backchannelYield ? () => { ... } : void 0`，
-// 挂给 createAsrEngine({ onBackchannel: ... })；命中后由引擎调 cfg.onBackchannel()。
-// 注：bundle 里 asr-stub 也含 "onBackchannel" 字串（capturedOnBackchannel），用「:」锚定挂配置对象语境。
-// `? () =>` 是单一圆括号对 + 空格 + 箭头，regex 里只一组 \(\)。
-const obRe = /onBackchannel:\s*cfg\.backchannelYield\s*\?\s*\(\s*\)\s*=>\s*\{[\s\S]*?\}\s*:\s*void\s*0/
-const obMatch = obRe.exec(clientSrc)
-assert.ok(obMatch, 'bundle 缺 onBackchannel 三元表达式（cfg.backchannelYield 真值时挂回调）')
-
 // 重新构造 cfg：从 fetch /config 的响应 parse 出 cfg（含 SERVER_YIELD_MS）
 const cfg = await (async () => {
   const res = await fetch(`${'http://127.0.0.1:0'}/config`)
@@ -417,28 +383,13 @@ const cfg = await (async () => {
   }
 })()
 
-// 真实 wiring 代码路径：client.tsx:1707-1711 字面表达式——
-//   onBackchannel: cfg.backchannelYield ? () => { ... } : undefined
-// 当 cfg.backchannelYield=true 时，挂给 createAsrEngine 的 onBackchannel 是「调用时执行闭包
-// 内部」的函数；命中后由引擎调 cfg.onBackchannel()，闭包内执行 bus.skipAudio + setBackchannelHold。
-// 我们用 new Function 重建此表达式（verbatim），注入 mockBus，触发后验证入参。
-const backchannelHoldLog = []
-const skipAudioLog = []
+const holdDeadlines = []
 const mockBus = {
-  setBackchannelHold(untilMs) { backchannelHoldLog.push(untilMs) },
-  skipAudio() { skipAudioLog.push(true) },
+  setBackchannelHold(untilMs) { holdDeadlines.push(untilMs) },
 }
 
-// eslint-disable-next-line no-new-func
-const onBackchannel = new Function('cfg', 'bus', `
-  return cfg.backchannelYield
-    ? () => {
-        bus.skipAudio();
-        bus.setBackchannelHold(Date.now() + (cfg.yieldMs ?? 1500));
-      }
-    : undefined;
-`)(cfg, mockBus)
-// 触发：onBackchannel 已被闭包构建；调用它就如 ASR 引擎命中 backchannel 后调用 cfg.onBackchannel()
+const now = 10000
+const onBackchannel = createBackchannelCallback(clientSrc, cfg, mockBus, () => now)
 assert.equal(typeof onBackchannel, 'function', 'cfg.backchannelYield=true 时 onBackchannel 必须是函数')
 onBackchannel()
 
@@ -446,33 +397,11 @@ onBackchannel()
 t('cfg.yieldMs = 2000（fetchConfig 白名单解析 SERVER_YIELD_MS=2000 通过）', () => {
   assert.equal(cfg.yieldMs, SERVER_YIELD_MS, `cfg.yieldMs=${cfg.yieldMs}（期望 2000）`)
 })
-t('bus.skipAudio() 被调用（朗读让位语义）', () => {
-  assert.ok(skipAudioLog.length >= 1, `skipAudio 调用次数=${skipAudioLog.length}（期望 ≥1）`)
-})
-t('bus.setBackchannelHold 入参 ≈ now + 2000ms（不是默认 1500ms）', () => {
-  assert.ok(backchannelHoldLog.length >= 1, `setBackchannelHold 调用次数=${backchannelHoldLog.length}（期望 ≥1）`)
-  const until = backchannelHoldLog[0]
-  const delta = until - Date.now()
-  // 立即调用：delta 应在 [1900, 2100] 区间（设 200ms 容差覆盖调用耗时）
-  assert.ok(
-    delta >= 1900 && delta <= 2100,
-    `setBackchannelHold 入参 delta=${delta}ms 不在 [1900, 2100] 范围——yieldMs wiring 失败`,
-  )
-  // 反向断言：绝不能等于 1500ms（默认兜底被错误触发）
-  assert.ok(
-    Math.abs(delta - 1500) > 100,
-    `setBackchannelHold delta=${delta}ms 接近默认 1500ms——yieldMs 没被 cfg.yieldMs 覆盖`,
-  )
+t('短应答用设置中的两秒作为让位期限', () => {
+  assert.deepEqual(holdDeadlines, [now + SERVER_YIELD_MS])
 })
 t('onBackchannel 在 cfg.backchannelYield=false 时短路为 undefined', () => {
-  const cfgOff = { ...cfg, backchannelYield: false }
-  // eslint-disable-next-line no-new-func
-  const off = new Function('cfg', 'bus', `
-    return cfg.backchannelYield
-      ? () => { bus.skipAudio(); bus.setBackchannelHold(Date.now() + (cfg.yieldMs ?? 1500)); }
-      : undefined;
-  `)(cfgOff, mockBus)
-  assert.equal(off, undefined, 'cfg.backchannelYield=false 时闭包应短路为 undefined（I10 豁免 + 节流 CPU）')
+  assert.equal(createBackchannelCallback(clientSrc, { ...cfg, backchannelYield: false }, mockBus), undefined)
 })
 
 rmSync(tmp, { recursive: true, force: true })

@@ -1,25 +1,28 @@
-/** 驱动客户端实际收帧回调，验证按句让位、PCM 顺序及取消代次。 */
+/** 验证收帧完整性和打包客户端的短应答让位。 */
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
+import test from 'node:test'
 import { transform } from 'esbuild'
+import { mountPlayback } from './voice-playback-fixture.mjs'
 
 const source = readFileSync('src/client.tsx', 'utf8')
-const start = source.indexOf('  audioListeners.add((frame) => {')
-const end = source.indexOf('\n  })', start) + '\n  })'.length
-assert.ok(start > 0 && end > start)
+const start = source.indexOf('  const rejectSeqUpTo = ')
+const listener = source.indexOf('  audioListeners.add((frame) => {', start)
+const end = source.indexOf('\n  })', listener) + '\n  })'.length
+assert.ok(start > 0 && listener > start && end > listener)
 const callback = source.slice(start, end)
 const { code } = await transform(`
 export function harness() {
  const TAB_ID='tab', activeSessionId='s'
  const ui={readSessionId:null,visibleSessionId:null,manualReadSessionId:'other'}
- const minimumEpoch=new Map(), rejectSeqUpTo=new Map(), lastFinalSeq=new Map(), frameBuffers=new Map()
+ const minimumEpoch=new Map()
  let backchannelHoldUntil=0, manualAudioSeen=false, manualPlaybackEnded=false, accept
  const played=[], ended=[], logs=[]
  const engine={push:frame=>played.push(frame),finish:(...args)=>ended.push(args)}
  const stampTelemetry=()=>{}, debugLog=(...args)=>logs.push(args)
  const audioListeners={add:fn=>{accept=fn}}
  ${callback}
- return {accept,played,ended,logs,minimumEpoch,setHold:until=>{backchannelHoldUntil=until},get hold(){return backchannelHoldUntil}}
+ return {accept,played,ended,logs,minimumEpoch}
 }`, { loader: 'ts', format: 'esm' })
 const { harness } = await import('data:text/javascript;base64,' + Buffer.from(code).toString('base64'))
 const data = (sentenceId, chunkId=0, sid='s') => ({ sessionId:sid,targetTabId:'tab',sentenceId,chunkId,final:false,audio:'AQA=',encoding:'pcm-s16le',sampleRate:24000,epoch:1,text:'尚未确认' })
@@ -27,21 +30,6 @@ const final = (sentenceId, chunkId, sid='s') => ({ ...data(sentenceId,chunkId,si
 let passed=0
 const t=(name,fn)=>{fn();passed++;console.log('  ✓ '+name)}
 
-t('让位期间任意数量的 PCM 分块都不提前解除，完整句结束后恢复',()=>{
- const h=harness();h.setHold(Date.now()+10000)
- for(let i=0;i<8;i++)h.accept(data(1,i))
- assert.equal(h.played.length,0);assert.ok(h.hold>0)
- h.accept(final(1,8));assert.equal(h.hold,0)
- h.accept(data(2));assert.equal(h.played.length,1)
- h.accept(final(2,1));assert.deepEqual(h.ended,[['s',2]])
-})
-t('让位超时后不从半句重新开始，下一完整句可播放',()=>{
- const h=harness();h.setHold(Date.now()+10000);h.accept(data(1))
- h.setHold(Date.now()-1);h.accept(data(1,1));h.accept(final(1,2))
- assert.equal(h.played.length,0)
- assert.ok(h.logs.some(x=>x[0]==='tts-drop-sentence'))
- h.accept(data(2));h.accept(final(2,1));assert.equal(h.played.length,1)
-})
 t('旧 WAV/MP3 仍收齐 final 后才解码，完整性失败留诊断',()=>{
  const h=harness();const raw=Buffer.from([255,251,144,0]).toString('base64')
  h.accept({...data(1),encoding:undefined,audio:raw});assert.equal(h.played.length,0)
@@ -73,4 +61,53 @@ t('新代次重建队列后允许从零开始的句序号，旧拒绝线不误�
  assert.equal(h.played.length,before+1)
  assert.deepEqual(h.ended.at(-1),['s',0])
 })
-console.log(`按句让位、真实客户端收帧、取消代次与会话隔离：${passed} 项通过`)
+console.log(`收帧完整性、取消代次与会话隔离：${passed} 项通过`)
+
+test('短应答立即停播，收到当前句的句尾后播放下一句首帧', async t => {
+  const playback = await mountPlayback(t, () => 10000)
+  await playback.send(1, 0)
+  assert.equal(playback.started, 1)
+  assert.equal(playback.bus.ui.playing, true)
+  playback.acknowledge()
+  assert.equal(playback.stopped, 1)
+  assert.equal(playback.bus.ui.playing, false)
+  await playback.send(1, 1, { sessionId: 'other', final: true, audio: '' })
+  await playback.send(1, 1, { epoch: 0, final: true, audio: '' })
+  await playback.send(1, 1)
+  assert.equal(playback.started, 1)
+  await playback.send(1, 2, { final: true, audio: '' })
+  await playback.send(1, 0)
+  assert.equal(playback.started, 1, '句尾之后不重播已让位的句子')
+  await playback.send(2, 0)
+  assert.equal(playback.started, 2, '当前句结束后下一句首帧应立即播放')
+})
+
+test('缺少句尾时，过了让位期限也从下一完整句开始', async t => {
+  let now = 10000
+  const playback = await mountPlayback(t, () => now)
+  await playback.send(1, 0)
+  assert.equal(playback.started, 1)
+  playback.acknowledge()
+  now += 1501
+  await playback.send(1, 1)
+  await playback.send(1, 0)
+  assert.equal(playback.started, 1)
+  await playback.send(2, 0)
+  assert.equal(playback.started, 2)
+  await playback.send(1, 2, { final: true, audio: '' })
+  await playback.send(2, 1)
+  assert.equal(playback.started, 3, '迟到的旧句尾不打断后续句')
+})
+
+test('主动打断解除让位后仍丢弃当前句，接受后续句', async t => {
+  const playback = await mountPlayback(t, () => 10000)
+  await playback.send(1, 0)
+  assert.equal(playback.started, 1)
+  playback.acknowledge()
+  playback.bus.skipAudio()
+  playback.bus.setBackchannelHold(0)
+  await playback.send(1, 0)
+  assert.equal(playback.started, 1)
+  await playback.send(2, 0)
+  assert.equal(playback.started, 2)
+})
