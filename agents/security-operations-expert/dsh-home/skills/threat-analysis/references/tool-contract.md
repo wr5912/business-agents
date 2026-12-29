@@ -134,8 +134,8 @@
 | `verdict`、`primary_result`、`confidence_score`、`summary` | 四项结构必填。分别使用「真实告警／误报／可疑」、「支持／反驳／证据不足」、0 到 1 的数值、覆盖整案关键事实和缺口的中文摘要。枚举各选一项；摘要范围按正文。 |
 | `facts` | 每条为 `{ref, text}`，优先保留最能支撑结论的事实，最多 8 条，同一 `ref` 不重复。 |
 | `claims`、`counter` | 分别填 `{claim, refs, weight}` 和 `{claim, fact, ref}`；前者写证据支持的主张，后者写直接反证。只用本案 `evidence_references` 的编号，编排补足来源、字段路径和原值。 |
-| `path`、`chain_stage`、`chain_support_refs` | 路径节点用 `{description, refs}`。链阶段无法确认填 `null`。链支持可引用路径外证据，无适用证据填 `[]`。`facts`、`path`、`chain_support_refs` 合计最多引用 8 个不同编号，重复编号跨字段只算一个。 |
-| `secondary` | 填写 `type`（具体行为）和 `description`（观察、判断依据和何以独立），把直接证据放在描述该发现的同一条 `claims[].refs`；仅当已发现的工具声明支持 `secondary.evidence_refs` 时，还要填写其中直接支持该发现的 1–6 个不同的同案冻结编号，至少一项来自关联图、终端明细或威胁情报，不能只引用规则名、标签或结论。未达到正文门槛时，首次提交直接省略该项，仍保留与整案有关的观察事实。 |
+| `path`、`chain_stage`、`chain_support_refs` | 路径节点用 `{description, refs}`。逐项核对引用对应主体、轮次、动作和所称结果。缺少对应编号时缩小描述范围。链阶段无法确认填 `null`。链支持可引用路径外证据，无适用证据填 `[]`。`facts`、`path`、`chain_support_refs` 合计最多引用 8 个不同编号，重复编号跨字段只算一个。 |
+| `secondary` | `type` 写简短的攻击类型名称，`description` 写本案观察到的行为、结果和独立判断依据。用 `evidence_refs` 列出 1–6 个直接支持该发现的同案冻结编号，至少一项来自关联图、终端明细或威胁情报。描述该发现的同一条 `claims[].refs` 须覆盖全部直接引用。只有达到正文门槛时才填写，省略时保留相关事实并按正文复核整案定性。 |
 | `attack_stage`、`technique`、`technique_name` | 总体阶段和主要观察行为的技术编号、名称；与 `secondary` 同级。 |
 | `uncertainty`、`next_steps` | 前者说明缺口和影响；判为误报时，若置信度低于 0.60 或证据的 `data_completeness` 低于 1，则须填写。后者每项为 `{technique, technique_name, description}`，按正文的定性条件填写。 |
 | `actions` | 每条只填 `{action, target_ref, reason, priority}`，将本案 `target_references` 中合适目标的 `ref` 填入 `target_ref`，`priority` 取 `P1`、`P2` 或 `P3`。编排用该编号还原正式结果的 `recommended_actions[].target`：至少有 `ip` 或 `asset_id`，只保留已知的 `host_name`、`ip`、`port`、`asset_id`，不留空、不补造。 |
