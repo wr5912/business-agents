@@ -1,2 +1,0 @@
-evidence_id,name,source_file,version,locator,scope,valid_until,owner,trust_level,allowed_claims,forbidden_claims,status
-E-001,平台总体架构,product-capability.md,v1,p1-p4,当前平台版本,,技术负责人,已核验,"模块化架构、统一接入","行业全部系统已支持",可用

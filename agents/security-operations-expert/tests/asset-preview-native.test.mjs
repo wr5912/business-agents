@@ -1,3 +1,4 @@
+import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import assert from 'node:assert/strict'
 import {createHash, randomUUID} from 'node:crypto'
 import {readFile} from 'node:fs/promises'
@@ -6,16 +7,17 @@ import test from 'node:test'
 import {Context} from '@deepseek-ai/cordis'
 import {SystemPrompt} from '@deepseek-ai/dsh-system-prompt'
 import {ToolRuntime} from '@deepseek-ai/dsh-tools'
-import {apply as applyNative} from '@deepseek-ai/dsh-tool-executor-native'
+import {ToolStep} from '@deepseek-ai/dsh-tools/pipeline'
+import {apply as applyNative} from '@deepseek-ai/dsh-tool-registry-native'
 import {createScope} from '@deepseek-ai/dsh-scope'
 import {createMcpToolDefinition} from '@deepseek-ai/dsh-mcp-client'
 import {isolateAssetState} from './asset-test-state.mjs'
 import {assetWorkbookBytes} from './asset-xlsx-fixture.mjs'
-import {apply as applyGuard, inject as injectGuard} from '../dsh/managed/security-operations-guard.mjs'
+import {apply as applyGuard, inject as injectGuard} from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
 
 await isolateAssetState()
 const {apply, inject, GROUP_ID, latestShowUi, htmlMatchesPreview, priorPreview, normalizeTaskId} =
-  await import(process.env.ASSET_RUNTIME_PATH || '../dsh/managed/asset-onboarding-runtime.mjs')
+  await import(process.env.ASSET_RUNTIME_PATH || '../dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.mjs')
 
 async function fixture(t, {denied = false, showError = false, withoutUi = false, showStatus = 'presented', wrongUiId = false, discovery, omitInitialDiscovery = false, inventorySnapshot, taskContract = {type: 'string'}, query, start, replay, compositionReplies = {}, inventory = {}, direct, attachmentStream} = {}) {
   const sid = replay?.header.id ?? 'session-asset-native-' + randomUUID(), evidence = 'b'.repeat(64)
@@ -38,15 +40,23 @@ async function fixture(t, {denied = false, showError = false, withoutUi = false,
     header: replay?.header ?? {id: sid, version: 4, createdAt: 0, isSeeded: false, delegationDepth: 0},
     snapshotEvents: () => events}}
   const services = await ctx.plugin({name: 'asset-native-fixture', apply(inner) {
-    new SystemPrompt(inner, {})
+    new SystemPrompt(inner, SystemPrompt.Config({}))
     new ToolRuntime(inner); applyNative(inner)
     if (attachmentStream) inner.provide('attachments', {readFileStream: attachmentStream})
+    inner.provide('businessCompositionResults', {supports: group => group === GROUP_ID, async read({groupId, runId, kind, artifactId}) {
+      assert.equal(groupId, GROUP_ID)
+      const name = 'get_composition_' + kind
+      reads.push(name)
+      const reply = compositionReplies[name]
+      const result = typeof reply === 'function' ? reply({run_id: runId, ...(artifactId && {artifactId})}) : reply
+      return {structuredContent: {ok: true, result}}
+    }})
     inner.provide('mcpSessionManager', {
       ...(direct && {
         resolveTool(group, name) { return !direct.nativeOnly && group === GROUP_ID && name === 'discover_assets' ? direct.name : undefined },
         ...(direct.nativeOnly && {currentGroup(group, version) { return group === GROUP_ID && version === 2 ? {targetDigest: 'a'.repeat(64)} : undefined }}),
       }),
-      async listGroupTools() { return {tools: [...Object.keys(compositionReplies).map(name => ({
+      async listGroupTools() { return {tools: [...Object.keys(compositionReplies).filter(name => name === 'discover_assets').map(name => ({
         name, _meta: {'io.deepseek.dsh/mcp-group-tool': {serverId: 'platform-compositions', sourceName: name, kind: 'tool'}},
       })), ...(query ? [false, true].map(scope => ({
         name: scope ? 'get_soc_discovery_tasks_scope' : 'get_soc_discovery_tasks_by_task_id',
@@ -58,16 +68,10 @@ async function fixture(t, {denied = false, showError = false, withoutUi = false,
         inputSchema: {type: 'object', properties: {taskId: taskContract}},
         _meta: {'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'start_soc_discovery_tasks', kind: 'tool'}},
       }] : []), {name: 'list_soc_asset', inputSchema: {type: 'object', properties: {deptId: {type: 'integer'}}}, _meta: {
-        'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'list_soc_asset', kind: 'tool'},
+        'io.deepseek.dsh/mcp-group-tool': {serverId: 'ai-soc-master', sourceName: 'list_soc_asset', kind: 'tool', httpOperation: {method: 'GET', path: '/soc/asset/list'}},
       }}], _meta: {'io.deepseek.dsh/mcp-group-target': {version: 2, digest: 'a'.repeat(64)}}} },
       async callGroupTool(_group, _version, name, args, _meta, exec) {
-        if (Object.hasOwn(compositionReplies, name)) {
-          assert.notEqual(name, 'discover_assets', 'Continuing must not start a second scope')
-          reads.push(name)
-          const reply = compositionReplies[name]
-          const result = typeof reply === 'function' ? reply(args) : reply
-          return {structuredContent: {ok: true, result}}
-        }
+        assert.ok(!name.startsWith('get_composition_'), '管理查询不能通过公开组调用')
         if (query && name.startsWith('get_soc_discovery_tasks')) {
           const scope = name.endsWith('_scope'), path = `/soc/discovery/tasks/{taskId}${scope ? '/scope' : ''}`
           const uri = `mcp-group:/${GROUP_ID}/ai-soc-master/t/${Buffer.from(path).toString('base64url')}?taskId=${args.taskId}`
@@ -142,7 +146,7 @@ async function fixture(t, {denied = false, showError = false, withoutUi = false,
     },
     async stream() {
       const chunks = []
-      for await (const chunk of ctx.waterfall('llm/stream', {sessionId: sid, signal: controller.signal}, async function* () {
+      for await (const chunk of ctx.waterfall('llm/stream', markAgentLoopRequest({sessionId: sid, signal: controller.signal}), async function* () {
         modelCalls++
         yield {type: 'text-delta', text: '| 序号 | IP | 部署形态 |\n| 1 | 192.0.2.1 | |\n可以直接确认。'}
       })) chunks.push(chunk)
@@ -150,13 +154,10 @@ async function fixture(t, {denied = false, showError = false, withoutUi = false,
     },
     async execute(args = {action: 'preview', source: {kind: 'discovery', evidence_id: evidence},
       assets: [{ip: '192.0.2.1', hostname: '真实字段', findingId}]}, id = 'asset-native-preview', tool = 'asset_onboarding') {
-    const toolSet = await ctx.tools.resolve({agent, signal: controller.signal,
-      modelSelection: {provider: 'offline', model: 'fixture'}})
-    try {
-      return await ctx.tools.execute({agent, signal: controller.signal, toolSet, calls: [{
-        id, name: tool, arguments: JSON.stringify(args),
-      }]})
-    } finally {toolSet.dispose()}
+    const toolStep = ToolStep.capture(ctx.tools, agent)
+    return ctx.tools.execute({agent, signal: controller.signal, toolStep, calls: [{
+      id, name: tool, arguments: JSON.stringify(args),
+    }]})
   }}
 }
 
@@ -535,9 +536,9 @@ test('asset preview renders its fixed template through the real SDK 2.2 nested p
   assert.equal(f.definition.output.presentationMeta({}, {kind: 'status', local_entry_loaded: true}), null)
   const visible = JSON.parse(f.definition.output.render({}, result.value)[0].text)
   assert.equal(visible.presentation.native_card, true); assert.equal(visible.presentation.html, undefined)
-  assert.equal(f.nested[0].parent, f.roots[0].token)
+  assert.equal(f.nested[0].parent.token, f.roots[0].token)
   assert.equal(f.nested[0].rootCallId, f.roots[0].rootCallId)
-  assert.equal(f.nested[0].toolSet, f.roots[0].toolSet)
+  assert.equal(f.nested[0].toolStep, f.roots[0].toolStep)
   assert.equal(f.nested[0].agent, f.roots[0].agent)
   assert.equal(f.nested[0].signal.aborted, false)
   assert.deepEqual(batch.additionalContexts.map(context => context.id), ['asset-ui-context'])
@@ -780,6 +781,7 @@ test('原发现运行经原生 SDK 续查，交付待纳管候选和范围内已
         return { total: 2, rows: [registered, outside] }
       },
       compositionReplies: {
+        discover_assets: null,
         get_composition_run(args) {
           assert.deepEqual(args, {run_id: runId})
           return {run_id: runId, composition_id: 'asset-discovery', status: 'completed',
@@ -917,10 +919,15 @@ test('继续查询在候选就绪时也只返回状态', async t => {
 })
 
 test('候选明细超过预算时继续查询仍以确定性状态结束', async t => {
-  const f = await fixture(t, {discovery: accepted(queryTask), query(id, scope) {
-    const snapshot = taskSnapshot(id, scope, {ready: true})
-    if (!scope) snapshot.findings = Array.from({length: 800}, (_, index) =>
-      ({...snapshot.findings[0], findingId: String(index + 1), suggestName: 'a'.repeat(250)}))
+  const range = '192.0.2.1-192.0.5.32'
+  const f = await fixture(t, {discovery: {...accepted(queryTask), ranges: range}, query(id, scope) {
+    const snapshot = taskSnapshot(id, scope, {ready: true, range})
+    if (scope) return {...snapshot, scanTargetCount: 800, managedSkipped: 0}
+    Object.assign(snapshot.task, {total: 800, doneCount: 800, unreachableCount: 0})
+    snapshot.findings = Array.from({length: 800}, (_, index) => ({
+      ...snapshot.findings[0], ip: `192.0.${2 + ((index + 1) >> 8)}.${(index + 1) & 255}`,
+      findingId: String(index + 1), suggestName: 'a'.repeat(250),
+    }))
     return snapshot
   }})
   await f.enterStep({turn: 2, step: 1, messages: [f.appendUser('继续查询')]})

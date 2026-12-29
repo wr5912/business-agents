@@ -1,0 +1,8 @@
+schema_version: '2.0'
+agent:
+  id: sample-agent
+  name: 示例助手
+loadable_assets:
+  home: dsh
+  profile: web
+  preset_id: sample-agent
