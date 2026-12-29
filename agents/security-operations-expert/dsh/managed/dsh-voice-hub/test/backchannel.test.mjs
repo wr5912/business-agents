@@ -1,14 +1,4 @@
-/**
- * Backchannel 让位语义单测（批 5 / ADR-0008 Phase 1）。
- * 运行：node test/backchannel.test.mjs
- *
- * 覆盖 §7.3 词表 ~12 例 + hold 窗口 3 例：
- *   matchBackchannel 词表正/负例 + 整段匹配 + 长度边界 + 与 wakeWord 区别
- *   hold 丢帧逻辑（mock audioListeners callback）
- *
- * matchBackchannel 通过 esbuild bundle asr.ts 提取（asr.ts 顶层模块函数可独立测试；
- * bundle: true + 标记未使用 import 为 external 解决 native worker_threads 等依赖）。
- */
+/** 验证短应答词表与归一化。让位后的收帧和播放由 hold-clear.test.mjs 验证。 */
 import assert from 'node:assert/strict'
 import { build } from 'esbuild'
 import { mkdtempSync, rmSync } from 'node:fs'
@@ -93,44 +83,6 @@ t('backchannel: 整段匹配——"嗯" 命中（仅 1 字符）', () => {
 })
 t('backchannel: 整段匹配——"嗯你好" 长度 3 但不在词表 → 不命中', () => {
   assert.equal(matchBackchannel('嗯你好'), false)
-})
-
-console.log('hold 窗口逻辑（mock audioListeners + backchannelHoldUntilRef）')
-function makeFrameCallback(holdRef) {
-  return (frame) => {
-    if (frame.sessionId !== 'active') return
-    if (holdRef.current && Date.now() < holdRef.current) return
-    return frame
-  }
-}
-
-t('hold 窗口外（过期）→ 帧通过守卫', () => {
-  const holdRef = { current: 0 }
-  const cb = makeFrameCallback(holdRef)
-  const result = cb({ sessionId: 'active' })
-  assert.deepEqual(result, { sessionId: 'active' }, 'hold=0 时不应丢帧')
-})
-
-t('hold 窗口内（1500ms 未到期）→ 帧被丢弃', () => {
-  const holdRef = { current: Date.now() + 1000 }
-  const cb = makeFrameCallback(holdRef)
-  const result = cb({ sessionId: 'active' })
-  assert.equal(result, undefined, 'hold 未到期时帧应被丢（无返回值 = 丢帧）')
-})
-
-t('sessionId 不匹配 → 直接 return，与 hold 无关', () => {
-  const holdRef = { current: Date.now() + 1000 }
-  const cb = makeFrameCallback(holdRef)
-  const result = cb({ sessionId: 'other' })
-  assert.equal(result, undefined, 'sessionId 不匹配 = 旧 sessionId 帧丢弃（已有逻辑）')
-})
-
-t('hardBreak 清 hold 后帧立即恢复（模拟：hardBreak 路径 backchannelHoldUntilRef.current = 0）', () => {
-  const holdRef = { current: Date.now() + 1000 }
-  holdRef.current = 0 // 模拟 hardBreak
-  const cb = makeFrameCallback(holdRef)
-  const result = cb({ sessionId: 'active' })
-  assert.deepEqual(result, { sessionId: 'active' }, 'hardBreak 清 hold 后帧恢复通过')
 })
 
 console.log(`\nbackchannel：${passed} 项通过`)

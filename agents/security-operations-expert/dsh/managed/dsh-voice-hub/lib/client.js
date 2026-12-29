@@ -46465,7 +46465,7 @@ var TELEMETRY_VIEW = [
   { stage: "first-tts-chunk", key: "telFirstChunk" },
   { stage: "first-audio-played", key: "telFirstPlayed" }
 ];
-var BUILD_TAG = "0.0.3+62e9b8d-dirty";
+var BUILD_TAG = "0.0.3+df5e5d4-dirty";
 var TELEMETRY_FLAG = "dsh-voice-mode.telemetry";
 var telemetryEnabled = typeof localStorage !== "undefined" && localStorage.getItem(TELEMETRY_FLAG) === "1";
 console.log("[dsh-voice] \u63D2\u4EF6\u6784\u5EFA\u7248\u672C\uFF1A" + BUILD_TAG);
@@ -47410,6 +47410,10 @@ function createVoiceBus(basePath = BASE_PATH, ctx) {
   const rejectSeqUpTo = /* @__PURE__ */ new Map();
   const lastFinalSeq = /* @__PURE__ */ new Map();
   const frameBuffers = /* @__PURE__ */ new Map();
+  const discardFramesThrough = (sessionId, sentenceId) => {
+    rejectSeqUpTo.set(sessionId, Math.max(rejectSeqUpTo.get(sessionId) ?? -1, sentenceId));
+    frameBuffers.delete(sessionId);
+  };
   audioListeners.add((frame) => {
     if (frame.targetTabId !== TAB_ID || frame.sessionId !== activeSessionId && frame.sessionId !== ui.readSessionId && frame.sessionId !== ui.visibleSessionId && frame.sessionId !== ui.manualReadSessionId) return;
     if (frame.epoch !== void 0) {
@@ -47424,9 +47428,17 @@ function createVoiceBus(basePath = BASE_PATH, ctx) {
     }
     const rejectLine = rejectSeqUpTo.get(frame.sessionId);
     if (rejectLine !== void 0 && frame.sentenceId <= rejectLine) return;
-    if (backchannelHoldUntil && Date.now() < backchannelHoldUntil) {
-      if (frame.final) backchannelHoldUntil = 0;
-      return;
+    if (backchannelHoldUntil) {
+      const pending = frameBuffers.get(frame.sessionId);
+      if (pending && frame.sentenceId < pending.sentenceId) return;
+      if (frame.final) {
+        backchannelHoldUntil = 0;
+        discardFramesThrough(frame.sessionId, frame.sentenceId);
+        return;
+      }
+      if (Date.now() < backchannelHoldUntil || frame.chunkId !== 0 || frame.sentenceId === pending?.sentenceId) return;
+      backchannelHoldUntil = 0;
+      if (pending) discardFramesThrough(frame.sessionId, pending.sentenceId);
     }
     stampTelemetry("first-tts-chunk");
     if (frame.chunkId === 0) debugLog("summary-first-audio-chunk", {
@@ -47441,8 +47453,7 @@ function createVoiceBus(basePath = BASE_PATH, ctx) {
     }
     const drop = () => {
       engine.finish(frame.sessionId, frame.sentenceId, true);
-      frameBuffers.delete(frame.sessionId);
-      rejectSeqUpTo.set(frame.sessionId, Math.max(rejectSeqUpTo.get(frame.sessionId) ?? -1, frame.sentenceId));
+      discardFramesThrough(frame.sessionId, frame.sentenceId);
       debugLog("tts-drop-sentence", { sessionId: frame.sessionId, sentenceId: frame.sentenceId, got: frame.chunkId, have: buffer.count });
     };
     if (frame.failed || frame.chunkId !== buffer.count) {
@@ -47517,18 +47528,20 @@ function createVoiceBus(basePath = BASE_PATH, ctx) {
     }
     buffer.count++;
   });
-  const doSkipAudio = (sidArg) => {
-    const sid = sidArg ?? activeSessionId;
-    if (sid) {
-      rejectSeqUpTo.set(sid, Math.max(lastFinalSeq.get(sid) ?? -1, frameBuffers.get(sid)?.sentenceId ?? -1));
-    }
-    if (sid) frameBuffers.delete(sid);
+  const pauseAudio = () => {
     summaryReceivedAt.clear();
     refActive = false;
     refChunks.length = 0;
     refTotal = 0;
     engine.skip();
     playingEndAt = 0;
+  };
+  const doSkipAudio = (sidArg) => {
+    const sid = sidArg ?? activeSessionId;
+    if (sid) {
+      discardFramesThrough(sid, Math.max(lastFinalSeq.get(sid) ?? -1, frameBuffers.get(sid)?.sentenceId ?? -1));
+    }
+    pauseAudio();
   };
   return {
     get activeSessionId() {
@@ -47652,6 +47665,7 @@ function createVoiceBus(basePath = BASE_PATH, ctx) {
     },
     setBackchannelHold(untilMs) {
       backchannelHoldUntil = untilMs;
+      if (untilMs > 0) pauseAudio();
     },
     skipAudio() {
       doSkipAudio();
@@ -48188,11 +48202,8 @@ function MicButton({
               bus.setUi({ boot: { ...bus.ui.boot, bargeInMode }, bargeInDetectFallback: !on2 });
             }
           },
-          // 批 5 / ADR-0008 Phase 1：backchannel 命中回调——
-          //   立即 skipAudio 终止当前朗读 + 置 cfg.yieldMs hold 窗口，期间 TTS 帧丢（字幕同帧丢）。
-          //   关 backchannelYield = 不挂回调，行为等同改造前（I10 豁免由 §7.0 ADR-0008 接受）。
+          // 短应答让位立即停播，保持当前句尾可达。
           onBackchannel: cfg.backchannelYield ? () => {
-            bus.skipAudio();
             bus.setBackchannelHold(Date.now() + (cfg.yieldMs ?? 1500));
           } : void 0,
           // 批 F：传 backchannelYield 给 ASR 引擎，让 asr.ts:379 守卫短路 matchBackchannel。
