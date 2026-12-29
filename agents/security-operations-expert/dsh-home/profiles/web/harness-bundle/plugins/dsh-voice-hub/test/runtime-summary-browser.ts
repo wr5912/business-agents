@@ -14,7 +14,7 @@ assert.ok(token, '隔离实例未就绪')
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] })
 const errors: string[] = [], sockets: string[] = [], events: Record<string, any>[] = [], endpoints: string[] = []
 const checks: string[] = []
-const context = await browser.newContext({ viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
+const context = await browser.newContext({ locale: 'zh-CN', viewport: { width: 1440, height: 900 }, serviceWorkers: 'block' })
 if (mode === 'controls') {
   // 路由拦截同时关闭 HTTP 缓存。离线内网仍能获取实例自身的页面及模块。
   await context.route('**/*', route => new URL(route.request().url()).origin === new URL(base).origin
@@ -57,7 +57,12 @@ const wait = async (test: () => Promise<boolean> | boolean): Promise<void> => {
 }
 type Results = {
   body: string; summary: string
-  calls: { main: boolean; model: string; system: string | null; aborted: boolean; finished: boolean }[]
+  calls: {
+    main: boolean; provider: string; model: string; purpose: string | null; sessionId: string | null; hasTools: boolean;
+    committedReplies: number; system: string | null; messages: { content: { text?: string }[] }[] | null;
+    reasoningEffort: string | null; maxTokens: number | null; aborted: boolean; finished: boolean
+  }[]
+  replies: { sessionId: string; messageId: string; provider: string; model: string; text: string }[]
   audio: string[]
   tts: { complete: boolean; cancelled: boolean }[]
 }
@@ -259,6 +264,7 @@ try {
     checks.push('自动播报关闭时仅主模型调用')
     await enable()
     await control({ holdTts: true })
+    const beforeDelivery = await results()
     const beforeAudio = await page.evaluate(() => (window as any).voiceTestAudio.start)
     await send('继续检查异常登录。')
     await wait(() => summaryCount() === 1)
@@ -269,15 +275,31 @@ try {
     await context.request.post(base + '/voice-probe/tts-release')
     assert.equal((value.calls.at(-1) as any).reasoningEffort, 'off')
     assert.equal((value.calls.at(-1) as any).maxTokens, 128)
-    assert.ok(value.calls.filter(x => x.main).every(x => (x as any).reasoningEffort === 'high'))
+    assert.ok(value.calls.filter(x => x.main && x.purpose !== 'session-title').every(x => x.reasoningEffort === 'high'))
     checks.push('实际 Runtime：摘要 off、主调用 high；TTS HTTP 响应未结束时浏览器已经起播')
-    assert.equal(value.audio.at(-1), events.find(x => x.type === 'speech-summary')?.text)
-    assert.equal(value.calls.at(-1)?.model, 'main')
-    assert.match(value.calls.at(-1)?.system ?? '', /30/)
+    const reply = value.replies.at(-1)
+    const generated = value.calls.at(-1)
+    const posted = events.find(x => x.type === 'speech-summary')
+    assert.ok(reply && generated && posted)
+    assert.equal(value.replies.length, beforeDelivery.replies.length + 1, '摘要不得新增会话正文')
+    assert.equal(auxCount(value), auxCount(beforeDelivery) + 1)
+    assert.equal(generated.committedReplies, value.replies.length, '正文提交后才可请求摘要')
+    assert.equal(generated.sessionId, null)
+    assert.equal(generated.hasTools, false)
+    assert.deepEqual([generated.provider, generated.model], [reply.provider, reply.model])
+    assert.equal(reply.model, 'main')
+    assert.equal(reply.text, value.body)
+    assert.ok(generated.messages)
+    assert.equal(generated.messages.length, 1)
+    assert.equal(generated.messages[0]?.content[0]?.text, reply.text)
+    assert.match(generated.system ?? '', /30/)
+    assert.equal(posted.sourceMessageId, reply.messageId)
+    assert.equal(posted.sessionId, reply.sessionId)
+    assert.equal(value.audio.at(-1), posted.text)
     assert.equal(sockets.length, 1)
     assert.equal(sockets[0], new URL(base + '/api/remote.mux').pathname)
     assert.ok(endpoints.includes('voiceMode/follow') && endpoints.includes('session/follow'))
-    checks.push('主模型正文完成后发布一次摘要，原文送入 TTS，原生流与语音流共用一条连接')
+    checks.push('原生正文提交后独立生成一次摘要，摘要事件关联同一消息并送入 TTS，两个流共用一条连接')
     await settings('45', JSON.stringify({ provider: 'voice-probe', model: 'summary' }), '将正文摘要为约 {length} 字，保留未确认状态。')
     await send('验证下一条摘要的新配置。')
     await wait(() => summaryCount() === 2)
@@ -329,6 +351,7 @@ try {
     await cancelTest('切换会话', async () => { await page.getByRole('button', { name: '新建会话', exact: true }).last().click() })
     await send('新会话准备断线验证。')
     await enable()
+    const previousVoiceStreams = endpoints.filter(endpoint => endpoint === 'voiceMode/follow').length
     await cancelTest('断开连接', async () => {
       await page.evaluate(async () => {
         const sockets = (window as Window & { voiceTestSockets?: WebSocket[] }).voiceTestSockets ?? []
@@ -340,8 +363,9 @@ try {
       await context.setOffline(true)
     })
     await context.setOffline(false)
-    await wait(() => sockets.length >= 2)
-    await page.waitForTimeout(500)
+    const reconnect = page.getByRole('button', { name: /点击立即重连/ })
+    if (await reconnect.isVisible()) await reconnect.click()
+    await wait(() => sockets.length >= 2 && endpoints.filter(endpoint => endpoint === 'voiceMode/follow').length > previousVoiceStreams)
     assert.equal(summaryCount(), beforeSummary)
     const afterReconnect = await results()
     await send('重连后自动播报应保持关闭。')
