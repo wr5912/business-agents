@@ -63,8 +63,8 @@ asset_builds:
     compiler:
       typescript: 5.9.3
       esbuild: 0.25.12
-      platform_lock_sha256: 5372e30f2f7555b3b6f5c0f6519c378773939d0997c96f32da608167e1bdcd9f
-      standard_lock_sha256: 5bfad09dee428f1f32caedf801d214e415aea3b8870e7cd363594074b9fddea4
+      platform_lock_sha256: 8eed7f62ce68e9249b321d933b64bc6310316a5af8a3cb6ed4d0dc9c938bed31
+      standard_lock_sha256: f7b73ce27589712f921474c9b87770e99b6760c2dd6e63bf395e10a18555771a
     dependencies_sha256: null
     source_files:
       - path: dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-presentation.d.mts
@@ -122,5 +122,5 @@ asset_builds:
       - node:zlib
       - node:fs
       - node:module
-    build_digest: 96dc246d634d86aec6858b0d47b3b9ac7c9d44c3cc33d7d41cb949ffa1633b12
+    build_digest: 291f4c674a9991bc0c74b562987ca866d716577b3b0187533b077f094195d22a
     esm_sha256: a4788c917c3fa823f78d2048abd918060d469895db31ec6e46deb70aed34dd62
