@@ -5,7 +5,10 @@
 import assert from 'node:assert/strict'
 import { readFileSync, existsSync, statSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import test from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import { fileURLToPath } from 'node:url'
+import { mountAsr } from './voice-asr-fixture.mjs'
 
 const here = dirname(fileURLToPath(import.meta.url))
 const root = join(here, '..')
@@ -195,35 +198,42 @@ t('lib 含 B2 宿主连接归属（owner tabId + 失联立即让出）', () => {
   const c = read('lib/client.js')
   assert.ok(c.includes('dshvm-tabId'), 'client bundle missing per-tab id storage key')
 })
-t('lib/client.js 播放期人声帧不跳过轮询（return-跳过轮询回归守卫）', () => {
-  const c = read('lib/client.js')
-  // 历史 bug：播放中 rms>SPEECH_RMS 的帧走 `if (isPlaying) { ...; return }`，
-  // 这个 return 连带跳过函数末尾的轮询块——用户说得越响，检测通道发得越少
-  // （真机实测：6s 打断窗口应发 47 次、实发 10 次，确认耗时 753~951ms）。
-  // 修复后该分支改为 if/else，轮询块照常执行。
-  // esbuild 会剥离注释，因此断言代码形状：播放门分支后必须是 `} else {`，不是 `return`。
-  assert.ok(
-    /if \(speechActive\) finalizeSegment\(true\);\s*\}\s*else\s*\{/.test(c),
-    'client bundle: 播放门分支后不是 else——return 跳过轮询的历史 bug 可能回归了',
-  )
-  assert.ok(
-    !/if \(speechActive\) finalizeSegment\(true\);\s*return;/.test(c),
-    'client bundle: 播放门分支仍在 return，会跳过末尾轮询块',
-  )
+test('播放期人声继续走检测通道，慢请求返回后立即补发且最多一秒 PCM', async t => {
+  const first = Promise.withResolvers()
+  const onIsSpeech = t.mock.fn()
+  let sent = 0
+  const asr = await mountAsr(t, {
+    config: { isPlaying: () => true, onIsSpeech },
+    respond: () => ++sent === 1 ? first.promise : { isSpeech: true },
+  })
+  await asr.frames(0.08)
+  assert.deepEqual(asr.requests.map(request => request.kind), ['detect'])
+  await asr.frames(0.08, 32)
+  assert.equal(asr.requests.length, 1)
+  first.resolve({ isSpeech: true })
+  await setImmediate()
+  await asr.frames(0.08)
+  assert.deepEqual(asr.requests.map(request => request.kind), ['detect', 'detect'])
+  assert.equal(asr.requests[1].samples.length, 16000)
+  assert.deepEqual(onIsSpeech.mock.calls.map(call => call.arguments[0]), [true, true])
 })
 
-t('lib/client.js 含 A 档节拍修复（在途请求不吞掉轮询 tick）', () => {
-  const c = read('lib/client.js')
-  // 修复前：lastPollAt 无条件推进，一次 >128ms 的往返会连吃后续整拍（实测停顿 449/758ms）。
-  // 修复后：detect/partial 各自被 in-flight 标志守卫，只有真正派发才推进节拍。
-  assert.ok(/if\s*\(!\w*[Dd]etectInFlight\)/.test(c), 'client bundle missing detect in-flight poll guard')
-  assert.ok(/if\s*\(!\w*[Pp]artialInFlight\)/.test(c), 'client bundle missing partial in-flight poll guard')
-})
-
-t('lib/client.js 检测通道积压上界为 1s（停顿后不补传整段，防正反馈）', () => {
-  const c = read('lib/client.js')
-  assert.ok(/MAX_DETECT_PENDING\s*=\s*1\s*\*/.test(c) || /1\s*\*\s*SAMPLE_RATE/.test(c), 'detect backlog cap not 1s')
-  assert.ok(!/30\s*\*\s*SAMPLE_RATE/.test(c), 'stale 30s detect backlog cap still present')
+test('普通转写在途时保留下一次轮询机会，并从已确认水位上传', async t => {
+  const first = Promise.withResolvers()
+  let sent = 0
+  const asr = await mountAsr(t, {
+    respond: () => ++sent === 1 ? first.promise : { text: '后续正文' },
+  })
+  await asr.frames(0.07, 7)
+  assert.deepEqual(asr.requests.map(request => request.kind), ['partial'])
+  await asr.frames(0.07, 16)
+  assert.equal(asr.requests.length, 1)
+  first.resolve({ text: '首段正文' })
+  await setImmediate()
+  await asr.frames(0.07)
+  assert.deepEqual(asr.requests.map(request => request.kind), ['partial', 'partial'])
+  assert.equal(asr.requests[1].offset, asr.requests[0].samples.length)
+  assert.deepEqual(asr.partials, ['首段正文', '后续正文'])
 })
 
 t('lib/client.js 含检测往返埋点（停顿归因：区分往返慢 vs 客户端没排上）', () => {
@@ -272,9 +282,4 @@ t('lib/client.js 含播放期检测上行（detectChunks 通道）', () => {
   const src = read('lib/client.js')
   assert.ok(src.includes('detectChunks'), 'client bundle missing detect channel')
 })
-t('lib/client.js 含按会话分块状态与丢帧完整性校验', () => {
-  const src = read('lib/client.js')
-  assert.ok(src.includes('frameBuffers') && /\.chunkId !== \w+\.count/.test(src), 'client bundle missing chunk-count integrity check')
-})
-
 console.log(`\nverify-client：${passed} 项通过`)

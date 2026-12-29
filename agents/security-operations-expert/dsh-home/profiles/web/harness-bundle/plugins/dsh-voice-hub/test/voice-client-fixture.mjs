@@ -19,7 +19,7 @@ export const sessionId = 'session-playback'
 const tabId = 'tab-playback'
 export const statusEvent = (event, data) => ({ type: 'voice-status', event, data })
 
-export async function mountClient(t, { fetch, artifact } = {}) {
+export async function mountClient(t, { fetch, artifact, now = Date.now } = {}) {
   t.mock.timers.enable({ apis: ['setTimeout'] })
   const styleSheets = []
   const document = Object.assign(new EventTarget(), {
@@ -73,8 +73,11 @@ export async function mountClient(t, { fetch, artifact } = {}) {
       },
     },
   })
+  class ClientDate extends Date {
+    static now() { return now() }
+  }
   runInNewContext(artifact ?? client.text, {
-    module, require, document, window, URL, fetch, Audio: class { pause() {} },
+    module, require, document, window, URL, fetch, Date: ClientDate, Audio: class { pause() {} },
     localStorage: { getItem: key => key === 'dsh-voice-mode.telemetry' ? '1' : null },
     sessionStorage: { getItem: () => tabId },
     console: { error: console.error, log: (_, event, json) => { if (json) diagnostics.push([event, JSON.parse(json)]) } },

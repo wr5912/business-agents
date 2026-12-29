@@ -190,10 +190,10 @@ interface VoiceBus {
   setVisibleSession(sessionId: string | null): void
   /** 音频分块帧到达（播放引擎消费前由客户端按句拼帧）。 */
   onAudioFrame(fn: (frame: TtsChunkFrame) => void): () => void
-  /** 批 5：设置/清除 backchannel 让位窗口（hardBreak 路径清 0；onBackchannel 触发设 now+1500）。 */
+  /** 设置让位截止时间，传 0 解除。 */
   setBackchannelHold(untilMs: number): void
-  /** 清播放队列 + 停当前句（本地 skip，打断第一层）。 */
-  skipAudio(): void
+  /** 停止播放。短应答让位时保留收帧句界。 */
+  skipAudio(options?: { preserveSentenceBoundary?: boolean }): void
   setTalkSession(sessionId: string | null): void
   markTalkMessage(messageId: string): void
   talkBinding(sessionId: string): TalkBinding | undefined
@@ -456,9 +456,7 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
   let manualPlaybackEnded = false
   /** playing 从 true→false 的墙钟时刻（回声尾音宽限起点，见 ECHO_TAIL_MS）。 */
   let playingEndAt = 0
-  /** 批 5 / ADR-0008 Phase 1：backchannel 让位窗口截止时间戳（ms）。
-   *  onBackchannel 触发时 setBackchannelHold(now + 1500)；hold 期间 TTS 帧在 audioListeners 回调内丢弃（字幕同帧丢）；
-   *  hardBreak 路径清 0（真打断优先）；hold 到期后正常播放恢复。 */
+  /** 让位窗口在句末解除。窗口到期时从下一完整句继续。 */
   let backchannelHoldUntil = 0
 
   // --- P1-5 延迟埋点链（开发模式）：一轮「说完→首音」的时间戳收拢。 ---
@@ -657,10 +655,10 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
 
   const receiver = new AudioFrameReceiver(engine, {
     beforeFrame(frame) {
-      // 让位在完整句边界解除，窗口内保留静音。
-      if (backchannelHoldUntil && Date.now() < backchannelHoldUntil) {
-        if (frame.final) backchannelHoldUntil = 0
-        return false
+      if (backchannelHoldUntil) {
+        if (frame.final) receiver.discardPending(frame.sessionId)
+        if (frame.final || (frame.chunkId === 0 && Date.now() >= backchannelHoldUntil)) backchannelHoldUntil = 0
+        if (frame.final || backchannelHoldUntil) return false
       }
       stampTelemetry('first-tts-chunk')
       if (frame.chunkId === 0) debugLog('summary-first-audio-chunk', { sourceMessageId: frame.sourceMessageId,
@@ -910,9 +908,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     playingEndAt = 0
   }
 
-  const doSkipAudio = (sidArg?: string | null): void => {
-    const sid = sidArg ?? activeSessionId
-    if (sid) receiver.discardPending(sid)
+  const doSkipAudio = (sessionId = activeSessionId): void => {
+    if (sessionId) receiver.discardPending(sessionId)
     engine.skip()
     clearPlaybackReference()
   }
@@ -1060,8 +1057,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     setBackchannelHold(untilMs) {
       backchannelHoldUntil = untilMs
     },
-    skipAudio() {
-      doSkipAudio()
+    skipAudio(options) {
+      doSkipAudio(options?.preserveSentenceBoundary ? null : activeSessionId)
     },
     echoForAsr() {
       return echoSource
@@ -1764,13 +1761,11 @@ export function MicButton({
               bus.setUi({ boot: { ...bus.ui.boot, bargeInMode }, bargeInDetectFallback: !on })
             }
           },
-          // 批 5 / ADR-0008 Phase 1：backchannel 命中回调——
-          //   立即 skipAudio 终止当前朗读 + 置 cfg.yieldMs hold 窗口，期间 TTS 帧丢（字幕同帧丢）。
-          //   关 backchannelYield = 不挂回调，行为等同改造前（I10 豁免由 §7.0 ADR-0008 接受）。
+          // 短应答让位立即停播，保留当前句的结束边界。
           onBackchannel: cfg.backchannelYield
             ? () => {
-                bus.skipAudio()
                 bus.setBackchannelHold(Date.now() + (cfg.yieldMs ?? 1500))
+                bus.skipAudio({ preserveSentenceBoundary: true })
               }
             : undefined,
           // 批 F：传 backchannelYield 给 ASR 引擎，让 asr.ts:379 守卫短路 matchBackchannel。
