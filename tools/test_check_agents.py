@@ -48,7 +48,6 @@ def test_staged_artifact_rejects_changed_or_linked_bytes(staged_plugins, linked)
 
 @pytest.mark.parametrize(("file", "definition", "invalid"), [
     ("harness.yaml", "harness", None),
-    ("harness-native-home.yaml", "harness", None),
     ("harness-optional-field.yaml", "harness", None),
     ("harness-asset-build.yaml", "harness", None),
     ("harness-invalid-unknown-field.yaml", "harness", "undeclared_label"),
@@ -81,7 +80,7 @@ def test_asset_validation_error_omits_value():
 
 
 def test_native_home_rejects_legacy_loadable_paths():
-    fixture = checker.CONTRACT_PATH.parent / "fixtures/harness-native-home.yaml"
+    fixture = checker.CONTRACT_PATH.parent / "fixtures/harness.yaml"
     value = yaml.safe_load(fixture.read_text(encoding="utf-8"))
     value["loadable_assets"]["workspace"] = "dsh/workspace"
     with pytest.raises(ValueError, match="workspace"):
@@ -89,19 +88,25 @@ def test_native_home_rejects_legacy_loadable_paths():
 
 
 def test_native_home_validates_native_package_layout(tmp_path):
-    fixture = checker.CONTRACT_PATH.parent / "fixtures/harness-native-home.yaml"
+    fixture = checker.CONTRACT_PATH.parent / "fixtures/harness.yaml"
     harness = yaml.safe_load(fixture.read_text(encoding="utf-8"))
-    profile = tmp_path / "dsh/profiles/web"
+    profile = tmp_path / "dsh-home/profiles/web"
     bundle = profile / "harness-bundle"
     name = "test-harness"
+    preset = harness["loadable_assets"]["preset_id"]
+    base_bundles = ["@deepseek-ai/dsh-base", "@deepseek-ai/dsh-web-app", name]
     files = {
-        tmp_path / "dsh/AGENTS.md": "# Test",
+        tmp_path / "dsh-home/AGENTS.md": "# Test",
         profile / "package.json": json.dumps({"dependencies": {name: "link:./harness-bundle"},
-                                              "dsh": {"profile": {"bundles": [name]}}}),
+                                              "dsh": {"profile": {"bundles": base_bundles}}}),
         profile / "cordis.patch.yml": "[]",
         bundle / "package.json": json.dumps({"name": name, "dsh": {"bundle": {"patch": "./cordis.patch.yml"}}}),
-        bundle / "cordis.patch.yml": "[]",
-        bundle / "presets" / harness["loadable_assets"]["preset_id"] / "agent.cordis.yml": "[]",
+        bundle / "cordis.patch.yml": json.dumps([
+            {"name": "cordis:include", "config": {"path": f"./presets/{preset}/agent.cordis.yml"}},
+        ]),
+        bundle / "presets" / preset / "agent.cordis.yml": json.dumps([
+            {"name": "@deepseek-ai/dsh-agent-preset", "config": {"id": preset, "plugins": []}},
+        ]),
     }
     for path, text in files.items():
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -112,15 +117,15 @@ def test_native_home_validates_native_package_layout(tmp_path):
         path.touch()
     (tmp_path / "project").mkdir()
     checker.validate_native_home(tmp_path, harness)
-    (tmp_path / "dsh/workspace").mkdir()
-    with pytest.raises(ValueError, match="dsh/workspace"):
+    (tmp_path / "dsh-home/workspace").mkdir()
+    with pytest.raises(ValueError, match="dsh-home/workspace"):
         checker.validate_native_home(tmp_path, harness)
 
 
 def test_harness_asset_build_rejects_invalid_digest():
     fixture = checker.CONTRACT_PATH.parent / "fixtures" / "harness-asset-build.yaml"
     value = yaml.safe_load(fixture.read_text(encoding="utf-8"))
-    value["asset_builds"]["dsh/managed/example.ts"]["esm_sha256"] = "invalid"
+    value["asset_builds"]["dsh-home/profiles/web/harness-bundle/plugins/example.ts"]["esm_sha256"] = "invalid"
     with pytest.raises(ValueError, match="esm_sha256"):
         checker.require_asset_contract(value, "harness", fixture.name)
 

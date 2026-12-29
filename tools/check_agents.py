@@ -37,8 +37,7 @@ def asset_validators(major=1):
 
 
 def require_asset_contract(document, name, path):
-    version = document.get("schema_version") if name == "harness" and isinstance(document, dict) else None
-    major = {"2.0": 2, "3.0": 3}.get(version, 1)
+    major = 3 if name == "harness" else 1
     error = next(asset_validators(major)[name].iter_errors(document), None)
     if error is None:
         return
@@ -150,8 +149,6 @@ def validate_native_home(candidate, harness, *, public_plugins=False, artifact_s
 
 def validate_harness(candidate, aid, status, *, variant=False, artifact_source=None):
     harness = yaml.safe_load(local_path(candidate, "harness.yaml").read_text(encoding="utf-8"))
-    if not isinstance(harness, dict) or harness.get("schema_version") != "3.0":
-        raise ValueError("harness.yaml#/schema_version: 研发工作树的 Harness 必须使用 3.0")
     require_asset_contract(harness, "harness", "harness.yaml")
     legacy_home = candidate / "dsh"
     if legacy_home.exists() or legacy_home.is_symlink():

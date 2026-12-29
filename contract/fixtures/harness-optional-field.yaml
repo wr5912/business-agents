@@ -1,16 +1,11 @@
-schema_version: '1.0'
+schema_version: '3.0'
 agent:
   id: zz-test-0000000000000001
   name: 临时示例助手
   retention: ephemeral
 loadable_assets:
-  workspace: dsh/workspace
-  preset_root: dsh/presets
-  managed_root: dsh/managed
+  home: dsh-home
   preset_id: sample-agent
-  preset_file: sample-agent/agent.cordis.yml
-  profile_patch: dsh/managed/sample.patch.yml
-  profile_manifest: dsh/managed/sdk-profile.package.json
   profile: sdk
 model_bindings:
   main:
@@ -22,6 +17,6 @@ model_bindings:
       model: sample-reviewer
       reasoningEffort: low
 project_workspace:
-  path: dsh/workspace/project
+  path: project
 role_instructions:
-  reviewer: dsh/workspace/roles/reviewer.md
+  reviewer: dsh-home/roles/reviewer.md
