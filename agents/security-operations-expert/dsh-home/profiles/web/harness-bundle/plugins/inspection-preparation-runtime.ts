@@ -326,6 +326,38 @@ function previousInspectionStart(events: Value[], names: ReadonlySet<string>, sc
   })
 }
 
+function addCatalogBindings(ctx: any, agent: any, group: string, ownerId: string | Record<string, string>, names: string[], bound: Map<string, string>, catalog: Value) {
+  for (const tool of catalog.tools ?? []) {
+    const owner = tool?._meta?.['io.deepseek.dsh/mcp-group-tool']
+    const raw = owner?.sourceName
+    if (!names.includes(raw) || bound.has(raw) || owner.serverId !== (typeof ownerId === 'string' ? ownerId : ownerId[raw])) continue
+    const assetTemplate = group === 'soc-readonly' && raw === statusDetail && owner.kind === 'template'
+      && typeof owner.sourceUri === 'string' && /\/soc\/asset\/\{assetId\}$/u.test(owner.sourceUri)
+    if (owner.kind !== 'tool' && !assetTemplate) continue
+    const joined = `mcp__${group}__${tool.name}`, normalized = joined.replace(/[^A-Za-z0-9_-]/g, '_')
+    const name = normalized === joined && normalized.length <= 64 ? normalized
+      : `${normalized.slice(0, 51)}_${createHash('sha256').update(`${group}\0${tool.name}`).digest('hex').slice(0, 12)}`
+    if (ctx.tools.get(name, agent)) bound.set(raw, name)
+  }
+}
+
+async function verifiedGroupBindings(ctx: any, agent: any, group: string, ownerId: string | Record<string, string>, names: string[], bound: Map<string, string>, signal?: AbortSignal) {
+  const manager = ctx.mcpSessionManager
+  if (!manager.currentGroup || !manager.listGroupTools) return
+  try {
+    const digest = manager.currentGroup(group, 2)?.targetDigest
+    if (!digest) return
+    const catalog = await manager.listGroupTools(group, 2, signal)
+    const target = catalog?._meta?.['io.deepseek.dsh/mcp-group-target']
+    if (target?.version !== 2 || target.digest !== digest || manager.currentGroup(group, 2)?.targetDigest !== digest) return
+    const verified = new Map(bound)
+    addCatalogBindings(ctx, agent, group, ownerId, names, verified, catalog)
+    if (verified.size === bound.size) return
+    for (const [raw, name] of verified) bound.set(raw, name)
+    return digest
+  } catch { /* Unavailable inspection bindings leave other conversation tools available. */ }
+}
+
 async function bindings(ctx: any, agent: any, group: string, ownerId: string | Record<string, string>, names: string[], signal?: AbortSignal) {
   const manager = ctx.mcpSessionManager
   const bound = new Map<string, string>()
@@ -333,31 +365,8 @@ async function bindings(ctx: any, agent: any, group: string, ownerId: string | R
     const name = manager.resolveTool?.(group, raw)
     if (name && ctx.tools.get(name, agent)) bound.set(raw, name)
   }
-  let targetDigest: string | undefined
-  if (bound.size !== names.length && manager.currentGroup && manager.listGroupTools) {
-    try {
-      const current = manager.currentGroup(group, 2)
-      if (current?.targetDigest) {
-        const catalog = await manager.listGroupTools(group, 2, signal)
-        const target = catalog?._meta?.['io.deepseek.dsh/mcp-group-target']
-        if (target?.version === 2 && target.digest === current.targetDigest
-          && manager.currentGroup(group, 2)?.targetDigest === current.targetDigest) {
-          for (const tool of catalog.tools ?? []) {
-            const owner = tool?._meta?.['io.deepseek.dsh/mcp-group-tool']
-            const raw = owner?.sourceName
-            if (!names.includes(raw) || bound.has(raw) || owner.serverId !== (typeof ownerId === 'string' ? ownerId : ownerId[raw])) continue
-            const assetTemplate = group === 'soc-readonly' && raw === statusDetail && owner.kind === 'template'
-              && typeof owner.sourceUri === 'string' && /\/soc\/asset\/\{assetId\}$/u.test(owner.sourceUri)
-            if (owner.kind !== 'tool' && !assetTemplate) continue
-            const joined = `mcp__${group}__${tool.name}`, normalized = joined.replace(/[^A-Za-z0-9_-]/g, '_')
-            const name = normalized === joined && normalized.length <= 64 ? normalized
-              : `${normalized.slice(0, 51)}_${createHash('sha256').update(`${group}\0${tool.name}`).digest('hex').slice(0, 12)}`
-            if (ctx.tools.get(name, agent)) { bound.set(owner.sourceName, name); targetDigest = current.targetDigest }
-          }
-        }
-      }
-    } catch { /* An unavailable inspection directory must not block unrelated conversation tools. */ }
-  }
+  const targetDigest = bound.size === names.length ? undefined
+    : await verifiedGroupBindings(ctx, agent, group, ownerId, names, bound, signal)
   return { bound, assertCurrent() {
     if (targetDigest && manager.currentGroup(group, 2)?.targetDigest !== targetDigest) throw new Error('巡检分组来源已变化，请开启新会话后重试')
   } }
@@ -380,120 +389,151 @@ export function inspectionExecution(raw: string, exec: Value, context = activeIn
   return { ...exec, callId: `inspection-${identity}` }
 }
 
+type InspectionStarts = WeakMap<object, Map<string, string>>
+type InspectionContext = ReturnType<typeof activeInspection>
+type InspectionBatch = ReturnType<typeof batchAdmission>
+
+function isNarrowScope(raw: string, scope: Value) {
+  return raw !== allStatus && isObject(scope) && Object.keys(scope).length > 0 && !Object.hasOwn(scope, 'all')
+}
+
+function assertRequestedScope(agent: any, raw: string, args: Value, request: string) {
+  const scope = explicitInspectionScope(request)
+  if (unresolvedInspectionLimits(request, scope)) {
+    throw new Error('尚不能准确应用指定的巡检筛选或排除条件，请确认要查的范围。本轮未启动巡检。')
+  }
+  if (scope && !isNarrowScope(raw, args?.scope)) {
+    throw new Error('用户指定了巡检范围，请核对实际设备或区域，不能默认巡检全部设备')
+  }
+  const targets = selectedAssetTargets(agent)
+  if (namedInspectionRegion(request) && targets?.region?.query !== scope) {
+    throw new Error('请先用当前 SOC 的区域目录核实指定范围。')
+  }
+  for (const role of ['region', 'device'] as const) {
+    const target = targets?.[role]
+    if (!target) continue
+    const binding = role === 'region' ? target.selected?.scope : target.selected && { assetIds: [target.selected.assetId] }
+    if (target.state !== 'confirmed' || raw === allStatus || !binding || Object.entries(binding).some(([selector, values]) => {
+      const actual = args?.scope?.[selector]
+      return !Array.isArray(actual) || !exactMembers(actual.map(String), (values as any[]).map(String))
+    })) {
+      throw new Error('巡检范围须对应本次 SOC 已核实的区域或设备。')
+    }
+  }
+}
+
+function assertNewInspection(agent: any, raw: string, context: InspectionContext, batch: InspectionBatch, bound: Map<string, string>, starts: InspectionStarts) {
+  const { previous, current } = context
+  const inherited = !batch.absent && batch.anchor && batch.priorTarget
+  if (!previous || !(inherited || inspectionConfirmation.test(messageText(current.message).trim()))) return
+  const previousCall = `inspection-${sha256([agent.id, previous.message.id, raw])}`
+  const names = new Set(runs.flatMap(name => [bound.get(name), `mcp__inspection-compositions__${name}`]).filter(Boolean) as string[])
+  let previousScope: BatchScope | undefined
+  if (!batch.absent && batch.anchor && batch.priorTarget) {
+    try { previousScope = batchAssets(batch.records, batch.anchor.index, batch.priorTarget, agent.session.id) } catch { /* Unresolved original scope can now be clarified. */ }
+  }
+  if (starts.get(agent)?.get(raw) === previousCall
+    || previousInspectionStart(context.events.slice(previous.index + 1, current.index), names, previousScope)) {
+    throw new Error('原巡检请求已发起或受理状态待核实，请继续查询原运行')
+  }
+}
+
+function assertBatchScope(raw: string, parameters: Value, args: Value, batch: Extract<InspectionBatch, { absent: false }>) {
+  if (batch.route !== raw) throw new Error(batch.route === 'status' ? '本批只要求状态，请按已核实资产标识读取' : `当前批次请求请使用 ${batch.route}`)
+  const expected = supportedBatchScope(parameters, batch.scope())
+  if (!scopeMatches(args?.scope, expected) || Object.keys(args.scope).length !== 2) {
+    throw new Error(`巡检调用须完整呈现已核实的批次资产标识和 IP。范围为 ${JSON.stringify(expected)}`)
+  }
+  if (args.reachability !== undefined) throw new Error('批次巡检使用范围内的适用规则，请单独明确指定连接的核查请求')
+}
+
+function readInspectionStatus(original: Value, raw: string, args: Value, exec: Value, batch: InspectionBatch) {
+  if (batch.absent || batch.route !== 'status') return original.execute(args, exec)
+  const scope = batch.scope(), index = scope.assetIds.indexOf(args?.assetId)
+  if (raw !== statusDetail || index < 0) throw new Error('本批设备状态仅按纳管回执核实的资产标识读取')
+  return Promise.resolve(original.execute(args, exec)).then(result => statusReadback(result, args.assetId, scope.ips[index]))
+}
+
+function ensureStartScope(raw: string, args: Value, parameters: Value, batch: InspectionBatch, userRequested: boolean, request: string) {
+  if (!batch.absent) {
+    assertBatchScope(raw, parameters, args, batch)
+    return
+  }
+  if (userRequested && isOrdinaryRoutine(request)
+    && (!isObject(args?.scope) || Object.keys(args.scope).length !== 1 || !Object.hasOwn(args.scope, 'all') || args.scope.all !== true)) {
+    throw new Error('本次常规巡检调用须明确呈现全量范围 scope.all=true')
+  }
+}
+
+function admitInspectionScope(agent: any, raw: string, args: Value, batch: InspectionBatch, userRequested: boolean, request: string) {
+  if (!batch.absent) return
+  if (batch.deniesStart) throw new Error('纳管回执不会自动发起巡检，请先明确本轮检查内容及范围')
+  if (userRequested) assertRequestedScope(agent, raw, args, request)
+  if (batch.unresolvedReference && !isNarrowScope(raw, args?.scope)) {
+    throw new Error('当前请求指向部分设备，请核对具体范围后再巡检')
+  }
+}
+
+function executeInspection(original: Value, raw: string, args: Value, exec: Value, agent: any, bound: Map<string, string>, starts: InspectionStarts) {
+  const readOnly = statusReads.includes(raw), context = activeInspection(exec)
+  if (!readOnly && [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])].some(message => message?.source?.kind === 'user')) {
+    throw new Error('有新的用户消息正在等待，先处理改参或取消，再决定是否巡检')
+  }
+  const batch = batchAdmission(context, readOnly)
+  if (readOnly) return readInspectionStatus(original, raw, args, exec, batch)
+  const request = messageText(context.current.message), userRequested = context.current.message.source.kind === 'user'
+  admitInspectionScope(agent, raw, args, batch, userRequested, request)
+  if (raw === allStatus) {
+    if (!batch.absent) throw new Error('本批设备状态请按已核实资产标识读取')
+    if (inspectionIntent(request) !== undefined) throw new Error('本轮请求与全量设备状态巡检不一致')
+    return original.execute(args, exec)
+  }
+  const execution = inspectionExecution(raw, exec, context)
+  assertNewInspection(agent, raw, context, batch, bound, starts)
+  ensureStartScope(raw, args, original.parameters, batch, userRequested, request)
+  let prior = starts.get(agent)
+  if (!prior) { prior = new Map(); starts.set(agent, prior) }
+  if (prior.get(raw) === execution.callId) throw new Error('本轮已发起巡检，已保留原运行')
+  prior.set(raw, execution.callId)
+  return original.execute(args, execution)
+}
+
+async function mountInspectionTools(ctx: any, agent: any, signal: AbortSignal, mounted: WeakMap<object, Map<string, Value>>, starts: InspectionStarts) {
+  if ((agent.session.header?.delegationDepth ?? 0) !== 0) return
+  let scoped: any
+  const fiber = agent.ctx.inject(['tools'], (inner: any) => { scoped = inner })
+  ctx.effect(() => () => fiber.dispose())
+  await fiber
+  const [compositions, status] = await Promise.all([
+    bindings(ctx, agent, 'inspection-compositions', 'platform-compositions', runs, signal),
+    bindings(ctx, agent, 'soc-readonly', statusOwners, statusReads, signal),
+  ])
+  signal?.throwIfAborted()
+  const entries = new Map<string, Value>()
+  mounted.set(agent, entries)
+  const candidates = [
+    ...runs.map(raw => ({ raw, binding: compositions, toolName: compositions.bound.get(raw) })),
+    ...statusReads.map(raw => ({ raw, binding: status, toolName: status.bound.get(raw) })),
+    { raw: allStatus, binding: undefined, toolName: allStatus },
+  ]
+  for (const { raw, binding, toolName } of candidates) {
+    const original = toolName && ctx.tools.get(toolName, agent)
+    if (!original) continue
+    const wrapper = { ...original, execute(args: Value, exec: Value) {
+      binding?.assertCurrent()
+      return executeInspection(original, raw, args, exec, agent, compositions.bound, starts)
+    } }
+    Object.defineProperty(wrapper, inspectionMarker, { value: true })
+    scoped.tools.register(wrapper)
+    entries.set(raw, wrapper)
+  }
+}
+
 export function apply(ctx: any) {
   const mounted = new WeakMap<object, Map<string, Value>>()
-  const starts = new WeakMap<object, Map<string, string>>()
+  const starts: InspectionStarts = new WeakMap()
   const batchReplies = new Map<string, { name?: string; arguments?: string; text?: string; signal: AbortSignal }>()
-  ctx.on('agent/created', async ({ agent, signal }: Value) => {
-    if ((agent.session.header?.delegationDepth ?? 0) !== 0) return
-    let scoped: any
-    const fiber = agent.ctx.inject(['tools'], (inner: any) => { scoped = inner })
-    ctx.effect(() => () => fiber.dispose())
-    await fiber
-    const groups = await Promise.all([
-      bindings(ctx, agent, 'inspection-compositions', 'platform-compositions', runs, signal),
-      bindings(ctx, agent, 'soc-readonly', statusOwners, statusReads, signal),
-    ])
-    signal?.throwIfAborted()
-    const entries = new Map<string, Value>()
-    mounted.set(agent, entries)
-    const candidates = [
-      ...runs.map(raw => ({ raw, binding: groups[0], toolName: groups[0].bound.get(raw) })),
-      ...statusReads.map(raw => ({ raw, binding: groups[1], toolName: groups[1].bound.get(raw) })),
-      { raw: allStatus, binding: undefined, toolName: allStatus },
-    ]
-    for (const { raw, binding, toolName } of candidates) {
-      const original = toolName && ctx.tools.get(toolName, agent)
-      if (!original) continue
-      const wrapper = { ...original, execute(args: Value, exec: Value) {
-        binding?.assertCurrent()
-        const readOnly = statusReads.includes(raw), context = activeInspection(exec)
-        if (!readOnly && [...(agent.inbox?.nextTurn ?? []), ...(agent.inbox?.nextStep ?? [])].some(message => message?.source?.kind === 'user')) {
-          throw new Error('有新的用户消息正在等待，先处理改参或取消，再决定是否巡检')
-        }
-        const batch = batchAdmission(context, readOnly)
-        if (readOnly) {
-          if (!batch.absent && batch.route === 'status') {
-            const scope = batch.scope(), index = scope.assetIds.indexOf(args?.assetId)
-            if (raw !== statusDetail || index < 0) throw new Error('本批设备状态仅按纳管回执核实的资产标识读取')
-            return Promise.resolve(original.execute(args, exec)).then(result => statusReadback(result, args.assetId, scope.ips[index]))
-          }
-          return original.execute(args, exec)
-        }
-        if (batch.absent && batch.deniesStart) throw new Error('纳管回执不会自动发起巡检，请先明确本轮检查内容及范围')
-        const request = messageText(context.current.message)
-        if (batch.absent && context.current.message.source.kind === 'user') {
-          const scope = explicitInspectionScope(request)
-          if (unresolvedInspectionLimits(request, scope)) {
-            throw new Error('尚不能准确应用指定的巡检筛选或排除条件，请确认要查的范围。本轮未启动巡检。')
-          }
-          if (scope && (raw === allStatus || !isObject(args?.scope) || !Object.keys(args.scope).length || Object.hasOwn(args.scope, 'all'))) {
-            throw new Error('用户指定了巡检范围，请核对实际设备或区域，不能默认巡检全部设备')
-          }
-          const targets = selectedAssetTargets(agent)
-          if (namedInspectionRegion(request) && targets?.region?.query !== scope) {
-            throw new Error('请先用当前 SOC 的区域目录核实指定范围。')
-          }
-          for (const role of ['region', 'device'] as const) {
-            const target = targets?.[role]
-            const binding = role === 'region' ? target?.selected?.scope
-              : target?.selected && { assetIds: [target.selected.assetId] }
-            if (target && (target.state !== 'confirmed' || raw === allStatus
-              || !binding || Object.entries(binding).some(([selector, values]) => {
-                const actual = args?.scope?.[selector]
-                return !Array.isArray(actual) || !exactMembers(actual.map(String), (values as any[]).map(String))
-              }))) {
-              throw new Error('巡检范围须对应本次 SOC 已核实的区域或设备。')
-            }
-          }
-        }
-        if (batch.absent && batch.unresolvedReference && (raw === allStatus || !isObject(args?.scope)
-          || !Object.keys(args.scope).length || Object.hasOwn(args.scope, 'all'))) {
-          throw new Error('当前请求指向部分设备，请核对具体范围后再巡检')
-        }
-        if (raw === allStatus) {
-          if (!batch.absent) throw new Error('本批设备状态请按已核实资产标识读取')
-          if (inspectionIntent(request) !== undefined) throw new Error('本轮请求与全量设备状态巡检不一致')
-          return original.execute(args, exec)
-        }
-        const execution = inspectionExecution(raw, exec, context)
-        const previous = context.previous
-        const inherited = !batch.absent && batch.anchor && batch.priorTarget
-        if (previous && (inherited || inspectionConfirmation.test(messageText(context.current.message).trim()))) {
-          const previousCall = `inspection-${sha256([agent.id, previous.message.id, raw])}`
-          const names = new Set(runs.flatMap(name => [groups[0].bound.get(name), `mcp__inspection-compositions__${name}`]).filter(Boolean) as string[])
-          let previousScope: BatchScope | undefined
-          if (!batch.absent && batch.anchor && batch.priorTarget) {
-            try { previousScope = batchAssets(batch.records, batch.anchor.index, batch.priorTarget, agent.session.id) } catch { /* Unresolved original scope can now be clarified. */ }
-          }
-          if (starts.get(agent)?.get(raw) === previousCall
-            || previousInspectionStart(context.events.slice(previous.index + 1, context.current.index), names, previousScope)) {
-            throw new Error('原巡检请求已发起或受理状态待核实，请继续查询原运行')
-          }
-        }
-        if (!batch.absent) {
-          if (batch.route !== raw) throw new Error(batch.route === 'status' ? '本批只要求状态，请按已核实资产标识读取' : `当前批次请求请使用 ${batch.route}`)
-          const expected = supportedBatchScope(original.parameters, batch.scope())
-          if (!scopeMatches(args?.scope, expected) || Object.keys(args.scope).length !== 2) {
-            throw new Error(`巡检调用须完整呈现已核实的批次资产标识和 IP。范围为 ${JSON.stringify(expected)}`)
-          }
-          if (args.reachability !== undefined) throw new Error('批次巡检使用范围内的适用规则，请单独明确指定连接的核查请求')
-        } else if (context.current.message.source.kind === 'user' && isOrdinaryRoutine(request)) {
-          if (!isObject(args?.scope) || Object.keys(args.scope).length !== 1 || !Object.hasOwn(args.scope, 'all') || args.scope.all !== true) {
-            throw new Error('本次常规巡检调用须明确呈现全量范围 scope.all=true')
-          }
-        }
-        let prior = starts.get(agent)
-        if (!prior) { prior = new Map(); starts.set(agent, prior) }
-        if (prior.get(raw) === execution.callId) throw new Error('本轮已发起巡检，已保留原运行')
-        prior.set(raw, execution.callId)
-        return original.execute(args, execution)
-      } }
-      Object.defineProperty(wrapper, inspectionMarker, { value: true })
-      scoped.tools.register(wrapper)
-      entries.set(raw, wrapper)
-    }
-  })
+  ctx.on('agent/created', ({ agent, signal }: Value) => mountInspectionTools(ctx, agent, signal, mounted, starts))
   ctx.tools.guard((exec: Value) => {
     if (!statusToolNames.has(exec.name) || exec.definition?.[inspectionMarker] || (exec.agent?.session.header?.delegationDepth ?? 0) !== 0) return
     try {
