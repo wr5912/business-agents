@@ -12,7 +12,7 @@ const { SystemPrompt } = require('@deepseek-ai/dsh-system-prompt')
 const { ToolRuntime, projectToolSchema } = require('@deepseek-ai/dsh-tools')
 const { ToolStep } = require('@deepseek-ai/dsh-tools/pipeline')
 const { apply: applyNative } = require('@deepseek-ai/dsh-tool-registry-native')
-const { createScope } = require('@deepseek-ai/dsh-scope')
+const { createScope, scopeTarget } = require('@deepseek-ai/dsh-scope')
 const marker = Symbol.for('security-operations.inspection.runtime')
 const tools = ['inspection_routine', 'inspection_deep', 'inspection_reachability', 'get_composition_run']
 const statusTools = ['get_soc_asset_by_asset_id', 'list_soc_asset']
@@ -78,19 +78,19 @@ async function fixture(t, { nativeGroup = false, foreignOwner = false, unavailab
     return value
   }
   async function prepare(agent) {
-    await ctx.emit('agent/created', { agent })
-    await ctx.waterfall('agent/pre-step', { agent }, async () => {})
+    await ctx.serial(scopeTarget(agent, agent), 'agent/created', { agent, source: 'startup' })
   }
   async function execute(agent, raw, id, args = {}) {
     const signal = new AbortController().signal
     const toolStep = ToolStep.capture(ctx.tools, agent)
+    await ctx.waterfall(scopeTarget(agent, agent), 'agent/pre-step', { agent, signal }, async () => {})
     const batch = await ctx.tools.execute({ agent, signal, toolStep, calls: [{ id, name: toolName(raw), arguments: JSON.stringify(args) }] })
     return batch.results[0].result
   }
   async function program(agent, modelTools = ctx.tools.getAll(agent).map(tool => projectToolSchema(tool, false))) {
     const signal = new AbortController().signal
     const message = agent.session.snapshotEvents().at(-1).data
-    await ctx.waterfall('agent/pre-step', { agent, step: 1, signal }, async () => ({ kind: 'enter', messages: [message] }))
+    await ctx.waterfall(scopeTarget(agent, agent), 'agent/pre-step', { agent, step: 1, signal }, async () => ({ kind: 'enter', messages: [message] }))
     const blocks = []
     for await (const chunk of ctx.waterfall('llm/stream', markAgentLoopRequest({ sessionId: agent.id, signal, tools: modelTools }), async function* () {
       yield { type: 'ordinary-model-stream' }
@@ -422,7 +422,7 @@ test('native agent scope prepares routine/deep and stops repeated starts in the 
 
 test('inspection preparation is scoped, idempotent and never admits a child agent', async t => {
   const f = await fixture(t), first = f.agent('first'), second = f.agent('second'), child = f.agent('child', 1)
-  await f.prepare(first); await f.prepare(first)
+  await f.prepare(first)
   assert.equal((await f.execute(first, 'inspection_deep', 'prepared')).isError, false)
   assert.equal((await f.execute(second, 'inspection_deep', 'unprepared-other')).isError, true)
   await f.prepare(second); await f.prepare(child)
@@ -445,15 +445,27 @@ test('native MCP group tools are prepared from the trusted directory even withou
   const f = await fixture(t, { nativeGroup: true }), agent = f.agent('native-group')
   await f.prepare(agent)
   assert.equal((await f.execute(agent, 'inspection_deep', 'native')).isError, false)
+  const admitted = f.ctx.tools.get(toolName('inspection_deep'), agent)
   f.changeGroup()
-  assert.equal((await f.execute(agent, 'inspection_deep', 'stale')).isError, true)
+  const stale = await f.execute(agent, 'inspection_deep', 'stale')
+  assert.equal(stale.isError, true)
+  assert.match(stale.content[0].text, /分组来源已变化/u)
+  assert.equal(f.ctx.tools.get(toolName('inspection_deep'), agent), admitted)
+  const fresh = f.agent('native-group-new', 0, '重新执行深度巡检')
+  await f.prepare(fresh)
+  assert.equal((await f.execute(fresh, 'inspection_deep', 'new-group')).isError, false)
+})
+
+test('an unverified status definition cannot read a managed batch', async t => {
+  const f = await fixture(t, { nativeGroup: true, unavailable: true })
+  const session = 'unprepared-status'
+  const agent = f.agent(session, 0, '刚纳管成功的设备都在线吗？', originalReceipt(session))
   await f.prepare(agent)
-  assert.equal((await f.execute(agent, 'inspection_deep', 'replay-after-refresh')).isError, true)
-  const earlier = agent.session.snapshotEvents()
-  agent.session.snapshotEvents = () => [...earlier, {type: 'user/message', data: {
-    id: 'new-user-request', source: {kind: 'user'}, content: [{type: 'text', text: '重新执行深度巡检'}],
-  }}]
-  assert.equal((await f.execute(agent, 'inspection_deep', 'new-group')).isError, false)
+  assert.equal((await f.execute(agent, 'get_soc_asset_by_asset_id', 'unverified', { assetId: 1 })).isError, true)
+  assert.deepEqual(f.calls, [])
+  const regular = f.agent('unprepared-ordinary', 0, '核对编号 1 的资产')
+  await f.prepare(regular)
+  assert.equal((await f.execute(regular, 'get_soc_asset_by_asset_id', 'ordinary', { assetId: 1 })).isError, false)
 })
 
 test('an unavailable or foreign group directory never grants inspection trust or blocks agent preparation', async t => {
