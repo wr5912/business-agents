@@ -19,63 +19,69 @@ const waitFor = async check => {
 }
 const job = (source, settings = SUMMARY_DEFAULTS) => ({ sessionId: 'basic-session', sourceMessageId: 'basic-delivery', turn: 1, step: 2, targetTabId: 'basic-tab', ...source, settings })
 
-async function delivered(kind, history = [header('previous-native', 'old-model'), header('selected-native', 'current-model')]) {
-  const hooks = new Map(), adapters = new Map(), steered = []
-  let questions = 0, deliveredText = text
-  const agent = { id: 'basic-session', session: { snapshotEvents: () => history }, steer: value => steered.push(value) }
-  const ctx = { on: (name, hook) => hooks.set(name, hook), tools: { register() {} },
-    userQuestions: { ask: async ({ questions: [question] }) => { questions++; return { answers: [{ id: question.id, selected: [question.options[0].label] }] } } },
-    llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) } }
-  threatDelivery.apply(ctx)
+test('固定正文经流中间件交付后使用原生模型独立生成摘要', async () => {
+  const history = [header('previous-native', 'old-model'), header('selected-native', 'current-model')]
+  const hooks = new Map(), adapters = new Map()
+  const agent = { id: 'basic-session', session: { snapshotEvents: () => history } }
+  threatDelivery.apply({
+    on: (name, hook) => hooks.set(name, hook),
+    tools: { register() {} },
+    llm: { registerAdapter: (names, adapter) => names.forEach(name => adapters.set(name, adapter)) },
+  })
   history.push({ type: 'tool/result', data: { turn: 1, meta: { threat_analysis: { delivery: { markdown: text } } } } })
-  const signal = new AbortController().signal
-  const route = await hooks.get('agent/request')({ agent, turn: 1, signal }, async () => ({ provider: 'selected-native', model: 'current-model' }))
+  const { signal } = new AbortController()
+  const nativeRoute = { provider: 'selected-native', model: 'current-model' }
+  const route = await hooks.get('agent/request')({ agent, turn: 1, step: 2, signal }, async () => nativeRoute)
+  assert.deepEqual(route, nativeRoute)
   history.push(header(route.provider, route.model))
+  const stream = hooks.get('llm/stream')
+  assert.equal(typeof stream, 'function')
   const chunks = []
-  for await (const chunk of adapters.get(route.provider).stream({ sessionId: agent.id, signal })) chunks.push(chunk)
+  for await (const chunk of stream({ ...route, sessionId: agent.id, signal }, () => assert.fail('固定正文应由当前会话的流中间件交付'))) {
+    chunks.push(chunk)
+  }
   assert.equal(chunks.at(-1).reason.kind, 'stop', '固定正文必须真实完成后才能摘要')
-  assert.equal(chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join(''), deliveredText)
+  const deliveredText = chunks.filter(chunk => chunk.type === 'text-delta').map(chunk => chunk.text).join('')
+  assert.equal(deliveredText, text)
   const event = message(route.provider, route.model, chunks, deliveredText)
   history.push(event)
-  return { adapters, history, event, route, hooks, agent, deliveredText, questions, steered }
-}
-
-for (const kind of ['threat']) {
-  test(`真实 ${kind} 固定交付已消费后：旧摘要路由失败，默认摘要恢复最近原生模型`, async () => {
-    const { adapters, history, event, route } = await delivered(kind)
-    const requests = [], emitted = [], spoken = [], failures = []
-    const queue = new SpeechSummaryQueue(async function* (options) {
-      requests.push(options)
+  const requests = [], emitted = [], spoken = [], failures = []
+  const summary = '巡检已完成，结果待查看。'
+  const legacyRoute = { provider: 'threat-analysis-delivery', model: 'fixed-summary' }
+  assert.ok(adapters.has(legacyRoute.provider))
+  const queue = new SpeechSummaryQueue(options => {
+    requests.push(options)
+    return stream(options, async function* () {
       const adapter = adapters.get(options.provider)
       if (adapter) { yield* adapter.stream(options); return }
-      assert.equal(options.provider, 'selected-native')
-      assert.equal(options.model, 'current-model')
+      assert.equal(options.provider, nativeRoute.provider)
+      assert.equal(options.model, nativeRoute.model)
       assert.equal(options.sessionId, undefined)
       assert.equal(options.tools, undefined)
       assert.equal(options.messages.length, 1)
-      assert.equal(options.messages[0].content[0].text, text)
-      yield { type: 'text-delta', text: '巡检已完成，结果待查看。' }
+      assert.equal(options.messages[0].content[0].text, deliveredText)
+      yield { type: 'text-delta', text: summary }
       yield finish
-    }, value => emitted.push(value), (...args) => spoken.push(args), (...args) => failures.push(args))
-    try {
-      // 真实一次性适配器不能接辅助调用；保留该反例，防止以补 sessionId 回归主会话来规避。
-      queue.enqueue(job({ text, ...route }))
-      await waitFor(() => failures.length === 1)
-      assert.equal(requests[0].sessionId, undefined)
-      assert.equal(failures[0][2], '摘要生成失败')
-      assert.equal(emitted.length, 0)
-      assert.equal(spoken.length, 0)
-      const source = summarySource(event, history)
-      assert.deepEqual(source, { text, provider: 'selected-native', model: 'current-model' })
-      queue.enqueue(job(source))
-      await waitFor(() => emitted.length === 1)
-      assert.equal(requests.length, 2)
-      assert.equal(spoken.length, 1)
-      assert.equal(emitted[0].sourceMessageId, event.data.message.id)
-      assert.equal(failures.length, 1)
-    } finally { queue.dispose() }
-  })
-}
+    })
+  }, value => emitted.push(value), (_sessionId, value) => spoken.push(value), (...args) => failures.push(args))
+  try {
+    queue.enqueue(job({ text, ...legacyRoute }))
+    await waitFor(() => failures.length === 1)
+    assert.equal(requests[0].sessionId, undefined)
+    assert.equal(failures[0][2], '摘要生成失败')
+    assert.equal(emitted.length, 0)
+    assert.equal(spoken.length, 0)
+
+    const source = summarySource(event, history)
+    assert.deepEqual(source, { text, ...nativeRoute })
+    queue.enqueue(job(source))
+    await waitFor(() => emitted.length === 1)
+    assert.equal(requests.length, 2)
+    assert.deepEqual(spoken, [summary])
+    assert.equal(emitted[0].sourceMessageId, event.data.message.id)
+    assert.equal(failures.length, 1)
+  } finally { queue.dispose() }
+})
 
 test('显式摘要模型优先；固定交付没有历史原生模型时也能独立使用', async () => {
   const source = summarySource(message('security-operation-delivery', 'fixed-operation-result'), [])
