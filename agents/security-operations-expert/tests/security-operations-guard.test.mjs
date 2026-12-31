@@ -4,7 +4,11 @@ import test from 'node:test'
 import { runtimeRequire } from '../dsh-home/profiles/web/harness-bundle/plugins/runtime-require.mjs'
 import { apply, createSecurityOperationsGuard, inject, TOOL_ROUTES, visibleToolsForDepth } from '../dsh-home/profiles/web/harness-bundle/plugins/security-operations-guard.mjs'
 import { selectTroubleshootingRun } from '../dsh-home/profiles/web/harness-bundle/plugins/security-report-source.mjs'
+import { completeOutcome, threatSubmitDefinition } from './threat-submit-fixture.mjs'
 
+const firstEvidence = 'run-11111111-1111-4111-8111-111111111111'
+const secondEvidence = 'run-33333333-3333-4333-8333-333333333333'
+const pendingPage = { pageNum: 1, pageSize: 5, previewPriority: false }
 const reportNotice = '原件已核验，见下方下载地址和按钮'
 const reportReceipt = (id, report = reportNotice, verdict = '真实告警') => `本次威胁研判
 
@@ -16,7 +20,7 @@ const reportReceipt = (id, report = reportNotice, verdict = '真实告警') => `
 
 **结论置信度：** 0.85
 
-**其他攻击发现：** 无
+**攻击与异常行为发现：** 无
 
 **报告下载地址：** ${report}`
 
@@ -94,7 +98,7 @@ test('同一待办入口直接调用真实工具，未获授权或空队列时�
   const take = await stream()
   assert.equal(take.name, prepare)
   assert.deepEqual(JSON.parse(take.arguments), { incident_id })
-  const run_id = 'run-frozen'
+  const run_id = firstEvidence
   await executors.reduceRight((next, hook) => () => hook({
     name: prepare, arguments: { incident_id }, agent, signal,
   }, next), () => ({ structuredContent: { ok: true, result: {
@@ -151,7 +155,7 @@ test('同一待办入口直接调用真实工具，未获授权或空队列时�
     events.push({ type: 'tool/call', seq: events.at(-1).seq + 1,
       data: { callId, name: submit, arguments: JSON.stringify(args) } })
     const reply = await executors.reduceRight((next, hook) => () => hook({
-      name: submit, arguments: args, callId, agent, signal,
+      name: submit, arguments: args, callId, agent, signal, definition: threatSubmitDefinition,
     }, next), () => ({ structuredContent: { ok: true, result } }))()
     events.push({ type: 'tool/result', seq: events.at(-1).seq + 1, data: {
       error: reply.error?.info, message: { role: 'tool', toolCallId: callId, source: { kind: 'tool', callId },
@@ -159,13 +163,13 @@ test('同一待办入口直接调用真实工具，未获授权或空队列时�
     } })
     return reply
   }
-  await submitReply('malformed', '{"kind":"result_v2"', {})
-  await submitReply('original', { kind: 'result_v2', decision: {} }, {
-    status: 'validation_failed', prepare_run_id: run_id, run_id: 'failed-run', repair_field: 'facts', error: '事实引用不完整',
+  assert.equal((await submitReply('malformed', '{"kind":"result_v3"', {})).error.info.code, 'THREAT_OUTCOME_FORMAT')
+  await submitReply('original', completeOutcome, {
+    status: 'validation_failed', prepare_run_id: run_id, run_id: secondEvidence, repair_field: 'facts', error: '事实引用不完整',
   })
   for await (const _chunk of hooks.get('llm/stream')(Object.freeze({ ...request }), async function* () { modelCalls++ })) assert.fail()
   assert.equal(modelCalls, 2)
-  await submitReply('repair', { kind: 'repair_v2', failed_run_id: 'failed-run', patch: { facts: [] } }, {
+  await submitReply('repair', { kind: 'repair_v3', failed_run_id: secondEvidence, patch: { facts: [] } }, {
     status: 'validation_failed', prepare_run_id: run_id, error: '证据原值无法核对',
   })
   assert.match((await stream()).text, /已在 SOC 认领.*未发起结果回写.*证据原值无法核对.*原取证保留/u)
@@ -194,7 +198,9 @@ test('裸事件号单件指令直接取证，名单快判直接提交并回显�
     const invoke = (block, reply) => {
       const args = JSON.parse(block.arguments)
       events.push({ type: 'tool/call', seq: events.length + 1, data: { turn: 1, step: 1, callId: block.id, name: block.name, arguments: block.arguments } })
-      return executors.reduceRight((next, hook) => () => hook({ agent, signal, callId: block.id, name: block.name, arguments: args }, next),
+      return executors.reduceRight((next, hook) => () => hook({
+        agent, signal, callId: block.id, name: block.name, arguments: args, definition: threatSubmitDefinition,
+      }, next),
         () => reply)()
     }
     await check(output, invoke, events)
@@ -256,55 +262,36 @@ test('同案续办交付原件后直接回显已成功的提交回执', async ()
   assert.deepEqual(await run(), [shown])
 })
 
-test('提交补齐空建议、限制处置数量但不删事实', async () => {
+test('旧版或超出合同的提交参数在派发前拒绝', async () => {
   const hooks = []
   apply({ tools: { guard() {} }, on: (name, hook) => { if (name === 'tools/execute') hooks.push(hook) } })
-  const decision = { verdict: '可疑' }
   const reason = { kind: 'data_insufficient', detail: '证据不足以支持处置建议' }
-  for (const [suggestions, expected] of [
-    [{ no_suggestion_reason: reason }, { no_suggestion_reason: reason, items: [] }],
-    [{ no_suggestion_reason: reason, items: null }, { no_suggestion_reason: reason, items: null }],
-    [{ no_suggestion_reason: reason, extra: true }, { no_suggestion_reason: reason, extra: true }],
+  const { decision } = completeOutcome
+  for (const [outcome, definition, expected] of [
+    [{ ...completeOutcome, kind: 'result_v2' }, threatSubmitDefinition, /outcome\.kind/u],
+    [{ ...completeOutcome, decision: { ...decision, secondary: { type: '侦察' } } }, threatSubmitDefinition, /outcome\.decision/u],
+    [{ ...completeOutcome, suggestions: { no_suggestion_reason: reason } }, threatSubmitDefinition, /outcome\.suggestions\.items/u],
+    [{ ...completeOutcome, decision: { ...decision, actions: [{}, {}, {}] } }, threatSubmitDefinition, /outcome\.decision\.actions/u],
+    [completeOutcome, undefined, /无法核对当前提交工具的输入合同/u],
   ]) {
     const call = { name: 'mcp__threat-compositions__submit_threat_judgement', callId: 'submit',
-      agent: activeRequest('研判指定事件'), arguments: {
-        run_id: 'run-9eed621f-e9d7-461d-8d7c-3647cacab6af', outcome: { kind: 'result_v2', decision, suggestions },
-      } }
-    await hooks.reduceRight((next, hook) => () => hook(call, next), () => {
-      assert.deepEqual(call.arguments.outcome.decision, decision)
-      assert.deepEqual(call.arguments.outcome.suggestions, expected)
-      return { isError: false }
-    })()
+      agent: activeRequest('研判指定事件'), definition, arguments: { run_id: firstEvidence, outcome } }
+    const original = structuredClone(outcome)
+    const result = await hooks.reduceRight((next, hook) => () => hook(call, next), () => assert.fail('输入被派发'))()
+    assert.match(result.error.message, expected)
+    assert.deepEqual(call.arguments.outcome, original)
   }
-  const actions = ['P2', 'P3', 'P1', 'P2'].map((priority, index) => ({
-    priority, target_ref: `T00${index + 1}`, action: '核查进程', reason: '冻结证据记录了异常行为',
-  }))
-  const facts = Array.from({ length: 7 }, (_, index) => ({ ref: `R00${index + 1}`, text: `观察 ${index + 1}` }))
-  const path = [{ description: '主机观察', refs: ['R007', 'R011'] }]
-  const call = { name: 'mcp__threat-compositions__submit_threat_judgement', callId: 'submit',
-    agent: activeRequest('研判指定事件'), arguments: {
-      run_id: 'run-9eed621f-e9d7-461d-8d7c-3647cacab6af',
-      outcome: { kind: 'result_v2', decision: { ...decision, actions, facts, path, secondary: { type: '侦察' } } },
-    } }
-  await hooks.reduceRight((next, hook) => () => hook(call, next), () => {
-    assert.deepEqual(call.arguments.outcome.decision, {
-      ...decision, actions: [actions[2], actions[0]], facts, path,
-    })
-    assert.equal(actions.length, 4)
-    assert.equal(facts.length, 7)
-    return { isError: false }
-  })()
 })
 
 test('明确的待研判查询用原生回执生成编号，序号取证仍只认所选顺序', async () => {
   const qualify = (group, name) => `mcp__${group}__${name}`
-  const query = qualify('threat-compositions', 'get_correlate_incident')
+  const query = qualify('threat-compositions', 'get_correlate_incident_judge_pending')
   const prepare = qualify('threat-compositions', 'prepare_threat_evidence')
   const signal = new AbortController().signal
   const first = 'INC-20990101-000145', second = 'INC-20990101-000144'
-  const baseRows = [{ incidentId: first, judgeStatus: null, createdTime: '2099-01-01 17:45:15' },
-    { incidentId: second, judgeStatus: null, createdTime: '2099-01-01 17:35:15' }]
-  const candidateText = rows => JSON.stringify({ code: 200, data: { total: rows.length, rows } })
+  const baseRows = [{ incidentId: first, createdTime: '2099-01-01 17:45:15' }, { incidentId: second, createdTime: '2099-01-01 17:35:15' }]
+    .map(row => ({ ...row, judgeStatus: 'NEW', queueMode: 'ENFORCE', queueState: 'ELIGIBLE' }))
+  const candidateText = (rows, total = rows.length) => JSON.stringify({ code: 200, data: { ...pendingPage, total, rows } })
   const toolMessage = (block, output) => ({ role: 'tool', source: { kind: 'tool', callId: block.id },
     toolCallId: block.id, isError: false, content: [{ type: 'text', text: output }] })
   function setup(input = '待研判事件有哪些') {
@@ -330,7 +317,7 @@ test('明确的待研判查询用原生回执生成编号，序号取证仍只�
     async function queryWith(output) {
       const block = await stream(1, 1)
       assert.equal(block.name, query)
-      assert.deepEqual(JSON.parse(block.arguments), { judgeStatus: 'NONE', pageNum: 1, pageSize: 10 })
+      assert.deepEqual(JSON.parse(block.arguments), pendingPage)
       assistant(1, block)
       emit('tool/call', { turn: 1, step: 1, name: block.name, callId: block.id, arguments: block.arguments })
       emit('tool/result', { turn: 1, step: 1, message: toolMessage(block, output) }, { surfaceOp: 'append', sourceEventSeqs: [4] })
@@ -349,9 +336,8 @@ test('明确的待研判查询用原生回执生成编号，序号取证仍只�
     return { stream, queryWith, followup, claim }
   }
   const good = setup()
-  const listed = await good.queryWith(candidateText([...baseRows, { incidentId: 'INC-20990101-000143', judgeStatus: 'DONE' }]))
-  assert.match(listed.text, /待研判候选（按显示顺序）\n\n1\. INC-20990101-000145 — 2099-01-01 17:45:15\n2\. INC-20990101-000144/u)
-  assert.doesNotMatch(listed.text, /000143|3\. /u)
+  const listed = await good.queryWith(candidateText(baseRows))
+  assert.match(listed.text, /待研判候选（按显示顺序）\n\n[\s\S]*\| 1 \| INC-20990101-000145 \| NEW \| — \| — \| 2099-01-01 17:45:15 \|\n\| 2 \| INC-20990101-000144/u)
   good.followup(listed)
   assert.equal((await good.stream(2, 1)).text, '原有模型路径')
   assert.match((await good.claim(second)).error.message, /顺序.*未认领/u)
@@ -363,10 +349,11 @@ test('明确的待研判查询用原生回执生成编号，序号取证仍只�
   legacy.followup({ type: 'text', text: `| 事件编号 |\n|---|\n| ${first} |\n| ${second} |` })
   assert.match((await legacy.stream(2, 1)).text, /本轮未认领.*重新查询/u)
   assert.match((await legacy.claim(first)).error.message, /本轮未认领/u)
-  for (const broken of [candidateText(baseRows).slice(0, -1), JSON.stringify({ code: 200, data: { total: 20, rows: baseRows } })]) {
+  for (const broken of [candidateText(baseRows).slice(0, -1), candidateText(baseRows, 20),
+    candidateText([...baseRows, { incidentId: 'INC-20990101-000143', judgeStatus: 'DONE', queueState: 'INELIGIBLE' }])]) {
     const blocked = setup()
     const reply = await blocked.queryWith(broken)
-    assert.match(reply.text, /未取得完整.*未认领/u)
+    assert.match(reply.text, /未取得完整.*没有可按序选择的候选/u)
     blocked.followup(reply)
     assert.match((await blocked.claim(first)).error.message, /本轮未认领/u)
   }
@@ -381,13 +368,14 @@ test('明确的待研判查询用原生回执生成编号，序号取证仍只�
 test('序号研判只认实际展示的同批候选并核对原取证', async () => {
   const hooks = [], listeners = new Map(), signal = new AbortController().signal
   const qualify = (source, tool) => `mcp__${source}__${tool}`
-  const query = qualify('threat-compositions', 'get_correlate_incident')
+  const query = qualify('threat-compositions', 'get_correlate_incident_judge_pending')
   const prepare = qualify('threat-compositions', 'prepare_threat_evidence')
   const submit = qualify('threat-compositions', 'submit_threat_judgement')
   apply({ tools: { guard() {}, get() {} }, mcpSessionManager: { resolveTool: qualify },
     on: (name, hook) => { if (name === 'tools/execute') hooks.push(hook); else listeners.set(name, hook) } })
   const first = 'INC-20260101-000001', second = 'INC-20260101-000002'
-  const rootRows = [second, first].map(incidentId => ({ incidentId, judgeStatus: null, judgeLeaseUntil: null }))
+  const rootRows = [first, second].map(incidentId => ({ incidentId, judgeStatus: 'NEW', queueMode: 'ENFORCE', queueState: 'ELIGIBLE' }))
+  const listArgs = JSON.stringify(pendingPage)
   const makeAgent = summary => {
     const agent = activeRequest('研判前2条')
     agent.session.id = 'batch-delivery'
@@ -398,11 +386,11 @@ test('序号研判只认实际展示的同批候选并核对原取证', async ()
       { ...user, surfaceOp: 'append', data: { ...user.data, role: 'user', id: 'candidates', content: [{ type: 'text', text: '有哪些待研判威胁事件？' }] } },
       { type: 'assistant/message', seq: 3, surfaceOp: 'append', data: { turn: 1, step: 1,
         message: { role: 'assistant', source: { kind: 'model' },
-          content: [{ type: 'tool-call', name: query, id: 'list', arguments: '{"judgeStatus":"NONE","pageSize":10}' }] } } },
-      { type: 'tool/call', seq: 4, data: { turn: 1, step: 1, name: query, callId: 'list', arguments: '{"judgeStatus":"NONE","pageSize":10}' } },
+          content: [{ type: 'tool-call', name: query, id: 'list', arguments: listArgs }] } } },
+      { type: 'tool/call', seq: 4, data: { turn: 1, step: 1, name: query, callId: 'list', arguments: listArgs } },
       { type: 'tool/result', seq: 5, sourceEventSeqs: [4], surfaceOp: 'append', data: { turn: 1, step: 1,
         message: { role: 'tool', source: { kind: 'tool', callId: 'list' }, toolCallId: 'list', isError: false,
-          content: [{ type: 'text', text: JSON.stringify({ code: 200, data: { rows: rootRows } }) }] } } },
+          content: [{ type: 'text', text: JSON.stringify({ code: 200, data: { ...pendingPage, total: 2, rows: rootRows } }) }] } } },
       { type: 'assistant/message', seq: 6, surfaceOp: 'append', data: { turn: 1, step: 2,
         message: { role: 'assistant', source: { kind: 'model' }, content: [{ type: 'text', text: summary }] } } },
       { type: 'turn/end', seq: 7, data: { turn: 1, reason: { kind: 'completed' } } },
@@ -410,19 +398,24 @@ test('序号研判只认实际展示的同批候选并核对原取证', async ()
     return agent
   }
   let sent = 0
-  const call = (agent, name, args) => hooks.reduceRight((next, hook) => () => hook({ agent, name, callId: `c-${sent}`, arguments: args }, next), () => {
+  const call = (agent, name, args) => hooks.reduceRight((next, hook) => () => hook({
+    agent, name, callId: `c-${sent}`, arguments: args, definition: threatSubmitDefinition,
+  }, next), () => {
     sent++
     if (name === submit) return { sent, structuredContent: { ok: true, result: { status: 'completed' } } }
-    return { structuredContent: { ok: true, result: { incident_id: args.incident_id, status: 'fast', claim_status: 'claimed', run_id: `evidence-${sent}` } } }
+    return { structuredContent: { ok: true, result: { incident_id: args.incident_id, status: 'fast', claim_status: 'claimed',
+      run_id: args.incident_id === first ? firstEvidence : secondEvidence } } }
   })()
   assert.match((await call(makeAgent('按资产汇总，共两条。'), prepare, { incident_id: second })).error.message, /没有可核对.*本轮未认领/u)
-  const agent = makeAgent(`## 待研判候选（按显示顺序）\n\n1. ${first} — 2026-01-01 08:23:00\n2. ${second} — 2026-01-01 08:22:00`)
+  const agent = makeAgent(['正式待研判队列共 2 条，第 1 页，每页 5 条，本次展示 2 条。', '', '待研判候选（按显示顺序）', '',
+    '| 序号 | 事件 ID | 研判状态 | 事件类型 | 严重级别 | 创建时间 |', '|---:|---|---|---|---|---|',
+    `| 1 | ${first} | NEW | — | — | — |`, `| 2 | ${second} | NEW | — | — | — |`].join('\n'))
   assert.match((await call(agent, prepare, { incident_id: second })).error.message, /顺序.*本次未认领/u)
   assert.equal(sent, 0)
   assert.equal((await call(agent, prepare, { incident_id: first })).structuredContent.result.incident_id, first)
   assert.match((await call(agent, prepare, { incident_id: second })).error.message, /先结束当前案件/u)
   assert.match((await call(agent, submit, { run_id: 'failed-submit', outcome: { kind: 'fast' } })).error.message, /原取证回执/u)
-  assert.equal((await call(agent, submit, { run_id: 'evidence-1', outcome: { kind: 'fast' } })).sent, 2)
+  assert.equal((await call(agent, submit, { run_id: firstEvidence, outcome: { kind: 'fast' } })).sent, 2)
   assert.equal((await call(agent, prepare, { incident_id: second })).structuredContent.result.incident_id, second)
 
   const events = agent.session.snapshotEvents()
@@ -433,17 +426,17 @@ test('序号研判只认实际展示的同批候选并核对原取证', async ()
     appendThreatReceipt(events, item, text, extra)
     return item
   }
-  for (const [id, run_id] of [[first, 'evidence-1'], [second, 'evidence-3']]) {
+  for (const [id, run_id] of [[first, firstEvidence], [second, secondEvidence]]) {
     recordCall(prepare, { incident_id: id }, JSON.stringify({ ok: true,
       result: { incident_id: id, run_id, status: 'full', claim_status: 'claimed' } }))
   }
-  const otherTurn = recordCall(submit, { run_id: 'evidence-3' }, reportReceipt(second), { reportId: second })
+  const otherTurn = recordCall(submit, { run_id: secondEvidence }, reportReceipt(second), { reportId: second })
   otherTurn.data.turn = 1
-  recordCall(submit, { run_id: 'evidence-3' }, '提交参数格式错误', { code: 'THREAT_SUBMIT_INPUT_INVALID' })
+  recordCall(submit, { run_id: secondEvidence }, '提交参数格式错误', { code: 'THREAT_SUBMIT_INPUT_INVALID' })
   const secondReceipt = reportReceipt(second).replace('本案固定短摘要。', '第二件独有的短摘要。')
-  const secondCall = recordCall(submit, { run_id: 'evidence-3' }, secondReceipt, { reportId: second })
+  const secondCall = recordCall(submit, { run_id: secondEvidence }, secondReceipt, { reportId: second })
   const firstBody = reportReceipt(first)
-  const firstCall = recordCall(submit, { run_id: 'evidence-1' }, firstBody, { reportId: first })
+  const firstCall = recordCall(submit, { run_id: firstEvidence }, firstBody, { reportId: first })
   recordCall(qualify('threat-compositions', 'get_threat_judgement_report'), { incident_id: second }, reportReceipt(first), { reportId: second })
   const run = async next => {
     await listeners.get('agent/pre-step')({ agent, messages: [], turn: 2, step: 8, signal }, () => {})
@@ -505,7 +498,7 @@ test('研判对象和证据并集不合规时未派发，另一案仍可提交',
   let dispatched = 0
   const send = async (outcome, run_id = run) => {
     const callId = `call-${events.length}`
-    const call = { agent, name, callId, arguments: { run_id, outcome } }
+    const call = { agent, name, callId, arguments: { run_id, outcome }, definition: threatSubmitDefinition }
     events.push({ type: 'tool/call', seq: events.length + 1, data: { callId, name, arguments: JSON.stringify(call.arguments) } })
     const reply = await hooks.reduceRight((next, hook) => () => hook(call, next), () => {
       dispatched++
@@ -517,7 +510,7 @@ test('研判对象和证据并集不合规时未派发，另一案仍可提交',
     } })
     return reply
   }
-  const over = count => ({ kind: 'result_v2', decision: {
+  const over = count => ({ ...completeOutcome, decision: { ...completeOutcome.decision,
     facts: ['R001', 'R002', 'R003', 'R004', 'R005', 'R006', 'R007'].map(ref => ({ ref, text: '观察' })),
     path: [{ description: '观察', refs: ['R001', 'R008'] }],
     chain_support_refs: ['R008', 'R009', 'R010'].slice(0, count - 7),
@@ -529,7 +522,7 @@ test('研判对象和证据并集不合规时未派发，另一案仍可提交',
   assert.equal((await send(over(8))).error.info.code, 'THREAT_SUBMISSION_BLOCKED')
   assert.equal(dispatched, 0)
   const other = 'run-22222222-2222-4222-8222-222222222222'
-  assert.match((await send({ kind: 'result_v2', decision: '{}' }, other)).error.message, /outcome\.decision 必须是 JSON 对象/u)
+  assert.match((await send({ ...completeOutcome, decision: '{}' }, other)).error.message, /outcome\.decision/u)
   assert.deepEqual((await send(over(8), other)).forwarded, over(8))
   const corrected = 'run-33333333-3333-4333-8333-333333333333'
   assert.match((await send(over(9), corrected)).error.message, /9 个证据编号.*尚未启动提交编排/u)
@@ -544,11 +537,11 @@ test('威胁研判仅允许一次已确认校验失败后的同轮修正', async
   const name = 'mcp__threat-compositions__submit_threat_judgement'
   const run_id = 'run-9eed621f-e9d7-461d-8d7c-3647cacab6af'
   const failed_run_id = 'run-e66e81f0-2708-4d33-8d12-e7a30c61e122'
-  const repair = { kind: 'repair_v2', failed_run_id, patch: { actions: [] } }
+  const repair = { kind: 'repair_v3', failed_run_id, patch: { actions: [] } }
   const events = agent.session.snapshotEvents()
-  const invoke = async (callId, status, outcome = { kind: 'fast' }) => {
+  const invoke = async (callId, status, outcome = completeOutcome) => {
     const selectedRun = callId === 'wrong-prepare-run' ? failed_run_id : run_id
-    const call = { name, callId, agent, arguments: { run_id: selectedRun, outcome } }
+    const call = { name, callId, agent, arguments: { run_id: selectedRun, outcome }, definition: threatSubmitDefinition }
     events.push({ type: 'tool/call', seq: events.length + 1,
       data: { callId, name, arguments: JSON.stringify(call.arguments) } })
     const result = await hooks.reduceRight((next, hook) => () => hook(call, next),
@@ -574,22 +567,19 @@ test('威胁研判仅允许一次已确认校验失败后的同轮修正', async
   assert.equal((await invoke('uncertain-retry', undefined, repair)).isError, true)
   newTurn()
   assert.equal((await invoke('invalid-first', 'validation_failed')).marker, 'executed')
-  assert.equal((await invoke('whole-resubmit')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
-  newTurn()
-  assert.equal((await invoke('invalid-decision', 'validation_failed')).marker, 'executed')
-  const whole = { kind: 'result_v2', decision: { verdict: '可疑', actions: [] } }
-  assert.deepEqual((await invoke('projected-repair', 'validation_failed', whole)).outcome, repair)
-  assert.equal((await invoke('replayed-repair', 'validation_failed', whole)).isError, true)
+  assert.equal((await invoke('whole-resubmit', undefined, {
+    ...completeOutcome, decision: { ...completeOutcome.decision, actions: [] },
+  })).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
   newTurn()
   assert.equal((await invoke('repair-first', undefined, repair)).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
   newTurn()
-  assert.equal((await invoke('serialized-outcome', 'validation_failed', '{"kind":"fast"}')).marker, 'executed')
+  assert.equal((await invoke('serialized-outcome', 'validation_failed', JSON.stringify(completeOutcome))).marker, 'executed')
   assert.equal((await invoke('serialized-repair', 'validation_failed', JSON.stringify(repair))).marker, 'executed')
   newTurn()
   const malformed = await invoke('string-outcome', undefined, '{"kind":"fast"')
   assert.equal(malformed.error?.info?.code, 'THREAT_OUTCOME_FORMAT')
   assert.match(malformed.error.message, /JSON 对象.*尚未启动提交编排/u)
-  assert.match(malformed.error.message, /重新构造.*outcome.*decision.*同案/u)
+  assert.match(malformed.error.message, /沿用本案取证和已有判断，只纠正一次/u)
   assert.equal((await invoke('object-outcome', 'validation_failed')).marker, 'executed')
   assert.equal((await invoke('field-repair', 'validation_failed', repair)).marker, 'executed')
   assert.equal((await invoke('after-repair')).error?.info?.code, 'THREAT_SUBMISSION_BLOCKED')
@@ -664,13 +654,13 @@ test('已核验的请求共用待办选案、同案提交与停止规则', async
       admissions++
       if (session === 'session-owned') return { kind: 'deferred', text: message.content[0].text }
     } } : undefined })
-  const pending = 'mcp__threat-compositions__get_correlate_incident'
+  const pending = 'mcp__threat-compositions__get_correlate_incident_judge_pending'
   const prepare = 'mcp__threat-compositions__prepare_threat_evidence'
   const submit = 'mcp__threat-compositions__submit_threat_judgement'
   const invoke = (agent, name, args, data) => {
     const events = agent.session.snapshotEvents()
     const callId = String(events.length + 1)
-    const call = { name, arguments: args, agent, callId }
+    const call = { name, arguments: args, agent, callId, definition: threatSubmitDefinition }
     events.push({ type: 'tool/call', seq: events.length + 1, data: { name, callId, arguments: JSON.stringify(args) } })
     return hooks.reduceRight((next, hook) => () => hook(call, next), () => {
       assert.ok(data, 'blocked operation reached a tool')
@@ -682,14 +672,14 @@ test('已核验的请求共用待办选案、同案提交与停止规则', async
     })()
   }
   assert.equal((await invoke(rejected, prepare, { incident_id: first })).isError, true)
-  const list = { body: { code: 200, data: { rows: [first, second].map(incidentId => ({ incidentId, judgeStatus: 'NEW' })) } } }
-  const listArgs = { judgeStatus: 'NONE', pageNum: 1, pageSize: 10 }
+  const list = { body: { code: 200, data: { ...pendingPage, total: 2, rows: [first, second]
+    .map(incidentId => ({ incidentId, judgeStatus: 'NEW', queueMode: 'ENFORCE', queueState: 'ELIGIBLE' })) } } }
   const readonly = makeAgent('user', '待研判威胁事件有哪些')
-  assert.deepEqual(JSON.parse((await invoke(readonly, pending, listArgs, list)).content[0].text), list)
+  assert.deepEqual(JSON.parse((await invoke(readonly, pending, pendingPage, list)).content[0].text), list)
   assert.equal(admissions, 1)
   for (const agent of [authorized, makeAgent('user')]) {
     assert.equal((await invoke(agent, prepare, { incident_id: second })).isError, true)
-    const run_id = 'run-frozen'
+    const run_id = firstEvidence
     await invoke(agent, prepare, { next_pending: true }, { ok: true, result: { incident_id: second,
       status: 'fast', claim_status: 'claimed', run_id } })
     assert.equal((await invoke(agent, prepare, { next_pending: true })).isError, true)

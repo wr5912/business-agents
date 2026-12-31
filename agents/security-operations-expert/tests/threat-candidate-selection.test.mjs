@@ -1,16 +1,20 @@
 import { strict as assert } from 'node:assert'
 import { test } from 'node:test'
-import { resolveThreatCandidateSelection as resolve } from '../dsh-home/profiles/web/harness-bundle/plugins/threat-candidate-selection.mjs'
+import { pendingListStep, resolveThreatCandidateSelection as resolve } from '../dsh-home/profiles/web/harness-bundle/plugins/threat-candidate-selection.mjs'
 
-const QUERY = 'mcp__threat-compositions__get_correlate_incident'
+const QUERY = 'mcp__threat-compositions__get_correlate_incident_judge_pending'
 const A = 'INC-20990101-000101', B = 'INC-20990101-000102', C = 'INC-20990101-000103'
 const D = 'INC-20990101-000104'
 const heading = '待研判候选（按显示顺序）'
-const listed = [heading, '', `1. ${B} — 2099-01-01 00:00:00`, `2. \`${A}\`（来源时间待核对）`, `3. ${C}`].join('\n')
-const summary = '查到 3 条待研判事件，当前为第 1 页。'
-const rows = [ { incidentId: A, judgeStatus: null }, { incidentId: B, judgeStatus: 'NONE' },
-  { incidentId: C, judgeStatus: 'PENDING' }, { incidentId: D, judgeStatus: 'DONE' } ]
-const toolCall = { type: 'tool-call', id: 'fake-query-call', name: QUERY, arguments: '{"pageNum":1,"pageSize":10}' }
+const summary = '正式待研判队列共 3 条，第 1 页，每页 5 条，本次展示 3 条。'
+const listed = [summary, '', heading, '', '| 序号 | 事件 ID | 研判状态 | 事件类型 | 严重级别 | 创建时间 |',
+  '|---:|---|---|---|---|---|', `| 1 | ${B} | NONE | — | — | — |`, `| 2 | ${A} | — | — | — | — |`,
+  `| 3 | ${C} | PENDING（租约恢复） | — | — | — |`].join('\n')
+const rows = [{ incidentId: B, judgeStatus: 'NONE' }, { incidentId: A, judgeStatus: null },
+  { incidentId: C, judgeStatus: 'PENDING', queueReason: 'LEASE_RECOVERY' }]
+  .map(row => ({ ...row, queueMode: 'ENFORCE', queueState: 'ELIGIBLE' }))
+const pageResult = (rows, total, pageNum) => JSON.stringify({ code: 200, data: { rows, total, pageNum, pageSize: 5 } })
+const toolCall = { type: 'tool-call', id: 'fake-query-call', name: QUERY, arguments: '{"pageNum":1,"pageSize":5,"previewPriority":false}' }
 const text = text => ({ type: 'text', text })
 function fixture(userText = '研判前两条', options = {}) {
   const events = []
@@ -30,19 +34,21 @@ function fixture(userText = '研判前两条', options = {}) {
     { surfaceOp: 'append', sourceEventSeqs: [call.seq] })
     return { call, receipt }
   }
-  emit('turn/start', { turn: 1 })
-  const owner = userEvent('old-user', '有哪些待研判事件？', options.ownerKind)
+  const start = emit('turn/start', { turn: 1 })
+  const owner = userEvent('old-user', options.ownerText ?? '有哪些待研判事件？', options.ownerKind)
   userEvent('context', '上下文不是用户指令。', 'agent-instructions')
-  const skill = { type: 'tool-call', id: 'fake-skill-call', name: 'skill', arguments: '{"name":"threat-analysis"}' }
-  assistant(1, 1, [skill]); tool(1, 1, skill, 'Skill 内容')
   const queryBlock = { ...toolCall, ...options.queryBlock }
-  const declaration = assistant(1, 2, [ ...(options.preface ? [text(options.preface)] : []), queryBlock ])
-  const { call, receipt } = tool(1, 2, queryBlock, options.output ?? JSON.stringify({ code: 200, data: { rows: options.rows ?? rows, total: 20 } }), options.error)
-  if (options.secondQuery) {
+  const declaration = assistant(1, 1, [ ...(options.preface ? [text(options.preface)] : []), queryBlock ])
+  const { call, receipt } = tool(1, 1, queryBlock, options.output ?? pageResult(options.rows ?? rows, 3, 1), options.error)
+  let finalStep = 2
+  if (options.secondQuery || options.secondPage) {
     const second = { ...toolCall, id: 'fake-query-second', ...options.secondQuery }
-    assistant(1, 3, [second]); tool(1, 3, second, '{}', true)
+    if (options.secondPage) second.arguments = '{"pageNum":2,"pageSize":5,"previewPriority":false}'
+    assistant(1, 2, [second]); tool(1, 2, second, options.secondPage ?? '{}', !options.secondPage)
+    finalStep = 3
   }
-  const shown = assistant(1, 4, options.finalContent ?? [{ type: 'reasoning', text: '不是可见正文。' }, text(options.finalText ?? listed)],
+  const finalText = options.secondPage ? pendingListStep({ events, boundary: start, user: owner }, QUERY, options.ownerText, finalStep)?.text : listed
+  const shown = assistant(1, finalStep, options.finalContent ?? [{ type: 'reasoning', text: '不是可见正文。' }, text(options.finalText ?? finalText)],
     [{ type: 'chunk', chunk: { type: 'finish', reason: { kind: 'stop' } } }])
   const end = emit('turn/end', { turn: 1, reason: { kind: options.endKind ?? 'completed' } })
   if (options.intervening) {
@@ -57,16 +63,16 @@ function fixture(userText = '研判前两条', options = {}) {
 
 const ids = (...ids) => ({ ids })
 
-test('使用最终助手的显示顺序，不用工具结果的数组顺序', () => {
+test('序号绑定与正式队列回执一致的最终可见顺序', () => {
   for (const [request, expected] of [
     ['研判前两条', [B, A]], ['请研判第2条', [A]], ['研判第一条和第三条', [B, C]],
     ['研判第三条、第一条', [C, B]], ['研判刚才第一个事件。', [B]], ['研判前三个事件。', [B, A, C]],
-    ['请研判列表中的第２条。', [A]], ['依次研判第3、1条', []], ['研判第1和第3条', [B, C]],
+    ['请研判列表中的第２条。', [A]], ['依次研判第3、1条', [C, B]], ['研判第1和第3条', [B, C]],
   ]) assert.deepEqual(resolve(fixture(request).turn, QUERY), ids(...expected), request)
   const reorderedArgs = fixture('请研判第2条')
-  reorderedArgs.call.data.arguments = '{"pageSize":10,"pageNum":1}'
+  reorderedArgs.call.data.arguments = '{"pageSize":5,"previewPriority":false,"pageNum":1}'
   assert.deepEqual(resolve(reorderedArgs.turn, QUERY), ids(A))
-  const alias = 'mcp__threat-compositions__registered-alias__get_correlate_incident'
+  const alias = 'mcp__threat-compositions__registered-alias__get_correlate_incident_judge_pending'
   assert.deepEqual(resolve(fixture('研判前两条', { queryBlock: { name: alias } }).turn, alias), ids(B, A))
 })
 
@@ -105,13 +111,12 @@ test('工具回显、思考、助手中间消息及更早用户轮不等于本�
 
 test('非连续、重复、混批、代码或不完整的可见格式拒绝绑定', () => {
   for (const finalText of [
-    listed.replace('2. ', '3. '), listed.replace(A, B), listed.replace(C, D), listed.replace('3. ', '- '),
-    listed.replace('3. ', '3．'), listed.replace('3. ', '\n3. '), listed.replace('1. ', '0. '),
+    listed.replace('| 2 |', '| 3 |'), listed.replace(A, B), listed.replace(C, D), listed.replace('| 3 |', '| - |'),
+    listed.replace('| 3 |', '| ３ |'), listed.replace('| 3 |', '\n| 3 |'), listed.replace('| 1 |', '| 0 |'),
     listed.replace(heading, '待研判候选'), `\`\`\`\n${listed}\n\`\`\``, `<!--\n${listed}\n-->`,
-    listed.replace(`1. ${B}`, `1. ${B} — ${C}`), `${listed}\n\n${heading}\n1. ${B}`,
-    `> ${listed.replaceAll('\n', '\n> ')}`, `${listed}\n…`,
+    listed.replace(B, `${B} — ${C}`), `${listed}\n\n${heading}\n1. ${B}`,
+    `> ${listed.replaceAll('\n', '\n> ')}`, `${listed}\n…`, listed.replace(B, D).replace(A, B).replace(D, A),
   ]) assert.deepEqual(resolve(fixture('研判前两条', { finalText }).turn, QUERY), ids(), finalText)
-  assert.deepEqual(resolve(fixture('研判前两条', { finalText: `当前页有 3 项。\n\n## **${listed.replace(heading, `${heading}**`)}\n\n这是第 1 页。` }).turn, QUERY), ids(B, A))
 })
 
 test('只能绑定实际查询名称和唯一同轮声明、调用、回执', () => {
@@ -138,19 +143,33 @@ test('只能绑定实际查询名称和唯一同轮声明、调用、回执', ()
 })
 
 test('非完整成功或显示了没有研判资格的事件时，整份候选不绑定', () => {
-  const json = JSON.stringify({ code: 200, data: { rows } })
+  const json = pageResult(rows, 3, 1)
   for (const options of [
     { output: json.slice(0, -1) }, { output: `${json}\n[tool output truncated]` }, { error: true },
     { output: JSON.stringify({ body: { code: 200, data: { rows } } }) },
     { output: JSON.stringify({ code: '200', data: { rows } }) },
     { output: JSON.stringify({ code: 500, data: { rows } }) },
-    { output: JSON.stringify({ code: 200, data: { rows, truncated: true } }) },
+    { output: json.replace('"total":3', '"total":3,"truncated":true') },
     { queryBlock: { arguments: '{"judgeStatus":"DONE"}' } },
     { rows: [...rows, { incidentId: B, judgeStatus: 'NONE' }] },
     { rows: rows.map(r => r.incidentId === C ? { incidentId: C } : r) },
-    { rows: rows.map(r => r.incidentId === C ? { ...r, judgeLeaseUntil: '2099-01-01T00:05:00Z' } : r) },
-    { rows: rows.map(r => r.incidentId === C ? { ...r, latestJudgementId: 'FAKE-1' } : r) },
+    { rows: rows.map(r => r.incidentId === C ? { ...r, queueState: 'LEASED' } : r) },
+    { rows: rows.map(r => r.incidentId === C ? { ...r, queueMode: 'SHADOW' } : r) },
   ]) assert.deepEqual(resolve(fixture('研判前两条', options).turn, QUERY), ids(), JSON.stringify(options))
+})
+
+test('连续汇集正式分页，后续翻页与跨页序号以实际展示为准', () => {
+  const extra = [D, 'INC-20990101-000105', 'INC-20990101-000106', 'INC-20990101-000107']
+    .map(incidentId => ({ ...rows[0], incidentId }))
+  const options = { ownerText: '列出正式待研判队列前6条', output: pageResult([...rows, ...extra.slice(0, 2)], 7, 1),
+    secondPage: pageResult(extra.slice(2), 7, 2) }
+  const { turn, shown } = fixture('研判第6条', options)
+  assert.match(shown.data.message.content[1].text, /共 7 条，第 1 至 2 页，每页 5 条，本次展示 6 条/u)
+  assert.deepEqual(resolve(turn, QUERY), ids(extra[2].incidentId))
+  assert.deepEqual(resolve(fixture('研判第7条', options).turn, QUERY), ids())
+  const next = fixture('下一页', options).turn
+  assert.deepEqual(pendingListStep(next, QUERY, '下一页', 1), { args: { pageNum: 3, pageSize: 5, previewPriority: false } })
+  assert.deepEqual(resolve(fixture('研判第6条', { ...options, secondPage: pageResult(extra.slice(2), 8, 2) }).turn, QUERY), ids())
 })
 
 test('输入保持只读', () => {

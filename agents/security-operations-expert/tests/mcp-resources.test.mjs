@@ -59,7 +59,8 @@ test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', 
   assert.equal(threat.enabled, true)
   assert.equal(threat.serverName, 'threat-compositions')
   assert.deepEqual(threat.tools, { mode: 'selected', names: [
-    'get_correlate_incident', 'get_correlate_incident_judgements', 'prepare_threat_evidence', 'submit_threat_judgement', 'get_threat_judgement_report',
+    'get_correlate_incident', 'get_correlate_incident_judge_pending', 'get_correlate_incident_judgements',
+    'prepare_threat_evidence', 'submit_threat_judgement', 'get_threat_judgement_report',
   ] })
   assert.equal(server('threat-schedule'), undefined)
   const matrix = load(readFileSync(new URL('../dsh-home/profiles/web/harness-bundle/plugins/role-tool-matrix.yaml', import.meta.url), 'utf8'))
@@ -73,7 +74,7 @@ test('新实例种子使用平台原生 MCP 入口并保留业务来源声明', 
   const skill = readFileSync(new URL('../dsh-home/skills/threat-analysis/SKILL.md', import.meta.url), 'utf8')
   assert.match(skill, /统一使用 `threat-compositions` 分组/u)
   const rows = skill.split('\n').filter(line => line.startsWith('|'))
-  assert.ok(rows.some(row => row.includes('`get_correlate_incident`') && row.includes('`judgeStatus: "NONE"`')))
+  assert.ok(rows.some(row => row.includes('`get_correlate_incident_judge_pending`') && row.includes('每页 5 条')))
   assert.ok(rows.some(row => row.includes('`get_correlate_incident_judgements`') && row.includes('`incidentId`')))
   const reference = readFileSync(new URL('../dsh-home/skills/threat-analysis/references/tool-contract.md', import.meta.url), 'utf8')
   assert.match(skill, /\]\(references\/tool-contract\.md#提交研判\)/u)
