@@ -1,0 +1,11 @@
+(function () {
+@SIGNED_PLUGIN_CONTENT@
+window.__ModuleLoader__.load({
+  id: 'dsh-security-report-download',
+  factory(require) {
+    const React = require('react');
+    const { SettledCard } = require('@eaglezlee/dsh-ui-html');
+    return securityReportDownload.createReportDownloadClient(React, SettledCard);
+  },
+});
+})();
