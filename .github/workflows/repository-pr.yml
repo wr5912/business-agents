@@ -2,13 +2,16 @@ name: 保护主线
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, feat/PLATFORM-quasi-production-20261122]
 
 permissions:
   contents: read
+  actions: read
+  checks: read
+  pull-requests: read
 
 jobs:
   verify:
-    uses: wr5912/hep-lab/.github/workflows/repository-pr.yml@70172a91ad5b6a2b96ee5dfb54eb2489327447a7
+    uses: wr5912/hep-lab/.github/workflows/repository-pr.yml@2541ef0552b5c10f814073f0b4e94164a569caa5
     with:
       domain: business
