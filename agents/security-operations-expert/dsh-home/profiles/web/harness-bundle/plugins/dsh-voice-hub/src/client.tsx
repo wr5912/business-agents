@@ -655,11 +655,10 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
 
   const receiver = new AudioFrameReceiver(engine, {
     beforeFrame(frame) {
-      if (backchannelHoldUntil) {
-        if (frame.final) return true
-        if (frame.chunkId !== 0 || Date.now() < backchannelHoldUntil) return false
-        backchannelHoldUntil = 0
-      }
+      const holding = Boolean(backchannelHoldUntil)
+      if (holding && frame.final) return true
+      if (holding && (frame.chunkId !== 0 || Date.now() < backchannelHoldUntil)) return false
+      backchannelHoldUntil = 0
       stampTelemetry('first-tts-chunk')
       if (frame.chunkId === 0) debugLog('summary-first-audio-chunk', { sourceMessageId: frame.sourceMessageId,
         queueWaitMs: frame.queueWaitMs, firstAudioMs: frame.firstAudioMs })
@@ -671,11 +670,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
       manualPlaybackEnded = false
     },
     dropped(frame, received) {
-      if (backchannelHoldUntil && frame.final) {
-        backchannelHoldUntil = 0
-        return
-      }
-      debugLog('tts-drop-sentence', { sessionId: frame.sessionId, sentenceId: frame.sentenceId, got: frame.chunkId, have: received })
+      if (backchannelHoldUntil && frame.final) backchannelHoldUntil = 0
+      else debugLog('tts-drop-sentence', { sessionId: frame.sessionId, sentenceId: frame.sentenceId, got: frame.chunkId, have: received })
     },
   })
 
