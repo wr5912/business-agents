@@ -516,7 +516,7 @@ function readInspectionStatus(original, raw, args, exec, batch) {
     return Promise.resolve(original.execute(args, exec)).then(result => statusReadback(result, args.assetId, scope.ips[index]));
 }
 function ensureStartScope(raw, args, parameters, batch, userRequested, request) {
-    if (!batch.absent) {
+    if (batch.absent === false) {
         assertBatchScope(raw, parameters, args, batch);
         return;
     }
