@@ -1,0 +1,22 @@
+schema_version: '3.0'
+agent:
+  id: zz-test-0000000000000001
+  name: 临时示例助手
+  retention: ephemeral
+loadable_assets:
+  home: dsh-home
+  preset_id: sample-agent
+  profile: sdk
+model_bindings:
+  main:
+    provider: sample-provider
+    model: sample-model
+  presets:
+    reviewer:
+      provider: sample-provider
+      model: sample-reviewer
+      reasoningEffort: low
+project_workspace:
+  path: project
+role_instructions:
+  reviewer: dsh-home/roles/reviewer.md

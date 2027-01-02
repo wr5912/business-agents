@@ -1,20 +1,23 @@
+import { markAgentLoopRequest } from '@deepseek-ai/dsh-llm'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { readFileSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { registerHooks } from 'node:module'
 import { createServer } from 'node:net'
 import { networkInterfaces, tmpdir } from 'node:os'
 import { join } from 'node:path'
 import test from 'node:test'
 import { pathToFileURL } from 'node:url'
-import { runtimeRequire } from '../dsh/managed/runtime-require.mjs'
-import { apply, inject } from '../dsh/managed/security-report-runtime.mjs'
+import { runtimeRequire } from '../dsh-home/profiles/web/harness-bundle/plugins/runtime-require.mjs'
+import { apply, inject } from '../dsh-home/profiles/web/harness-bundle/plugins/security-report-runtime.mjs'
+import { buildInspectionCard, dispatchEventToInput, eventFor } from '../dsh-home/profiles/web/harness-bundle/plugins/inspection-report-card/model.mjs'
 
 const require = runtimeRequire()
 const { Context } = require('@deepseek-ai/cordis')
 const { SystemPrompt } = require('@deepseek-ai/dsh-system-prompt')
 const { ToolRuntime } = require('@deepseek-ai/dsh-tools')
-const { apply: applyNative } = require('@deepseek-ai/dsh-tool-executor-native')
+const { ToolStep } = require('@deepseek-ai/dsh-tools/pipeline')
+const { apply: applyNative } = require('@deepseek-ai/dsh-tool-registry-native')
 const { createMcpToolDefinition } = require('@deepseek-ai/dsh-mcp-client')
 const { createScope } = require('@deepseek-ai/dsh-scope')
 const html = '<!doctype html>\r\n<html><body>固定无害报告 · 中文 &amp; 台账</body></html>\r\n'
@@ -31,15 +34,15 @@ async function fixture(t, kind = 'inspection', options = {}) {
   const events = [
     { seq: 0, time: 0, type: 'turn/start', data: { turn: 1 } },
     { seq: 1, time: 1, type: 'user/message', data: { id: 'request-source', role: 'user', source: { kind: options.sourceKind ?? 'user' }, content: [{ type: 'text', text: options.request ?? '导出本次原HTML报告' }] } },
-    { seq: 2, time: 2, type: 'tool/call', data: { callId: 'start-source', name: name(start), arguments: '{}', turn: 1, step: 1 } },
+    { seq: 2, time: 2, type: 'tool/call', data: { callId: 'start-source', name: name(start), arguments: JSON.stringify(options.startArgs ?? {}), turn: 1, step: 1 } },
     { seq: 3, time: 3, type: 'tool/result', data: { turn: 1, step: 1, message: { role: 'tool', toolCallId: 'start-source',
       source: { kind: 'tool', callId: 'start-source' }, content: [{ type: 'text', text: JSON.stringify({ run_id: runId, composition_id: workflow, workflow, status: options.states ? 'accepted' : 'completed' }) }] } } },
   ]
-  const saved = [], readCalls = [], nested = [], roots = [], groupCalls = [], nativeReads = new Map(), controller = new AbortController(), ctx = new Context()
+  const saved = [], readCalls = [], privateReads = [], nested = [], roots = [], groupCalls = [], nativeReads = new Map(), controller = new AbortController(), ctx = new Context()
   const targetDigest = 'd'.repeat(64)
   const agent = { id: 'report-session', session: { id: 'report-session', header: { delegationDepth: 0 }, snapshotEvents: () => events } }
   const services = await ctx.plugin({ name: 'report-native-fixture-services', apply(inner) {
-    new SystemPrompt(inner, {})
+    new SystemPrompt(inner, SystemPrompt.Config({}))
     new ToolRuntime(inner); applyNative(inner)
     if (!options.noReportServices) inner.provide('attachments', {
       async saveFile(value) {
@@ -54,6 +57,18 @@ async function fixture(t, kind = 'inspection', options = {}) {
     inner.tools.register({ name: 'plain_conversation_tool', description: '普通会话工具', parameters: { type: 'object' },
       output: { schema: { type: 'object' }, render: (_args, value) => [{ type: 'text', text: value.text }] },
       execute: async () => ({ text: '普通对话正常' }) })
+    inner.provide('businessCompositionResults', {
+      supports: selected => selected === group && options.admitted !== false,
+      async read({groupId, runId, kind, artifactId}, execution) {
+        if (options.denied || options.wrongDigest || options.foreignOwner) throw Error('固定只读权限拒绝')
+        const raw = 'get_composition_' + kind
+        const args = {run_id: runId, ...(artifactId && {artifactId})}
+        if (options.nativeGroup) groupCalls.push({selected: groupId, raw, args, execution})
+        privateReads.push(execution)
+        const result = await nativeReads.get(raw)(args, { ...execution, deferContext() {} })
+        return JSON.parse(JSON.stringify(result.isError ? result : { structuredContent: { ok: true, result: result.structuredContent } }))
+      },
+    })
     inner.provide('mcpSessionManager', { resolveTool(selected, raw) { return selected === group ? name(raw) : undefined },
       ...(options.deviceStatus ? {
         currentGroup(id) { return id === 'soc-readonly' ? { targetDigest } : undefined },
@@ -63,11 +78,26 @@ async function fixture(t, kind = 'inspection', options = {}) {
       } : {}),
       ...(options.nativeGroup ? {
         currentGroup() { return { targetDigest } },
-        async listGroupTools() { return { _meta: { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: options.wrongDigest ? 'e'.repeat(64) : targetDigest } },
-          tools: ['get_composition_run', 'get_composition_artifact'].map(raw => ({ name: raw, inputSchema: { type: 'object' },
-            _meta: { 'io.deepseek.dsh/mcp-group-tool': { kind: 'tool', serverId: options.foreignOwner ? 'foreign-server' : 'platform-compositions', sourceName: raw } } })) } },
+        async listGroupTools(selected) {
+          const meta = { 'io.deepseek.dsh/mcp-group-target': { version: 2, digest: options.wrongDigest ? 'e'.repeat(64) : targetDigest } }
+          if (selected === 'soc-readonly' && options.logReview) return { _meta: meta, tools: [{
+            name: 'get_graph_path_evidence', inputSchema: { type: 'object',
+              properties: Object.fromEntries(['srcIp', 'dstIp', 'port', 'protocol', 'probeStartMs', 'probeEndMs'].map(key => [key, {}])) },
+            _meta: { 'io.deepseek.dsh/mcp-group-tool': { kind: 'tool', serverId: 'ai-soc-graph', sourceName: 'get_graph_path_evidence' } },
+          }] }
+          return { _meta: meta, tools: ['get_composition_run', 'get_composition_artifact'].map(raw => ({ name: raw, inputSchema: { type: 'object' },
+            _meta: { 'io.deepseek.dsh/mcp-group-tool': { kind: 'tool', serverId: options.foreignOwner ? 'foreign-server' : 'platform-compositions', sourceName: raw } } })) }
+        },
         async callGroupTool(selected, version, raw, args, meta, execution) {
           groupCalls.push({ selected, version, raw, args, meta, execution })
+          if (selected === 'soc-readonly' && raw === 'get_graph_path_evidence' && options.logReview) {
+            const { srcIp, dstIp, port, protocol, probeStartMs, probeEndMs } = args
+            return { structuredContent: { code: 200, data: {
+              sourceIp: srcIp, targetIp: dstIp, port, protocol, probeWindowRequested: true,
+              trafficEvidence: { status: 'AVAILABLE', scope: 'OPNSENSE_DECISIONS', windowStartMs: probeStartMs, windowEndMs: probeEndMs,
+                unassigned: [], hops: [], truncated: false },
+            } } }
+          }
           return nativeReads.get(raw)(args, execution)
         },
       } : {}),
@@ -99,13 +129,15 @@ async function fixture(t, kind = 'inspection', options = {}) {
           execution.deferContext({ id: `context-${raw}`, role: 'user', source: { kind: 'plugin', plugin: 'report-fixture' },
             content: [{ type: 'text', text: '固定只读产物回执' }] })
           if (options.fail === raw) return { isError: true, content: [{ type: 'text', text: options.failureMessage ?? '固定读取失败' }] }
-          const body = options.fieldReport ? `<!doctype html><html><script id="fault-presentation-data" type="application/json">${JSON.stringify({ report: { kind: 'business-access', run_id: runId, field_checks: [] }, receipts: [] })}</script></html>` : html
+          const detail = options.summaryDetail ?? { kind: inspectionKind, run_id: runId, status: 'incomplete', checks: {} }
+          const body = options.fieldReport ? `<!doctype html><html><script id="fault-presentation-data" type="application/json">${JSON.stringify({ report: {
+            kind: faultKind, run_id: runId, field_checks: [], input: detail.input, scope: detail.scope,
+          }, receipts: [] })}</script></html>` : html
           const bodyBytes = Buffer.byteLength(body)
           const artifact = { id: 'report', filename: 'original-report.html', contentType: 'text/html; charset=utf-8', bytes: bodyBytes + (options.wrongBytes ? 1 : 0) }
           const chat = { ...artifact, id: 'chat', filename: 'original-report-chat.html' }
-          const detail = options.summaryDetail ?? { kind: inspectionKind, run_id: runId, status: 'incomplete', checks: {} }
           const detailBody = JSON.stringify(detail)
-          const inspectionDetail = { id: 'details', filename: options.fieldReport ? 'business-access-details.json' : 'original-details.json', contentType: 'application/json',
+          const inspectionDetail = { id: 'details', filename: options.fieldReport ? `${faultKind}-details.json` : 'original-details.json', contentType: 'application/json',
              bytes: Buffer.byteLength(detailBody) + (options.wrongDetailsBytes ? 1 : 0) }
           const status = raw === 'get_composition_run' && options.states?.shift()
           if (status instanceof Error) throw status
@@ -124,38 +156,155 @@ async function fixture(t, kind = 'inspection', options = {}) {
           return { isError: false, structuredContent: value, content: [{ type: 'text', text: JSON.stringify(value) }] }
         }
       nativeReads.set(raw, read)
-      inner.tools.register(createMcpToolDefinition(inner, { name: name(raw), rawName: raw, inputSchema: { type: 'object' },
-        call: options.nativeGroup ? async (args, exec) => { if (exec.parent) throw new Error('fetch failed: broken session HTTP proxy'); return JSON.parse(JSON.stringify(await read(args, exec))) } : read,
-      }), { when: () => options.admitted !== false })
     }
   } })
   const scope = createScope(ctx, agent)
   agent.ctx = scope.ctx
   const report = await ctx.plugin({ name: 'report-native-fixture', inject, apply })
   t.after(async () => { await report.dispose(); await scope.dispose(); await services.dispose(); await ctx.fiber.dispose() })
-  return { agent, saved, readCalls, nested, roots, groupCalls, controller, events,
+  return { agent, saved, readCalls, privateReads, nested, roots, groupCalls, controller, events,
+    async prepare(step, signal = controller.signal) {
+      await ctx.waterfall('agent/pre-step', { agent, turn: 1, step, signal, messages: [] }, async () => ({ kind: 'enter', messages: [] }))
+    },
+    async stream(request) {
+      const chunks = []
+      const original = async function* () { yield { type: 'ordinary-model-stream' } }
+      for await (const chunk of ctx.waterfall('llm/stream', { ...request, sessionId: agent.id }, original)) chunks.push(chunk)
+      return chunks
+    },
+    async loop(signal = controller.signal) {
+      const chunks = []
+      const request = markAgentLoopRequest({ sessionId: agent.id, signal })
+      for await (const chunk of ctx.waterfall('llm/stream', request, async function* () { yield { type: 'ordinary-model-stream' } })) chunks.push(chunk)
+      return chunks
+    },
     async step(step, messages = [], turn = 1) {
       const signal = controller.signal
       await ctx.waterfall('agent/pre-step', { agent, turn, step, signal, messages }, async () => ({ kind: 'enter', messages }))
       const chunks = []
-      for await (const chunk of ctx.waterfall('llm/stream', { sessionId: agent.id, signal }, async function* () {
+      for await (const chunk of ctx.waterfall('llm/stream', markAgentLoopRequest({ sessionId: agent.id, signal }), async function* () {
         yield { type: 'ordinary-model-stream' }
       })) chunks.push(chunk)
       return chunks
     },
     async execute(args = { kind, run_id: runId }, tool = 'export_security_report', callId = 'export-call') {
       const signal = controller.signal
-      const toolSet = await ctx.tools.resolve({ agent, signal, modelSelection: { provider: 'offline-fixture', model: 'fixture' } })
-      try {
-        return await ctx.tools.execute({ agent, signal, toolSet,
-          calls: [{ id: callId, name: tool, arguments: JSON.stringify(args) }] })
-      } finally {
-        toolSet.dispose()
-        assert.equal(toolSet.view(agent).size, 0)
-      }
+      const toolStep = ToolStep.capture(ctx.tools, agent)
+      return ctx.tools.execute({ agent, signal, toolStep,
+        calls: [{ id: callId, name: tool, arguments: JSON.stringify(args) }] })
     },
   }
 }
+
+function clickReportCard(events, selectedRun = runId, action = 'download_report') {
+  const model = buildInspectionCard({ run_id: selectedRun, kind: 'routine', status: 'completed', checks: {} })
+  let draft
+  assert.equal(dispatchEventToInput({
+    setDraft(value) { draft = value },
+    submit() {
+      const seq = events.at(-1).seq + 1
+      events.push({ seq, time: seq, type: 'user/message', data: {
+        id: 'report-card-click', role: 'user', source: { kind: 'user' }, content: [{ type: 'text', text: draft }],
+      } })
+    },
+  }, eventFor(model, action)), true)
+}
+
+test('报告卡下载绑定本会话点击的 Run，存在更新 Run 时仍读取点击项', async t => {
+  const f = await fixture(t)
+  const start = f.events.find(event => event.type === 'tool/call'), result = f.events.find(event => event.type === 'tool/result')
+  f.events.push(
+    { ...start, seq: 4, data: { ...start.data, callId: 'newer-start', turn: 2 } },
+    { ...result, seq: 5, data: { ...result.data, turn: 2, message: { ...result.data.message,
+      toolCallId: 'newer-start', source: { kind: 'tool', callId: 'newer-start' },
+      content: [{ type: 'text', text: JSON.stringify({ run_id: 'run-newer-fixture', composition_id: 'inspection-routine', status: 'completed' }) }],
+    } } },
+  )
+  clickReportCard(f.events)
+  const batch = await f.execute({ kind: 'inspection' })
+  const report = batch.results[0].result
+  assert.equal(report.isError, false, JSON.stringify(report))
+  assert.equal(report.value.session_id, f.agent.session.id)
+  assert.equal(report.value.source.run_id, runId)
+  assert.deepEqual(f.readCalls, [
+    { raw: 'get_composition_run', args: { run_id: runId } },
+    { raw: 'get_composition_artifact', args: { run_id: runId, artifactId: 'report' } },
+  ])
+  assert.deepEqual(f.saved[0].data, Buffer.from(html))
+})
+
+test('报告卡只复用相同 Run 的已保存附件', async t => {
+  const f = await fixture(t)
+  const initial = (await f.execute()).results[0].result
+  assert.equal(initial.isError, false, JSON.stringify(initial))
+  const value = initial.value
+  const originalSaves = f.saved.length, originalReads = f.readCalls.length
+  f.events.push(
+    { seq: 4, type: 'tool/call', data: { callId: 'initial-export', name: 'export_security_report',
+      arguments: JSON.stringify({ kind: 'inspection', run_id: runId }), turn: 1, step: 2 } },
+    { seq: 5, type: 'tool/result', data: { turn: 1, step: 2, message: { role: 'tool', toolCallId: 'initial-export',
+      source: { kind: 'tool', callId: 'initial-export' }, content: [{ type: 'text', text: JSON.stringify(value) }] } } },
+  )
+  const args = { kind: 'inspection', attachment_id: value.attachment_id }
+  clickReportCard(f.events, 'run-other-fixture')
+  assert.equal((await f.execute(args)).results[0].result.isError, true)
+  clickReportCard(f.events)
+  const reused = (await f.execute(args)).results[0].result
+  assert.equal(reused.isError, false, JSON.stringify(reused))
+  assert.equal(reused.value.source.run_id, runId)
+  assert.equal(reused.value.attachment_id, value.attachment_id)
+  assert.equal(f.saved.length, originalSaves)
+  assert.equal(f.readCalls.length, originalReads)
+})
+
+test('报告卡不能替换 Run、切换选择策略或使用失去归属的 Run', async t => {
+  const cases = [
+    { name: '另一个 Run', args: { kind: 'inspection', run_id: 'run-other-fixture' } },
+    { name: '最近完成选择', args: { kind: 'inspection', selection: 'latest_completed' } },
+    { name: '错误报告类型', args: { kind: 'fault' } },
+    { name: '未知 Run', selected: 'run-unknown-fixture' },
+    { name: '旧会话继承前缀', arrange: f => f.events.push({ seq: 4, type: 'session/end-seed', data: { inherited: true } }) },
+    { name: '回执声明了不同会话', arrange: f => { f.events.find(event => event.type === 'tool/result').data.message.source.sessionId = 'other-session' } },
+    { name: '点击时运行回执尚未存在', afterClick: f => {
+      const receipt = f.events.splice(f.events.findIndex(event => event.type === 'tool/result'), 1)[0]
+      f.events.push({ ...receipt, seq: f.events.at(-1).seq + 1 })
+    } },
+    { name: '普通卡片追问', action: 'follow_up' },
+  ]
+  for (const { name, args, selected, arrange, afterClick, action } of cases) await t.test(name, async t => {
+    const f = await fixture(t)
+    arrange?.(f)
+    clickReportCard(f.events, selected, action)
+    afterClick?.(f)
+    const batch = await f.execute(args ?? { kind: 'inspection' })
+    assert.equal(batch.results[0].result.isError, true)
+    assert.deepEqual(f.readCalls, [])
+    assert.deepEqual(f.saved, [])
+  })
+})
+
+test('普通咨询与无效下载事件不读取或保存报告', async t => {
+  const card = eventFor(buildInspectionCard({ run_id: runId, kind: 'routine', status: 'completed', checks: {} }), 'download_report')
+  const cases = [
+    { name: '普通咨询', message: '请介绍巡检报告' },
+    { name: '错误事件版本', message: { ...card, schema: 'inspection-report-event/v2' } },
+    { name: '错误事件动作', message: { ...card, action: 'view_devices' } },
+    { name: '空 Run', message: { ...card, runId: '' } },
+    { name: '无效 Run 路径', message: { ...card, runId: '../outside' } },
+    { name: '缺少会话序号', message: card, omitSequence: true },
+  ]
+  for (const { name, message, omitSequence } of cases) await t.test(name, async t => {
+    const f = await fixture(t)
+    f.events.push({
+      ...(omitSequence ? {} : { seq: f.events.at(-1).seq + 1 }),
+      type: 'user/message',
+      data: { id: 'report-request', role: 'user', source: { kind: 'user' },
+        content: [{ type: 'text', text: typeof message === 'string' ? message : JSON.stringify(message) }] },
+    })
+    const batch = await f.execute({ kind: 'inspection', run_id: runId })
+    assert.equal(batch.results[0].result.isError, true)
+  })
+})
 
 test('原用户消息启动一次常规巡检，原生链自动等待和交付，状态传输失败不结束同轮', async t => {
   const f = await fixture(t, 'inspection', { request: '帮我做一次常规巡检', details: true,
@@ -314,7 +463,7 @@ test('常规与深度巡检从同次明细生成业务审计原件和独立打�
     const [audit, printing] = f.saved
     const reportBody = audit.data.toString('utf8')
     const reportSha = createHash('sha256').update(audit.data).digest('hex')
-    const template = readFileSync(new URL('../dsh/workspace/.agents/skills/security-inspection/assets/security-inspection.html', import.meta.url), 'utf8')
+    const template = readFileSync(new URL('../dsh-home/skills/security-inspection/assets/security-inspection.html', import.meta.url), 'utf8')
     const script = template.match(/<script>([\s\S]*?)<\/script>/u)[1]
     assert.match(reportBody, /inspection-results-dialog/u)
     assert.doesNotMatch(reportBody, /固定无害报告/u)
@@ -472,6 +621,83 @@ async function collectAccessStage(f, expectedSuccess = true) {
   return result
 }
 
+test('设备离线诊断在同次原生报告中交付单点 ICMP 结果，下载沿用该附件', async t => {
+  const directory = mkdtempSync(join(tmpdir(), 'secops-offline-ping-'))
+  const ping = join(directory, 'ping')
+  writeFileSync(ping, '#!/bin/sh\nprintf "%s\\n" "$*" >> "$0.calls"\nexit 0\n', { mode: 0o700 })
+  const path = process.env.PATH
+  process.env.PATH = `${directory}:${path}`
+  t.after(() => {
+    process.env.PATH = path
+    rmSync(directory, { recursive: true, force: true })
+  })
+  const ip = '192.0.2.189'
+  const input = { asset: { ip } }
+  const detail = { kind: 'device-offline', run_id: runId, input, scope: { asset: { ip, assetId: 3 } },
+    unified_conclusion: { runId, rootCause: { statusCode: 'UNKNOWN' } },
+    items: [
+      { run_id: runId, check: 'resolve', execution_status: 'completed', ready: true, exact_matches: { asset: 1, observer: 0 } },
+      { run_id: runId, check: 'soc-state', execution_status: 'completed', assetId: 3, reported_state: 'OFFLINE' },
+    ] }
+  const f = await fixture(t, 'fault', { faultKind: detail.kind, startArgs: input, fieldReport: true, nativeGroup: true, chat: true,
+    summaryDetail: detail, request: `帮我排查 ${ip} 为什么不在线` })
+  const evidence = await collectAccessStage(f)
+  assert.equal(evidence.value.field_checks.length, 1)
+  const [check] = evidence.value.field_checks
+  assert.equal(check.check, 'device-reachability')
+  assert.equal(check.tool, 'instance-icmp')
+  assert.equal(check.observation.target, ip)
+  assert.equal(check.observation.outcome, 'reply')
+  assert.ok(Number.isFinite(Date.parse(check.observation.observedAt)))
+
+  const call = (await f.step(3)).find(chunk => chunk.block?.type === 'tool-call').block
+  const batch = await f.execute(JSON.parse(call.arguments), call.name, call.id)
+  const result = batch.results[0].result
+  assert.equal(result.isError, false, JSON.stringify(result.error))
+  assert.equal(batch.concluded, true)
+  for (const body of [f.saved[0].data.toString(), result.value.presentation.html]) {
+    const model = JSON.parse(body.match(/<script id="fault-presentation-data" type="application\/json">([\s\S]*?)<\/script>/u)[1])
+    assert.deepEqual(model.report.field_checks, [check])
+    assert.equal(model.report.endpoint_outcome, undefined)
+  }
+  f.events.push(
+    { seq: 6, type: 'tool/call', data: { turn: 1, step: 3, callId: call.id, name: call.name, arguments: call.arguments } },
+    { seq: 7, type: 'tool/result', data: { turn: 1, step: 3, meta: result.value, message: { role: 'tool',
+      toolCallId: call.id, source: { kind: 'tool', callId: call.id }, isError: false, content: result.content } } },
+    { seq: 8, type: 'turn/end', data: { turn: 1, reason: { kind: 'completed' } } },
+    { seq: 9, type: 'turn/start', data: { turn: 2 } },
+    { seq: 10, type: 'user/message', data: { id: 'continue-request', role: 'user', source: { kind: 'user' },
+      content: [{ type: 'text', text: '继续排故' }] } },
+  )
+  const continuation = (await f.step(1, [f.events.at(-1).data], 2)).find(chunk => chunk.block?.type === 'tool-call')?.block
+  assert.equal(continuation?.name, 'export_security_report')
+  assert.equal(JSON.parse(continuation.arguments).view, 'supplement')
+  const continued = (await f.execute(JSON.parse(continuation.arguments), continuation.name, continuation.id)).results[0].result
+  assert.equal(continued.isError, false, JSON.stringify(continued.error))
+  assert.match(continued.value.summary_text, /同次已取得的现场证据.*收到地址响应/su)
+  assert.equal(readFileSync(`${ping}.calls`, 'utf8'), `-4 -n -c 1 -W 2 ${ip}\n`)
+
+  f.events.push(
+    { seq: 11, type: 'turn/end', data: { turn: 2, reason: { kind: 'completed' } } },
+    { seq: 12, type: 'turn/start', data: { turn: 3 } },
+    { seq: 13, type: 'user/message', data: { id: 'download-request', role: 'user', source: { kind: 'user' },
+      content: [{ type: 'text', text: '下载刚才的排故报告' }] } },
+  )
+  const reads = f.readCalls.length
+  const reused = (await f.execute({ kind: 'fault', attachment_id: result.value.attachment_id })).results[0].result
+  assert.equal(reused.isError, false, JSON.stringify(reused.error))
+  assert.equal(reused.value.attachment_id, result.value.attachment_id)
+  assert.equal(f.readCalls.length, reads)
+  assert.equal(f.saved.length, 1)
+  assert.equal(readFileSync(`${ping}.calls`, 'utf8'), `-4 -n -c 1 -W 2 ${ip}\n`)
+
+  const readOnly = await fixture(t, 'fault', { faultKind: detail.kind, startArgs: input, fieldReport: true, nativeGroup: true, chat: true,
+    summaryDetail: detail, request: `排查 ${ip} 为什么离线，只查已有记录` })
+  const records = await collectAccessStage(readOnly)
+  assert.deepEqual(records.value.field_checks, [])
+  assert.equal(readFileSync(`${ping}.calls`, 'utf8'), `-4 -n -c 1 -W 2 ${ip}\n`)
+})
+
 test('受管排故保存含本机实测的统一报告，同轮不重复探测', async t => {
   const ip = Object.values(networkInterfaces()).flat().find(entry => entry?.family === 'IPv4' && !entry.internal)?.address
   assert.ok(ip, '需要一个真实本机 IPv4 执行监听验收')
@@ -485,7 +711,7 @@ test('受管排故保存含本机实测的统一报告，同轮不重复探测',
       { run_id: runId, check: 'portEvidence', execution_status: 'completed', status_detail: 'NO_RECORD' },
       { run_id: runId, check: 'endpointVerification', endpoint_verification: { source: { status: 'NO_REGISTERED_PROVIDER' } } },
     ] }
-  const f = await fixture(t, 'fault', { fieldReport: true, nativeGroup: true, chat: true, summaryDetail: detail,
+  const f = await fixture(t, 'fault', { fieldReport: true, nativeGroup: true, logReview: true, chat: true, summaryDetail: detail,
     request: `排查 ${ip} 访问 ${ip} 的 TCP/${port} 为什么不通` })
   const evidence = await collectAccessStage(f)
   const call = (await f.step(3)).find(chunk => chunk.block?.type === 'tool-call').block
@@ -500,8 +726,16 @@ test('受管排故保存含本机实测的统一报告，同轮不重复探测',
   assert.equal(f.readCalls.filter(read => read.args.artifactId === 'details').length, 1)
   assert.equal(result.value.sha256, result.value.source.delivered_sha256)
   assert.notEqual(result.value.sha256, result.value.source.original_sha256)
-  const checks = body => JSON.parse(body.match(/<script id="fault-presentation-data" type="application\/json">([\s\S]*?)<\/script>/u)[1]).report.field_checks
-  assert.deepEqual(checks(f.saved[0].data.toString()), checks(result.value.presentation.html))
+  const report = body => JSON.parse(body.match(/<script id="fault-presentation-data" type="application\/json">([\s\S]*?)<\/script>/u)[1]).report
+  const logCalls = f.groupCalls.filter(call => call.selected === 'soc-readonly')
+  assert.equal(logCalls.length, 1)
+  const tcp = evidence.value.field_checks.find(row => row.check === 'instance-tcp').observation
+  assert.equal(logCalls[0].args.probeStartMs, Date.parse(tcp.startedAt))
+  assert.equal(logCalls[0].args.probeEndMs, Date.parse(tcp.observedAt) + 1)
+  assert.equal(evidence.value.live_review.state, 'no_match')
+  assert.equal(evidence.value.live_review.origin, 'comparison')
+  assert.deepEqual(report(f.saved[0].data.toString()), report(result.value.presentation.html))
+  assert.deepEqual(report(result.value.presentation.html).live_review, evidence.value.live_review)
 })
 
 test('旧产物缺少明细时沿旧版明确授权的实例侧补证能力继续', async t => {
@@ -547,13 +781,11 @@ test('故障报告沿受信原生组服务读取，避免嵌套会话HTTP代理�
   assert.deepEqual(f.groupCalls.map(c => c.raw), ['get_composition_run', 'get_composition_artifact'])
   for (const call of f.groupCalls) {
     assert.equal(call.selected, 'troubleshooting-compositions')
-    assert.equal(call.version, 2)
     assert.equal(call.args.run_id, runId)
-    assert.equal(call.meta['io.deepseek.dsh/mcp-group-target'].digest, 'd'.repeat(64))
-    assert.equal(call.execution.parent, f.roots[0].token)
-    assert.equal(call.execution.toolSet, f.roots[0].toolSet)
+    assert.equal(call.execution.agent, f.agent)
+    assert.ok(call.execution.signal)
   }
-  assert.equal(f.nested.length, 2)
+  assert.equal(f.nested.length, 0)
 })
 
 test('原生组服务读取不绕过Guard、步准入、目录来源和分组摘要', async t => {
@@ -577,7 +809,7 @@ test('报告附件服务缺失时插件仍启动，普通工具正常，报告�
   assert.deepEqual(f.saved, [])
 })
 
-test('原生执行管线无法加载时不阻止插件注册和普通会话工具，也不绕过原生执行', async t => {
+test('缺少受信通道时普通工具仍可用且不得转用管理查询', async t => {
   const previous = process.env.DSH_MCP_CLIENT_ANCHOR
   const anchor = join(tmpdir(), 'missing-dsh-pipeline-fixture', 'package.json')
   process.env.DSH_MCP_CLIENT_ANCHOR = anchor
@@ -593,18 +825,18 @@ test('原生执行管线无法加载时不阻止插件注册和普通会话工�
     if (previous === undefined) delete process.env.DSH_MCP_CLIENT_ANCHOR
     else process.env.DSH_MCP_CLIENT_ANCHOR = previous
   })
-  const f = await fixture(t)
+  const f = await fixture(t, 'fault', { admitted: false })
   assert.deepEqual(inject, ['tools'])
   const plain = await f.execute({}, 'plain_conversation_tool')
   assert.equal(plain.results[0].result.isError, false)
   const report = await f.execute()
   assert.equal(report.results[0].result.isError, true)
-  assert.match(JSON.stringify(report.results[0].result), /无法加载原生 ToolExecutionPipeline/)
+  assert.match(JSON.stringify(report.results[0].result), /受信的原组合结果/)
   assert.deepEqual(f.readCalls, [])
   assert.deepEqual(f.saved, [])
 })
 
-for (const kind of ['inspection', 'fault']) test(`${kind} 历史原报告通过公开原生管线读取，保留父调用、准入和原HTML字节`, async t => {
+for (const kind of ['inspection', 'fault']) test(`${kind} 历史原报告仅通过受信通道读取，保留会话、准入和原HTML字节`, async t => {
   const f = await fixture(t, kind, { details: false })
   if (kind === 'inspection') appendOperatorFollowUp(f.events, '导出本次原HTML报告')
   const batch = await f.execute(), result = batch.results[0].result
@@ -615,16 +847,14 @@ for (const kind of ['inspection', 'fault']) test(`${kind} 历史原报告通过�
   assert.equal(result.value.source.run_id, runId)
   assert.equal(result.value.source.original_sha256, sha256)
   assert.deepEqual(f.readCalls.map(call => call.raw), ['get_composition_run', 'get_composition_artifact'])
-  assert.equal(f.nested.length, 2)
-  for (const execution of f.nested) {
-    assert.equal(execution.parent, f.roots[0].token)
-    assert.equal(execution.rootCallId, f.roots[0].rootCallId)
-    assert.equal(execution.toolSet, f.roots[0].toolSet)
+  assert.equal(f.nested.length, 0)
+  assert.equal(f.privateReads.length, 2)
+  for (const execution of f.privateReads) {
     assert.equal(execution.agent, f.agent)
+    assert.ok(execution.callId.startsWith('export-call:'))
+    assert.equal(execution.signal.aborted, false)
   }
-  assert.deepEqual((batch.additionalContexts ?? []).map(context => context.id),
-    kind === 'inspection' ? [] : ['context-get_composition_run', 'context-get_composition_artifact'])
-  assert.ok(f.nested[0].callId.startsWith('export-call:'))
+  assert.deepEqual(batch.additionalContexts ?? [], [])
 })
 
 test('读取守卫拒绝或当前准入排除时不访问原Run、不保存报告', async t => {
@@ -653,7 +883,7 @@ test('取消或读取期间出现新来源时不保存旧报告，也不重跑�
     assert.equal(batch.results[0].result.isError, true)
     assert.deepEqual(f.saved, [])
     assert.deepEqual(f.readCalls.map(call => call.raw), ['get_composition_run', 'get_composition_artifact'])
-    if (options.cancelArtifact) assert.equal(f.nested[1].signal.aborted, true)
+    if (options.cancelArtifact) assert.equal(f.privateReads[1].signal.aborted, true)
   })
 })
 
@@ -734,6 +964,42 @@ test('排故状态读取停止后，继续排故只接续同一Run', async t => 
   const result = await f.execute(JSON.parse(resumed.arguments), resumed.name, resumed.id)
   assert.equal(result.results[0].result.isError, false, JSON.stringify(result.results[0].result.content))
   assert.deepEqual(f.readCalls.map(call => call.args.run_id), [runId, runId, runId])
+  assert.equal(f.events.filter(event => event.type === 'tool/call' && event.data.name.endsWith('diagnose_business_access')).length, 1)
+})
+
+test('现场取证等待超时后自动接续一次原 Run，再交付含本次证据的报告', async t => {
+  const request = '只读排查 192.0.2.3 访问 192.0.2.44 的 TCP/8080 为什么不通，只查已有记录'
+  const detail = { kind: 'business-access', run_id: runId,
+    input: { source: { ip: '192.0.2.3' }, target: { ip: '192.0.2.44' }, protocol: 'tcp', port: 8080 } }
+  const f = await fixture(t, 'fault', { nativeGroup: true, chat: true, fieldReport: true, summaryDetail: detail, request })
+  const nextCall = async step => (await f.step(step)).find(chunk => chunk.block?.type === 'tool-call')?.block
+  const record = (call, step, content, isError) => {
+    const seq = f.events.at(-1).seq
+    f.events.push(
+      { seq: seq + 1, type: 'tool/call', data: { turn: 1, step, callId: call.id, name: call.name, arguments: call.arguments } },
+      { seq: seq + 2, type: 'tool/result', data: { turn: 1, step, message: { role: 'tool', toolCallId: call.id,
+        source: { kind: 'tool', callId: call.id }, isError, content } } },
+    )
+  }
+  const initial = await nextCall(2)
+  assert.equal(initial.name, 'collect_secops_access_evidence')
+  record(initial, 2, [{ type: 'text', text: 'Error: 排故仍在执行，可回复“继续排故”查询原运行。' }], true)
+  const resumed = await nextCall(3)
+  assert.equal(resumed.name, initial.name)
+  assert.notEqual(resumed.id, initial.id)
+  assert.deepEqual(JSON.parse(resumed.arguments), { run_id: runId })
+  const collected = (await f.execute(JSON.parse(resumed.arguments), resumed.name, resumed.id)).results[0].result
+  assert.equal(collected.isError, false, JSON.stringify(collected.error))
+  assert.deepEqual(collected.value.field_checks, [], '只查记录的约束在续查时继续生效')
+  record(resumed, 3, collected.content, false)
+  const exported = await nextCall(4)
+  assert.equal(exported.name, 'export_security_report')
+  const result = (await f.execute(JSON.parse(exported.arguments), exported.name, exported.id)).results[0].result
+  assert.equal(result.isError, false, JSON.stringify(result.error))
+  assert.equal(result.value.source.run_id, runId)
+  assert.equal(result.value.access_checks_integrated, true)
+  assert.equal(result.value.source.details_sha256, collected.value.details_sha256)
+  assert.ok(f.readCalls.every(call => call.args.run_id === runId))
   assert.equal(f.events.filter(event => event.type === 'tool/call' && event.data.name.endsWith('diagnose_business_access')).length, 1)
 })
 
@@ -938,13 +1204,15 @@ test('实例仅有回查工具时，首轮明确交代各入口未装载', async
 })
 
 test('明确指定一个 IP 排查离线时直接进入只读诊断，不补猜观察点', async t => {
-  const f = await fixture(t, 'fault', { faultKind: 'device-offline', request: '帮我排查 192.0.2.189 为什么不在线' })
-  f.events.splice(2)
-  const reply = await f.step(1, [f.events[1].data])
-  const call = reply.find(chunk => chunk.block?.type === 'tool-call')?.block
-  assert.equal(call.name, 'mcp__troubleshooting-compositions__diagnose_device_offline')
-  assert.deepEqual(JSON.parse(call.arguments), { asset: { ip: '192.0.2.189' } })
-  assert.deepEqual(f.readCalls, [])
+  for (const request of ['帮我排查 192.0.2.189 为什么不在线', '帮我查一下为什么 192.0.2.189 离线']) {
+    const f = await fixture(t, 'fault', { faultKind: 'device-offline', request })
+    f.events.splice(2)
+    const reply = await f.step(1, [f.events[1].data])
+    const call = reply.find(chunk => chunk.block?.type === 'tool-call')?.block
+    assert.equal(call?.name, 'mcp__troubleshooting-compositions__diagnose_device_offline')
+    assert.deepEqual(JSON.parse(call.arguments), { asset: { ip: '192.0.2.189' } })
+    assert.deepEqual(f.readCalls, [])
+  }
 })
 
 test('原生访问 Run 已核实后，即使输入不是固定排故句式也进入同次现场补证', async t => {
@@ -963,4 +1231,22 @@ test('原 Run 状态网络瞬断时继续读取同一 Run，保留只查记录�
   const result = await collectAccessStage(f)
   assert.deepEqual(result.value.field_checks, [])
   assert.deepEqual(f.readCalls.filter(call => call.raw === 'get_composition_run').map(call => call.args.run_id), [runId, runId])
+})
+
+test('同会话标题、压缩、无主轮身份、取消和过期请求均不消费报告，主轮只交付一次', async t => {
+  const f = await fixture(t, 'inspection', { request: '帮我做一次常规巡检', details: true })
+  const retry = new AbortController()
+  await f.prepare(2, retry.signal)
+  retry.abort()
+  await f.prepare(2)
+  const ordinary = [{ type: 'ordinary-model-stream' }]
+  for (const purpose of ['title', 'compaction', undefined]) {
+    assert.deepEqual(await f.stream({ purpose, signal: f.controller.signal }), ordinary)
+  }
+  assert.deepEqual(await f.loop(retry.signal), ordinary)
+  assert.deepEqual(await f.loop(new AbortController().signal), ordinary)
+  assert.deepEqual(f.privateReads, [])
+  const result = await f.loop()
+  assert.equal(result.filter(chunk => chunk.block?.name === 'export_security_report' && chunk.type === 'block-end').length, 1)
+  assert.deepEqual(await f.loop(), ordinary)
 })

@@ -1,0 +1,8 @@
+schema_version: '3.0'
+agent:
+  id: sample-agent
+loadable_assets:
+  home: dsh-home
+  profile: web
+  preset_id: sample-agent
+credential_environment_keys: SAMPLE_MODEL_API_KEY

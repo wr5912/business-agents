@@ -1,22 +1,11 @@
-schema_version: 1
+schema_version: 2
 kind: BusinessAgentReleaseManifest
 source_contract: business:<agent-id>@<commit>
-active_agent_ids:
-  - ai-proposal-document-generator
-  - asset-discovery-assistant
-  - autonomous-training-researcher
-  - daily-inspection-assistant
-  - inspection-delivery-demo
-  - multi-step-research-analyst
-  - rc5-ui-acceptance-20261102
-  - security-operations-expert
-  - test01
 include:
   - harness.yaml
   - evaluation.md
-  - dsh/workspace
-  - dsh/presets
-  - dsh/managed
+  - dsh-home
+  - deployment.env.example
 forbidden_names:
   - node_modules
   - .git

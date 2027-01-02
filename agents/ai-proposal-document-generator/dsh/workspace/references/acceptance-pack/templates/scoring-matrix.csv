@@ -1,4 +1,0 @@
-score_id,criterion,weight,response_section,evidence,status,reviewer
-S-01,总体架构完整性,20,3.总体架构,E-001,待响应,
-S-02,实施计划可行性,15,5.实施方案,E-002,待响应,
-S-03,运维保障,10,6.运维与验收,E-003,待响应,

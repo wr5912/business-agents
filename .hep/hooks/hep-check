@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+repository="$(git rev-parse --show-toplevel)"
+exec "${HEP_PYTHON:-python3}" "$repository/tools/hep_check.py" "$(basename -- "$0")" "$@"
