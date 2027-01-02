@@ -656,9 +656,9 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
   const receiver = new AudioFrameReceiver(engine, {
     beforeFrame(frame) {
       if (backchannelHoldUntil) {
-        if (frame.final) receiver.discardPending(frame.sessionId)
-        if (frame.final || (frame.chunkId === 0 && Date.now() >= backchannelHoldUntil)) backchannelHoldUntil = 0
-        if (frame.final || backchannelHoldUntil) return false
+        if (frame.final) return true
+        if (frame.chunkId !== 0 || Date.now() < backchannelHoldUntil) return false
+        backchannelHoldUntil = 0
       }
       stampTelemetry('first-tts-chunk')
       if (frame.chunkId === 0) debugLog('summary-first-audio-chunk', { sourceMessageId: frame.sourceMessageId,
@@ -671,6 +671,10 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
       manualPlaybackEnded = false
     },
     dropped(frame, received) {
+      if (backchannelHoldUntil && frame.final) {
+        backchannelHoldUntil = 0
+        return
+      }
       debugLog('tts-drop-sentence', { sessionId: frame.sessionId, sentenceId: frame.sentenceId, got: frame.chunkId, have: received })
     },
   })
@@ -897,7 +901,8 @@ function createVoiceBus(basePath: string = BASE_PATH, ctx?: any): VoiceBus {
     if (frame.targetTabId !== TAB_ID || !isPlaybackSession(frame.sessionId)) return
     const manual = ui.manualReadSessionId === frame.sessionId && ui.manualReadMessageId === frame.sourceMessageId
     if (!manual && (frame.sessionId === talkSessionId || (frame.sourceMessageId && talkMessages.has(frame.sourceMessageId)))) return
-    receiver.receive(frame)
+    // 让收帧器确认句尾并丢弃该句，同时阻止迟到的首帧重新入队。
+    receiver.receive(backchannelHoldUntil && frame.final ? { ...frame, failed: true } : frame)
   })
 
   const clearPlaybackReference = () => {

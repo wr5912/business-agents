@@ -53,6 +53,30 @@ test('让位超时后，打包客户端跳过残句并播放下一完整句', as
   assert.equal(starts(transitions), 2)
 })
 
+test('让位期间收到后续句尾，迟到的同句首帧不会重新播放', async t => {
+  const { bus, send, transitions } = await startPlayback(t)
+  bus.setBackchannelHold(Date.now() + 10000)
+  bus.skipAudio({ preserveSentenceBoundary: true })
+  await send(audioFrame(2, 0, { epoch: 1 }))
+  assert.equal(starts(transitions), 1, '让位期间的下一句首帧保持静音')
+  await send(final(2, 1, { epoch: 1 }))
+  await send(audioFrame(2, 0, { epoch: 1 }))
+  await send(final(2, 1, { epoch: 1 }))
+  assert.equal(starts(transitions), 1, '已结束的受抑制句不能被迟到首帧重播')
+  await send(audioFrame(3, 0, { epoch: 1 }))
+  await send(final(3, 1, { epoch: 1 }))
+  assert.equal(starts(transitions), 2, '下一完整句继续播放')
+})
+
+test('较早的句尾不能解除当前让位', async t => {
+  const { bus, send, transitions } = await startPlayback(t)
+  bus.setBackchannelHold(Date.now() + 10000)
+  bus.skipAudio({ preserveSentenceBoundary: true })
+  await send(final(0, 1, { epoch: 1 }))
+  await send(audioFrame(2, 0, { epoch: 1 }))
+  assert.equal(starts(transitions), 1)
+})
+
 test('主动打断解除让位，继续拒收在途旧句', async t => {
   const { bus, send, transitions } = await startPlayback(t)
   bus.setBackchannelHold(Date.now() + 10000)
