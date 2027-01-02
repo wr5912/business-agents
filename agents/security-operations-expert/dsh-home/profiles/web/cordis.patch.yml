@@ -123,6 +123,7 @@
           mode: selected
           names:
           - get_correlate_incident
+          - get_correlate_incident_judge_pending
           - get_correlate_incident_judgements
           - prepare_threat_evidence
           - submit_threat_judgement

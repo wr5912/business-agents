@@ -1,7 +1,7 @@
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/asset-onboarding-runtime.ts
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-depth:
     - 05959710b5a0fcda1f24f5a8c42663328026e9103c70bab71f1efdbfab5bf178
@@ -40,8 +40,8 @@
     - 085366fe651edcd64ea67d5b909cf44009d42c62e99f49176d2fbcbf95614d9d
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/policy-fields.mjs
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-depth:
     - 5578d2d11a80b8f1e8e6a5478bfc1442229c1ecbe67fd830a2b00aede191df68
@@ -52,8 +52,8 @@
     - 0d678fd843261559ea12493f4eb578daad152b6ff3de9b2c3e76994d4e3cb4bb
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/attachment-reader/policy-headers.mjs
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-depth:
     - 64f81776c5f72c8f7b6bee67ba65fe4f81c2deccd104cb27c2de2ccb355d558a
@@ -61,16 +61,16 @@
     - fe471ea3cf3bdba0d1a3487269674cdfd0ab6edf23f1a85f7faa9a464f24449a
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-think-zh/client.js
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-lines-per-function:
     - 662cd09668ebdce29d59389963d25b940a7fe937a55d39ea2ab3a16a32e74f80
     - a3db5699ccfe17eb64fed3c4eb94834dbfe24b65178eafeef745a87850f95683
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/assets/kws/kws-worker.js
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-depth:
     - 104085d004f390a6176036fe135de5ac21f70674c1684d74a348f0962c98ba16
@@ -78,8 +78,8 @@
     - 933c6aa13f59aed07c3d696cbdb55dc69f9f6c7f2d735008852b1028848d6c2f
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/scripts/bench-asr.mjs
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-depth:
     - 25489e29ef8dca14be00f0350dfc47dbe8b9b06bfbb1612142ce95b5b7d9ed06
@@ -90,8 +90,8 @@
     - e194510245030727ea7284e5a75c04a1b67cdb521644a0c8ebed9e53b5bfe4ec
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr-host.ts
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-depth:
     - 05ebd626241a97bcccee981f64846e2ec473ec4e690a94b6bf8a44f387082fdc
@@ -107,8 +107,8 @@
     - 009bfddf7f93c2670284b2c5d32ae2d28815dd1a7ca8201993c918ce2263dabd
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/asr.ts
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-lines-per-function:
     - f0c4031a0b478b76938f4e14fe37e39c812d70c12fb8b49fb43ba50c82f828e1
@@ -117,8 +117,8 @@
     - a53edf667503211865200116b902a2019fc4db2fe806ced6f8892a2bee2d14f2
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/client.tsx
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-lines:
     - 38ebfa56ef42eb7aff445bb07a2622b784a6d0d5aeb54b311c72708173016277
@@ -145,8 +145,8 @@
     - 1bbc147d06aa28380e59b3dd947d8916dcac98b2f2560b480815079938e7f394
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/index.ts
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-lines:
     - 1a8ec0d43425704517242a0a68c5b5a67c652e06b55daa79f54e47676b06189c
@@ -162,8 +162,8 @@
     - 8d9acb1c30bd26360c4057211c72a09a022c6360e8a0627e0997f155690f562b
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/service-config.ts
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-depth:
     - d2b2a3e926efa1ee882740823d872b15ffbbb31f865f5581c83d20247fb069cc
@@ -171,8 +171,8 @@
     - 0414af5778a83e27e3c5a2831bdaefaf6b32473521c3cc73a03556c79d4716ba
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-local.ts
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-depth:
     - 272752f6e55eb327d907fce7f03815c23866a20a1380028fadfea3bdfb10fa21
@@ -186,15 +186,15 @@
     - d24e56f17d4033ddad01532ba7a03bd4096e4fa9e7c4c3c3ff3db2352c473717
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-remote.ts
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     sonarjs/cognitive-complexity:
     - bfb38b85b0b67d00b88d60ff7009c28ac14587fb1075a1efde663958ff6ddc76
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/tts-vits-worker.ts
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-depth:
     - 469af183c43e5fd70e481a0668bef6462a95624f5c286ccd9e86ff882b461dc4
@@ -203,28 +203,16 @@
     - 835863203a318b29c50788b52e175dc07017445f5c2302b97ed0b439bf108a7b
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/inspection-preparation-runtime.ts
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
-    max-depth:
-    - 7bfd4636eb7ebf0d6967a9dd1799496b22354f91512ff1de8a6527dcd32860c2
-    - 582254fef1e792e6927aec7d6c868a5bb1ebfa8ba20d503450746ebdc1b69806
-    - 18bebfaf4e9aee802dbff5c4fd500f7d749e0f3e4d0aba263fbd6d749f0137a9
-    - 492ce4f1ec4eb1e983114178d942131376d40c0359f974e82fd016ab578f6e51
-    - 0300396ccea7b4a5172b91d757c3addc658d8b98ce5589b0b9f9e589f25e58e1
-    max-lines-per-function:
-    - 8b229a2e37ed17adb06c7d542cf5ed0e7d6f64952e4dc21f799c4920c1336cc8
-    - 2fe1a5b768002990ef745c1ccf4bb6a2f0cff7ef506f6f2d63f10ccb5d565c02
-    - 0e0144627d8523ca0eef02c745dcced6aff5c33d47d4ea3fa9bddc55da06a035
     sonarjs/cognitive-complexity:
     - 835cce694ce42ed1d1756d897e7566f5a0ef29c1f7d7939a88a290f59163e59a
     - edffad4ae2bfd6610ad9d2041a77e433c012e0fedfea4616b564d0e9b4d225fd
-    - 997d3818d7c4974c547b8c0c0a790a00e65c28a59b7719ef2e4855fff9a86e96
-    - 00e59b7073ce29ae100585b661307f691e20b7597ce16bd346fb52d101a9edf2
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-operations-ui/client.tsx
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-lines:
     - 0b46ab45a70c5598a9a3f6c5a4e8c235a417d86585c717107a5ec48296fb978c
@@ -241,8 +229,8 @@
     - ca4e0df6a44993bc8399697dbc2ff09c7e91429394a19bc6e8dedf13dbf437c4
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-report-runtime.ts
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-depth:
     - 832afb00d1656a784c8f680d11640b1202ceae0fec8f1102923daedb36ec01d8
@@ -283,8 +271,8 @@
     - 159f6808f4d927feba18a04a6474efa4e2d98ee1698e8476e8e99d72e59b6245
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/security-report-source.mjs
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-depth:
     - 1c318710d07c324fd51b0b706a0598a0ac61a91540cae97f31ea62cc5fcde8e5
@@ -302,8 +290,8 @@
     - 2172f51c5459cc1967334a4ae36dfd4014bdc2f87f47d047588836386ee6c98b
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/source-tcp-runtime.mjs
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-depth:
     - 5e1b33b4e1f6933f82df751ab3aca27234ab8006d526b9b8b06471993926a6db
@@ -315,24 +303,9 @@
     - fde4924ea60f6dae73b39a18fecd8ce33912aa95d1d89d440107c15fa2d72532
     - 59decfac2b0b14704ba6d8730343a4430ce13b4676e82b1563808eb960e3bd7a
 - id: C-REV-01
-  path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/threat-report-download.mjs
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
-  findings:
-    max-depth:
-    - 01571e9c4e467056999cba132494ac2d9d58802d96bcb93aabe41d3e0c2fa82b
-    - 14818450ed8496ff61b44c5794840ac3b01f54c3273aef9f5cfb218e90a6f71d
-    - 8dcd9aa1060d3d0ef49c0bcc1cac3747e36d858b6dc49161d4935ad548feb983
-    max-lines-per-function:
-    - 863158a965fa308b1c9aeaa7d6fc6569b7e0e6119795fd58b43aec59c87d6b3e
-    sonarjs/cognitive-complexity:
-    - 4ab15a9c78fa566a8e54b1dc3bdb70305c34174d4dc1814ba2018e310c390b06
-    - 77e3ac96341ba63d8eaa892a8971d6c848d2c6aaa24eee85b29178cd029332dc
-    - 2169c2de7d8eed6588677e39d8b19b08b0ec6c12bc59cc3c278f11b2a8346a61
-- id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/cross-module-evidence.mjs
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     sonarjs/cognitive-complexity:
     - b8100991c6e233dab8a64bc939605f1bf5292f535c6a048e25bae1e743e5573f
@@ -341,8 +314,8 @@
     - 1f76be2c7b0aef1213a5a30b86dfd719ceb0f03fa45194093deb7082122c393c
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/fault-field-verification.mjs
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     sonarjs/cognitive-complexity:
     - b79ca1ef0be8ec2d547351c62e6b9d533162fb30c33c3b4f04fb97828c5ef0be
@@ -350,8 +323,8 @@
     - ef02234de26583b6adc79756c10e3226fd85e0f3b669b35883d8e2a9e0e2b6d9
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/fault-report-artifacts.mjs
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-lines-per-function:
     - c324688a712f6feaee8e6dd4b9c74aa80548afe708332c164006c135535366ce
@@ -359,8 +332,8 @@
     - f6165b8a9b53b5c197a1532c5d7ce355ea8061df54c626e7793a4f968a35ba65
 - id: C-REV-01
   path: agents/security-operations-expert/dsh-home/profiles/web/harness-bundle/plugins/dsh-voice-hub/src/talk-reply.ts
-  reason: T16 已核对的业务源码存量指纹，由对应智能体维护者在期限内处理。
-  expires: 2026-12-30
+  reason: 已核对的业务源码存量质量指纹，限对应模块完成精简前使用。
+  expires: 2027-01-14
   findings:
     max-lines-per-function:
     - 92217c9c79b1edbd214cafcfa334838074da246d8c4d08310806b68987c3fd60

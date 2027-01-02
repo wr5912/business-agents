@@ -46,10 +46,15 @@ def test_staged_artifact_rejects_changed_or_linked_bytes(staged_plugins, linked)
         checker.restore_staged_artifacts(staged, mounted, source)
 
 
+CURRENT_HARNESS_FIXTURES = (
+    "harness.yaml",
+    "harness-optional-field.yaml",
+    "harness-asset-build.yaml",
+)
+
+
 @pytest.mark.parametrize(("file", "definition", "invalid"), [
-    ("harness.yaml", "harness", None),
-    ("harness-optional-field.yaml", "harness", None),
-    ("harness-asset-build.yaml", "harness", None),
+    *((file, "harness", None) for file in CURRENT_HARNESS_FIXTURES),
     ("harness-invalid-unknown-field.yaml", "harness", "undeclared_label"),
     ("harness-invalid-type.yaml", "harness", "credential_environment_keys"),
     ("manifest.yaml", "manifest", None),
@@ -62,6 +67,8 @@ def test_staged_artifact_rejects_changed_or_linked_bytes(staged_plugins, linked)
 def test_asset_contract_fixtures(file, definition, invalid):
     fixture = checker.CONTRACT_PATH.parent / "fixtures" / file
     value = yaml.safe_load(fixture.read_text(encoding="utf-8"))
+    if file in CURRENT_HARNESS_FIXTURES:
+        assert value["schema_version"] == "3.0"
     if invalid is None:
         checker.require_asset_contract(value, definition, file)
     else:
@@ -125,7 +132,8 @@ def test_native_home_validates_native_package_layout(tmp_path):
 def test_harness_asset_build_rejects_invalid_digest():
     fixture = checker.CONTRACT_PATH.parent / "fixtures" / "harness-asset-build.yaml"
     value = yaml.safe_load(fixture.read_text(encoding="utf-8"))
-    value["asset_builds"]["dsh-home/profiles/web/harness-bundle/plugins/example.ts"]["esm_sha256"] = "invalid"
+    receipt, = value["asset_builds"].values()
+    receipt["esm_sha256"] = "invalid"
     with pytest.raises(ValueError, match="esm_sha256"):
         checker.require_asset_contract(value, "harness", fixture.name)
 

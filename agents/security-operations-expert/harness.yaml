@@ -63,7 +63,7 @@ asset_builds:
     compiler:
       typescript: 5.9.3
       esbuild: 0.25.12
-      platform_lock_sha256: 8eed7f62ce68e9249b321d933b64bc6310316a5af8a3cb6ed4d0dc9c938bed31
+      platform_lock_sha256: e25c1d7101aa788ca4c7054d9a408920782c068139013985d8af92f3a5c47ea9
       standard_lock_sha256: f7b73ce27589712f921474c9b87770e99b6760c2dd6e63bf395e10a18555771a
     dependencies_sha256: null
     source_files:
@@ -122,5 +122,5 @@ asset_builds:
       - node:zlib
       - node:fs
       - node:module
-    build_digest: 291f4c674a9991bc0c74b562987ca866d716577b3b0187533b077f094195d22a
+    build_digest: dbf2b17cf04d52d95e8403d6f3ccb2e5c4744bb24b679ae1f2069eca258cd315
     esm_sha256: a4788c917c3fa823f78d2048abd918060d469895db31ec6e46deb70aed34dd62
