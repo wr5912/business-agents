@@ -12,6 +12,6 @@ permissions:
 
 jobs:
   verify:
-    uses: wr5912/hep-lab/.github/workflows/repository-pr.yml@bfc12c21f4186128037be190c5842d959f576198
+    uses: wr5912/hep-lab/.github/workflows/repository-pr.yml@dfad32d033bf574b3ac833c1fddd106f8cf944fa
     with:
       domain: business
